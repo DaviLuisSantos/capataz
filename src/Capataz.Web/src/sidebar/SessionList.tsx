@@ -1,7 +1,8 @@
 // The session list by state: "Sua vez", "Rodando", "Fixadas" and "Recentes".
+import { t as tr } from '../i18n';
 import { groupSessions } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
-import { attentionMap, liveSummary, threads } from '../store';
+import { attentionMap, jobsLoaded, liveSummary, threads } from '../store';
 import type { Thread } from '../types';
 import { Icon } from '../ui';
 import { threadDisplayTitle, threadMetaMap, threadWorkspaceId, workspaces } from '../workspaces';
@@ -33,15 +34,15 @@ function DropTray() {
   if (!draggingThread.value) return null;
   const over = overWorkspace.value;
   return (
-    <div class="sdrop" role="group" aria-label="Soltar em um projeto">
-      <p>Soltar em</p>
+    <div class="sdrop" role="group" aria-label={tr('shell.sessionList.dropOnProject')}>
+      <p>{tr('shell.sessionList.dropOn')}</p>
       {workspaces.value.filter((ws) => !ws.workspace.archivedAt).map((ws) => (
         <div key={ws.workspace.id} class={`sdrop-target${over === ws.workspace.id ? ' drop' : ''}`} {...threadDropTarget(ws.workspace.id)}>
           <Icon name="folder" size={14} /> {ws.workspace.name}
         </div>
       ))}
       <div class={`sdrop-target${over === '' ? ' drop' : ''}`} {...threadDropTarget('')}>
-        <Icon name="messageSquare" size={14} /> Sessões soltas
+        <Icon name="messageSquare" size={14} /> {tr('shell.shared.looseSessions')}
       </div>
     </div>
   );
@@ -62,14 +63,14 @@ export function SessionList({ words }: { words: string[] }) {
     : [];
   return (
     <>
-      <nav class="slist" aria-label="Sessões por estado">
+      <nav class="slist" aria-label={tr('shell.sessionList.label')}>
         {groups.length === 0 && archived.length === 0 && (
-          <p class="side-empty">{searching ? 'Nenhuma sessão encontrada.' : 'Nenhuma sessão ainda.'}</p>
+          <p class="side-empty">{!jobsLoaded.value ? tr('shell.sessionList.loading') : searching ? tr('shell.sessionList.noneFound') : tr('shell.sessionList.none')}</p>
         )}
         {groups.map((g) => (
           <Section key={g.id} id={g.id} title={g.title} items={g.items.map((e) => e.thread)} searching={searching} />
         ))}
-        {archived.length > 0 && <Section id="archived" title="Arquivadas" items={archived} searching={searching} />}
+        {archived.length > 0 && <Section id="archived" title={tr('shell.sessionList.archived')} items={archived} searching={searching} />}
       </nav>
       <DropTray />
     </>

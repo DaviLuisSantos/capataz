@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
@@ -62,7 +63,7 @@ public sealed class RoutingModelPolicyTests
     }
 
     private ModelPolicy Policy(IRouteSelector? selector, IRouteShadowSink? sink, IBudgetGuard? budget = null) =>
-        new(options: Options.Create(_options), budget: budget, selector: selector, shadowSink: sink);
+        Build.ModelPolicy(options: Options.Create(_options), budget: budget, selector: selector, shadowSink: sink);
 
     private static PolicyRequest Subtask(string worker = "dsh") =>
         new(CallRole.Subtask, "job", "A", 1, 0, worker, null, null, All, false, RouteReasons.Plan);

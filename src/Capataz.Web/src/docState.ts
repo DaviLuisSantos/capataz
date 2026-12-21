@@ -1,4 +1,5 @@
 import { signal, type Signal } from '@preact/signals';
+import { t } from './i18n';
 
 // The document beside a conversation, one per pane (keyed by the pane key). No I/O here: the calls come in `DocIo`.
 
@@ -37,13 +38,13 @@ const patch = (k: string, change: Partial<DocState>) => {
 export function docName(title: string): string {
   const slug = title.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
-  return `${slug || 'documento'}.md`;
+  return `${slug || t('session.docState.defaultName')}.md`;
 }
 
 /** The name of a copy: `plano.md` becomes `plano-2.md`, `plano-2.md` becomes `plano-3.md`. */
 export function copyName(name: string): string {
   const m = /^(.*?)(?:-(\d+))?(\.[^.]+)?$/.exec(name);
-  const stem = m?.[1] || 'documento';
+  const stem = m?.[1] || t('session.docState.defaultName');
   const n = m?.[2] ? Number(m[2]) + 1 : 2;
   return `${stem}-${n}${m?.[3] ?? '.md'}`;
 }
@@ -55,7 +56,7 @@ export function isDirty(d: DocState | null | undefined): boolean {
 
 /** What "Implementar aqui" and "Em nova sessão" put in the composer: only the document. */
 export function implementPrompt(d: Pick<DocState, 'name' | 'text'>): string {
-  return `Implemente o que está descrito no documento ${d.name}:\n\n${d.text.trim()}`;
+  return t('session.docState.implement', { name: d.name, text: d.text.trim() });
 }
 
 export function openDoc(k: string, d: { name: string; text: string; file?: DocFile }): void {

@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -61,7 +62,7 @@ public sealed class RouterProviderChainTests
         }
     }
 
-    private static WorkerCatalog Catalog() => new(
+    private static WorkerCatalog Catalog() => Build.WorkerCatalog(
         new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Options.Create(new CapatazOptions()), null, null);
 
@@ -76,7 +77,7 @@ public sealed class RouterProviderChainTests
         {
             Handler = () => new OpenRouterResponse(Valid, new TokenUsage(400, 0, 0, 32, 0), 120, "google/gemma-4-31b-it:free", null, false),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Providers = ["gemini", "openrouter"] }, Catalog(), gemini: gemini, openRouter: openRouter);
 
         var d = await Decide(router);
@@ -93,6 +94,35 @@ public sealed class RouterProviderChainTests
         Assert.Equal(1, openRouter.Calls);
     }
 
+    private sealed class FakeCompletion(string name) : Capataz.Core.Completions.ITextCompletion
+    {
+        public string Name => name;
+        public bool IsAvailable => true;
+        public string? Model { get; private set; }
+
+        public Task<Capataz.Core.Completions.TextCompletionResult> CompleteAsync(
+            Capataz.Core.Completions.TextCompletionRequest request, CancellationToken ct)
+        {
+            Model = request.Model;
+            return Task.FromResult(new Capataz.Core.Completions.TextCompletionResult(true, Valid, null, 0m, null));
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_named_in_the_configuration_can_route()
+    {
+        var cerebras = new FakeCompletion("cerebras");
+        var capataz = new CapatazOptions { OpenAiCompatible = { ["cerebras"] = { Enabled = true, RouterModel = "gpt-oss-120b" } } };
+        var router = Build.ClaudeRouter(
+            new RouterOptions { Providers = ["cerebras"] }, Catalog(), extra: [cerebras], capataz: capataz);
+
+        var d = await Decide(router);
+
+        Assert.Equal("cerebras", d.Source);
+        Assert.Equal("codex", d.Worker);
+        Assert.Equal("gpt-oss-120b", cerebras.Model);
+    }
+
     [Fact]
     public async Task A_provider_after_the_winner_is_never_called()
     {
@@ -101,7 +131,7 @@ public sealed class RouterProviderChainTests
             Handler = () => new GeminiResponse(Valid, new TokenUsage(100, 0, 0, 20, 0), 0.0001m, 80, [], null),
         };
         var ollama = new FakeOllamaClient { Handler = () => new OllamaResponse(Valid, null, 10, null) };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Providers = ["gemini", "ollama"] }, Catalog(), gemini: gemini, ollama: ollama);
 
         var d = await Decide(router);
@@ -134,7 +164,7 @@ public sealed class RouterProviderChainTests
         {
             Handler = () => new OpenRouterResponse(Valid, new TokenUsage(400, 0, 0, 32, 0), 120, null, null, false),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "gemini", Fallback = "openrouter" }, Catalog(), gemini: gemini, openRouter: openRouter);
 
         var d = await Decide(router);
@@ -149,7 +179,7 @@ public sealed class RouterProviderChainTests
         var gemini = new FakeGeminiClient { Handler = () => new GeminiResponse(null, null, null, 15, [], "429") };
         var openRouter = new FakeOpenRouterClient { Handler = () => new OpenRouterResponse(null, null, 12, null, "quota exhausted", true) };
         var ollama = new FakeOllamaClient { Handler = () => new OllamaResponse(null, null, 12, "connection refused") };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Providers = ["gemini", "openrouter", "ollama"] }, Catalog(),
             gemini: gemini, ollama: ollama, openRouter: openRouter);
 

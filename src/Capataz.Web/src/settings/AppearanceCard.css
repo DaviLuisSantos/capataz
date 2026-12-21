@@ -21,9 +21,9 @@
 }
 .ap-mini-side, .ap-mini-main { display: flex; flex-direction: column; gap: 6px; padding: 9px 7px; min-width: 0; }
 .ap-mini-main { padding: 9px 10px; }
-.ap-mini i { display: block; height: 5px; border-radius: 999px; }
+.ap-mini i { display: block; height: 5px; border-radius: var(--r-pill); }
 .ap-mini-states { display: flex; gap: 5%; }
-.ap-mini b { display: block; width: 38px; height: 14px; margin-top: 6px; border-radius: 4px; }
+.ap-mini b { display: block; width: 38px; height: 14px; margin-top: 6px; border-radius: var(--r-xs); }
 
 .ap-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
 .ap-colors { display: flex; flex-direction: column; }
@@ -51,6 +51,7 @@
   padding: calc(var(--py) + 7px) 0; border-top: 1px solid var(--ln); min-width: 0;
 }
 .ap-row-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: calc(var(--k, 1) * 13px); color: var(--ink); }
+.ap-icon-control { display: flex; align-items: center; gap: 12px; flex: none; }
 .ap-sample { font-size: calc(var(--k, 1) * 15px); color: var(--i2); overflow-wrap: anywhere; }
 .ap-note { font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .ap-select {

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -17,13 +16,12 @@ public sealed class GeminiWorker(
     HttpClient? http = null,
     TimeProvider? time = null,
     Func<string, string?>? environment = null,
-    IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults
+    IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault
 {
     private const int MaxTurns = 25;
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
     public const int MaxListedFiles = 200;
-
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
@@ -46,6 +44,18 @@ public sealed class GeminiWorker(
         }
     }
     public string? DefaultEffort => null;
+
+    public string? DefaultChatModel
+    {
+        get
+        {
+            var o = options.Value.Gemini;
+            var configured = WorkerValues.Clean(o.ChatModel);
+            if (configured is null || (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(configured, o.FreeModels)))
+                return null;
+            return configured;
+        }
+    }
 
     public async Task<WorkerResult> RunAsync(
         string workingDirectory,
@@ -72,7 +82,8 @@ public sealed class GeminiWorker(
         if (requestedModel is not null && o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(requestedModel, o.FreeModels))
             return Fail($"gemini model '{requestedModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
 
-        var primaryModel = requestedModel ?? DefaultModel ?? "gemini-4-hydrogen";
+        var primaryModel = requestedModel ?? (settings?.ChatMode == true ? DefaultChatModel : null)
+            ?? DefaultModel ?? "gemini-4-hydrogen";
         if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(primaryModel, o.FreeModels))
             return Fail($"gemini model '{primaryModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
 
@@ -83,6 +94,10 @@ public sealed class GeminiWorker(
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var rootDir = Path.GetFullPath(workingDirectory);
+        // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
+        var chat = settings?.ChatMode == true;
+        var stream = settings?.StreamText == true;
+        var tools = chat ? ReadOnlyToolDeclarations : ToolDeclarations;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveLimit);
@@ -97,10 +112,15 @@ public sealed class GeminiWorker(
                 {
                     new
                     {
-                        text = $"Working directory: {rootDir}\n" +
-                               "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
-                               "When finished, reply with a concise summary of what you did.\n\n" +
-                               prompt
+                        text = chat
+                            ? $"Working directory: {rootDir}\n" +
+                              "Answer the message directly. Use the tools only when the answer depends on a file of the " +
+                              "working directory; you cannot change files or run commands.\n\n" +
+                              prompt
+                            : $"Working directory: {rootDir}\n" +
+                              "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
+                              "When finished, reply with a concise summary of what you did.\n\n" +
+                              prompt
                     }
                 }
             }
@@ -116,6 +136,19 @@ public sealed class GeminiWorker(
             {
                 ct.ThrowIfCancellationRequested();
 
+                // The only place that changes model after a failure; false = no model left, and the caller ends the run.
+                async ValueTask<bool> TryNextModelAsync(string why)
+                {
+                    if (modelIndex + 1 >= modelCandidates.Count)
+                        return false;
+                    var next = modelCandidates[++modelIndex];
+                    turn--; // the same turn is asked again, with the conversation as it is
+                    await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} failed ({why}), trying {next}"))
+                        .ConfigureAwait(false);
+                    model = next;
+                    return true;
+                }
+
                 if (o.FreeTierOnly && freeQuota is not null)
                 {
                     string? blocked = null;
@@ -126,6 +159,11 @@ public sealed class GeminiWorker(
                         if (blocked is null || gate.Reason?.Contains("daily", StringComparison.OrdinalIgnoreCase) == false)
                             blocked = gate.Reason;
                         modelIndex++;
+                        // Said in the log: without it the next line would be about a model nobody saw being chosen.
+                        await onProgress(new OutputLine(OutputStream.StdErr,
+                            $"gemini: {modelCandidates[modelIndex - 1]} skipped ({gate.Reason ?? "free quota"})" +
+                            (modelIndex < modelCandidates.Count ? $", trying {modelCandidates[modelIndex]}" : "")))
+                            .ConfigureAwait(false);
                     }
                     if (modelIndex >= modelCandidates.Count)
                         return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
@@ -136,12 +174,13 @@ public sealed class GeminiWorker(
                 var payload = new Dictionary<string, object?>
                 {
                     ["contents"] = contents,
-                    ["tools"] = new[] { new { functionDeclarations = ToolDeclarations } }
+                    ["tools"] = new[] { new { functionDeclarations = tools } }
                 };
                 if (thinkingLevel is not null)
                     payload["generationConfig"] = new { thinkingConfig = new { thinkingLevel } };
 
-                var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+                var method = stream ? "streamGenerateContent?alt=sse&key=" : "generateContent?key=";
+                var url = $"{baseUrl}/models/{Uri.EscapeDataString(model)}:{method}{Uri.EscapeDataString(apiKey)}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, url)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
@@ -151,75 +190,87 @@ public sealed class GeminiWorker(
                 HttpResponseMessage? answer = null;
                 string body;
                 string? unreachable = null;
+                var why = "";
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    callCts.CancelAfter(callLimit);
+                    // A streamed call answers as soon as the model starts: with another model to try, a slow start is not waited out.
+                    var canFallBack = modelIndex + 1 < modelCandidates.Count;
+                    var firstAnswer = o.FirstAnswerSeconds > 0 ? TimeSpan.FromSeconds(o.FirstAnswerSeconds) : callLimit;
+                    var firstLimit = stream && canFallBack && firstAnswer < callLimit ? firstAnswer : callLimit;
+                    var waited = firstLimit;
+                    callCts.CancelAfter(firstLimit);
                     try
                     {
-                        answer = await _http.SendAsync(req, callCts.Token).ConfigureAwait(false);
-                        body = await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
+                        answer = await _http.SendAsync(req,
+                            stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
+                            callCts.Token).ConfigureAwait(false);
+                        waited = callLimit;
+                        callCts.CancelAfter(callLimit);
+                        body = stream && answer.IsSuccessStatusCode
+                            ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
+                            : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
                         body = "";
-                        unreachable = $"Gemini API timed out after {callLimit.TotalSeconds:F0}s ({model})";
+                        unreachable = $"Gemini API timed out after {waited.TotalSeconds:F0}s ({model})";
+                        why = $"timed out after {waited.TotalSeconds:F0}s";
                     }
-                    catch (HttpRequestException ex)
+                    // A connection that drops while the body is read is an IOException; a bad streamed line, a JsonException.
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
                     {
                         body = "";
                         unreachable = $"Gemini worker error: {ex.Message}";
+                        why = ex is JsonException ? "invalid body" : "network error";
                     }
                 }
                 using var resp = answer;
 
-                if (unreachable is null && resp is { IsSuccessStatusCode: false } && GeminiClient.IsModelUnavailable((int)resp.StatusCode))
-                    unreachable = $"Gemini API HTTP {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
                 if (unreachable is not null || resp is null)
                 {
-                    if (o.FreeTierOnly && modelIndex + 1 < modelCandidates.Count)
-                    {
-                        modelIndex++;
-                        turn--;
-                        await onProgress(new OutputLine(OutputStream.StdErr,
-                            $"gemini: {model} is unavailable, trying {modelCandidates[modelIndex]}")).ConfigureAwait(false);
-                        model = modelCandidates[modelIndex];
+                    if (await TryNextModelAsync(why).ConfigureAwait(false))
                         continue;
-                    }
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: unreachable, FailureReason: unreachable);
                 }
 
                 if (!resp.IsSuccessStatusCode)
                 {
-                    if ((int)resp.StatusCode == 429)
+                    var status = (int)resp.StatusCode;
+                    var daily = false;
+                    if (status == 429)
                     {
-                        var daily = GeminiClient.IsDailyQuotaError(body, body);
+                        daily = GeminiClient.IsDailyQuotaError(body, body);
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
                             cooldownSeconds: daily ? null : 60);
-                        if (o.FreeTierOnly && modelIndex + 1 < modelCandidates.Count)
-                        {
-                            modelIndex++;
-                            model = modelCandidates[modelIndex];
-                            turn--;
-                            await onProgress(new OutputLine(OutputStream.StdErr,
-                                $"gemini: model {modelCandidates[modelIndex - 1]} rate limited (429), trying {model}")).ConfigureAwait(false);
-                            continue;
-                        }
-                        var hint = !daily && !WorkerFailures.SaysShortLimit(body) ? " (per minute rate limit)" : "";
-                        var err429 = $"Gemini API HTTP 429 ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
-                        return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                            ErrorTail: err429, FailureReason: err429);
                     }
-                    var err = $"Gemini API HTTP {(int)resp.StatusCode} ({resp.StatusCode}): {Truncate(body, 500)}";
+                    if (Rotates(status) && await TryNextModelAsync($"HTTP {status}").ConfigureAwait(false))
+                        continue;
+                    var hint = status == 429 && !daily && !WorkerFailures.SaysShortLimit(body) ? " (per minute rate limit)" : "";
+                    var err = $"Gemini API HTTP {status} ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err);
                 }
 
-                using var doc = JsonDocument.Parse(body);
+                JsonDocument parsed;
+                try
+                {
+                    parsed = JsonDocument.Parse(body);
+                }
+                catch (JsonException ex)
+                {
+                    if (await TryNextModelAsync("invalid body").ConfigureAwait(false))
+                        continue;
+                    var err = $"Gemini worker error: {ex.Message}";
+                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: err, FailureReason: err);
+                }
+                using var doc = parsed;
                 var root = doc.RootElement;
+                var isObject = root.ValueKind == JsonValueKind.Object;
 
                 long turnIn = 0;
-                if (root.TryGetProperty("usageMetadata", out var usage))
+                if (isObject && root.TryGetProperty("usageMetadata", out var usage))
                 {
                     if (usage.TryGetProperty("promptTokenCount", out var pt) && pt.TryGetInt64(out var pVal))
                     {
@@ -232,13 +283,20 @@ public sealed class GeminiWorker(
                 if (o.FreeTierOnly)
                     freeQuota?.RecordAttempt("gemini", model, turnIn, rateLimited: false, dailyExhausted: false);
 
-                if (!root.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+                if (!isObject || !root.TryGetProperty("candidates", out var candidates)
+                    || candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
+                {
+                    if (await TryNextModelAsync("no candidates").ConfigureAwait(false))
+                        continue;
                     return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
+                }
 
                 var candidate = candidates[0];
                 if (!candidate.TryGetProperty("content", out var content) ||
                     !content.TryGetProperty("parts", out var parts))
                 {
+                    if (await TryNextModelAsync("no content parts").ConfigureAwait(false))
+                        continue;
                     return Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut);
                 }
 
@@ -293,7 +351,9 @@ public sealed class GeminiWorker(
                 {
                     var callId = $"g{turn}-{callIndex++}";
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
-                    var result = await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
+                    var result = chat && fnName is not ("read_file" or "list_files")
+                        ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
+                        : await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
                     await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -330,22 +390,77 @@ public sealed class GeminiWorker(
         }
     }
 
-    private static List<string> BuildCandidates(string primary, GeminiOptions o)
+    /// <summary>
+    /// Reads a <c>streamGenerateContent</c> answer (SSE), reporting each piece of text as it arrives, and returns it in the
+    /// shape of a <c>generateContent</c> body: all parts in one candidate, with the last usage.
+    /// </summary>
+    public static async Task<string> ReadStreamAsync(
+        HttpResponseMessage response, Func<OutputLine, ValueTask> onProgress, CancellationToken ct)
+    {
+        var parts = new List<JsonElement>();
+        JsonElement? usage = null;
+        using var streamBody = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(streamBody, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+                continue;
+            var json = line.AsSpan(5).Trim().ToString();
+            if (json.Length == 0 || json[0] != '{')
+                continue;
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out _))
+                return json;
+            if (root.TryGetProperty("usageMetadata", out var u))
+                usage = u.Clone();
+            if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array
+                || candidates.GetArrayLength() == 0
+                || !candidates[0].TryGetProperty("content", out var content)
+                || !content.TryGetProperty("parts", out var chunkParts) || chunkParts.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var part in chunkParts.EnumerateArray())
+            {
+                parts.Add(part.Clone());
+                var isThought = part.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True;
+                if (!isThought && part.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String
+                    && txt.GetString() is { Length: > 0 } text)
+                    await onProgress(new OutputLine(OutputStream.StdOut,
+                        JsonSerializer.Serialize(new { type = "text", text }))).ConfigureAwait(false);
+            }
+        }
+
+        var body = new Dictionary<string, object?>();
+        if (usage is not null) body["usageMetadata"] = usage;
+        if (parts.Count > 0)
+            body["candidates"] = new[] { new { content = new { role = "model", parts } } };
+        return JsonSerializer.Serialize(body);
+    }
+
+    /// <summary>The models to try, in order: the primary one and then the rotation, each once.</summary>
+    internal static List<string> BuildCandidates(string primary, GeminiOptions o)
     {
         var list = new List<string> { primary };
-        if (!o.FreeTierOnly || o.FreeModels is not { Count: > 0 })
+        if (!o.ModelRotation)
             return list;
 
+        var explicitList = o.RotationModels is { Count: > 0 };
         var seen = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in o.FreeModels)
+        foreach (var raw in explicitList ? o.RotationModels : o.FreeModels ?? [])
         {
             var m = WorkerValues.Clean(raw);
-            if (m is null || !seen.Add(m) || m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))
+            if (m is null || (!explicitList && m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase)))
                 continue;
-            list.Add(m);
+            if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(m, o.FreeModels))
+                continue;
+            if (seen.Add(m))
+                list.Add(m);
         }
         return list;
     }
+
+    /// <summary>False for a failure of the account or of the request, which another model would repeat.</summary>
+    internal static bool Rotates(int status) => status is not (400 or 401 or 403);
 
     /// <summary>Maps the router effort to a Gemini thinking level (minimal/low/medium/high); null leaves the model default.</summary>
     internal static string? ThinkingLevel(string? effort) =>
@@ -596,6 +711,8 @@ public sealed class GeminiWorker(
 
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "...";
+
+    private static object[] ReadOnlyToolDeclarations => [ToolDeclarations[0], ToolDeclarations[3]];
 
     private static readonly object[] ToolDeclarations =
     [

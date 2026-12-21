@@ -93,6 +93,27 @@ public class DiffCriticTests
     }
 
     [Fact]
+    public void A_diff_over_the_limit_is_reviewed_in_parts_and_what_does_not_fit_is_named()
+    {
+        static string File(string name, int lines) =>
+            $"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1,{lines} @@\n"
+            + string.Concat(Enumerable.Range(0, lines).Select(i => $"+{name} line {i};\n"));
+        var diff = File("small.cs", 5) + File("big.cs", 200) + File("last.cs", 5);
+
+        var prompts = DiffCritic.BuildPrompts(new CriticRequest("/repo", "Fix it", diff, "codex"), 2000, out var unreviewed);
+
+        Assert.Empty(unreviewed);
+        Assert.True(prompts.Count > 1);
+        var all = string.Concat(prompts.Select(p => p.Prompt));
+        Assert.All(Enumerable.Range(0, 200), i => Assert.Contains($"+big.cs line {i};", all));
+        Assert.Contains("+last.cs line 4;", prompts[^1].Prompt);
+        Assert.All(prompts, p => Assert.Contains("- small.cs", p.Prompt)); // every part knows the files of the whole change
+
+        DiffCritic.BuildPrompts(new CriticRequest("/repo", "Fix it", File("huge.cs", 2000) + diff, "codex"), 2000, out unreviewed);
+        Assert.Contains("last.cs", unreviewed);
+    }
+
+    [Fact]
     public void FilterDiff_keeps_a_diff_without_generated_files_as_it_came()
     {
         Assert.Equal(CodeSection, DiffCritic.FilterDiff(CodeSection, out var omitted));
@@ -169,7 +190,7 @@ public class DiffCriticTests
         };
         options.Critic.Provider = "codex";
         options.Critic.FallbackProvider = "";
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options));
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options));
 
         var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh"), CancellationToken.None);
 
@@ -184,7 +205,7 @@ public class DiffCriticTests
         options.Critic.Provider = "ollama";
         options.Critic.FallbackProvider = "";
         var health = new FakeHealth();
-        var critic = new DiffCritic(
+        var critic = Build.DiffCritic(
             Microsoft.Extensions.Options.Options.Create(options),
             health: health,
             ollama: new ThrowingOllama());
@@ -243,7 +264,7 @@ public class DiffCriticTests
         options.Critic.FallbackProvider = "";
         var acpWorker = new AcpWorker("agy-gemini", options.AcpWorkers["agy-gemini"]);
         var registry = new WorkerRegistry([acpWorker]);
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(options), workers: registry);
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options), workers: registry);
 
         var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "opencode"), CancellationToken.None);
 

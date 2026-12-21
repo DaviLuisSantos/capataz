@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
+import { downloadText } from './download';
 import { dec2, dur, providerLabel, usd2, usd4, whenLong, workerFull } from './fmt';
+import { locale, t, tn } from './i18n';
+import { ROLE_LABEL } from './labels';
 import { monthTitle } from './quotaHistory';
 import { hasNormal, QuotaCards } from './Quotas';
+import { monthSummary } from './statsSummary';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
 import { Chip } from './ui';
 
-const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const nf0 = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 });
 /** A field an older server does not send shows as a dash, not as zero. */
 const num = (n: number | null | undefined) => (n == null ? '—' : nf0.format(n));
 const pct = (rate: number) => nf0.format(rate * 100) + '%';
@@ -16,6 +20,13 @@ const tokensOf = (t: Totals) => t.inputTokens + t.outputTokens;
 
 /** The period is a UTC month, as on the server. */
 const currentMonth = () => new Date().toISOString().slice(0, 7);
+
+function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+}
+
+const NO_DATA = t('boards.stats.noData');
 
 function periodQuery(month: string): string {
   const [y, m] = month.split('-').map(Number);
@@ -70,26 +81,31 @@ interface Row { key: string; name: string; totals: Totals; jobs?: number }
 
 /** One line per role, worker or day; the bar compares tokens against the largest line. */
 function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: Row[]; withJobs?: boolean }) {
-  if (rows.length === 0) return <p class="muted">Sem dados no período.</p>;
+  if (rows.length === 0) return <p class="muted">{NO_DATA}</p>;
   const max = Math.max(...rows.map((r) => tokensOf(r.totals)));
-  const head = [first, ...(withJobs ? ['Pedidos'] : []), 'Chamadas', 'Tokens', 'Cache lido', 'Cache escrito', 'Sem uso', 'Dinheiro', 'Assinatura', 'Duração'];
+  const head = [
+    first, ...(withJobs ? [t('boards.stats.requests')] : []), t('boards.stats.calls'), t('boards.stats.tokens'), t('boards.stats.cache'),
+    t('boards.stats.noUsage'), t('boards.stats.money'), t('boards.stats.subscription'), t('boards.stats.duration'),
+  ];
   return (
     <Table head={head}>
-      {rows.map(({ key, name, totals: t, jobs }) => (
+      {rows.map(({ key, name, totals, jobs }) => (
         <tr key={key}>
           <th scope="row">{name}</th>
           {withJobs && <td>{num(jobs)}</td>}
-          <td>{num(t.calls)}</td>
-          <td class="bar-cell" title={`entrada ${num(t.inputTokens)} · saída ${num(t.outputTokens)}`}>
-            {num(tokensOf(t))}
-            <Meter value={tokensOf(t)} max={max} />
+          <td>{num(totals.calls)}</td>
+          <td class="bar-cell" title={t('boards.stats.inOut', { input: num(totals.inputTokens), output: num(totals.outputTokens) })}>
+            {num(tokensOf(totals))}
+            <Meter value={tokensOf(totals)} max={max} />
           </td>
-          <td>{num(t.cachedInputTokens)}</td>
-          <td>{num(t.cacheWriteInputTokens)}</td>
-          <td class={t.callsWithoutUsage ? 't-warn' : undefined}>{num(t.callsWithoutUsage)}</td>
-          <td>{usd4(t.cost.moneyUsd)}</td>
-          <td>{usd4(t.cost.subscriptionEquivalentUsd)}</td>
-          <td>{dur(t.durationMs)}</td>
+          <td title={t('boards.stats.cacheHelp')}>
+            {num(totals.cachedInputTokens)}
+            <div class="cell-sub">{t('boards.stats.written', { n: num(totals.cacheWriteInputTokens) })}</div>
+          </td>
+          <td class={totals.callsWithoutUsage ? 't-warn' : undefined}>{num(totals.callsWithoutUsage)}</td>
+          <td>{usd4(totals.cost.moneyUsd)}</td>
+          <td>{usd4(totals.cost.subscriptionEquivalentUsd)}</td>
+          <td>{dur(totals.durationMs)}</td>
         </tr>
       ))}
     </Table>
@@ -102,7 +118,7 @@ function Counts({ first, counts }: { first: string; counts: Record<string, numbe
   if (rows.length === 0) return null;
   const max = rows[0][1];
   return (
-    <Table head={[first, 'Chamadas']}>
+    <Table head={[first, t('boards.stats.calls')]}>
       {rows.map(([name, n]) => (
         <tr key={name}>
           <th scope="row">{name}</th>
@@ -133,7 +149,7 @@ function sumTotals(list: Totals[]): Totals {
 }
 
 function Report({ r }: { r: StatsReport }) {
-  const t = r.total;
+  const total = r.total;
   const paidProviders = (r.byProvider ?? []).filter((p) => p.paid);
   const providerRows: Row[] = paidProviders.map((p) => ({
     key: p.provider,
@@ -143,75 +159,83 @@ function Report({ r }: { r: StatsReport }) {
   if (paidProviders.length > 0) {
     providerRows.push({
       key: '__total_api__',
-      name: 'Total API',
+      name: t('boards.stats.totalApi'),
       totals: sumTotals(paidProviders.map((p) => p.totals)),
     });
   }
   return (
     <>
       <div class="tiles">
-        <Tile label="Pedidos" value={num(r.jobs)}>{`${num(r.approved)} aprovados`}</Tile>
-        <Tile label="Aprovação" value={r.jobs ? pct(r.approvalRate) : '—'} />
-        <Tile label="Dinheiro" value={usd2(t.cost.moneyUsd)}>Cobrado por uso</Tile>
-        <Tile label="Equivalente de assinatura" value={usd2(t.cost.subscriptionEquivalentUsd)}>Estimativa, não é cobrado</Tile>
-        <Tile label="Chamadas" value={num(t.calls)}>
-          {t.callsWithoutUsage == null ? null
-            : <span class={t.callsWithoutUsage ? 't-warn' : undefined}>{`${num(t.callsWithoutUsage)} sem dados de uso`}</span>}
+        <Tile label={t('boards.stats.requests')} value={num(r.jobs)}>{t('boards.stats.approvedCount', { n: num(r.approved) })}</Tile>
+        <Tile label={t('boards.stats.approval')} value={r.jobs ? pct(r.approvalRate) : '—'}>
+          {t('boards.stats.approvalHelp')}
         </Tile>
-        <Tile label="Tokens" value={num(tokensOf(t))}>{`entrada ${num(t.inputTokens)} · saída ${num(t.outputTokens)}`}</Tile>
-        <Tile label="Cache lido" value={num(t.cachedInputTokens)}>{`escrito ${num(t.cacheWriteInputTokens)}`}</Tile>
-        <Tile label="Duração das chamadas" value={dur(t.durationMs)} />
+        <Tile label={t('boards.stats.money')} value={usd2(total.cost.moneyUsd)}>{t('boards.stats.billed')}</Tile>
+        <Tile label={t('boards.stats.subscriptionEquivalent')} value={usd2(total.cost.subscriptionEquivalentUsd)}>
+          {t('boards.stats.estimate')}
+        </Tile>
+        <Tile label={t('boards.stats.calls')} value={num(total.calls)}>
+          {total.callsWithoutUsage == null ? null
+            : <span class={total.callsWithoutUsage ? 't-warn' : undefined}>{t('boards.stats.callsWithoutUsage', { n: num(total.callsWithoutUsage) })}</span>}
+        </Tile>
+        <Tile label={t('boards.stats.tokens')} value={num(tokensOf(total))}>
+          {t('boards.stats.inOut', { input: num(total.inputTokens), output: num(total.outputTokens) })}
+        </Tile>
+        <Tile label={t('boards.stats.cacheRead')} value={num(total.cachedInputTokens)}>
+          {t('boards.stats.written', { n: num(total.cacheWriteInputTokens) })}
+        </Tile>
+        <Tile label={t('boards.stats.callsDuration')} value={dur(total.durationMs)} />
       </div>
 
       <section>
-        <h2>Por papel</h2>
-        <TotalsTable first="Papel" rows={[
-          { key: 'lead', name: 'Lead', totals: r.byRole.lead },
-          { key: 'workers', name: 'Workers', totals: r.byRole.workers },
-          { key: 'escalation', name: 'Escalonamento', totals: r.byRole.escalation },
+        <h2>{t('boards.stats.byRole')}</h2>
+        <TotalsTable first={t('boards.stats.role')} rows={[
+          { key: 'lead', name: ROLE_LABEL.lead, totals: r.byRole.lead },
+          { key: 'workers', name: ROLE_LABEL.workers, totals: r.byRole.workers },
+          { key: 'escalation', name: ROLE_LABEL.escalation, totals: r.byRole.escalation },
         ]} />
       </section>
 
       <section>
-        <h2>Por worker</h2>
-        <TotalsTable first="Worker" rows={r.byWorker.map((w) => ({
-          key: `${w.worker}:${w.paid}`, name: `${workerFull(w.worker)} · ${w.paid ? 'pago' : 'assinatura'}`, totals: w.totals,
+        <h2>{t('boards.stats.byWorker')}</h2>
+        <TotalsTable first={t('boards.stats.worker')} rows={r.byWorker.map((w) => ({
+          key: `${w.worker}:${w.paid}`, name: `${workerFull(w.worker)} · ${w.paid ? t('boards.stats.paid') : t('boards.stats.plan')}`, totals: w.totals,
         }))} />
       </section>
 
       {providerRows.length > 0 && (
         <section>
-          <h2>Por provider (API)</h2>
-          <TotalsTable first="Provider" rows={providerRows} />
+          <h2>{t('boards.stats.byProvider')}</h2>
+          <TotalsTable first={t('boards.stats.provider')} rows={providerRows} />
         </section>
       )}
 
       <section>
-        <h2>Por dia (UTC)</h2>
-        <TotalsTable first="Dia" withJobs rows={r.byDay.map((d) => ({
+        <h2>{t('boards.stats.byDay')}</h2>
+        <TotalsTable first={t('boards.stats.day')} withJobs rows={r.byDay.map((d) => ({
           key: d.date, name: d.date.split('-').reverse().join('/'), totals: d.totals, jobs: d.jobs,
         }))} />
       </section>
 
       <div class="stats-cols">
         <section>
-          <h2>Lead</h2>
+          <h2>{ROLE_LABEL.lead}</h2>
           {r.lead ? (
             <>
-              <p>{`Planos: ${num(r.lead.plans)} · turnos: ${num(r.lead.turns)} · planos do Codex: ${num(r.lead.codexPlans)}`}</p>
-              <p class="muted">{`Cache lido ${num(r.lead.cacheReadTokens)} · escrito ${num(r.lead.cacheWriteTokens)}`}</p>
-              <Counts first="Modelo (planos)" counts={r.lead.plansByModel} />
+              <p>{t('boards.stats.leadTotals', { plans: num(r.lead.plans), turns: num(r.lead.turns), codex: num(r.lead.codexPlans) })}</p>
+              <p class="muted">{t('boards.stats.leadCache', { read: num(r.lead.cacheReadTokens), written: num(r.lead.cacheWriteTokens) })}</p>
+              <Counts first={t('boards.stats.modelPlans')} counts={r.lead.plansByModel} />
             </>
-          ) : <p class="muted">Sem dados no período.</p>}
+          ) : <p class="muted">{NO_DATA}</p>}
         </section>
         <section>
-          <h2>Rotas</h2>
+          <h2>{t('boards.stats.routes')}</h2>
           {r.routes ? (
             <>
-              <p>{`Chamadas com rota: ${num(r.routes.calls)} · fora do planejado: ${num(r.routes.diverged)}`}</p>
-              <Counts first="Motivo" counts={r.routes.byReason} />
+              <p>{t('boards.stats.routeTotals', { calls: num(r.routes.calls), diverged: num(r.routes.diverged) })}</p>
+              <Counts first={t('boards.stats.reason')} counts={r.routes.byReason} />
             </>
-          ) : <p class="muted">Sem dados no período.</p>}
+          ) : <p class="muted">{NO_DATA}</p>}
         </section>
       </div>
     </>
@@ -231,11 +255,15 @@ function Advisor({ a }: { a: AdvisorReport }) {
   return (
     <>
       <div class="row-btns">
-        <Chip tone={a.readyToEnable ? 'ok' : 'muted'}>{a.readyToEnable ? 'pronto para ligar' : 'ainda não está pronto para ligar'}</Chip>
+        <Chip tone={a.readyToEnable ? 'ok' : 'muted'}>{a.readyToEnable ? t('boards.stats.ready') : t('boards.stats.notReady')}</Chip>
       </div>
-      <p>{`Decisões: ${num(a.decisions)} · concordância: ${num(a.agreed)} (${a.decisions ? pct(a.rate) : '—'}) · Claude no lugar de um mais barato: ${num(a.claudeOverCheap)}`}</p>
+      <p>
+        {t('boards.stats.decisionTotals', {
+          decisions: num(a.decisions), agreed: num(a.agreed), rate: a.decisions ? pct(a.rate) : '—', over: num(a.claudeOverCheap),
+        })}
+      </p>
       {a.byRule.length > 0 && (
-        <Table head={['Regra', 'Decisões', 'Concordaram']}>
+        <Table head={[t('boards.stats.rule'), t('boards.stats.decisions'), t('boards.stats.agreed')]}>
           {a.byRule.map((r) => (
             <tr key={r.rule}>
               <th scope="row">{r.rule}</th>
@@ -247,11 +275,11 @@ function Advisor({ a }: { a: AdvisorReport }) {
       )}
       {recent.length > 0 && (
         <>
-          <p class="muted">{`Divergências mais recentes (${recent.length} de ${a.divergences.length})`}</p>
-          <Table head={['Quando', 'Sugerido', 'Escolhido', 'Regra']}>
+          <p class="muted">{t('boards.stats.divergences', { shown: recent.length, total: a.divergences.length })}</p>
+          <Table head={[t('boards.stats.when'), t('boards.stats.suggested'), t('boards.stats.chosen'), t('boards.stats.rule')]}>
             {recent.map((d) => (
               <tr key={d.jobId}>
-                <th scope="row"><button type="button" class="link-btn" title="Abrir o pedido" onClick={() => openJob(d.jobId)}>{whenLong(d.at)}</button></th>
+                <th scope="row"><button type="button" class="link-btn" title={t('boards.stats.openRequest')} onClick={() => openJob(d.jobId)}>{whenLong(d.at)}</button></th>
                 <td>{d.suggested}</td>
                 <td>{d.chosen}</td>
                 <td>{d.rule}</td>
@@ -271,7 +299,7 @@ function Limit({ label, used, limit, format }: { label: string; used: number | u
     <div class="card">
       <div class="card-meta">{label}</div>
       <div class="tile-value">{used == null ? '—' : format(used)}</div>
-      <div class="card-meta">{has ? `limite ${format(limit)}` : 'sem limite'}</div>
+      <div class="card-meta">{has ? t('boards.stats.limit', { limit: format(limit) }) : t('boards.stats.noLimit')}</div>
       {has && <Meter value={used ?? 0} max={limit} tone={frac >= 1 ? 'full' : frac >= 0.8 ? 'warn' : ''} />}
     </div>
   );
@@ -282,33 +310,34 @@ function Budget() {
   const b = budget.value;
   return (
     <section>
-      <h2>Orçamento e cotas (agora)</h2>
+      <h2>{t('boards.stats.budgetTitle')}</h2>
       {b ? (
         <>
           {(b.moneyBlocked || b.claudeBlocked) && (
             <div class="row-btns">
-              {b.moneyBlocked && <Chip tone="bad">dinheiro bloqueado</Chip>}
-              {b.claudeBlocked && <Chip tone="bad">Claude bloqueado</Chip>}
+              {b.moneyBlocked && <Chip tone="bad">{t('boards.stats.moneyBlocked')}</Chip>}
+              {b.claudeBlocked && <Chip tone="bad">{t('boards.stats.claudeBlocked')}</Chip>}
             </div>
           )}
           <div class="tiles">
-            <Limit label={`Dinheiro no mês${b.month ? ` (${b.month})` : ''}`} used={b.moneySpentUsd} limit={b.moneyLimitUsd} format={(n) => 'US$ ' + dec2(n)} />
-            <Limit label="Chamadas do Claude hoje" used={b.claudeCallsToday} limit={b.claudeCallsPerDay} format={num} />
-            <Limit label="Chamadas do Claude na semana" used={b.claudeCallsThisWeek} limit={b.claudeCallsPerWeek} format={num} />
-            <Tile label="Equivalente de assinatura no mês" value={usd2(b.subscriptionEquivalentUsd)} />
+            <Limit label={b.month ? t('boards.stats.moneyInMonthOf', { month: b.month }) : t('boards.stats.moneyInMonth')}
+              used={b.moneySpentUsd} limit={b.moneyLimitUsd} format={(n) => t('common.fmt.usd', { value: dec2(n) })} />
+            <Limit label={t('boards.stats.claudeToday')} used={b.claudeCallsToday} limit={b.claudeCallsPerDay} format={num} />
+            <Limit label={t('boards.stats.claudeWeek')} used={b.claudeCallsThisWeek} limit={b.claudeCallsPerWeek} format={num} />
+            <Tile label={t('boards.stats.subscriptionMonth')} value={usd2(b.subscriptionEquivalentUsd)} />
           </div>
           {b.moneyByProvider && b.moneyByProvider.length > 0 && (
             <div class="tiles">
               {b.moneyByProvider.map((p) => (
-                <Tile key={p.provider} label={`${providerLabel(p.provider)} no mês`} value={usd2(p.spentUsd)}>
-                  {`${num(p.calls)} ${p.calls === 1 ? 'chamada' : 'chamadas'}`}
+                <Tile key={p.provider} label={t('boards.stats.providerMonth', { provider: providerLabel(p.provider) })} value={usd2(p.spentUsd)}>
+                  {tn('boards.stats.callCount', p.calls, { n: num(p.calls) })}
                 </Tile>
               ))}
             </div>
           )}
         </>
-      ) : <p class="muted">Orçamento indisponível.</p>}
-      {hasNormal() && <p class="muted">O traço é o seu normal: a média no mesmo ponto da janela, nas últimas 4 janelas completas.</p>}
+      ) : <p class="muted">{t('boards.stats.budgetUnavailable')}</p>}
+      {hasNormal() && <p class="muted">{t('boards.stats.normalMark')}</p>}
       <QuotaCards />
     </section>
   );
@@ -328,7 +357,7 @@ export function Stats() {
   useEffect(() => { refreshHeader(); }, [version]);
 
   const tabs: { id: StatsTab; label: string }[] = [
-    { id: 'now', label: 'Cotas agora' },
+    { id: 'now', label: t('boards.stats.tabNow') },
     { id: 'month', label: monthTitle(month, currentMonth()) },
   ];
   // Two tabs: either arrow goes to the other one.
@@ -340,19 +369,25 @@ export function Stats() {
     document.getElementById(`stats-tab-${next}`)?.focus();
   };
 
+  const exportMonth = () => {
+    // With the year always: the file is read outside this screen.
+    if (stats.data) downloadText(`capataz-${month}.md`, monthSummary(stats.data, monthTitle(month, '')));
+  };
+
   return (
-    <main class="stats" aria-label="Estatísticas">
+    <section class="stats" aria-label={t('boards.stats.title')}>
       <div class="stats-inner">
         <div class="stats-head">
-          <h1>Estatísticas</h1>
-          <button type="button" class="btn" onClick={() => setVersion(version + 1)}>Atualizar</button>
+          <h1>{t('boards.stats.title')}</h1>
+          <button type="button" class="btn" disabled={!stats.data} onClick={exportMonth}>{t('boards.stats.export')}</button>
+          <button type="button" class="btn" onClick={() => setVersion(version + 1)}>{t('boards.stats.reload')}</button>
         </div>
 
-        <div class="stats-tabs" role="tablist" aria-label="Estatísticas" onKeyDown={onTabKey}>
-          {tabs.map((t) => (
-            <button key={t.id} type="button" role="tab" id={`stats-tab-${t.id}`} aria-controls={`stats-panel-${t.id}`}
-              aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
-              {t.label}
+        <div class="stats-tabs" role="tablist" aria-label={t('boards.stats.title')} onKeyDown={onTabKey}>
+          {tabs.map((item) => (
+            <button key={item.id} type="button" role="tab" id={`stats-tab-${item.id}`} aria-controls={`stats-panel-${item.id}`}
+              aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)}>
+              {item.label}
             </button>
           ))}
         </div>
@@ -363,20 +398,23 @@ export function Stats() {
 
         <div class="stats-panel" role="tabpanel" id="stats-panel-month" aria-labelledby="stats-tab-month" hidden={tab !== 'month'}>
           <div class="stats-head">
-            <input type="month" class="field" aria-label="Mês (UTC)" value={month} max={currentMonth()}
-              onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.currentTarget.value)) setMonth(e.currentTarget.value); }} />
+            <button type="button" class="btn" aria-label={t('boards.stats.previousMonth')} title={t('boards.stats.previousMonth')}
+              onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
+            <span aria-live="polite" title={t('boards.stats.utcMonth')}>{monthTitle(month, '')}</span>
+            <button type="button" class="btn" aria-label={t('boards.stats.nextMonth')} title={t('boards.stats.nextMonth')} disabled={month >= currentMonth()}
+              onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
           </div>
 
-          {stats.error ? <p class="warn-band" role="alert">Não consegui ler as estatísticas: {stats.error}</p>
-            : stats.data ? <Report r={stats.data} /> : <p class="muted" role="status">Carregando…</p>}
+          {stats.error ? <p class="warn-band" role="alert">{t('boards.stats.readFailed', { error: stats.error })}</p>
+            : stats.data ? <Report r={stats.data} /> : <p class="muted" role="status">{t('boards.stats.loading')}</p>}
 
           <section>
-            <h2>Assessor</h2>
-            {advisor.error ? <p class="warn-band" role="alert">Não consegui ler o assessor: {advisor.error}</p>
-              : advisor.data ? <Advisor a={advisor.data} /> : <p class="muted" role="status">Carregando…</p>}
+            <h2>{t('boards.stats.advisor')}</h2>
+            {advisor.error ? <p class="warn-band" role="alert">{t('boards.stats.advisorFailed', { error: advisor.error })}</p>
+              : advisor.data ? <Advisor a={advisor.data} /> : <p class="muted" role="status">{t('boards.stats.loading')}</p>}
           </section>
         </div>
       </div>
-    </main>
+    </section>
   );
 }

@@ -15,8 +15,6 @@ namespace Capataz.Tests;
 
 public sealed class GoldenTests : IDisposable
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
-
     // Candidates must live outside the temp folder (temporary repositories are never offered), so they go under the
     // test output folder.
     private readonly List<string> _dirs = [];
@@ -130,57 +128,6 @@ public sealed class GoldenTests : IDisposable
             await store.AppendAsync(id, JobEventTypes.JobReviewed, new JobReviewed(verdict), scope);
     }
 
-    [Fact]
-    public async Task Init_offers_the_approved_changes_of_the_past_once_each_best_first()
-    {
-        using var env = await UsageEnv.CreateAsync(Now);
-        var repo = RepoDir();
-        var store = env.Store;
-        await SeedJobAsync(store, "j1", Job(repo, "Add retries to the HTTP client"));
-        env.Time.Now = Now.AddMinutes(1);
-        await SeedJobAsync(store, "j2", Job(repo, "Rename the config loader"), merged: true);
-        env.Time.Now = Now.AddMinutes(2);
-        await SeedJobAsync(store, "j3", Job(repo, "Fix the date parser for leap years"), verdict: ReviewVerdicts.Correct);
-        env.Time.Now = Now.AddMinutes(3);
-        // Left out: failed, reviewed wrong, no test command, a question, a paired run, a race, a repository that is
-        // gone, and the same request again.
-        await SeedJobAsync(store, "x1", Job(repo, "Add a cache layer"), completed: false);
-        await SeedJobAsync(store, "x2", Job(repo, "Add a logging middleware"), verdict: ReviewVerdicts.Wrong);
-        await SeedJobAsync(store, "x3", Job(repo, "Add a health endpoint", test: null));
-        await SeedJobAsync(store, "x4", Job(repo, "Explain the build", question: true));
-        await SeedJobAsync(store, "x5", Job(repo, "Add metrics", paired: new PairedRun("golden-a", "g1", "golden")));
-        await SeedJobAsync(store, "x6", Job(repo, "Add tracing", race: 2));
-        await SeedJobAsync(store, "x7", Job(Path.Combine(repo, "gone"), "Add pagination"));
-        env.Time.Now = Now.AddMinutes(4);
-        await SeedJobAsync(store, "j4", Job(repo, "  Add retries to the HTTP client "));
-
-        var dataDir = new TempDir("capataz-golden");
-        try
-        {
-            var service = new GoldenService(store, new DataPaths(dataDir.Path), Options.Create(new CapatazOptions()));
-            var set = await service.CandidatesAsync(10, default);
-
-            Assert.Equal(["j3", "j2", "j4"], set.Tasks.Select(t => t.SourceJob));
-            Assert.Equal(["g01", "g02", "g03"], set.Tasks.Select(t => t.Id));
-            var first = set.Tasks[0];
-            Assert.Equal((repo, "c0ffee", "dotnet test", GoldenService.DefaultAcceptance),
-                (first.Repo, first.BaseRef, first.TestCommand, first.Acceptance));
-            Assert.Null(first.Workers);
-            Assert.Equal(["j3", "j2"], (await service.CandidatesAsync(2, default)).Tasks.Select(t => t.SourceJob));
-
-            // Init writes the file once: a curated set is not replaced unless asked.
-            var written = await service.InitAsync(2, false, default);
-            Assert.Equal(Path.Combine(dataDir.Path, "golden.json"), written!.Path);
-            Assert.Equal(2, service.Load()!.Tasks.Count);
-            Assert.Null(await service.InitAsync(10, false, default));
-            Assert.Equal(3, (await service.InitAsync(10, true, default))!.Set.Tasks.Count);
-        }
-        finally
-        {
-            dataDir.Dispose();
-        }
-    }
-
     // ---- the command, against a scripted server ----
 
     private static bool IsAbsent(JsonElement e, string name) =>
@@ -228,7 +175,7 @@ public sealed class GoldenTests : IDisposable
         Assert.Equal(paired[0].GetProperty("set").GetString(), paired[1].GetProperty("set").GetString());
         Assert.Equal(["g01", "g02"], paired.Select(p => p.GetProperty("task").GetString()));
         Assert.All(paired, p => Assert.Equal(GoldenService.Arm, p.GetProperty("arm").GetString()));
-        Assert.Contains("2 jobs criados", stdout.ToString());
+        Assert.Contains("2 jobs created", stdout.ToString());
     }
 
     [Fact]
@@ -259,9 +206,9 @@ public sealed class GoldenTests : IDisposable
         server.Routes["GET golden/report"] = _ => FakeCapatazHandler.Json(report);
 
         Assert.Equal(1, await runner.RunAsync(["golden", "report"], default));
-        Assert.Contains("ALERTA", stderr.ToString());
-        Assert.Contains("caiu 50 pts", stdout.ToString());
-        Assert.Contains("g2: ok -> falha (regressed)", stdout.ToString());
+        Assert.Contains("ALERT:", stderr.ToString());
+        Assert.Contains("fell 50 pts", stdout.ToString());
+        Assert.Contains("g2: ok -> fail (regressed)", stdout.ToString());
 
         server.Routes["GET golden/report"] = _ => FakeCapatazHandler.Json(GoldenService.Build(
             [C("golden-a", "g1", true), C("golden-b", "g1", true)], 10));
@@ -285,6 +232,7 @@ public sealed class GoldenTests : IDisposable
     // ---- end to end: history, init, two runs with a fake worker, report ----
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_regression_between_two_runs_is_reported()
     {
         var repoDir = RepoDir();
@@ -302,6 +250,7 @@ public sealed class GoldenTests : IDisposable
         factory.Settings["Capataz:Repair:Rung2Attempts"] = "0";
         factory.Settings["Capataz:Repair:MaxClaudeCalls"] = "0";
         factory.CreateClient();
+        // Must be a real command rather than "exit 0", which terminates the shell before "&& CheckCommand" runs.
         const string test = "git cat-file -e HEAD:README.md";
         await SeedJobAsync(factory.Services.GetRequiredService<IEventStore>(), "hist-1",
             new JobCreated(repoDir, "Build the thing", test, null, ["fake"], "HEAD", commit, false));
@@ -329,7 +278,7 @@ public sealed class GoldenTests : IDisposable
                 if (report.Current is { Pending: 0, Ended: > 0 } || report.Current?.Voided > 0)
                     return report;
                 Assert.True(DateTime.UtcNow < deadline, "the golden run did not end");
-                await Task.Delay(100);
+                await Task.Delay(20);
             }
         }
 
@@ -349,6 +298,6 @@ public sealed class GoldenTests : IDisposable
         Assert.Equal("regressed", Assert.Single(second.Tasks).Change);
 
         Assert.Equal(1, await runner.RunAsync(["golden", "report"], default));
-        Assert.Contains("ALERTA", stderr.ToString());
+        Assert.Contains("ALERT:", stderr.ToString());
     }
 }

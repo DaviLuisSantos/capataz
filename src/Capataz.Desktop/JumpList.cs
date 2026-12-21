@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Capataz.Client.I18n;
 
 namespace Capataz.Desktop;
 
@@ -9,11 +10,11 @@ namespace Capataz.Desktop;
 /// </summary>
 internal static class JumpList
 {
-    private static readonly (string Title, string Argument)[] Tasks =
+    private static (string Title, string Argument)[] Tasks =>
     [
-        ("Nova tarefa", "--new-task"),
-        ("Abrir job que precisa de você", "--focus-needs"),
-        ("Sair", "--quit"),
+        (Texts.T("desktop.jumplist.newTask"), "--new-task"),
+        (Texts.T("desktop.jumplist.focusNeeds"), "--focus-needs"),
+        (Texts.T("desktop.jumplist.quit"), "--quit"),
     ];
 
     /// <summary>PKEY_Title: the text the jump list shows for a link.</summary>

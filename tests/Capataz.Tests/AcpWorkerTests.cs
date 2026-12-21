@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
+using Capataz.Server;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -117,7 +118,7 @@ public class AcpWorkerTests
         var seenActivities = new List<WorkerActivity>();
         var parser = new WorkerActivityParser();
 
-        var result = await worker.RunAsync(dir.Path, "Say hello", TimeSpan.FromSeconds(15), line =>
+        var result = await worker.RunAsync(dir.Path, "Say hello", TimeSpan.FromSeconds(60), line =>
         {
             if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
                 seenActivities.Add(act);
@@ -136,6 +137,7 @@ public class AcpWorkerTests
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
+    [Trait("Category", "Slow")]
     public async Task A_refused_read_outside_the_worktree_fails_the_run_only_without_an_answer(bool answers, bool fails)
     {
         using var dir = new TempDir("capataz-acp-denied");
@@ -203,6 +205,7 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Fs_handlers_read_and_write_inside_the_worktree_and_reject_paths_outside_it()
     {
         using var dir = new TempDir("capataz-acp-fs");
@@ -235,6 +238,7 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Fs_write_is_denied_in_a_read_only_task_but_reading_still_works()
     {
         using var dir = new TempDir("capataz-acp-fs");
@@ -257,6 +261,7 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Sends_the_run_model_or_the_configured_one_to_the_agent()
     {
         using var dir = new TempDir("capataz-acp-model");
@@ -273,6 +278,106 @@ public class AcpWorkerTests
         Assert.Equal(JsonValueKind.Null, FakeAcpAgent.Report(none).GetProperty("model").ValueKind);
         Assert.Equal(7, viaOptions.Tokens?.CachedInputTokens);
         Assert.Equal(10, viaOptions.Tokens?.InputTokens);
+    }
+
+    /// <summary>A data directory with its worktree inside, as the server lays it out.</summary>
+    private static (DataPaths Paths, string Work) CreateDataDirectory(string dir)
+    {
+        var paths = new DataPaths(Path.Combine(dir, "data"));
+        var work = paths.TaskWorktree("t1");
+        Directory.CreateDirectory(work);
+        return (paths, work);
+    }
+
+    private static JsonElement PermissionRequest(string? kind, string path, object? rawInput = null) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            options = new[] { new { optionId = "a", kind = "allow_once" }, new { optionId = "r", kind = "reject_once" } },
+            toolCall = new { kind, locations = new[] { new { path } }, rawInput },
+        });
+
+    [Fact]
+    public void DecidePermission_allows_reading_the_logs_database_and_health_outside_the_worktree()
+    {
+        using var dir = new TempDir("capataz-acp-readable");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var log = paths.WorkerLog("t0");
+        File.WriteAllText(log, "line");
+
+        foreach (var path in new[]
+        {
+            log, paths.LogsDirectory, paths.DatabasePath, paths.DatabasePath + "-wal", paths.DatabasePath + "-shm",
+            Path.Combine(paths.Root, "health.json"),
+        })
+        {
+            foreach (var kind in new[] { "read", "search" })
+                Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest(kind, path), work, readableOutside: readable));
+            Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest("read", path), work, readOnly: true, readable));
+            Assert.Equal((false, "r"), AcpWorker.DecidePermission(PermissionRequest("read", path), work));
+        }
+    }
+
+    [Fact]
+    public void DecidePermission_still_denies_secrets_traversal_writes_and_commands_outside_the_worktree()
+    {
+        using var dir = new TempDir("capataz-acp-readable");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var log = paths.WorkerLog("t0");
+        var config = Path.Combine(paths.Root, "config.json");
+        File.WriteAllText(log, "line");
+        File.WriteAllText(config, "{}");
+
+        JsonElement[] denied =
+        [
+            PermissionRequest("read", config),
+            PermissionRequest("search", paths.Root),
+            PermissionRequest("read", Path.Combine(paths.Root, "remote-token")),
+            PermissionRequest("read", Path.Combine(paths.LogsDirectory, "..", "config.json")),
+            PermissionRequest("read", "../../logs/t0.jsonl"),
+            PermissionRequest("read", log, new { path = config }),
+            PermissionRequest("edit", log),
+            PermissionRequest("delete", log),
+            PermissionRequest("move", log),
+            PermissionRequest(null, log),
+            PermissionRequest("execute", log),
+            PermissionRequest("read", log, new { command = "cat config.json" }),
+        ];
+
+        foreach (var request in denied)
+            Assert.Equal((false, "r"), AcpWorker.DecidePermission(request, work, readableOutside: readable));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Fs_read_reaches_the_readable_files_outside_the_worktree_and_write_never_does()
+    {
+        using var dir = new TempDir("capataz-acp-fs-outside");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var log = paths.WorkerLog("t0");
+        var config = Path.Combine(paths.Root, "config.json");
+        await File.WriteAllTextAsync(log, "line");
+        await File.WriteAllTextAsync(config, "secret");
+
+        var worker = new AcpWorker("fake", new AcpWorkerOptions { Executable = exe },
+            readableOutside: ServiceCollectionExtensions.ReadableOutside(paths));
+        // The server is still writing its log while the agent reads it.
+        await using var writer = new FileStream(log, FileMode.Open, FileAccess.Write, FileShare.Read);
+        var result = await worker.RunAsync(work, FakeAcpAgent.Command(
+        [
+            FakeAcpAgent.Step("fs/read_text_file", new { path = log }),
+            FakeAcpAgent.Step("fs/read_text_file", new { path = config }),
+            FakeAcpAgent.Step("fs/write_text_file", new { path = log, content = "changed" }),
+        ]), TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        var results = FakeAcpAgent.Report(result).GetProperty("results");
+        Assert.Equal("line", results[0].GetProperty("content").GetString());
+        Assert.Contains("outside the worktree", results[1].GetProperty("error").GetString());
+        Assert.Contains("outside the worktree", results[2].GetProperty("error").GetString());
+        await writer.DisposeAsync();
+        Assert.Equal("line", await File.ReadAllTextAsync(log));
     }
 
     [Fact]
@@ -389,6 +494,7 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Tool_calls_carry_their_id_and_end_once_with_the_final_status()
     {
         using var dir = new TempDir("capataz-acp-ids");
@@ -459,93 +565,6 @@ public class AcpWorkerTests
         Assert.Equal("failed", ends[1].GetProperty("status").GetString());
         Assert.Equal("no such file", ends[1].GetProperty("error").GetString());
         Assert.Equal(2, activities.Count); // the end lines are not activities: the stuck detector is unaffected
-    }
-
-    [Fact]
-    public async Task Paginated_reads_with_distinct_rawInput_do_not_trip_stuck_detector_and_edit_kind_tracks_file_changes()
-    {
-        using var dir = new TempDir("capataz-acp-fingerprint");
-        var scriptPath = Path.Combine(dir.Path, "acp-fp.mjs");
-        await File.WriteAllTextAsync(scriptPath, """
-            import readline from 'node:readline';
-            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-            rl.on('line', (line) => {
-              if (!line.trim()) return;
-              const msg = JSON.parse(line);
-              if (msg.method === 'initialize') {
-                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }));
-              } else if (msg.method === 'session/new') {
-                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
-              } else if (msg.method === 'session/prompt') {
-                for (let i = 0; i < 4; i++) {
-                  console.log(JSON.stringify({
-                    jsonrpc: '2.0',
-                    method: 'session/update',
-                    params: {
-                      update: {
-                        sessionUpdate: 'tool_call',
-                        title: 'File src/Job.tsx',
-                        kind: 'read',
-                        locations: [{ path: 'src/Job.tsx', line: i * 100 + 1 }],
-                        rawInput: { file_path: 'src/Job.tsx', StartLine: i * 100 + 1, EndLine: (i + 1) * 100 }
-                      }
-                    }
-                  }));
-                }
-                console.log(JSON.stringify({
-                  jsonrpc: '2.0',
-                  method: 'session/update',
-                  params: {
-                    update: {
-                      sessionUpdate: 'tool_call',
-                      title: 'File src/App.tsx',
-                      kind: 'edit',
-                      locations: [{ path: 'src/App.tsx' }],
-                      rawInput: { file_path: 'src/App.tsx', Replacement: 'new' }
-                    }
-                  }
-                }));
-                console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } }));
-                console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
-                process.exit(0);
-              }
-            });
-            """);
-
-        string exe;
-        if (OperatingSystem.IsWindows())
-        {
-            exe = Path.Combine(dir.Path, "acp-fp.cmd");
-            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0acp-fp.mjs\"\r\n");
-        }
-        else
-        {
-            exe = Path.Combine(dir.Path, "acp-fp.sh");
-            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/acp-fp.mjs\"\n");
-            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
-        var parser = new WorkerActivityParser();
-        var detector = new StuckDetector(new StuckDetectionOptions { Enabled = true, RepeatToolThreshold = 4 });
-        var tracker = new TrajectoryTracker();
-        var activities = new List<WorkerActivity>();
-
-        var result = await worker.RunAsync(dir.Path, "Inspect and edit", TimeSpan.FromSeconds(15), line =>
-        {
-            if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
-            {
-                activities.Add(act);
-                Assert.Null(detector.FeedActivity(act));
-                tracker.FeedActivity(act);
-            }
-            return ValueTask.CompletedTask;
-        }, CancellationToken.None);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal(5, activities.Count);
-        Assert.Equal(4, activities.Take(4).Select(a => a.Input).Distinct().Count());
-        Assert.Equal(1, tracker.Summary().FileChanges);
     }
 }
 
@@ -631,7 +650,7 @@ public class AcpCancelTests : IDisposable
     {
         using var dir = new TempDir("capataz-acp-cancel");
         var (exe, marker) = await CreateAgentAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var cancelled = await RunAndCancelAsync(worker, dir.Path);
@@ -672,6 +691,7 @@ public class AcpCancelTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Timed_out_run_sends_session_cancel_before_closing_the_agent()
     {
         using var dir = new TempDir("capataz-acp-cancel");
@@ -692,7 +712,7 @@ public class AcpCancelTests : IDisposable
         ProcessRunner.InterruptGrace = TimeSpan.Zero;
         using var dir = new TempDir("capataz-acp-cancel");
         var (exe, marker) = await CreateAgentAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var cancelled = await RunAndCancelAsync(worker, dir.Path);

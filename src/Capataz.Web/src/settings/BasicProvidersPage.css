@@ -1,0 +1,11 @@
+.set-bprov-page { display: flex; flex-direction: column; gap: 16px; }
+.set-bprov-name { display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.set-bprov-kind { font-size: calc(var(--k, 1) * 12px); font-weight: 400; color: var(--i3); }
+.set-bprov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.set-bprov-card-head .set-card-title { flex: 1 1 auto; }
+.set-bprov-open { margin-right: 12px; }
+.set-bprov-models { display: flex; flex-wrap: wrap; gap: 6px 12px; font-family: var(--mono, monospace); }
+.set-bprov-steps { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; color: var(--i2); }
+.set-bprov-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.set-bprov-others { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.set-bprov-link { background: none; border: 0; padding: 0; color: var(--i2); text-decoration: underline; cursor: pointer; font: inherit; }

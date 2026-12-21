@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Tasks;
 
@@ -42,6 +43,7 @@ public sealed class TaskState
     public bool NoChanges { get; internal set; }
     /// <summary>Why the task failed or was cancelled.</summary>
     public string? Reason { get; internal set; }
+    public FailureCategory? FailureCategory { get; internal set; }
     public int LastSeq { get; internal set; }
     public string? JobId { get; init; }
     public string? SubtaskId { get; init; }
@@ -139,8 +141,10 @@ public static class TaskProjection
                 state.NoChanges = completed.NoChanges;
                 break;
             case EventTypes.TaskFailed:
+                var failed = e.GetPayload<TaskFailed>();
                 state.Status = CapatazTaskStatus.Failed;
-                state.Reason = e.GetPayload<TaskFailed>().Reason;
+                state.Reason = failed.Reason;
+                state.FailureCategory = failed.Category;
                 break;
             case EventTypes.TaskCancelled:
                 state.Status = CapatazTaskStatus.Cancelled;

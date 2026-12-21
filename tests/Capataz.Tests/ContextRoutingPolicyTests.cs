@@ -27,7 +27,7 @@ public class ContextRoutingPolicyTests : IAsyncLifetime
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
     }
 
@@ -51,7 +51,7 @@ public class ContextRoutingPolicyTests : IAsyncLifetime
             new JobCreated("repo", "Do it", null, null, Names, "HEAD", "abc", false, PromptTokens: promptTokens),
             new EventScope("job", null));
         var registry = new WorkerRegistry(Names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));
-        var policy = new ModelPolicy(_store, Options.Create(_options), null, new WorkerCatalog(registry, Options.Create(_options)));
+        var policy = Build.ModelPolicy(_store, Options.Create(_options), null, Build.WorkerCatalog(registry, Options.Create(_options)));
 
         var choice = await policy.ChooseAsync(
             new PolicyRequest(CallRole.Repair, "job", "A", 2, 1, "dsh", null, null, Names, false, RouteReasons.Repair,

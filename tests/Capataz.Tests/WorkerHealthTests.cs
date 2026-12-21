@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Workers;
@@ -44,7 +45,7 @@ public class WorkerHealthTests
     public void OpensCircuitAfterThresholdAndClosesAfterHalfOpenSuccess()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         Assert.True(tracker.IsAvailable("dsh"));
         tracker.RecordFailure("dsh", "worker timed out");
@@ -80,7 +81,7 @@ public class WorkerHealthTests
     public void HalfOpenAllowsOnlyOneConcurrentProbeAndAFailedProbeBacksOffLonger()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         Open(tracker, "dsh");
         clock.Now = tracker.GetStatus("dsh").CircuitOpenUntil!.Value;
 
@@ -100,7 +101,7 @@ public class WorkerHealthTests
     public void AnOutcomeThatDoesNotPunishReleasesTheProbe()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         Open(tracker, "dsh");
         clock.Now = tracker.GetStatus("dsh").CircuitOpenUntil!.Value;
         Assert.True(tracker.TryAcquire("dsh"));
@@ -115,7 +116,7 @@ public class WorkerHealthTests
     public void AProbeThatNeverReportsBackExpires()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         Open(tracker, "dsh");
         clock.Now = tracker.GetStatus("dsh").CircuitOpenUntil!.Value;
         Assert.True(tracker.TryAcquire("dsh"));
@@ -133,7 +134,7 @@ public class WorkerHealthTests
     [Fact]
     public void AlternatingBrownoutOpensByFailureRate()
     {
-        var tracker = new WorkerHealthTracker(Settings(), Clock());
+        var tracker = Build.WorkerHealthTracker(Settings(), Clock());
 
         tracker.RecordSuccess("dsh");
         tracker.RecordFailure("dsh", "HTTP 503 service unavailable");
@@ -149,7 +150,7 @@ public class WorkerHealthTests
     public void FailuresOutsideTheWindowDoNotCountForTheRate()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         tracker.RecordFailure("dsh", "worker timed out");
         tracker.RecordSuccess("dsh");
 
@@ -166,7 +167,7 @@ public class WorkerHealthTests
     public void RateLimitBlocksEverythingOnTheSameQuotaScopeWithoutOpeningTheCircuit()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(o =>
+        var tracker = Build.WorkerHealthTracker(Settings(o =>
         {
             o.Workers["alpha"] = new WorkerEntryOptions { QuotaScope = "shared" };
             o.Workers["beta"] = new WorkerEntryOptions { QuotaScope = "shared" };
@@ -192,7 +193,7 @@ public class WorkerHealthTests
     public void QuotaFailureOfAnAccountScopeDoesNotBlockTheOtherScopeOfTheSameSource()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(o =>
+        var tracker = Build.WorkerHealthTracker(Settings(o =>
         {
             o.Workers["agy-gemini"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "gemini" };
             o.Workers["agy-claude"] = new WorkerEntryOptions { QuotaSource = "antigravity", QuotaScope = "claude" };
@@ -236,7 +237,7 @@ public class WorkerHealthTests
     public void RateLimitsNeverOpenTheCircuitAndUseTheDefaultWait()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         for (var i = 0; i < 6; i++)
             tracker.RecordFailure("dsh", "rate limit exceeded");
@@ -250,7 +251,7 @@ public class WorkerHealthTests
     [Fact]
     public void TransientFailureOfOneModelDoesNotBlockAnother()
     {
-        var tracker = new WorkerHealthTracker(Settings(), Clock());
+        var tracker = Build.WorkerHealthTracker(Settings(), Clock());
 
         Open(tracker, "antigravity", "model-a");
 
@@ -262,7 +263,7 @@ public class WorkerHealthTests
     public void RetryAfterPrevailsOverTheBackoffUpToTheCeiling()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(o => o.CircuitBreaker.FailureThreshold = 1), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(o => o.CircuitBreaker.FailureThreshold = 1), clock);
 
         tracker.RecordFailure("dsh", "HTTP 503. Retry-After: 600");
         tracker.RecordFailure("codex", "HTTP 503. Retry-After: 86400");
@@ -275,7 +276,7 @@ public class WorkerHealthTests
     public void AnEmptyAccountKeepsTheWorkerOutForHoursAndLongerEachTimeItIsFoundEmpty()
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
         var start = clock.Now;
 
         tracker.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
@@ -297,18 +298,18 @@ public class WorkerHealthTests
         {
             var clock = Clock();
             var store = new FileHealthStore(Path.Combine(directory, "health.json"));
-            var first = new WorkerHealthTracker(Settings(), clock, store);
+            var first = Build.WorkerHealthTracker(Settings(), clock, store);
             first.RecordFailure("dsh", "QUOTA (402): Insufficient Balance");
             Open(first, "codex");
 
-            var second = new WorkerHealthTracker(Settings(), clock, store);
+            var second = Build.WorkerHealthTracker(Settings(), clock, store);
             Assert.False(second.IsAvailable("dsh"));
             Assert.Equal(clock.Now.AddSeconds(21600), second.GetStatus("dsh").CircuitOpenUntil);
             Assert.Equal("QUOTA (402): Insufficient Balance", second.GetStatus("dsh").LastFailureReason);
             Assert.True(second.IsAvailable("codex"));
 
             clock.Now = clock.Now.AddSeconds(21600);
-            Assert.True(new WorkerHealthTracker(Settings(), clock, store).IsAvailable("dsh"));
+            Assert.True(Build.WorkerHealthTracker(Settings(), clock, store).IsAvailable("dsh"));
 
             second.RecordSuccess("dsh");
             Assert.Empty(store.Load());
@@ -326,7 +327,7 @@ public class WorkerHealthTests
     [InlineData("worker_denied: git")]
     public void FailuresThatAreNotAboutTheProviderChangeNothing(string reason)
     {
-        var tracker = new WorkerHealthTracker(Settings(), Clock());
+        var tracker = Build.WorkerHealthTracker(Settings(), Clock());
 
         for (var i = 0; i < 5; i++)
             tracker.RecordFailure("dsh", reason);
@@ -354,7 +355,7 @@ public class WorkerHealthTests
     public void OpensCircuitImmediatelyOnFatalQuotaOrAuthFailure(string reason, int seconds)
     {
         var clock = Clock();
-        var tracker = new WorkerHealthTracker(Settings(), clock);
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
 
         tracker.RecordFailure("dsh", reason);
 

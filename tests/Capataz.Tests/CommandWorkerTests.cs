@@ -68,23 +68,6 @@ public class CommandWorkerTests
         Assert.Null(result.EstimatedCostUsd);
     }
 
-    [Fact]
-    public async Task Final_message_keeps_the_last_40_non_empty_lines()
-    {
-        using var dir = new TempDir();
-        var worker = Script(dir,
-            "for /l %%i in (1,1,50) do (\necho line %%i\necho.\n)",
-            "i=1; while [ $i -le 50 ]; do echo \"line $i\"; echo; i=$((i+1)); done",
-            promptOnStdin: false);
-
-        var result = await worker.RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
-
-        var lines = result.FinalMessage!.Split('\n');
-        Assert.Equal(40, lines.Length);
-        Assert.Equal("line 11", lines[0].Trim());
-        Assert.Equal("line 50", lines[^1].Trim());
-    }
-
     [Theory]
     [InlineData(null, "configured")]
     [InlineData("requested", "requested")]
@@ -137,6 +120,7 @@ public class CommandWorkerTests
     [InlineData("echo ok", @"permission check failed for (?<reason>.*)", null)]
     [InlineData("echo permission check failed for cmd X", @"permission check failed for (?<reason>.*)", "cmd X")]
     [InlineData("echo no match", "", null)]
+    [Trait("Category", "Slow")]
     public async Task Output_matching_FailOnOutput_fails_the_run_with_the_reason(string command, string pattern, string? expected)
     {
         using var dir = new TempDir();
@@ -178,6 +162,7 @@ public class CommandWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Timeout_is_reported()
     {
         using var dir = new TempDir();

@@ -19,9 +19,8 @@
 .set-savebar-busy {
   flex: none; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%;
   border: 2px solid var(--ln); border-top-color: var(--run);
-  animation: set-savebar-spin 900ms linear infinite;
+  animation: spin 900ms linear infinite;
 }
-@keyframes set-savebar-spin { to { transform: rotate(360deg); } }
 
 .set-savebar-review {
   max-height: min(40vh, 320px); overflow: auto;

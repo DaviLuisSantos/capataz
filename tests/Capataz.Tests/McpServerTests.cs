@@ -119,7 +119,7 @@ public class McpServerTests
 
         var response = await CallAsync(server, "capataz_create_job", new
         {
-            repoPath = "r", prompt = "p", continuesFrom = "job-1", race = 2, reproTest = true, model = "opus", effort = "high", forceClaude = true,
+            repoPath = "r", prompt = "p", question = false, continuesFrom = "job-1", race = 2, reproTest = true, model = "opus", effort = "high", forceClaude = true,
         });
 
         Assert.False(response.GetProperty("result").GetProperty("isError").GetBoolean());
@@ -131,6 +131,105 @@ public class McpServerTests
         Assert.Equal("opus", root.GetProperty("model").GetString());
         Assert.Equal("high", root.GetProperty("effort").GetString());
         Assert.True(root.GetProperty("forceClaude").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Create_job_includes_origin_with_mcp_channel_and_client_info()
+    {
+        string? body = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs")
+            {
+                body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(JobJson("job-1", "preparing", terminal: false), HttpStatusCode.Accepted);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        // First send initialize with clientInfo
+        await server.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude Code","version":"1.0"}}}""", CancellationToken.None);
+
+        // Then create a job
+        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
+
+        Assert.NotNull(body);
+        using var sent = JsonDocument.Parse(body!);
+        var root = sent.RootElement;
+        Assert.True(root.TryGetProperty("origin", out var origin), "origin property should be present");
+        Assert.Equal("mcp", origin.GetProperty("channel").GetString());
+        Assert.Equal("Claude Code", origin.GetProperty("client").GetString());
+        Assert.Null(origin.GetProperty("sessionId").GetString()); // Not set in env
+    }
+
+    [Fact]
+    public async Task Create_job_includes_origin_with_mcp_channel_and_session_id_from_env()
+    {
+        string? body = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs")
+            {
+                body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(JobJson("job-1", "preparing", terminal: false), HttpStatusCode.Accepted);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        // Set env var
+        Environment.SetEnvironmentVariable("CLAUDE_CODE_SESSION_ID", "test-session-123");
+        try
+        {
+            // First send initialize with clientInfo
+            await server.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Cursor","version":"1.0"}}}""", CancellationToken.None);
+
+            // Then create a job
+            await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
+
+            Assert.NotNull(body);
+            using var sent = JsonDocument.Parse(body!);
+            var root = sent.RootElement;
+            Assert.True(root.TryGetProperty("origin", out var origin), "origin property should be present");
+            Assert.Equal("mcp", origin.GetProperty("channel").GetString());
+            Assert.Equal("Cursor", origin.GetProperty("client").GetString());
+            Assert.Equal("test-session-123", origin.GetProperty("sessionId").GetString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_SESSION_ID", null);
+        }
+    }
+
+    [Fact]
+    public async Task Create_job_includes_origin_with_mcp_channel_when_no_client_info()
+    {
+        string? body = null;
+        var handler = new StubHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs")
+            {
+                body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(JobJson("job-1", "preparing", terminal: false), HttpStatusCode.Accepted);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), handler);
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        // No initialize call, or initialize without clientInfo
+        await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false });
+
+        Assert.NotNull(body);
+        using var sent = JsonDocument.Parse(body!);
+        var root = sent.RootElement;
+        Assert.True(root.TryGetProperty("origin", out var origin), "origin property should be present");
+        Assert.Equal("mcp", origin.GetProperty("channel").GetString());
+        Assert.Null(origin.GetProperty("client").GetString());
+        Assert.Null(origin.GetProperty("sessionId").GetString());
     }
 
     [Fact]

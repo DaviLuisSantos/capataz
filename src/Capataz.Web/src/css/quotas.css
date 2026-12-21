@@ -1,14 +1,14 @@
 .quotas, .card.quota-card { --c-claude: #d9744a; --c-codex: #1f9e84; --c-deepseek: #5f7df2; --c-agy: #d2528f; --c-openrouter: #8a6fe0; --c-money: #8a8f3a; }
 /* A grid that wraps: any number of icons fits the sidebar without scrolling sideways. */
-.quotas { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--k, 1) * 52px)), 1fr)); gap: 2px; padding: 4px 0; }
-.quota { display: flex; justify-content: center; min-width: 0; }
+.quotas { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 2px; padding: 4px 0; overflow: visible; }
+.quota { display: flex; justify-content: center; min-width: 0; overflow: visible; }
 .quotas.compact { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; }
 .quota-btn { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; max-width: 100%; background: none; border: 0; border-radius: var(--r-md); padding: 6px 4px 4px; color: var(--ink); font: inherit; cursor: pointer; }
 .quotas.compact .quota-btn { padding: 4px; }
 .quota-btn:hover, .quota-btn:focus-visible { background: var(--g3); }
 .quota-pct { font: 600 calc(var(--k, 1) * 12px) var(--fi); font-variant-numeric: tabular-nums; }
 .quota-name { font-size: calc(var(--k, 1) * 10px); color: var(--i3); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.quota-pop { position: fixed; z-index: 35; flex-direction: column; gap: 8px; background: var(--g2); border: 1px solid var(--ln); border-radius: 10px; padding: 14px 16px; box-shadow: var(--sh); font-size: calc(var(--k, 1) * 12px); }
+.quota-pop { position: fixed; z-index: 35; flex-direction: column; gap: 8px; background: var(--g2); border: 1px solid var(--ln); border-radius: var(--r-md); padding: 14px 16px; box-shadow: var(--sh); font-size: calc(var(--k, 1) * 12px); }
 .quota-pop small, .quota-detail small { font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
 .card.quota-card { flex-direction: row; align-items: flex-start; gap: 12px; }
 .quota-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; font-size: calc(var(--k, 1) * 13px); }

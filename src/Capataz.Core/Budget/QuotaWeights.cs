@@ -78,7 +78,10 @@ public interface IQuotaWeights
 }
 
 /// <summary>Fits the token weights from the <c>worker.finished</c> events (see <see cref="QuotaDelta"/>).</summary>
-public sealed class QuotaWeightsService(IEventStore store, IOptions<CapatazOptions> options, TimeProvider? time = null)
+public sealed class QuotaWeightsService(
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    TimeProvider time)
     : IQuotaWeights
 {
     public const string ClaudeSource = "claude";

@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -46,7 +47,7 @@ public class RouteSignalsProviderTests
             },
         };
 
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["antigravity"] = new StaticUsage(agyStatus) },
             new EmptyHistory(),
             options);
@@ -93,7 +94,7 @@ public class RouteSignalsProviderTests
     ], now);
 
     private static RouteSignalsProvider Provider(IUsageSource source, CapatazOptions options) =>
-        new(new Dictionary<string, IUsageSource> { ["antigravity"] = source }, new EmptyHistory(), options);
+        Build.RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["antigravity"] = source }, new EmptyHistory(), options);
 
     [Fact]
     public async Task ScopeThatMatchesNoWindowUsesTheMostPressedOfAllWindows()
@@ -161,7 +162,7 @@ public class RouteSignalsProviderTests
             new ClaudeUsageWindow("session", null, 10, now.AddHours(2), null),
             new ClaudeUsageWindow("week", null, 91, now.AddDays(2), null),
         ], now));
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["claude"] = usage }, new EmptyHistory(), new CapatazOptions());
 
         var signals = await provider.GetAsync("C:\\repo", CancellationToken.None);
@@ -189,7 +190,7 @@ public class RouteSignalsProviderTests
             new ClaudeUsageWindow("week", "Sonnet", 95, now.AddDays(2), null),
         ], now);
 
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(claudeStatus) },
             new EmptyHistory(),
             new CapatazOptions());

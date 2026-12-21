@@ -1,4 +1,5 @@
 using System.Text;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -28,6 +29,8 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
 {
     public string Name => "codex";
 
+    public string? ConfiguredModel(CapatazOptions root) => root.Lead.CodexModel;
+
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
         var exe = ExecutableResolver.Resolve(options.Executable);
@@ -42,14 +45,8 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
             await File.WriteAllTextAsync(schemaPath, PlanSchema.ForStrict(request.AllowedWorkers), ct).ConfigureAwait(false);
 
             var repo = RealPath.Resolve(request.RepoPath);
-            var args = new List<string>
-            {
-                "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
-                "--output-schema", schemaPath, "-o", outputPath, "-C", repo,
-            };
             var model = !string.IsNullOrWhiteSpace(request.Model) ? request.Model : options.Model;
-            if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
-            args.Add("-");
+            var args = CodexCompletion.Arguments(schemaPath, outputPath, repo, model);
 
             var spec = new ProcessSpec
             {
@@ -93,7 +90,7 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
             if (string.IsNullOrWhiteSpace(json))
                 return new LeadResult(null, $"Lead wrote no plan. {Clip(acc.Error ?? stderr.ToString())}".Trim(), usage);
 
-            return LeadPlanParser.FromJson(LeadPlanParser.StripFences(json), usage);
+            return LeadPlanParser.FromJson(JsonText.StripFences(json), usage);
         }
         finally
         {

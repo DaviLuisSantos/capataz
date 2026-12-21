@@ -1,6 +1,7 @@
 // Notices above the settings content: access, state of the base, edits waiting for a restart and the last result.
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
+import { t } from '../i18n';
 import { saveBarShowsMessage } from './SaveBar';
 import { apply, applyNow, baseDiff, forbidden, load, message, readOnly, view } from './state';
 import './SaveBar.css';
@@ -19,7 +20,7 @@ export function Notices(): JSX.Element {
       {forbidden.value && (
         <div class="set-notice warn" role="status">
           <span class="set-notice-text">
-            Somente leitura: as configurações só podem ser alteradas no computador onde o servidor roda.
+            {t('settings.notices.readOnly')}
           </span>
         </div>
       )}
@@ -30,25 +31,25 @@ export function Notices(): JSX.Element {
           <button type="button" class="btn btn-sm" onClick={() => {
             message.value = null;
             void load();
-          }}>Tentar de novo</button>
+          }}>{t('settings.common.retry')}</button>
         </div>
       )}
 
       {v?.baseError && (
         <div class="set-notice error" role="alert">
-          <span class="set-notice-text">Base com problema: {v.baseError}</span>
+          <span class="set-notice-text">{t('settings.notices.baseError', { error: v.baseError })}</span>
         </div>
       )}
 
       {v?.baseDirty && (
         <div class="set-notice warn" role="status">
           <span class="set-notice-text">
-            A base tem alteração não commitada{v.basePath ? '. Para guardar no repositório, rode:' : '.'}
+            {v.basePath ? t('settings.notices.baseDirtyRun') : t('settings.notices.baseDirty')}
           </span>
           {v.basePath && <code>git -C "{repoOf(v.basePath)}" commit config/base.json</code>}
           {baseDiff.value && (
             <details open={diffOpen} onToggle={(e) => setDiffOpen(e.currentTarget.open)}>
-              <summary aria-expanded={diffOpen}>Ver o que mudou</summary>
+              <summary aria-expanded={diffOpen}>{t('settings.notices.seeDiff')}</summary>
               <pre>{baseDiff.value}</pre>
             </details>
           )}
@@ -58,17 +59,17 @@ export function Notices(): JSX.Element {
       {v?.pendingRestart && phase === 'idle' && (
         <div class="set-notice warn" role="status">
           <span class="set-notice-text">
-            Há alterações salvas que ainda não valem. Elas entram em vigor quando o servidor reiniciar.
+            {t('settings.notices.pendingRestart')}
           </span>
           <button type="button" class="btn btn-sm btn-primary" disabled={readOnly.value}
-            onClick={() => { void applyNow(false); }}>Aplicar</button>
+            onClick={() => { void applyNow(false); }}>{t('settings.notices.apply')}</button>
         </div>
       )}
 
       {newUrl && (
         <div class="set-notice" role="status">
           <span class="set-notice-text">
-            A porta mudou. Depois do reinício, abra o Capataz em <a href={newUrl}>{newUrl}</a>
+            {t('settings.notices.portChanged')} <a href={newUrl}>{newUrl}</a>
           </span>
         </div>
       )}
@@ -76,7 +77,7 @@ export function Notices(): JSX.Element {
       {msg && !readError && !saveBarShowsMessage() && (
         <div class={`set-notice ${msg.tone}`} role={msg.tone === 'error' ? 'alert' : 'status'}>
           <span class="set-notice-text">{msg.text}</span>
-          <button type="button" class="btn btn-sm" onClick={() => { message.value = null; }}>Fechar</button>
+          <button type="button" class="btn btn-sm" onClick={() => { message.value = null; }}>{t('settings.common.close')}</button>
         </div>
       )}
     </div>

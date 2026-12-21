@@ -1,0 +1,18 @@
+{
+  "name": "capataz",
+  "owner": {
+    "name": "Davi Luis",
+    "url": "https://github.com/DaviLuisSantos"
+  },
+  "metadata": {
+    "description": "Capataz plugins for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "capataz",
+      "source": "./plugins/capataz",
+      "description": "Delegate coding jobs to Capataz: workers edit in isolated git worktrees, the result is tested and comes back as a branch to review and merge.",
+      "category": "development"
+    }
+  ]
+}

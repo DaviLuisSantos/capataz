@@ -1,4 +1,5 @@
 using Capataz.Client;
+using Capataz.Client.I18n;
 
 namespace Capataz.Desktop;
 
@@ -27,6 +28,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Texts.Use(null);
         var options = DesktopOptions.Parse(args, Environment.GetEnvironmentVariable, out var error);
 
         // One window per user: a second start wakes the first (and hands it the job to open, if any).
@@ -56,8 +58,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         if (error is not null)
             MessageBox.Show(
-                "Há um problema nas opções de inicialização. O que for inválido será ignorado ou trocado pelo padrão." +
-                "\n\nDetalhe: " + error,
+                Texts.T("desktop.program.badOptions", ("error", error)),
                 "Capataz", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         using var form = new MainForm(options);

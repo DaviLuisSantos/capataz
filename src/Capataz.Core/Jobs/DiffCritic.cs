@@ -1,9 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Orchestration;
-using Capataz.Core.Processes;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
@@ -30,19 +30,16 @@ public interface IDiffCritic
 /// </summary>
 public sealed class DiffCritic(
     IOptions<CapatazOptions> options,
-    ILogger<DiffCritic>? logger = null,
-    TimeProvider? time = null,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    ProcessSlots? slots = null,
-    CodexAppServerClient? appServer = null,
-    IOllamaClient? ollama = null,
-    IGeminiClient? gemini = null,
-    IOpenRouterClient? openRouter = null,
-    IRouteSelector? selector = null,
-    IRouteShadowSink? shadowSink = null,
-    IWorkerCatalog? catalog = null,
-    WorkerRegistry? workers = null) : IDiffCritic
+    ILogger<DiffCritic> logger,
+    TimeProvider time,
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    ProcessSlots slots,
+    IGeminiClient gemini,
+    IRouteSelector selector,
+    IRouteShadowSink shadowSink,
+    IWorkerCatalog catalog,
+    TextCompletionRegistry completions) : IDiffCritic
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -95,89 +92,53 @@ public sealed class DiffCritic(
         }
         provider = available;
 
-        var isOllama = provider.Equals("ollama", StringComparison.OrdinalIgnoreCase);
-        var isGemini = provider.Equals("gemini", StringComparison.OrdinalIgnoreCase);
-        var isOpenRouter = provider.Equals("openrouter", StringComparison.OrdinalIgnoreCase);
-        var viaAppServer = appServer is not null && provider.Equals("codex", StringComparison.OrdinalIgnoreCase);
-        var acpWorker = workers?.Find(provider) as AcpWorker;
-        string? exe = null;
-        if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer && acpWorker is null)
-        {
-            var exeName = !string.IsNullOrWhiteSpace(critic.Executable)
-                ? critic.Executable!
-                : provider.ToLowerInvariant() switch
-                {
-                    "codex" => o.CodexExecutable,
-                    "claude" => o.Lead.Executable,
-                    "dsh" => o.Dsh.Executable,
-                    _ => provider,
-                };
-            exe = ExecutableResolver.Resolve(exeName);
-            if (exe is null)
-            {
-                logger?.LogInformation("DiffCritic skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
-                return null;
-            }
-        }
-
-        var prompt = BuildPrompt(request, critic.MaxDiffChars);
+        var completion = completions.Find(provider);
+        var prompts = BuildPrompts(request, critic.MaxDiffChars, out var unreviewed);
         var started = _time.GetTimestamp();
-        var timeout = TimeSpan.FromSeconds(Math.Max(5, critic.TimeoutSeconds));
+        var parts = new List<CriticReview>();
+        for (var i = 0; i < prompts.Count; i++)
+        {
+            if (await ReviewPartAsync(request, provider, completion, prompts[i].Prompt, critic, ct).ConfigureAwait(false) is { } part)
+                parts.Add(part);
+            else if (parts.Count == 0)
+                return null; // nothing reviewed so far: the provider is out, and the others would fail the same way
+            else
+                unreviewed = [.. unreviewed, .. prompts[i].Files];
+        }
+        return Merge(parts, unreviewed, provider, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+    }
+
+    /// <summary>One call to the provider with one part of the diff; null when it did not run, failed or answered nonsense.</summary>
+    private async Task<CriticReview?> ReviewPartAsync(
+        CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
+    {
+        var started = _time.GetTimestamp();
         try
         {
             using var lease = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
-            TokenUsage? tokens = null;
-            decimal? cost = null;
-            string? rawJson;
-            switch (provider.ToLowerInvariant())
+            var result = completion is null
+                ? null
+                : await completion.CompleteAsync(
+                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, critic.Model, critic.Executable), ct)
+                    .ConfigureAwait(false);
+            if (result is null || result.NotRun)
             {
-                case "codex":
-                    (rawJson, tokens) = viaAppServer
-                        ? await RunCodexAppServerAsync(appServer!, request.RepoPath, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false)
-                        : await RunCodexAsync(exe!, request.RepoPath, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
-                    if (tokens is not null && o.CodexPrice is { } price)
-                        cost = PriceCalculator.Cost(
-                            price,
-                            tokens.CachedInputTokens,
-                            Math.Max(0, tokens.InputTokens - tokens.CachedInputTokens),
-                            tokens.OutputTokens,
-                            _time.GetUtcNow());
-                    break;
-                case "claude":
-                    (rawJson, tokens, cost) = await RunClaudeAsync(exe!, request.RepoPath, prompt, ReviewSchema, critic.Model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false);
-                    break;
-                case "dsh":
-                    (rawJson, tokens, cost) = await RunDshAsync(exe!, request.RepoPath, prompt, ReviewSchema, o.Dsh.Price, timeout, ct).ConfigureAwait(false);
-                    break;
-                case "ollama":
-                    (rawJson, tokens, cost) = await RunOllamaAsync(ollama, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
-                    break;
-                case "gemini":
-                    (rawJson, tokens, cost) = await RunGeminiAsync(gemini, prompt, ReviewSchema, critic.Model, timeout, ct).ConfigureAwait(false);
-                    break;
-                case "openrouter":
-                    (rawJson, tokens, cost) = await RunOpenRouterAsync(openRouter, prompt, ReviewSchema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false);
-                    break;
-                default:
-                    (rawJson, tokens, cost) = acpWorker is not null
-                        ? await RunAcpAsync(acpWorker, request.RepoPath, prompt, ReviewSchema, timeout, ct).ConfigureAwait(false)
-                        : (null, null, null);
-                    break;
+                logger?.LogInformation("DiffCritic skipped: provider '{Provider}' did not run ({Reason}).", provider, result?.Error ?? "not registered");
+                return null;
             }
 
             var elapsed = (long)_time.GetElapsedTime(started).TotalMilliseconds;
-            if (string.IsNullOrWhiteSpace(rawJson))
+            if (string.IsNullOrWhiteSpace(result.Raw))
             {
                 // Provider ran without a usable answer (non-zero exit, timeout or empty output).
-                if (acpWorker is not null || provider.ToLowerInvariant() is "codex" or "claude" or "dsh" or "ollama" or "gemini" or "openrouter")
-                    SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
+                SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
                 return null;
             }
             // A valid response from the provider; a bad parse below is not the provider's fault.
             SafeHealth(h => h.RecordSuccess(provider));
-            var review = ParseReview(rawJson, provider, elapsed);
-            return review is not null && (tokens is not null || cost is not null)
-                ? review with { Tokens = tokens, CostUsd = cost }
+            var review = ParseReview(result.Raw, provider, elapsed);
+            return review is not null && (result.Usage is not null || result.CostUsd is not null)
+                ? review with { Tokens = result.Usage, CostUsd = result.CostUsd }
                 : review;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -187,6 +148,28 @@ public sealed class DiffCritic(
             SafeHealth(h => h.RecordFailure(failedProvider, $"critic: {ex.Message}"));
             return null;
         }
+    }
+
+    /// <summary>
+    /// The read-only call of the critic on one provider: the model, the reasoning level and the executable the
+    /// configuration gives it. <paramref name="executable"/> replaces the configured one of a CLI.
+    /// </summary>
+    private TextCompletionRequest CompletionRequest(
+        string provider, string repoPath, string prompt, string schema, string? model, string? executable)
+    {
+        var o = options.Value;
+        provider = provider.ToLowerInvariant();
+        var chosen = provider switch
+        {
+            "claude" => model ?? o.Lead.Model,
+            "gemini" => string.IsNullOrWhiteSpace(model) ? gemini?.CriticModel : model.Trim(),
+            "openrouter" => string.IsNullOrWhiteSpace(o.OpenRouter.CriticModel) ? null : o.OpenRouter.CriticModel.Trim(),
+            _ => model,
+        };
+        return new TextCompletionRequest(
+            prompt, schema, TimeSpan.FromSeconds(Math.Max(5, o.Critic.TimeoutSeconds)),
+            Model: chosen, WorkingDirectory: repoPath, Executable: string.IsNullOrWhiteSpace(executable) ? null : executable,
+            Effort: provider == "gemini" ? gemini?.CriticEffort : null, StablePrefix: true);
     }
 
     /// <summary>
@@ -300,12 +283,8 @@ public sealed class DiffCritic(
             return false;
         if (health is not null && !health.IsAvailable(provider))
             return false;
-        if (provider == "ollama")
-            return ollama is { IsEnabled: true };
-        if (provider == "gemini")
-            return gemini is { IsAvailable: true };
-        if (provider == "openrouter")
-            return openRouter is { IsEnabled: true };
+        if (provider is "ollama" or "gemini" or "openrouter")
+            return completions.Find(provider) is { IsAvailable: true };
         if (budget is null)
             return true;
         try
@@ -330,8 +309,7 @@ public sealed class DiffCritic(
     internal async Task<string?> RunReadOnlyAsync(
         string provider, string repoPath, string prompt, string schema, CancellationToken ct)
     {
-        var o = options.Value;
-        var critic = o.Critic;
+        var critic = options.Value.Critic;
         provider = provider.Trim().ToLowerInvariant();
         try
         {
@@ -339,104 +317,22 @@ public sealed class DiffCritic(
                 return null;
 
             var isCriticProvider = string.Equals(provider, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
-            var model = isCriticProvider ? critic.Model : null;
-            var isOllama = provider == "ollama";
-            var isGemini = provider == "gemini";
-            var isOpenRouter = provider == "openrouter";
-            var viaAppServer = appServer is not null && provider == "codex";
-            var acpWorker = workers?.Find(provider) as AcpWorker;
-            string? exe = null;
-            if (!isOllama && !isGemini && !isOpenRouter && !viaAppServer && acpWorker is null)
-            {
-                var exeName = isCriticProvider && !string.IsNullOrWhiteSpace(critic.Executable)
-                    ? critic.Executable!
-                    : provider switch
-                    {
-                        "codex" => o.CodexExecutable,
-                        "claude" => o.Lead.Executable,
-                        "dsh" => o.Dsh.Executable,
-                        _ => provider,
-                    };
-                exe = ExecutableResolver.Resolve(exeName);
-                if (exe is null)
-                {
-                    logger?.LogInformation("Read-only run skipped: executable '{Exe}' for provider '{Provider}' not found.", exeName, provider);
-                    return null;
-                }
-            }
+            if (completions.Find(provider) is not { } completion)
+                return null;
 
-            var timeout = TimeSpan.FromSeconds(Math.Max(5, critic.TimeoutSeconds));
             using var lease = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
-            switch (provider)
-            {
-                case "codex":
-                    return viaAppServer
-                        ? (await RunCodexAppServerAsync(appServer!, repoPath, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw
-                        : (await RunCodexAsync(exe!, repoPath, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
-                case "claude":
-                    return (await RunClaudeAsync(exe!, repoPath, prompt, schema, model ?? o.Lead.Model, timeout, ct).ConfigureAwait(false)).Raw;
-                case "dsh":
-                    return (await RunDshAsync(exe!, repoPath, prompt, schema, o.Dsh.Price, timeout, ct).ConfigureAwait(false)).Raw;
-                case "ollama":
-                    return (await RunOllamaAsync(ollama, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
-                case "gemini":
-                    return (await RunGeminiAsync(gemini, prompt, schema, model, timeout, ct).ConfigureAwait(false)).Raw;
-                case "openrouter":
-                    return (await RunOpenRouterAsync(openRouter, prompt, schema, o.OpenRouter.CriticModel, timeout, ct).ConfigureAwait(false)).Raw;
-                default:
-                    return acpWorker is not null
-                        ? (await RunAcpAsync(acpWorker, repoPath, prompt, schema, timeout, ct).ConfigureAwait(false)).Raw
-                        : null;
-            }
+            var result = await completion.CompleteAsync(
+                CompletionRequest(provider, repoPath, prompt, schema, isCriticProvider ? critic.Model : null,
+                    isCriticProvider ? critic.Executable : null), ct).ConfigureAwait(false);
+            if (result.NotRun)
+                logger?.LogInformation("Read-only run skipped: provider '{Provider}' did not run ({Reason}).", provider, result.Error);
+            return result.Raw;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger?.LogWarning(ex, "Read-only run ({Provider}) failed.", provider);
             return null;
         }
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunOllamaAsync(
-        IOllamaClient? ollama, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        if (ollama is null || !ollama.IsEnabled)
-            return (null, null, null);
-        var resp = await ollama.ChatAsync(prompt, schema, timeout, ct, model: model).ConfigureAwait(false);
-        return (resp.Content, resp.Tokens, 0m);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunGeminiAsync(
-        IGeminiClient? gemini, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        if (gemini is null || !gemini.IsAvailable)
-            return (null, null, null);
-        var effectiveModel = string.IsNullOrWhiteSpace(model) ? gemini.CriticModel : model.Trim();
-        var resp = await gemini.GenerateAsync(prompt, schema, timeout, ct, model: effectiveModel, googleSearch: false,
-            thinkingLevel: gemini.CriticEffort).ConfigureAwait(false);
-        return (resp.Content, resp.Tokens, resp.CostUsd);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunOpenRouterAsync(
-        IOpenRouterClient? openRouter, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        if (openRouter is null || !openRouter.IsEnabled)
-            return (null, null, null);
-        var effectiveModel = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
-        var resp = await openRouter.ChatAsync(prompt, schema, timeout, ct, effectiveModel).ConfigureAwait(false);
-        return (resp.Content, resp.Tokens, 0m);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunAcpAsync(
-        AcpWorker worker, string repoPath, string prompt, string schema, TimeSpan timeout, CancellationToken ct)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine(WorkerPrompts.ReadOnly).AppendLine();
-        sb.Append(prompt).AppendLine();
-        sb.AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
-        var res = await worker.RunAsync(repoPath, sb.ToString(), timeout, _ => ValueTask.CompletedTask, ct).ConfigureAwait(false);
-        if (res.TimedOut || res.Cancelled || res.ExitCode != 0 || string.IsNullOrWhiteSpace(res.FinalMessage))
-            return (null, res.Tokens, res.EstimatedCostUsd);
-        return (DshLead.ExtractJson(res.FinalMessage), res.Tokens, res.EstimatedCostUsd);
     }
 
     private static readonly string[] GeneratedFileNames =["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
@@ -519,19 +415,38 @@ public sealed class DiffCritic(
         return i >= 0 ? header[(i + marker.Length)..].Trim() : header.Replace("diff --git ", "").Trim();
     }
 
-    public static string BuildPrompt(CriticRequest request, int maxDiffChars)
-    {
-        var filtered = FilterDiff(request.Diff, out var omitted);
-        var diff = filtered.Length > maxDiffChars && maxDiffChars > 0
-            ? filtered[..maxDiffChars] + "\n...[diff truncated]..."
-            : filtered;
-        if (omitted.Count > 0)
-            diff = $"[Not shown (lockfiles/generated files): {string.Join(", ", omitted)}]\n" + diff;
+    /// <summary>Calls to the critic per review, at most; files past them are named in a warning, never dropped in silence.</summary>
+    private const int MaxParts = 8;
 
+    /// <summary>The prompt of the first part of the review (the only one when the diff fits in <paramref name="maxDiffChars"/>).</summary>
+    public static string BuildPrompt(CriticRequest request, int maxDiffChars) =>
+        BuildPrompts(request, maxDiffChars, out _)[0].Prompt;
+
+    /// <summary>
+    /// One prompt per part of the diff, each with whole files up to <paramref name="maxDiffChars"/>. A large delivery used to
+    /// be cut at that size and approved with most of its files unseen.
+    /// </summary>
+    /// <param name="unreviewed">Files that did not fit in <see cref="MaxParts"/> parts.</param>
+    public static IReadOnlyList<(string Prompt, IReadOnlyList<string> Files)> BuildPrompts(
+        CriticRequest request, int maxDiffChars, out IReadOnlyList<string> unreviewed)
+    {
+        var parts = SplitDiff(FilterDiff(request.Diff, out var omitted), maxDiffChars);
+        var shown = parts.Take(MaxParts).ToList();
+        var seen = shown.SelectMany(p => p.Files).ToHashSet(StringComparer.Ordinal);
+        unreviewed = parts.Skip(MaxParts).SelectMany(p => p.Files).Where(f => !seen.Contains(f)).Distinct().ToList();
+        var all = parts.SelectMany(p => p.Files).Distinct().ToList();
+        return shown.Select((p, i) => (PartPrompt(request, p, i + 1, shown.Count, all, omitted), p.Files)).ToList();
+    }
+
+    private static string PartPrompt(
+        CriticRequest request, DiffPart part, int number, int total, IReadOnlyList<string> allFiles, IReadOnlyList<string> omitted)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("You are an independent senior code reviewer examining the git diff produced by a coding agent.");
         sb.AppendLine("Identify only real bugs, regressions, security issues, missing edge cases, or violated requirements.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");
+        sb.AppendLine("Go through the original request one requirement at a time, with its exact conditions (\"never\", \"every\", \"before X\", limits). A requirement the diff breaks or does only in part is a 'blocking' finding.");
+        sb.AppendLine("Passing tests prove nothing here: the agent wrote them. Check first what they tend to miss: secrets and personal data in logs, events and error messages (under every field name and format they arrive in), checks that run after the data was already used, and how the changed parts connect (the new code is really called on every path, the same rule is applied in every place, configuration reaches where it is read).");
         sb.AppendLine();
         sb.AppendLine("## Original request");
         sb.AppendLine(request.Prompt.Trim());
@@ -545,18 +460,116 @@ public sealed class DiffCritic(
             sb.AppendLine("Report this as a 'blocking' finding unless the original request justifies changing those tests.");
             sb.AppendLine();
         }
+        if (total > 1)
+        {
+            sb.AppendLine($"## Part {number} of {total}");
+            sb.AppendLine("The diff is reviewed in parts and you see one of them. Do not report a requirement as missing when another file of the change may hold it. Files of the whole change:");
+            foreach (var file in allFiles)
+                sb.AppendLine($"- {file}");
+            sb.AppendLine();
+        }
         sb.AppendLine("## Diff");
         sb.AppendLine("```diff");
-        sb.AppendLine(diff);
+        if (omitted.Count > 0)
+            sb.AppendLine($"[Not shown (lockfiles/generated files): {string.Join(", ", omitted)}]");
+        sb.AppendLine(part.Text);
         sb.AppendLine("```");
         return sb.ToString();
+    }
+
+    private sealed record DiffPart(string Text, IReadOnlyList<string> Files);
+
+    /// <summary>Packs the files of the diff, in order, in parts of up to <paramref name="max"/> characters; a larger file is cut between lines.</summary>
+    private static List<DiffPart> SplitDiff(string diff, int max)
+    {
+        if (max <= 0 || diff.Length <= max)
+            return [new DiffPart(diff, FilesOf(diff))];
+
+        var parts = new List<DiffPart>();
+        var text = new StringBuilder();
+        var files = new List<string>();
+        void Close()
+        {
+            if (text.Length > 0)
+                parts.Add(new DiffPart(text.ToString().TrimEnd('\n'), [.. files]));
+            text.Clear();
+            files.Clear();
+        }
+
+        foreach (var section in Sections(diff))
+        {
+            var header = section[..section.IndexOf('\n')];
+            var path = header.StartsWith("diff --git ", StringComparison.Ordinal) ? PathOf(header) : null;
+            if (text.Length > 0 && text.Length + section.Length > max)
+                Close();
+            if (path is not null)
+                files.Add(path);
+            foreach (var line in section.TrimEnd('\n').Split('\n'))
+            {
+                if (text.Length > 0 && text.Length + line.Length + 1 > max)
+                {
+                    Close();
+                    if (path is not null)
+                    {
+                        files.Add(path);
+                        text.Append(header).Append(" (continued)\n");
+                    }
+                }
+                text.Append(line).Append('\n');
+            }
+        }
+        Close();
+        return parts;
+    }
+
+    private static List<string> FilesOf(string diff) =>
+        Sections(diff).Select(s => s[..s.IndexOf('\n')])
+            .Where(h => h.StartsWith("diff --git ", StringComparison.Ordinal)).Select(PathOf).ToList();
+
+    /// <summary>The diff cut at each "diff --git" header; every section ends with a line break.</summary>
+    private static List<string> Sections(string diff)
+    {
+        var sections = new List<string>();
+        var current = new StringBuilder();
+        foreach (var line in diff.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal) && current.Length > 0)
+            {
+                sections.Add(current.ToString());
+                current.Clear();
+            }
+            current.Append(line).Append('\n');
+        }
+        sections.Add(current.ToString());
+        return sections;
+    }
+
+    /// <summary>One review out of the reviews of the parts: approved only when all are, with what was left unseen as a warning.</summary>
+    private static CriticReview Merge(
+        IReadOnlyList<CriticReview> parts, IReadOnlyList<string> unreviewed, string provider, long durationMs)
+    {
+        if (parts is [var only] && unreviewed.Count == 0)
+            return only;
+
+        var findings = parts.SelectMany(p => p.Findings).Distinct().ToList();
+        if (unreviewed.Count > 0)
+            findings.Add(new CriticFinding("warning", "", $"Arquivos fora da revisão (diff grande ou falha do revisor): {string.Join(", ", unreviewed.Distinct())}"));
+        var tokens = parts.Select(p => p.Tokens).OfType<TokenUsage>().ToList();
+        return new CriticReview(
+            parts.All(p => p.Approved),
+            string.Join("\n", parts.Select(p => p.Summary).Where(s => s.Length > 0)),
+            findings,
+            provider,
+            durationMs,
+            tokens.Count > 0 ? tokens.Aggregate((x, y) => x.Add(y)) : null,
+            parts.Any(p => p.CostUsd is not null) ? parts.Sum(p => p.CostUsd ?? 0m) : null);
     }
 
     public static CriticReview? ParseReview(string raw, string provider, long durationMs)
     {
         try
         {
-            var json = DshLead.ExtractJson(raw);
+            var json = JsonText.Extract(raw);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -567,7 +580,7 @@ public sealed class DiffCritic(
             else if (root.TryGetProperty("result", out var resultEl) && resultEl.ValueKind == JsonValueKind.String
                 && resultEl.GetString() is { Length: > 0 } inner)
             {
-                using var innerDoc = JsonDocument.Parse(DshLead.ExtractJson(inner));
+                using var innerDoc = JsonDocument.Parse(JsonText.Extract(inner));
                 return ParseObject(innerDoc.RootElement, provider, durationMs);
             }
 
@@ -614,102 +627,5 @@ public sealed class DiffCritic(
         }
 
         return new CriticReview(approved, summary, findings, provider, durationMs);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAppServerAsync(
-        CodexAppServerClient client, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        var sb = new StringBuilder(prompt);
-        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
-        var settings = string.IsNullOrWhiteSpace(model) ? null : new WorkerSettings(model);
-        var turn = await client.RunTurnAsync(
-            RealPath.Resolve(repoPath), sb.ToString(), readOnly: true, settings,
-            _ => ValueTask.CompletedTask, timeout, ct).ConfigureAwait(false);
-        return turn.Completed && !turn.TimedOut && !turn.Cancelled ? (turn.FinalMessage, turn.Tokens) : (null, turn.Tokens);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens)> RunCodexAsync(
-        string exe, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        var id = Guid.NewGuid().ToString("N");
-        var schemaPath = Path.Combine(Path.GetTempPath(), $"capataz-critic-schema-{id}.json");
-        var outputPath = Path.Combine(Path.GetTempPath(), $"capataz-critic-out-{id}.json");
-        try
-        {
-            await File.WriteAllTextAsync(schemaPath, schema, ct).ConfigureAwait(false);
-            var repo = RealPath.Resolve(repoPath);
-            var args = new List<string>
-            {
-                "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
-                "--output-schema", schemaPath, "-o", outputPath, "-C", repo,
-            };
-            if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
-            args.Add("-");
-
-            var acc = new CodexRunAccumulator();
-            var result = await ProcessRunner.RunAsync(
-                new ProcessSpec { FileName = exe, Arguments = args, WorkingDirectory = repo, StandardInput = prompt },
-                line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text); return ValueTask.CompletedTask; },
-                timeout, ct).ConfigureAwait(false);
-
-            if (result.TimedOut || result.Cancelled || result.ExitCode != 0)
-                return (null, acc.Usage);
-            return (File.Exists(outputPath)
-                ? await File.ReadAllTextAsync(outputPath, ct).ConfigureAwait(false)
-                : acc.FinalMessage, acc.Usage);
-        }
-        finally
-        {
-            try { File.Delete(schemaPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            try { File.Delete(outputPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunClaudeAsync(
-        string exe, string repoPath, string prompt, string schema, string? model, TimeSpan timeout, CancellationToken ct)
-    {
-        var args = new List<string> { "-p", "--output-format", "json", "--json-schema", schema, "--tools", "", "--safe-mode", "--no-session-persistence" };
-        if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
-
-        var stdout = new StringBuilder();
-        var result = await ProcessRunner.RunAsync(
-            new ProcessSpec
-            {
-                FileName = exe,
-                Arguments = args,
-                WorkingDirectory = RealPath.Resolve(repoPath),
-                StandardInput = prompt,
-                Environment = ClaudeEnvironment.Overrides(stablePrefix: true),
-            },
-            line => { if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text); return ValueTask.CompletedTask; },
-            timeout, ct).ConfigureAwait(false);
-
-        if (result.TimedOut || result.Cancelled || result.ExitCode != 0)
-            return (null, null, null);
-        var raw = stdout.ToString();
-        var parsed = ClaudeWorker.Parse(raw);
-        return (raw, parsed.Tokens, parsed.CostUsd);
-    }
-
-    private static async Task<(string? Raw, TokenUsage? Tokens, decimal? Cost)> RunDshAsync(
-        string exe, string repoPath, string prompt, string schema, ModelPrice price, TimeSpan timeout, CancellationToken ct)
-    {
-        var sb = new StringBuilder(prompt);
-        sb.AppendLine().AppendLine("Respond ONLY with a single JSON object matching this schema:").AppendLine(schema);
-        var acc = new DshRunAccumulator(price);
-        var result = await ProcessRunner.RunAsync(
-            new ProcessSpec
-            {
-                FileName = exe,
-                Arguments = ["--profile", "headless", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"],
-                WorkingDirectory = RealPath.Resolve(repoPath),
-                StandardInput = sb.ToString(),
-            },
-            line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text, DateTimeOffset.UtcNow); return ValueTask.CompletedTask; },
-            timeout, ct).ConfigureAwait(false);
-
-        return result.TimedOut || result.Cancelled || (result.ExitCode != 0 && !acc.FinalSeen)
-            ? (null, acc.Usage, acc.EstimatedCostUsd)
-            : (acc.FinalMessage, acc.Usage, acc.EstimatedCostUsd);
     }
 }

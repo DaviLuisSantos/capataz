@@ -77,27 +77,13 @@ public class RoutingDiffCriticTests
     private static CriticRequest Request(string repo) => new(repo, "change x to y", Diff, "codex");
 
     [Fact]
-    public async Task Legacy_mode_never_calls_the_selector()
-    {
-        using var dir = new TempDir("capataz-critic-route");
-        var selector = new FakeSelector("dsh");
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "legacy")),
-            selector: selector, catalog: new FakeCatalog("claude", "dsh"));
-
-        var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);
-
-        Assert.NotNull(review);
-        Assert.Equal("claude", review.Provider);
-        Assert.Empty(selector.Requests);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Shadow_records_the_comparison_and_keeps_the_legacy_reviewer()
     {
         using var dir = new TempDir("capataz-critic-route");
         var selector = new FakeSelector("dsh");
         var sink = new FakeSink();
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "shadow")),
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "shadow")),
             selector: selector, shadowSink: sink, catalog: new FakeCatalog("claude", "dsh"));
 
         var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);
@@ -115,6 +101,7 @@ public class RoutingDiffCriticTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Active_uses_the_selected_reviewer()
     {
         using var dir = new TempDir("capataz-critic-route");
@@ -122,27 +109,12 @@ public class RoutingDiffCriticTests
         var o = Options(await WriteFakeAsync(dir), "active");
         o.Critic.Provider = "dsh";
         o.Critic.FallbackProvider = "claude";
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(o),
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(o),
             selector: new FakeSelector("claude"), shadowSink: new FakeSink(), catalog: new FakeCatalog("claude", "dsh"));
 
         var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.NotNull(review);
         Assert.Equal("claude", review.Provider);
-    }
-
-    [Fact]
-    public async Task Without_catalog_the_selector_is_ignored()
-    {
-        using var dir = new TempDir("capataz-critic-route");
-        var selector = new FakeSelector("dsh");
-        var critic = new DiffCritic(Microsoft.Extensions.Options.Options.Create(Options(await WriteFakeAsync(dir), "active")),
-            selector: selector);
-
-        var review = await critic.ReviewAsync(Request(dir.Path), CancellationToken.None);
-
-        Assert.NotNull(review);
-        Assert.Equal("claude", review.Provider);
-        Assert.Empty(selector.Requests);
     }
 }

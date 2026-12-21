@@ -117,10 +117,12 @@ public static class ProcessInterrupt
     private static bool SwallowRecentInterrupt(uint ctrlType) =>
         ctrlType == CtrlCEvent && Environment.TickCount64 < Interlocked.Read(ref _swallowUntil);
 
-    /// <summary>Every process below <paramref name="root"/>, taken from /proc on Linux and from ps elsewhere; empty on failure.</summary>
-    private static List<int> Descendants(int root)
+    /// <summary>Every process below <paramref name="root"/>, from a system snapshot on Windows, /proc on Linux and ps elsewhere; empty on failure.</summary>
+    internal static List<int> Descendants(int root)
     {
-        var parents = OperatingSystem.IsLinux() ? ParentsFromProc() : ParentsFromPs();
+        var parents = OperatingSystem.IsWindows() ? ActiveProcessRegistry.ParentsFromSnapshotWindows()
+            : OperatingSystem.IsLinux() ? ParentsFromProc()
+            : ParentsFromPs();
         var children = new Dictionary<int, List<int>>();
         foreach (var (pid, ppid) in parents)
         {

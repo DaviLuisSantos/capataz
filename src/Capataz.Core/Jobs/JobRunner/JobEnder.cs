@@ -1,0 +1,75 @@
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Ends a job that did not complete: cancelled, stopped by the shutdown, escalated or handed to a human.</summary>
+internal sealed class JobEnder(
+    JobEventLog eventLog, WorktreeManager worktrees, IOptions<CapatazOptions> options, IJobEscalator escalator, ILogger logger)
+{
+    private const int EscalationOutputLines = 30;
+
+    /// <summary>
+    /// A job the user cancelled leaves no integration branch behind (a cancelled job may never be resumed); the completed
+    /// subtask branches stay for a resume. A job stopped by the shutdown keeps it: the resume deletes it.
+    /// </summary>
+    internal async Task AppendCancelledAsync(string jobId, string repo, IReadOnlyList<string> completed, CancellationToken shutdown)
+    {
+        if (shutdown.IsCancellationRequested)
+        {
+            await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(JobRunner.ShutdownReason, completed, null, null, FailureCategoryClassifier.Classify(JobRunner.ShutdownReason))).ConfigureAwait(false);
+            return;
+        }
+
+        await DeleteIntegrationBranchAsync(jobId, repo).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(JobRunner.CancelledReason, completed)).ConfigureAwait(false);
+    }
+
+    /// <summary>A failed cleanup is logged and does not change the job's result.</summary>
+    private async Task DeleteIntegrationBranchAsync(string jobId, string repo)
+    {
+        var branch = JobIntegrator.BranchName(jobId);
+        try
+        {
+            if (await worktrees.BranchExistsAsync(repo, branch, CancellationToken.None).ConfigureAwait(false))
+                await worktrees.DeleteBranchAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId} could not delete the branch {Branch}", jobId, branch);
+        }
+    }
+
+    internal async Task FailNeedsHumanAsync(
+        string jobId, JobCreated job, IReadOnlyList<string> completed, string detail, IReadOnlyList<string> lastOutput)
+    {
+        logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
+        await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(JobRunner.NeedsHuman, completed, JobRunner.NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(detail))).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A job that skipped the plan and failed gets one planned retry as a new job. The job.escalated event is written
+    /// before the terminal job.failed, so whoever reads the finished job already sees where it went.
+    /// </summary>
+    internal async Task EscalateAsync(string jobId, JobCreated job, string reason, IReadOnlyList<string> lastOutput)
+    {
+        if (escalator is null || job.Question || !job.SkipPlan || !job.EscalateOnFailure || !options.Value.Lead.EscalateSkipPlanFailures)
+            return;
+
+        try
+        {
+            var newJobId = await escalator.EscalateAsync(
+                jobId, job, reason, [.. lastOutput.TakeLast(EscalationOutputLines)], CancellationToken.None).ConfigureAwait(false);
+            if (newJobId is not null)
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobEscalated, new JobEscalated(newJobId, reason)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId} could not be escalated", jobId);
+        }
+    }
+}

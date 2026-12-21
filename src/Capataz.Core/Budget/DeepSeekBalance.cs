@@ -4,15 +4,6 @@ using System.Text.Json;
 
 namespace Capataz.Core.Budget;
 
-public enum BalanceState { Unknown, Available, Empty }
-
-/// <summary>Whether a pay-per-use worker's account can pay for a run, read before the worker is offered or started.</summary>
-public interface IWorkerBalance
-{
-    /// <summary>Unknown for a worker without a balance to read, and whenever the reading fails: that never excludes.</summary>
-    Task<BalanceState> CheckAsync(string worker, CancellationToken ct);
-}
-
 /// <summary>
 /// The DeepSeek balance behind dsh (<c>GET /user/balance</c>), with the key dsh itself reads from the environment.
 /// Each reading is kept for <see cref="DshOptions.BalanceCacheSeconds"/>; a failed one for a minute at most.
@@ -30,7 +21,10 @@ public sealed class DeepSeekBalance : IWorkerBalance
 
     private sealed record Reading(BalanceState State, IReadOnlyList<UsageAmount>? Amounts);
 
-    public DeepSeekBalance(DshOptions options, HttpClient? http = null, TimeProvider? time = null,
+    public DeepSeekBalance(
+        DshOptions options,
+        TimeProvider time,
+        HttpClient? http = null,
         Func<string, string?>? environment = null)
     {
         _options = options;

@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to Capataz will be documented in this file.
+
+## [Unreleased]
+
+### Added
+
+- Windows installer `capataz-<version>-win-x64-setup.exe` (Inno Setup, `scripts/Capataz.iss`), built by `Pack-Capataz.ps1`, attached to each release and listed in `SHA256SUMS`.
+- Release workflow prepared to sign `capataz.exe`, `capataz-desktop.exe` and the setup.exe with SignPath (only when the SignPath variables are set), and to generate the winget manifest `DaviLuisSantos.Capataz`, submitted only for final versions. See `docs/code-signing.md` and `docs/privacy.md`.
+- `Pack-Capataz.ps1 -Stage All|Publish|Setup|Package` and `scripts/New-WingetManifest.ps1`.
+- Portuguese and English in the Web UI, the CLI and the desktop app (`--lang`, `CAPATAZ_LANG` or the system language).
+- New icon, a foreman in a wide-brimmed hat. In the app it follows the theme, or stays in the brand colours.
+- Presentation page at https://capataz.daviluis.dev/, in Portuguese and English.
+- The setup.exe shows a privacy notice and supports silent removal (`QuietUninstallString`, keeps the data).
+
+### Changed
+
+- `capataz mcp`: the job tools answer with a summary and the next step instead of the whole state (`full: true` brings it back), warn when a result was not verified, and refuse unknown or mistyped arguments. The server now sends usage instructions, describes every parameter and marks read-only and destructive tools.
+- `capataz_create_job` requires `question`, returns the existing job when a request is repeated (`duplicate: true`), and its jobs are left out of the `Router:PlanTrialRate` draw.
+- A request with `question: false` that the router took for a question now gets the plan a cheap worker needs, as any routed change.
+- Executables and installers identify the publisher as `Davi Luis` and the product as `Capataz`.
+- The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
+- The diff critic reviews a large diff in up to 8 parts instead of cutting it, and names the files that did not fit.
+- The lead's plan covers every occurrence, null values, security and tests.
+
+### Fixed
+
+- The answer to a question cites the files in the repository, not in the temporary worktree it was answered from.
+- `capataz doctor` shows the real state of `Gemini:FreeTierOnly`; it always said off.
+
+## [0.1.0-beta.3] - 2026-12-18
+
+### Fixed
+
+- `install.sh` finds the releases again: the GitHub API returns the JSON on one line.
+- `install.ps1` finds the releases on Windows PowerShell 5.1.
+- Linux: `capataz update` run inside a clone of Capataz updates the installed package instead of refusing.
+- `capataz update --wait` no longer waits 10 minutes when the update is cancelled right away.
+
+
+## [0.1.0-beta.2] - 2026-12-18
+
+### Added
+
+- One-line install: `install.ps1` (Windows: `PATH`, Start menu shortcut, "Installed apps" entry) and `install.sh` (Linux), attached to each release with `SHA256SUMS` and `release.json`.
+- `capataz update` rewritten in C#: release channels (`Update:Channel`, `stable` or `beta`), `--version`, `--check`, `--rollback`, `--status`, SHA-256 check of the package, previous version kept in `previous\`.
+- Database backup before pending migrations (the 3 newest are kept), restored by `capataz update --rollback`.
+- `capataz uninstall [--keep-data] [--yes]`.
+- New-version notice in `capataz status`, the Web UI and the desktop app (`Update:Check`, `GET /admin/update/available`).
+
+### Changed
+
+- `Update-Capataz.ps1 -FromRelease` now calls `capataz.exe update --wait`.
+
+## [0.1.0-beta.1] - Public Beta
+
+Initial public beta release of Capataz, a local orchestrator for coding agents.
+
+### Added
+
+- **Orchestration & Routing**:
+  - Autonomous request router deciding between direct answers, single-worker execution (`--skip-plan`), or lead-planned subtask graphs.
+  - Lead planning support (Claude CLI, DeepSeek via `dsh`, and configurable providers).
+  - Isolated git worktree and branch per subtask (`capataz/job-{id}/{subtask}`), merged into an integration branch (`capataz/job-{id}/integration`).
+  - Optional multi-worker race mode (`--race 2|3`), context-window routing (`Capataz:ContextRouting`), bug reproduction verification (`--repro`), and optional diff reviewer.
+- **Workers & Providers**:
+  - Support for DeepSeek (`dsh`), Codex CLI, Claude CLI, Gemini, OpenRouter / OpenCode, Antigravity, and `AcpWorker`, with automatic provider detection and worker failover.
+- **Verification & Repair**:
+  - Backend-managed build and test verification in a separate clean worktree with timeouts (workers only edit).
+  - Two-tier automatic repair (cheaper worker first, then Claude escalation) with `needs_human` fallback preserving branches on exhaustion.
+- **Interfaces & Platform**:
+  - HTTP API, SSE event stream, and append-only SQLite event log with job resume support (`POST /jobs/{id}/resume`).
+  - CLI (`capataz`), Web UI (session grid, inbox, statistics), and Windows desktop app (`capataz-desktop.exe`).
+  - Budget tracking and monthly/call limits, telemetry/statistics (`capataz stats`), MCP server, webhooks, per-project auto-merge, and self-updater (`capataz update`).
+  - Pre-built self-contained x64 packages for Windows (`win-x64.zip`) and Linux (`linux-x64.tar.gz`).

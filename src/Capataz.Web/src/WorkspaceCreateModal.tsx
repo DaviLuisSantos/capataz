@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { createWorkspaceModalOpen, loadMcpServers, createWorkspace, openWorkspaceHub } from './workspaces';
 import { newSession, openPicker, picker } from './store';
 import { Icon } from './ui';
+import { t } from './i18n';
 import type { McpServerCatalogItem, WorkspaceMode, MemoryMode } from './types';
 
 export function WorkspaceCreateModal() {
@@ -54,7 +55,7 @@ function WorkspaceCreateModalBody() {
   };
 
   const validate = () => {
-    if (!name.trim()) { setError('Nome é obrigatório'); return false; }
+    if (!name.trim()) { setError(t('boards.create.nameRequired')); return false; }
     return true;
   };
 
@@ -73,7 +74,7 @@ function WorkspaceCreateModalBody() {
         mcpServers: mcpServers.length > 0 ? mcpServers : null,
       });
 
-      if (!detail) { setError('Falha ao criar projeto'); return; }
+      if (!detail) { setError(t('boards.create.failed')); return; }
 
       close();
 
@@ -83,7 +84,7 @@ function WorkspaceCreateModalBody() {
         openWorkspaceHub(detail.workspace.id);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao criar projeto');
+      setError(e instanceof Error ? e.message : t('boards.create.error'));
     } finally {
       setSubmitting(false);
     }
@@ -91,32 +92,32 @@ function WorkspaceCreateModalBody() {
 
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="modal" role="dialog" aria-modal="true" aria-label="Criar projeto">
-        <h3 style={{ margin: '0 0 16px' }}>Novo projeto</h3>
+      <div class="modal" role="dialog" aria-modal="true" aria-label={t('boards.create.dialogAria')}>
+        <h3 style={{ margin: '0 0 16px' }}>{t('boards.create.title')}</h3>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div class="wc-field">
-            <label class="wc-field-label" htmlFor="wc-name">Nome *</label>
+            <label class="wc-field-label" htmlFor="wc-name">{t('boards.create.name')}</label>
             <input
               ref={nameInputRef}
               id="wc-name"
               class="field"
               value={name}
               onInput={(e) => { setName(e.currentTarget.value); setError(''); }}
-              placeholder="Meu projeto"
+              placeholder={t('boards.create.namePlaceholder')}
               autoComplete="off"
               aria-required="true"
             />
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label" htmlFor="wc-desc">Descrição</label>
+            <label class="wc-field-label" htmlFor="wc-desc">{t('boards.create.description')}</label>
             <textarea
               id="wc-desc"
               class="field"
               value={description}
               onInput={(e) => setDescription(e.currentTarget.value)}
-              placeholder="Descrição opcional do projeto"
+              placeholder={t('boards.create.descriptionPlaceholder')}
               rows={2}
               style={{ resize: 'vertical', minHeight: '56px' }}
             />
@@ -126,32 +127,32 @@ function WorkspaceCreateModalBody() {
             <label class="wc-check">
               <input type="checkbox" checked={defaultMode === 'chat'}
                 onChange={(e) => setDefaultMode(e.currentTarget.checked ? 'chat' : 'code')} />
-              Começar em Só conversar
+              {t('boards.create.startInTalk')}
             </label>
             <p class="wc-hint">
               {defaultMode === 'chat'
-                ? 'As sessões começam sem alterar arquivos. O modo pode ser trocado a qualquer momento.'
-                : 'As sessões começam em Auto: o Capataz decide se responde ou altera.'}
+                ? t('boards.create.talkHint')
+                : t('boards.create.autoHint')}
             </p>
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label" htmlFor="wc-repo">Pasta / Repositório (opcional)</label>
+            <label class="wc-field-label" htmlFor="wc-repo">{t('boards.create.folder')}</label>
             <div class="wc-repo-row">
               <input
                 id="wc-repo"
                 class="field mono wc-repo-input"
                 value={repoPath ?? ''}
                 readOnly
-                placeholder={repoPath ? '' : 'Nenhum repositório selecionado'}
-                aria-label="Caminho do repositório"
+                placeholder={repoPath ? '' : t('boards.create.noRepo')}
+                aria-label={t('boards.create.repoPathAria')}
               />
               <button type="button" class="btn btn-sm" onClick={handleRepoPick} disabled={submitting}>
-                <Icon name="folder" size={14} /> {repoPath ? 'Alterar' : 'Escolher'}
+                <Icon name="folder" size={14} /> {repoPath ? t('boards.create.change') : t('boards.create.choose')}
               </button>
               {repoPath && (
                 <button type="button" class="btn btn-sm btn-danger" onClick={handleClearRepo} disabled={submitting}
-                  aria-label="Remover repositório" title="Remover repositório">
+                  aria-label={t('boards.create.removeRepo')} title={t('boards.create.removeRepo')}>
                   <Icon name="close" size={14} />
                 </button>
               )}
@@ -162,30 +163,30 @@ function WorkspaceCreateModalBody() {
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label">Modo de memória</label>
-            <div class="wc-seg" role="radiogroup" aria-label="Modo de memória">
+            <label class="wc-field-label">{t('boards.create.memoryMode')}</label>
+            <div class="wc-seg" role="radiogroup" aria-label={t('boards.create.memoryMode')}>
               <button type="button" role="radio" aria-checked={memoryMode === 'inherit'}
                 class={`wc-seg-btn${memoryMode === 'inherit' ? ' sel' : ''}`}
                 onClick={() => setMemoryMode('inherit')}>
-                Herdar (inherit)
+                {t('boards.create.memoryInherit')}
               </button>
               <button type="button" role="radio" aria-checked={memoryMode === 'project_only'}
                 class={`wc-seg-btn${memoryMode === 'project_only' ? ' sel' : ''}`}
                 onClick={() => setMemoryMode('project_only')}>
-                Apenas projeto (project_only)
+                {t('boards.create.memoryProjectOnly')}
               </button>
             </div>
             <p class="wc-hint">
               {memoryMode === 'inherit'
-                ? 'As sessões herdam o contexto global + contexto do projeto'
-                : 'As sessões usam apenas o contexto deste projeto'}
+                ? t('boards.create.inheritHint')
+                : t('boards.create.projectOnlyHint')}
             </p>
           </div>
 
           <div class="wc-field">
-            <label class="wc-field-label">Servidores MCP</label>
+            <label class="wc-field-label">{t('boards.create.mcpServers')}</label>
             {mcpCatalog.length === 0 ? (
-              <p class="muted">Nenhum servidor MCP configurado no servidor.</p>
+              <p class="muted">{t('boards.create.noMcpServers')}</p>
             ) : (
               <div class="wc-mcp-list">
                 {mcpCatalog.map(s => (
@@ -202,18 +203,18 @@ function WorkspaceCreateModalBody() {
               </div>
             )}
             <p class="wc-hint">
-              Os MCPs ativados são injetados nas sessões de chat deste projeto.
+              {t('boards.create.mcpHelp')}
             </p>
           </div>
         </div>
 
         <div class="modal-btns" style={{ marginTop: '20px', display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-          <button type="button" class="btn" onClick={close} disabled={submitting}>Cancelar</button>
+          <button type="button" class="btn" onClick={close} disabled={submitting}>{t('boards.create.cancel')}</button>
           <button type="button" class="btn btn-primary" onClick={() => handleSubmit(false)} disabled={submitting || !name.trim()}>
-            {submitting ? 'Criando…' : 'Criar e abrir Hub'}
+            {submitting ? t('boards.create.creating') : t('boards.create.createAndOpen')}
           </button>
           <button type="button" class="btn btn-primary" onClick={() => handleSubmit(true)} disabled={submitting || !name.trim()}>
-            {submitting ? 'Criando…' : 'Criar e iniciar sessão'}
+            {submitting ? t('boards.create.creating') : t('boards.create.createAndStart')}
           </button>
         </div>
       </div>

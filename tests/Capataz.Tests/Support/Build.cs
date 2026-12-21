@@ -1,0 +1,756 @@
+using Capataz.Core.Api;
+using Capataz.Server;
+using Microsoft.EntityFrameworkCore;
+using Capataz.Core;
+using Capataz.Core.Budget;
+using Capataz.Core.Completions;
+using Capataz.Core.Config;
+using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core.Memory;
+using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
+using Capataz.Core.Projects;
+using Capataz.Core.Routing;
+using Capataz.Core.Stats;
+using Capataz.Core.Streaming;
+using Capataz.Core.Verification;
+using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests.Support;
+
+/// <summary>The orchestration classes with what a test does not care about filled in.</summary>
+internal static class Build
+{
+    public static JobScheduler JobScheduler(
+        ISubtaskRunner runner,
+        IEventStore store,
+        IRepairEngine repair,
+        IBudgetGuard? budget = null,
+        IModelPolicy? policy = null,
+        IWorkerCatalog? catalog = null,
+        IWorkerHealth? health = null,
+        WorktreeManager? worktrees = null,
+        IOptions<CapatazOptions>? options = null,
+        IQuotaReservations? reservations = null,
+        IScout? scout = null,
+        IDiffCritic? waveCritic = null,
+        WaveVerifier? waveVerifier = null,
+        IQuotaWeights? quotaWeights = null,
+        IRouteSelector? selector = null,
+        IRouteShadowSink? shadowSink = null,
+        IWorkspaceStore? workspaces = null,
+        DataPaths? paths = null,
+        IWorkerTaskList? taskList = null) =>
+        new(
+            runner: runner,
+            store: store,
+            repair: repair,
+            budget: budget!,
+            policy: policy ?? ModelPolicy(store, budget: budget!),
+            catalog: catalog!,
+            health: health!,
+            worktrees: worktrees!,
+            options: options!,
+            reservations: reservations!,
+            scout: scout!,
+            waveCritic: waveCritic!,
+            waveVerifier: waveVerifier!,
+            quotaWeights: quotaWeights!,
+            selector: selector!,
+            shadowSink: shadowSink!,
+            workspaces: workspaces!,
+            paths: paths!,
+            taskList: taskList ?? new JobTaskList(paths!, store));
+
+    public static JobRunner JobRunner(
+        ILead lead,
+        JobScheduler scheduler,
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        ILogger<JobRunner> logger,
+        JobIntegrator integrator,
+        JobVerifier verifier,
+        IRepairEngine repairEngine,
+        WorktreeManager worktrees,
+        DataPaths paths,
+        IBudgetGuard? budget = null,
+        ILead? fallbackLead = null,
+        IJobEscalator? escalator = null,
+        IRouteSignals? signals = null,
+        IWorkerCatalog? catalog = null,
+        IModelPolicy? policy = null,
+        DirectAnswerer? answerer = null,
+        GitSyncer? gitSyncer = null,
+        IssueReader? issueReader = null,
+        IDiffCritic? critic = null,
+        BranchMerger? merger = null,
+        ProjectStore? projects = null,
+        SharedWorktreePool? sharedWorktrees = null,
+        TaskEventHub? hub = null,
+        IRepoMemoryStore? memory = null,
+        IRaceTieJudge? tieJudge = null,
+        CodexAppServerClient? codexThreads = null,
+        ILeadExplorer? explorer = null,
+        Func<string, ILead?>? resolveLead = null,
+        IWebResearcher? webResearcher = null,
+        IWorkerHealth? health = null,
+        ToolCallRecorder? recorder = null,
+        IMemorySearch? memorySearch = null,
+        IEpisodeStore? episodes = null,
+        IWorkspaceStore? workspaces = null) =>
+        new(
+            lead: lead,
+            scheduler: scheduler,
+            store: store,
+            options: options,
+            logger: logger,
+            integrator: integrator,
+            verifier: verifier,
+            repairEngine: repairEngine,
+            worktrees: worktrees,
+            paths: paths,
+            budget: budget!,
+            fallbackLead: fallbackLead!,
+            escalator: escalator!,
+            signals: signals!,
+            catalog: catalog!,
+            policy: policy ?? ModelPolicy(store, options, budget, catalog),
+            answerer: answerer!,
+            gitSyncer: gitSyncer!,
+            issueReader: issueReader!,
+            critic: critic!,
+            merger: merger!,
+            projects: projects!,
+            sharedWorktrees: sharedWorktrees!,
+            hub: hub!,
+            recall: MemoryRecall(store, options, memory, memorySearch, episodes, workspaces),
+            tieJudge: tieJudge!,
+            codexThreads: codexThreads,
+            explorer: explorer!,
+            resolveLead: resolveLead,
+            webResearcher: webResearcher!,
+            health: health!,
+            recorder: recorder!);
+
+    public static RepairEngine RepairEngine(
+        WorkerRegistry workers,
+        IWorker escalation,
+        WorktreeManager worktrees,
+        Verifier verifier,
+        IEventStore store,
+        DataPaths paths,
+        IOptions<CapatazOptions> options,
+        TimeProvider? clock = null,
+        IBudgetGuard? budget = null,
+        DependencySync? dependencySync = null,
+        IModelPolicy? policy = null,
+        IWorkerHealth? health = null,
+        ProcessSlots? slots = null,
+        TaskEventHub? hub = null,
+        IWorkerCatalog? catalog = null,
+        ToolCallRecorder? recorder = null,
+        MemoryRecall? recall = null) =>
+        new(
+            workers: workers,
+            escalation: escalation,
+            worktrees: worktrees,
+            verifier: verifier,
+            store: store,
+            paths: paths,
+            options: options,
+            clock: clock!,
+            budget: budget!,
+            dependencySync: dependencySync!,
+            policy: policy ?? ModelPolicy(store, options, budget),
+            health: health!,
+            slots: slots!,
+            hub: hub!,
+            catalog: catalog!,
+            recorder: recorder!,
+            recall: recall ?? MemoryRecall(store, options));
+
+    /// <summary>
+    /// The memory recall of a test: over <paramref name="memory"/> and <paramref name="search"/> when given; without a
+    /// search nothing is found, so nothing is recalled or recorded.
+    /// </summary>
+    public static MemoryRecall MemoryRecall(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        IRepoMemoryStore? memory = null,
+        IMemorySearch? search = null,
+        IEpisodeStore? episodes = null,
+        IWorkspaceStore? workspaces = null,
+        TimeProvider? time = null) =>
+        new(
+            store: memory ?? NothingStored.Instance,
+            search: search ?? NothingStored.Instance,
+            episodes: episodes ?? NothingStored.Instance,
+            workspaces: workspaces!,
+            events: store,
+            options: options,
+            time: time ?? TimeProvider.System,
+            logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryRecall>.Instance);
+
+    /// <summary>A memory with nothing in it: no lesson, no search result, no episode.</summary>
+    private sealed class NothingStored : IRepoMemoryStore, IMemorySearch, IEpisodeStore
+    {
+        public static readonly NothingStored Instance = new();
+
+        public Task AddAsync(RepoMemoryItem item, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<RepoMemoryItem>> RelevantAsync(
+            string repoKey, string prompt, IReadOnlyList<string> files, int max, DateTimeOffset now, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RepoMemoryItem>>([]);
+
+        public Task<IReadOnlyList<Capataz.Core.Contracts.RetrievalResult>> SearchAsync(
+            MemorySearchRequest request, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Capataz.Core.Contracts.RetrievalResult>>([]);
+
+        public Task UpsertAsync(JobEpisode episode, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<JobEpisode?> GetAsync(string jobId, CancellationToken ct) => Task.FromResult<JobEpisode?>(null);
+
+        public Task<IReadOnlySet<string>> KnownJobIdsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+    }
+
+    public static ClaudeRouter ClaudeRouter(
+        RouterOptions options,
+        IWorkerCatalog catalog,
+        IBudgetGuard? budget = null,
+        IRouteSignals? signals = null,
+        IModelPolicy? policy = null,
+        ModelPrice? dshPrice = null,
+        IOllamaClient? ollama = null,
+        IGeminiClient? gemini = null,
+        string? openRouterModel = null,
+        IOpenRouterClient? openRouter = null,
+        IEnumerable<ITextCompletion>? extra = null,
+        CapatazOptions? capataz = null) =>
+        new(
+            options: options,
+            catalog: catalog,
+            budget: budget!,
+            signals: signals!,
+            policy: policy ?? ModelPolicy(budget: budget!, catalog: catalog),
+            gemini: gemini!,
+            completions: Completions(new CapatazOptions(), dshPrice: dshPrice, ollama: ollama, gemini: gemini, openRouter: openRouter, extra: extra),
+            openRouterModel: openRouterModel,
+            compatible: capataz is null ? null : capataz.CompatibleProvider);
+
+    /// <summary>The completion providers of a test: the CLIs by their configured executables, the clients that were given.</summary>
+    public static TextCompletionRegistry Completions(
+        CapatazOptions options,
+        TimeProvider? time = null,
+        CodexAppServerClient? appServer = null,
+        ModelPrice? dshPrice = null,
+        IOllamaClient? ollama = null,
+        IGeminiClient? gemini = null,
+        IOpenRouterClient? openRouter = null,
+        WorkerRegistry? workers = null,
+        IEnumerable<ITextCompletion>? extra = null)
+    {
+        time ??= TimeProvider.System;
+        List<ITextCompletion> providers =
+        [
+            new ClaudeCompletion(options.Lead.Executable),
+            new CodexCompletion(options.CodexExecutable, options.CodexPrice, time, appServer),
+            new DshCompletion(options.Dsh.Executable, dshPrice, time),
+        ];
+        if (ollama is not null) providers.Add(new OllamaCompletion(ollama));
+        if (gemini is not null) providers.Add(new GeminiCompletion(gemini));
+        if (openRouter is not null) providers.Add(new OpenRouterCompletion(openRouter));
+        if (workers is not null)
+            providers.AddRange(workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)));
+        if (extra is not null) providers.AddRange(extra);
+        return new TextCompletionRegistry(providers);
+    }
+
+    public static AcpProcessPool AcpProcessPool(
+        TimeProvider? time = null) =>
+        new(
+            time: time!);
+
+    public static AdvisorReportService AdvisorReportService(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        IArmStatsSource? arms = null,
+        ITaskEmbedder? embedder = null) =>
+        new(
+            store: store,
+            options: options,
+            arms: arms!,
+            embedder: embedder!);
+
+    public static AdvisorService AdvisorService(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        IBudgetGuard? budget = null,
+        RateLimitTelemetry? telemetry = null) =>
+        new(
+            store: store,
+            options: options,
+            budget: budget!,
+            telemetry: telemetry!);
+
+    public static BanditAdvisor BanditAdvisor(
+        IArmStatsSource source,
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        Capataz.Core.Budget.ILambdaPacer? pacer = null,
+        IDuelSource? duels = null,
+        ITaskEmbedder? embedder = null) =>
+        new(
+            source: source,
+            options: options,
+            time: time,
+            pacer: pacer!,
+            duels: duels!,
+            embedder: embedder!);
+
+    public static BudgetGuard BudgetGuard(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        IQuotaReservations? reservations = null,
+        RateLimitTelemetry? telemetry = null,
+        IQuotaWeights? quotaWeights = null,
+        IUsageSource? claudeUsage = null) =>
+        new(
+            store: store,
+            options: options,
+            time: time,
+            reservations: reservations!,
+            telemetry: telemetry!,
+            quotaWeights: quotaWeights!,
+            claudeUsage: claudeUsage);
+
+    public static ClaudeLead ClaudeLead(
+        LeadOptions options,
+        RateLimitTelemetry? telemetry = null) =>
+        new(
+            options: options,
+            telemetry: telemetry!);
+
+    public static ClaudeUsageReader ClaudeUsageReader(
+        Func<CancellationToken, Task<string>> fetch,
+        TimeProvider time,
+        RateLimitTelemetry? telemetry = null) =>
+        new(
+            fetch: fetch,
+            time: time,
+            telemetry: telemetry!);
+
+    public static ClaudeWorker ClaudeWorker(
+        ClaudeWorkerOptions options,
+        RateLimitTelemetry? telemetry = null,
+        ClaudeLiveSessions? live = null) =>
+        new(
+            options: options,
+            telemetry: telemetry!,
+            live: live ?? new ClaudeLiveSessions(TimeProvider.System));
+
+    public static CodexWorker CodexWorker(
+        CodexWorkerOptions options,
+        TimeProvider? timeProvider = null,
+        CodexAppServerClient? appServer = null) =>
+        new(
+            options: options,
+            timeProvider: timeProvider!,
+            appServer: appServer);
+
+    public static DiffCritic DiffCritic(
+        IOptions<CapatazOptions> options,
+        ILogger<DiffCritic>? logger = null,
+        TimeProvider? time = null,
+        IWorkerHealth? health = null,
+        IBudgetGuard? budget = null,
+        ProcessSlots? slots = null,
+        CodexAppServerClient? appServer = null,
+        IOllamaClient? ollama = null,
+        IGeminiClient? gemini = null,
+        IOpenRouterClient? openRouter = null,
+        IRouteSelector? selector = null,
+        IRouteShadowSink? shadowSink = null,
+        IWorkerCatalog? catalog = null,
+        WorkerRegistry? workers = null) =>
+        new(
+            options: options,
+            logger: logger!,
+            time: time!,
+            health: health!,
+            budget: budget!,
+            slots: slots!,
+            gemini: gemini!,
+            selector: selector!,
+            shadowSink: shadowSink!,
+            catalog: catalog!,
+            completions: Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
+
+    public static DshWorker DshWorker(
+        DshOptions options,
+        TimeProvider? time = null,
+        IWorkerBalance? balance = null) =>
+        new(
+            options: options,
+            time: time!,
+            balance: balance!);
+
+    public static FreeQuotaTracker FreeQuotaTracker(
+        IOptions<CapatazOptions> options,
+        IEventStore? store = null,
+        TimeProvider? time = null) =>
+        new(
+            options: options,
+            store: store!,
+            time: time!);
+
+    public static GeminiClient GeminiClient(
+        IOptions<CapatazOptions> options,
+        HttpClient? http = null,
+        TimeProvider? time = null,
+        Func<string, string?>? environment = null,
+        IFreeQuotaTracker? freeQuota = null) =>
+        new(
+            options: options,
+            http: http,
+            time: time!,
+            environment: environment,
+            freeQuota: freeQuota!);
+
+    public static JobBaseSyncer JobBaseSyncer(
+        IEventStore store,
+        WorktreeManager worktrees,
+        JobVerifier verifier,
+        IRepairEngine repair,
+        DataPaths paths,
+        IOptions<CapatazOptions> options,
+        Verifier? rawVerifier = null,
+        TaskEventHub? hub = null,
+        TimeProvider? time = null,
+        ILogger<JobBaseSyncer>? log = null) =>
+        new(
+            store: store,
+            worktrees: worktrees,
+            verifier: verifier,
+            repair: repair,
+            paths: paths,
+            options: options,
+            rawVerifier: rawVerifier!,
+            hub: hub!,
+            time: time!,
+            log: log!);
+
+    public static JobSummaryCache JobSummaryCache(
+        IEventStore store,
+        TaskEventHub hub,
+        TimeProvider? time = null) =>
+        new(
+            store: store,
+            hub: hub,
+            time: time!);
+
+    public static ModelPolicy ModelPolicy(
+        IEventStore? store = null,
+        IOptions<CapatazOptions>? options = null,
+        IBudgetGuard? budget = null,
+        IWorkerCatalog? catalog = null,
+        Capataz.Core.Stats.IRepairStats? repairStats = null,
+        IWorkerHealth? health = null,
+        IRouteSelector? selector = null,
+        IRouteShadowSink? shadowSink = null) =>
+        new(
+            store: store!,
+            options: options!,
+            budget: budget!,
+            catalog: catalog!,
+            repairStats: repairStats!,
+            health: health!,
+            selector: selector!,
+            shadowSink: shadowSink!);
+
+    public static OllamaClient OllamaClient(
+        IOptions<CapatazOptions> options,
+        HttpClient? http = null,
+        TimeProvider? time = null) =>
+        new(
+            options: options,
+            http: http,
+            time: time!);
+
+    public static OpenRouterClient OpenRouterClient(
+        IOptions<CapatazOptions> options,
+        HttpClient? http = null,
+        TimeProvider? time = null,
+        Func<string, string?>? environment = null,
+        IFreeQuotaTracker? freeQuota = null) =>
+        new(
+            options: options,
+            http: http,
+            time: time!,
+            environment: environment,
+            freeQuota: freeQuota!);
+
+    public static QuotaWeightsService QuotaWeightsService(
+        IEventStore store,
+        IOptions<CapatazOptions> options,
+        TimeProvider? time = null) =>
+        new(
+            store: store,
+            options: options,
+            time: time!);
+
+    public static RaceTieJudge RaceTieJudge(
+        IOptions<CapatazOptions> options,
+        ReadOnlyJsonRunner run,
+        ILogger<RaceTieJudge>? logger = null) =>
+        new(
+            options: options,
+            run: run,
+            logger: logger!);
+
+    public static RepoMemoryConsolidator RepoMemoryConsolidator(
+        IEventStore store,
+        IRepoMemoryStore memory,
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        IOllamaClient? ollama = null,
+        IOpenRouterClient? openRouter = null) =>
+        new(
+            store: store,
+            memory: memory,
+            options: options,
+            time: time,
+            completions: Completions(options.Value, time, ollama: ollama, openRouter: openRouter));
+
+    public static RouteSignalsProvider RouteSignalsProvider(
+        IReadOnlyDictionary<string, IUsageSource> sources,
+        IWorkerHistory history,
+        CapatazOptions options,
+        QuotaLog? quotaLog = null,
+        TimeProvider? time = null,
+        IQuotaReservations? reservations = null,
+        ILogger<RouteSignalsProvider>? logger = null,
+        IFreeQuotaTracker? freeQuota = null) =>
+        new(
+            sources: sources,
+            history: history,
+            options: options,
+            quotaLog: quotaLog,
+            time: time!,
+            reservations: reservations!,
+            logger: logger!,
+            freeQuota: freeQuota!);
+
+    public static Scout Scout(
+        IEventStore store,
+        WorkerRegistry workers,
+        IWorkerCatalog catalog,
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        ILogger<Scout> logger,
+        IWorkerHealth? health = null,
+        IBudgetGuard? budget = null,
+        ProcessSlots? slots = null) =>
+        new(
+            store: store,
+            workers: workers,
+            catalog: catalog,
+            options: options,
+            time: time,
+            logger: logger,
+            health: health!,
+            budget: budget!,
+            slots: slots!);
+
+    public static SharedWorktreePool SharedWorktreePool(
+        GitClient git,
+        WorktreeManager worktrees,
+        DataPaths paths,
+        IOptions<CapatazOptions>? options = null) =>
+        new(
+            git: git,
+            worktrees: worktrees,
+            paths: paths,
+            options: options!);
+
+    public static SqliteThreadMetadataStore SqliteThreadMetadataStore(
+        IDbContextFactory<CapatazDbContext> factory,
+        TimeProvider? time = null) =>
+        new(
+            factory: factory,
+            time: time!);
+
+    public static SqliteWorkspaceStore SqliteWorkspaceStore(
+        IDbContextFactory<CapatazDbContext> factory,
+        TimeProvider? time = null) =>
+        new(
+            factory: factory,
+            time: time!);
+
+    public static TaskOrchestrator TaskOrchestrator(
+        IEventStore store,
+        TaskEventHub hub,
+        WorkerRegistry workers,
+        WorktreeManager worktrees,
+        Verifier verifier,
+        DataPaths paths,
+        TimeProvider time,
+        ILogger<TaskOrchestrator> logger,
+        DependencySync? dependencySync = null,
+        SharedWorktreePool? sharedWorktrees = null,
+        IWorkerHealth? health = null,
+        IOptions<CapatazOptions>? options = null,
+        WorkerSteeringRegistry? steeringRegistry = null,
+        ToolCallRecorder? recorder = null) =>
+        new(
+            store: store,
+            hub: hub,
+            workers: workers,
+            worktrees: worktrees,
+            verifier: verifier,
+            paths: paths,
+            time: time,
+            logger: logger,
+            dependencySync: dependencySync!,
+            sharedWorktrees: sharedWorktrees!,
+            health: health!,
+            options: options!,
+            steeringRegistry: steeringRegistry!,
+            recorder: recorder!);
+
+    public static TaskRunner TaskRunner(
+        TaskQueue queue,
+        TaskOrchestrator orchestrator,
+        int maxConcurrency,
+        ILogger<TaskRunner> logger,
+        ProcessSlots? slots = null) =>
+        new(
+            queue: queue,
+            orchestrator: orchestrator,
+            maxConcurrency: maxConcurrency,
+            logger: logger,
+            slots: slots!);
+
+    public static TaskService TaskService(
+        IEventStore store,
+        TaskQueue queue,
+        WorkerRegistry workers,
+        WorktreeManager worktrees,
+        IBudgetGuard? budget = null,
+        IOptions<CapatazOptions>? options = null) =>
+        new(
+            store: store,
+            queue: queue,
+            workers: workers,
+            worktrees: worktrees,
+            budget: budget!,
+            options: options!);
+
+    public static ThreadTitleGenerator ThreadTitleGenerator(
+        IOptions<CapatazOptions> options,
+        IOllamaClient? ollama = null,
+        IOpenRouterClient? openRouter = null) =>
+        new(
+            options: options,
+            completions: Completions(options.Value, ollama: ollama, openRouter: openRouter));
+
+    public static ToolCallRecorder ToolCallRecorder(
+        DataPaths paths,
+        TimeProvider time,
+        ILogger<ToolCallRecorder> logger,
+        TaskEventHub? hub = null) =>
+        new(
+            paths: paths,
+            time: time,
+            logger: logger,
+            hub: hub!);
+
+    public static UnifiedRouteSelector UnifiedRouteSelector(
+        IWorkerCatalog catalog,
+        IOptions<CapatazOptions> options,
+        IRouteSignals? signals = null,
+        IQuotaReservations? reservations = null,
+        IWorkerHealth? health = null,
+        TimeProvider? time = null,
+        IBudgetGuard? budget = null) =>
+        new(
+            catalog: catalog,
+            options: options,
+            signals: signals!,
+            reservations: reservations!,
+            health: health!,
+            time: time!,
+            budget: budget!);
+
+    public static WorkerCatalog WorkerCatalog(
+        WorkerRegistry registry,
+        IOptions<CapatazOptions> options,
+        IRouteSignals? signals = null,
+        IBudgetGuard? budget = null,
+        IWorkerHealth? health = null,
+        IWorkerBalance? balance = null,
+        Func<string, string?>? env = null) =>
+        new(
+            registry: registry,
+            options: options,
+            signals: signals!,
+            budget: budget!,
+            health: health!,
+            balance: balance!,
+            env: env);
+
+    public static WorkerHealthTracker WorkerHealthTracker(
+        IOptions<CapatazOptions>? options = null,
+        TimeProvider? time = null,
+        IHealthStore? store = null,
+        RateLimitTelemetry? telemetry = null) =>
+        new(
+            options: options!,
+            time: time!,
+            store: store!,
+            telemetry: telemetry!);
+
+    public static WorkspaceInstructionsSynthesizer WorkspaceInstructionsSynthesizer(
+        IWorkspaceStore workspaces,
+        IEventStore store,
+        IRepoMemoryStore? memory,
+        IOptions<CapatazOptions> options,
+        TimeProvider time,
+        IOllamaClient? ollama = null,
+        IOpenRouterClient? openRouter = null,
+        IGeminiClient? gemini = null) =>
+        new(
+            workspaces: workspaces,
+            store: store,
+            memory: memory,
+            options: options,
+            time: time,
+            completions: Completions(options.Value, ollama: ollama, gemini: gemini, openRouter: openRouter));
+
+    public static RouteSignalsProvider RouteSignalsProvider(IUsageSource claude, IUsageSource codex, IWorkerHistory history) =>
+        RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = claude, ["codex"] = codex }, history, new CapatazOptions());
+
+    public static UsageCatalog UsageCatalog(
+        CapatazOptions options, IWorkerCatalog workers,
+        IUsageSource claude, IUsageSource codex, IUsageSource antigravity,
+        IFreeQuotaTracker freeQuota, IBudgetGuard budget, UsageMeters meters,
+        Func<CancellationToken, Task<KeySpendDto?>> openRouterKey,
+        Func<CancellationToken, Task<IReadOnlyList<UsageAmount>?>> deepSeekAmounts,
+        TimeProvider time, Func<string, string?>? environment = null, QuotaHistory? history = null) =>
+        new(options, workers, claude, codex, antigravity, freeQuota, budget, meters, openRouterKey, deepSeekAmounts,
+            time, history!, environment);
+
+    public static DeepSeekBalance DeepSeekBalance(DshOptions options, HttpClient? http = null, TimeProvider? time = null,
+        Func<string, string?>? environment = null) =>
+        new(options, time!, http, environment);
+
+    public static ConcurrencyMonitor ConcurrencyMonitor(
+        ProcessSlots slots, IOptions<CapatazOptions> options, ILogger<ConcurrencyMonitor> logger,
+        TimeProvider? time = null, Func<long?>? availableMemory = null) =>
+        new(slots, options, logger, time!, availableMemory);
+}

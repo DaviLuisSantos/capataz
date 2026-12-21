@@ -26,8 +26,11 @@ public class ContractsV2Tests
         Assert.True(o.PrewarmOnPlan);
         Assert.Equal("auto", o.Mergiraf);
         Assert.True(o.Memory.Enabled);
-        Assert.Equal(5, o.Memory.MaxItems);
+        Assert.Equal(3, o.Memory.MaxItems);
         Assert.Equal(60, o.Memory.TtlDays);
+        Assert.Equal(2000, o.Memory.MaxChars);
+        Assert.Equal(0, o.Memory.HoldoutPercent);
+        Assert.Empty(o.Memory.LocalOnlyRepos);
         Assert.True(o.Lead.StablePrefix);
         var p = new AntigravityProfileOptions();
         Assert.Null(p.CheapRepair);

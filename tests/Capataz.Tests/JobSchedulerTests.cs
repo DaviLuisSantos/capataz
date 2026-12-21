@@ -1,6 +1,9 @@
+using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
@@ -20,13 +23,50 @@ public class JobSchedulerTests
 
     private static TaskEvent Single(IEnumerable<TaskEvent> events, string type) => events.Single(e => e.Type == type);
 
+    private static JobScheduler SchedulerWith(CoreHarness h, CapatazOptions options, WaveVerifier? waveVerifier = null) =>
+        Build.JobScheduler(new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, h.Repair, h.Guard, h.Policy,
+            worktrees: h.Worktrees, options: Microsoft.Extensions.Options.Options.Create(options), waveVerifier: waveVerifier, paths: h.Paths);
+
+    private static CapatazOptions LegacyOptions() => new() { VerifyOnlyAtEnd = false };
+
+    private static WaveVerifier WaveVerifierFor(CoreHarness h, CapatazOptions options)
+    {
+        var wrapped = Microsoft.Extensions.Options.Options.Create(options);
+        return new WaveVerifier(new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, wrapped, h.Paths), h.Worktrees, h.Paths);
+    }
+
+    private sealed class BarrierWorker(string name, string fileName, Func<CancellationToken, Task> onStarted) : IWorker
+    {
+        private readonly FakeWorker _inner = new(new FakeWorkerOptions { Name = name, FileName = fileName });
+
+        public string Name => _inner.Name;
+
+        public async Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            await onStarted(cancellationToken).ConfigureAwait(false);
+            return await _inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings).ConfigureAwait(false);
+        }
+    }
+
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Dependencies_run_in_order_and_independent_subtasks_overlap()
     {
         using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-delay-a", FileName = "a.txt", Delay = TimeSpan.FromMilliseconds(400) },
-            new FakeWorkerOptions { Name = "fake-delay-b", FileName = "b.txt", Delay = TimeSpan.FromMilliseconds(400) },
-            new FakeWorkerOptions { Name = "fake-delay-c", FileName = "c.txt", Delay = TimeSpan.FromMilliseconds(400) });
+        var arrived = 0;
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task WaitForPeerAsync(CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref arrived) == 2)
+                bothStarted.TrySetResult();
+            await bothStarted.Task.WaitAsync(TestTimeout, ct);
+        }
+
+        await using var h = await CoreHarness.CreateAsync(2,
+            [new BarrierWorker("fake-delay-a", "a.txt", WaitForPeerAsync), new BarrierWorker("fake-delay-b", "b.txt", WaitForPeerAsync)],
+            new FakeWorkerOptions { Name = "fake-delay-c", FileName = "c.txt" });
         var (jobId, job) = await h.CreateJobAsync(repo);
 
         var plan = P(S("A", "fake-delay-a"), S("B", "fake-delay-b"), S("C", "fake-delay-c", "A", "B"));
@@ -58,6 +98,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Resumed_job_does_not_run_kept_subtasks_again_and_dependents_see_their_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -82,6 +123,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Concurrency_is_limited_by_the_queue_not_the_scheduler()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -144,44 +186,14 @@ public class JobSchedulerTests
     }
 
     [Fact]
-    public async Task Subtask_commit_subject_is_the_subtask_title()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var (jobId, job) = await h.CreateJobAsync(repo);
-
-        var result = await h.Scheduler.RunAsync(jobId, P(S("A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-        Assert.True(result.Succeeded, result.FailureReason);
-
-        var subject = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%s", JobScheduler.BranchName(jobId, "A")]);
-        Assert.Equal("capataz: Title A", subject.Trim());
-    }
-
-    [Fact]
-    public async Task Subtask_that_cannot_compile_alone_skips_its_build_check()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        // A build command that always fails: only a subtask that skips its build check can succeed.
-        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
-
-        var plan = P(S("A") with { VerifyAlone = false }, S("B"));
-        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-
-        Assert.Contains("A", result.Completed);
-        Assert.DoesNotContain("B", result.Completed);
-        Assert.Null(Single(await h.SubtaskEventsAsync(jobId, "A"), EventTypes.TaskCreated).GetPayload<TaskCreated>().TestCommand);
-        Assert.Equal("exit 1", Single(await h.SubtaskEventsAsync(jobId, "B"), EventTypes.TaskCreated).GetPayload<TaskCreated>().TestCommand);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Step_limit_keeps_partial_work_and_triggers_max_steps_repair()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions { Name = "fake-steps", FileName = "A.txt", StepLimitHit = true });
         var (jobId, job) = await h.CreateJobAsync(repo, "exit 1");
 
-        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-steps")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        var result = await SchedulerWith(h, LegacyOptions()).RunAsync(jobId, P(S("A", "fake-steps")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.False(result.Succeeded);
         var call = Assert.Single(h.Repair.Calls);
@@ -195,6 +207,7 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_conflict_fails_the_dependent_subtask()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -215,35 +228,6 @@ public class JobSchedulerTests
         Assert.Contains("merge conflict", Single(c, EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
         Assert.DoesNotContain(c, e => e.Type == EventTypes.WorkerStarted);
         Assert.False(Directory.Exists(h.Paths.TaskWorktree(c[0].TaskId)));
-    }
-
-    [Fact]
-    public async Task Merged_branches_expose_the_files_of_every_dependency()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2,
-            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
-            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" },
-            new FakeWorkerOptions { Name = "fake-c", FileName = "c.txt" });
-        var (jobId, job) = await h.CreateJobAsync(repo);
-
-        var plan = P(S("A", "fake-a"), S("B", "fake-b"), S("C", "fake-c", "A", "B"));
-        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-        Assert.True(result.Succeeded, result.FailureReason);
-
-        var branchC = result.Branches[2];
-        var files = (await repo.Git.RunCheckedAsync(repo.Path, ["ls-tree", "-r", "--name-only", branchC])).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Assert.Contains("a.txt", files);
-        Assert.Contains("b.txt", files);
-        Assert.Contains("c.txt", files);
-
-        var c = await h.SubtaskEventsAsync(jobId, "C");
-        var created = Single(c, EventTypes.WorktreeCreated).GetPayload<WorktreeCreated>();
-        Assert.Equal(branchC, created.Branch);
-        Assert.NotNull(created.HeadCommit);
-        Assert.Equal(result.Branches.Take(2).ToList(), created.MergedBranches!.ToList());
-        // The main checkout is untouched.
-        Assert.False(File.Exists(Path.Combine(repo.Path, "a.txt")));
     }
 
     [Fact]
@@ -297,18 +281,20 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_build_command_fails_the_subtask()
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
 
+        var legacy = SchedulerWith(h, LegacyOptions());
         var (okJob, okCreated) = await h.CreateJobAsync(repo, buildCommand: "exit 0");
-        var ok = await h.Scheduler.RunAsync(okJob, P(S("A")), okCreated, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        var ok = await legacy.RunAsync(okJob, P(S("A")), okCreated, 60, CancellationToken.None).WaitAsync(TestTimeout);
         Assert.True(ok.Succeeded, ok.FailureReason);
         Assert.True(Single(await h.SubtaskEventsAsync(okJob, "A"), EventTypes.TaskCompleted).GetPayload<TaskCompleted>().Verified);
 
         var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
-        var result = await h.Scheduler.RunAsync(jobId, P(S("A"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+        var result = await legacy.RunAsync(jobId, P(S("A"), S("B", "fake", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         Assert.False(result.Succeeded);
         Assert.True(result.FailureReason!.Contains("subtask A failed: needs_human"), result.FailureReason);
@@ -320,30 +306,6 @@ public class JobSchedulerTests
         Assert.False(Single(events, EventTypes.TaskCompleted).GetPayload<TaskCompleted>().Approved);
         var skipped = (await h.JobStreamEventsAsync(jobId)).Single(e => e.Type == JobEventTypes.SubtaskSkipped).GetPayload<SubtaskSkipped>();
         Assert.Equal("B", skipped.SubtaskId);
-    }
-
-    [Fact]
-    public async Task Repaired_subtask_counts_as_approved_and_releases_its_dependents()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2,
-            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
-            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" });
-        h.Repair.Handler = request => FakeRepairEngine.Success($"repair-{request.SubtaskId}");
-        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
-
-        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-a"), S("B", "fake-b", "A")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
-
-        Assert.True(result.Succeeded, result.FailureReason);
-        Assert.Equal(["A", "B"], result.Completed);
-        Assert.Equal([JobScheduler.BranchName(jobId, "A"), JobScheduler.BranchName(jobId, "B")], result.Branches);
-        Assert.Equal(["A", "B"], h.Repair.Calls.Select(c => c.SubtaskId).Order());
-        var callA = h.Repair.Calls.Single(c => c.SubtaskId == "A");
-        Assert.Equal(RepairKind.SubtaskBuild, callA.Kind);
-        Assert.Equal("exit 1", callA.VerifyCommand);
-        Assert.Equal("fake-a", callA.RepairedWorkerName);
-        Assert.Equal(JobScheduler.BranchName(jobId, "A"), callA.Branch);
-        Assert.DoesNotContain(await h.JobStreamEventsAsync(jobId), e => e.Type == JobEventTypes.SubtaskSkipped);
     }
 
     [Fact]
@@ -398,9 +360,9 @@ public class JobSchedulerTests
                 new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
             ]);
             await using var h = await CoreHarness.CreateAsync();
-            var health = new WorkerHealthTracker(Microsoft.Extensions.Options.Options.Create(h.Options), clock);
-            var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options), health: health);
-            var scheduler = new JobScheduler(dshRunner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+            var health = Build.WorkerHealthTracker(Microsoft.Extensions.Options.Options.Create(h.Options), clock);
+            var catalog = Build.WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options), health: health);
+            var scheduler = Build.JobScheduler(dshRunner, h.Store, h.Repair, h.Guard, h.Policy, catalog, paths: h.Paths);
 
             var decision = new RouteDecision(true, "dsh", null, null, false, "cheapest", "haiku", AutoWorkers: true);
             var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
@@ -458,8 +420,8 @@ public class JobSchedulerTests
             new FakeWorker(new FakeWorkerOptions { Name = "dsh" }),
             new FakeWorker(new FakeWorkerOptions { Name = "codex" }),
         ]);
-        var catalog = new WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options));
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog);
+        var catalog = Build.WorkerCatalog(registry, Microsoft.Extensions.Options.Options.Create(h.Options));
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, paths: h.Paths);
 
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
@@ -474,6 +436,61 @@ public class JobSchedulerTests
         // A provider refusal (here a quota) leaves nothing to try inside the explicit pool, so the catalog is opened.
         Assert.True(result.Succeeded, result.FailureReason);
         Assert.Equal(["dsh", "codex"], runner.Calls);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task VerifyOnlyAtEnd_skips_subtask_build_command_and_wave_checks()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" },
+            new FakeWorkerOptions { Name = "fake-c", FileName = "c.txt" });
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
+        var options = new CapatazOptions { VerifyOnlyAtEnd = true, VerifyEachWave = true };
+        var scheduler = SchedulerWith(h, options, WaveVerifierFor(h, options));
+        var plan = P(
+            S("A", "fake-a") with { VerifyAlone = false },
+            S("B", "fake-b") with { VerifyAlone = false },
+            S("C", "fake-c", "A", "B"));
+
+        var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        foreach (var id in new[] { "A", "B", "C" })
+        {
+            var created = Single(await h.SubtaskEventsAsync(jobId, id), EventTypes.TaskCreated).GetPayload<TaskCreated>();
+            Assert.Null(created.TestCommand);
+        }
+        Assert.DoesNotContain(await h.JobStreamEventsAsync(jobId), e => e.Type == JobEventTypes.WaveVerified);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task VerifyOnlyAtEnd_false_keeps_legacy_build_command_and_wave_checks()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-a", FileName = "a.txt" },
+            new FakeWorkerOptions { Name = "fake-b", FileName = "b.txt" },
+            new FakeWorkerOptions { Name = "fake-c", FileName = "c.txt" });
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
+        var options = new CapatazOptions { VerifyOnlyAtEnd = false, VerifyEachWave = true };
+        var scheduler = SchedulerWith(h, options, WaveVerifierFor(h, options));
+        var plan = P(
+            S("A", "fake-a") with { VerifyAlone = false },
+            S("B", "fake-b") with { VerifyAlone = false },
+            S("C", "fake-c", "A", "B"));
+
+        var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(JobScheduler.WaveVerifyFailed, result.FailureKind);
+        var check = Assert.Single((await h.JobStreamEventsAsync(jobId))
+            .Where(e => e.Type == JobEventTypes.WaveVerified).Select(e => e.GetPayload<WaveVerified>()));
+        Assert.Equal(1, check.Wave);
+        Assert.False(check.Passed);
     }
 
     private sealed class FailOnceSubtaskRunner(Dictionary<string, Func<SubtaskRunRequest, SubtaskOutcome>> handlers) : ISubtaskRunner

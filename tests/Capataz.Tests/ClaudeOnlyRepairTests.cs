@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Events;
@@ -11,7 +12,7 @@ public class ClaudeOnlyRepairTests
     private static ModelPolicy Policy(string profile)
     {
         var options = new CapatazOptions { Profile = profile };
-        return new ModelPolicy(null, Options.Create(options));
+        return Build.ModelPolicy(null, Options.Create(options));
     }
 
     private static PolicyRequest Repair(int rung) =>

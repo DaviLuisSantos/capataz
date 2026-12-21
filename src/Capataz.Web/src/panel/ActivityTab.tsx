@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
+import { t } from '../i18n';
 import type { PanelState } from '../panel';
 import { openPanel } from '../panel';
 import { ensureJob, isDiscarded, jobData, liveSummary } from '../store';
@@ -22,7 +23,7 @@ export function ActivityTab({ k, thread, state }: { k: string; thread: Thread | 
   const missing = !!id && !job;
   useEffect(() => { if (missing) void ensureJob(id!); }, [id, missing]);
 
-  if (!id || !summary) return <p class="muted">Nenhuma atividade para mostrar.</p>;
+  if (!id || !summary) return <p class="muted">{t('job.activityTab.empty')}</p>;
   const sum = liveSummary(summary);
   const canDiff = !!job && job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges && !isDiscarded(id);
   return (

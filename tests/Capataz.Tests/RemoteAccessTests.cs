@@ -98,6 +98,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Loopback_needs_no_token_and_still_refuses_foreign_hosts()
     {
         using var host = new Host(remote: true);
@@ -117,7 +118,107 @@ public class RemoteAccessTests
         Assert.Equal(HttpStatusCode.MisdirectedRequest, (await host.Client.SendAsync(rebound)).StatusCode);
     }
 
+    private static HttpRequestMessage Post(
+        string path, string? secFetchSite = null, string? origin = null, string host = "localhost", string? remoteIp = null,
+        string? bearer = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Host = host;
+        if (remoteIp is not null)
+            request.Headers.Add(RemoteIpHeader, remoteIp);
+        if (secFetchSite is not null)
+            request.Headers.Add("Sec-Fetch-Site", secFetchSite);
+        if (origin is not null)
+            request.Headers.Add("Origin", origin);
+        if (bearer is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        return request;
+    }
+
+    [Theory]
+    [InlineData("/admin/stop")]
+    [InlineData("/jobs/nope/merge")]
+    [InlineData("/jobs/nope/discard")]
+    public async Task Cross_site_post_to_loopback_is_forbidden_before_reaching_the_endpoint(string path)
+    {
+        using var host = new Host(remote: false);
+
+        var site = await host.Client.SendAsync(Post(path, secFetchSite: "cross-site"));
+        var sameSite = await host.Client.SendAsync(Post(path, secFetchSite: "same-site"));
+        // No Sec-Fetch-Site (HTTP from another machine, older browsers): the Origin decides.
+        var foreign = await host.Client.SendAsync(Post(path, origin: "http://evil.example.com"));
+        var nullOrigin = await host.Client.SendAsync(Post(path, origin: "null"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, site.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, sameSite.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, nullOrigin.StatusCode);
+        Assert.Contains("outro site", await foreign.Content.ReadAsStringAsync());
+        // The server is still up.
+        Assert.Equal(HttpStatusCode.OK, (await host.Client.GetAsync("/health")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/jobs/nope/merge")]
+    [InlineData("/jobs/nope/discard")]
+    [Trait("Category", "Slow")]
+    public async Task Post_without_browser_headers_or_from_the_same_origin_reaches_the_endpoint(string path)
+    {
+        using var host = new Host(remote: false);
+
+        // CLI, MCP and scripts send neither Sec-Fetch-Site nor Origin.
+        var bare = await host.Client.SendAsync(Post(path));
+        var sameOrigin = await host.Client.SendAsync(Post(path, secFetchSite: "same-origin"));
+        var none = await host.Client.SendAsync(Post(path, secFetchSite: "none"));
+        var origin = await host.Client.SendAsync(Post(path, origin: "http://localhost"));
+        var originWithPort = await host.Client.SendAsync(Post(path, origin: "http://localhost:5317", host: "localhost:5317"));
+
+        foreach (var response in new[] { bare, sameOrigin, none, origin, originWithPort })
+            Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Origin_with_another_port_or_host_is_cross_site()
+    {
+        using var host = new Host(remote: false);
+
+        var port = await host.Client.SendAsync(Post("/jobs/nope/merge", origin: "http://localhost:9999", host: "localhost:5317"));
+        var scheme = await host.Client.SendAsync(Post("/jobs/nope/merge", origin: "https://localhost:5317", host: "localhost:5317"));
+        var name = await host.Client.SendAsync(Post("/jobs/nope/merge", origin: "http://127.0.0.1:5317", host: "localhost:5317"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, port.StatusCode);
+        // The scheme is not part of the comparison: only host and port are.
+        Assert.NotEqual(HttpStatusCode.Forbidden, scheme.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, name.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Remote_post_with_the_token_needs_a_same_origin_too()
+    {
+        using var host = new Host(remote: true);
+        var token = host.Token.GetOrCreate();
+        const string remoteHost = "capataz.tailnet:5317";
+
+        // Over plain HTTP the browser sends no Sec-Fetch-Site; the cookie or token alone is not enough for a foreign page.
+        var foreign = await host.Client.SendAsync(Post(
+            "/jobs/nope/merge", origin: "http://evil.example.com", host: remoteHost, remoteIp: "100.64.0.7", bearer: token));
+        var own = await host.Client.SendAsync(Post(
+            "/jobs/nope/merge", origin: "http://capataz.tailnet:5317", host: remoteHost, remoteIp: "100.64.0.7", bearer: token));
+        var cli = await host.Client.SendAsync(Post("/jobs/nope/merge", host: remoteHost, remoteIp: "100.64.0.7", bearer: token));
+        var noToken = await host.Client.SendAsync(Post("/jobs/nope/merge", host: remoteHost, remoteIp: "100.64.0.7"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Forbidden, own.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Unauthorized, own.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Forbidden, cli.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Unauthorized, cli.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_remote_mode_other_machines_are_refused_even_with_a_token()
     {
         using var host = new Host(remote: false);
@@ -129,6 +230,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Web_ui_trades_the_token_in_the_url_for_a_strict_http_only_cookie()
     {
         using var host = new Host(remote: true);
@@ -165,6 +267,7 @@ public class RemoteAccessTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Rotation_invalidates_the_old_token_without_a_restart()
     {
         using var host = new Host(remote: true);

@@ -37,7 +37,7 @@ public class LeadComplexityTests
     {
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir);
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Effort = "low", TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Effort = "low", TimeoutSeconds = 30 });
         await lead.PlanAsync(Request(dir.Path) with { Effort = "high" }, CancellationToken.None);
 
         var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
@@ -50,7 +50,7 @@ public class LeadComplexityTests
     {
         using var dir = new TempDir("capataz-lead");
         var exe = await WriteFake(dir);
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Effort = "low", TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Effort = "low", TimeoutSeconds = 30 });
         await lead.PlanAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Contains("--effort low", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));

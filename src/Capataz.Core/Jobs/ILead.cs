@@ -7,6 +7,17 @@ public interface ILead
 {
     string Name { get; }
 
+    /// <summary>False while the provider cannot plan (not enabled, no key): it is never the next lead after a failure.</summary>
+    bool IsAvailable => true;
+
+    /// <summary>False when the reserve lead takes the attempt at once; a lead that is true here and cannot plan fails its own attempt.</summary>
+    bool CanStart => true;
+
+    /// <summary>
+    /// The model this lead plans with on its first attempt, from the current options; part of the key of a reused plan.
+    /// </summary>
+    string? ConfiguredModel(CapatazOptions root) => root.Lead.Model;
+
     Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct);
 }
 

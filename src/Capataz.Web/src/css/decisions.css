@@ -3,7 +3,7 @@
 .decision-pill { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; text-align: left; background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); padding: 5px 10px; color: var(--i2); font-size: calc(var(--k, 1) * 11px); cursor: pointer; }
 .decision-pill:hover, .decision-pill.open { border-color: var(--run); color: var(--ink); }
 .decision-toggle { color: var(--i3); font-size: calc(var(--k, 1) * 11px); }
-.decision-tag { font: calc(var(--k, 1) * 10px) var(--fm); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--ln); color: var(--i2); background: var(--g1); white-space: nowrap; }
+.decision-tag { font: calc(var(--k, 1) * 10px) var(--fm); padding: 1px 6px; border-radius: var(--r-pill); border: 1px solid var(--ln); color: var(--i2); background: var(--g1); white-space: nowrap; }
 .decision-tag.warn { color: var(--vezt); border-color: color-mix(in srgb, var(--vezt) 55%, transparent); }
 .decision-card { background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: calc(var(--k, 1) * 12px); }
 .decision-block { display: flex; flex-direction: column; gap: 4px; }

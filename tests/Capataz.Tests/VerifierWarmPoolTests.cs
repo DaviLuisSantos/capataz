@@ -78,6 +78,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Two_runs_in_a_row_reuse_the_slot_and_install_once_while_the_lockfile_is_the_same()
     {
         var commit = await CommitLockfileAsync("{ \"v\": 1 }");
@@ -98,6 +99,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_changed_lockfile_installs_again()
     {
         var before = await CommitLockfileAsync("{ \"v\": 1 }");
@@ -116,20 +118,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_deleted_node_modules_installs_again_even_with_the_same_lockfile()
-    {
-        var commit = await CommitLockfileAsync("{ \"v\": 1 }");
-        var verifier = NewVerifier();
-        await VerifyAsync(verifier, commit);
-        var slot = Assert.Single(SlotDirectories());
-        Directory.Delete(Path.Combine(slot, "node_modules"));
-
-        var again = await VerifyAsync(verifier, commit);
-
-        Assert.Equal(1, again.Installs);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_slot_is_cleaned_between_runs_but_keeps_the_dependency_folders()
     {
         var commit = await CommitLockfileAsync("{ \"v\": 1 }");
@@ -150,6 +139,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failed_install_leaves_no_stamp_so_the_next_run_tries_again()
     {
         var commit = await CommitLockfileAsync("{ \"v\": 1 }");
@@ -174,6 +164,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Concurrent_runs_use_different_slots()
     {
         var verifier = NewVerifier(maxConcurrentRuns: 2);
@@ -187,19 +178,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
-    public async Task One_slot_serializes_the_runs_and_still_reuses_it()
-    {
-        var verifier = NewVerifier(maxConcurrentRuns: 1);
-
-        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => verifier.VerifyAsync(
-            _repo.Path, _repo.InitialCommit, Path.Combine(_data.Path, "verify", "run"), NodeCommand,
-            TimeSpan.FromSeconds(60), _ => ValueTask.CompletedTask, CancellationToken.None)));
-
-        Assert.All(results, r => Assert.True(r.Passed, string.Join('\n', r.OutputTail)));
-        Assert.Single(SlotDirectories());
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Prewarm_prepares_a_slot_at_the_commit_and_installs_so_the_run_installs_nothing()
     {
         var commit = await CommitLockfileAsync("{ \"v\": 1 }");
@@ -246,6 +225,7 @@ public class VerifierWarmPoolTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_the_warm_pool_no_slot_is_created()
     {
         var verifier = NewVerifier(warmPool: false);

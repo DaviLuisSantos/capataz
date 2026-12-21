@@ -19,7 +19,7 @@ public class ToolCallRecorderTests
     private static ToolCallRecorder Create(TempDir dir, out DataPaths paths, TaskEventHub? hub = null)
     {
         paths = new DataPaths(dir.Path);
-        return new ToolCallRecorder(paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, hub);
+        return Build.ToolCallRecorder(paths, TimeProvider.System, NullLogger<ToolCallRecorder>.Instance, hub);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class ToolCallRecorderTests
         var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         foreach (var at in new[] { start, start.AddMinutes(1) })
         {
-            var recorder = new ToolCallRecorder(new DataPaths(dir.Path), new ClockAt(at), NullLogger<ToolCallRecorder>.Instance);
+            var recorder = Build.ToolCallRecorder(new DataPaths(dir.Path), new ClockAt(at), NullLogger<ToolCallRecorder>.Instance);
             using var run = recorder.Begin("job1", "job1", "lead", ToolCallSource.Lead, null);
             run.Feed(Start("c1"));
             run.Feed(End("c1"));

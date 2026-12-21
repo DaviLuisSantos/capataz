@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Core.Workers;
 
@@ -7,7 +8,9 @@ namespace Capataz.Core.Workers;
 /// Why the worker changed nothing, when it said so (<c>STATUS: no_change - &lt;why&gt;</c>): the request was a question,
 /// was already done, or lacks the context to act on. Null otherwise.
 /// </param>
-public sealed record WorkerReport(string? Message, string? Partial, string? NoChange = null);
+/// <param name="MemoryVotes">What the worker said about the memories it was given; null when it said nothing.</param>
+public sealed record WorkerReport(string? Message, string? Partial, string? NoChange = null,
+    IReadOnlyList<MemoryVote>? MemoryVotes = null);
 
 public static partial class WorkerStatus
 {
@@ -20,6 +23,7 @@ public static partial class WorkerStatus
     /// <summary>
     /// Reads the status line that ends a final message, tolerating markdown around it and any casing. Without that line
     /// the message is returned as it came and the work counts as complete; a message that is only the line has no text.
+    /// A <c>MEMORY: m12=useful, m15=wrong</c> line right before it is read into the votes and removed too.
     /// </summary>
     public static WorkerReport Parse(string? finalMessage)
     {
@@ -61,6 +65,13 @@ public static partial class WorkerStatus
         var after = lines[(index + 1)..].ToList();
         while (before.Count > 0 && string.IsNullOrWhiteSpace(before[^1]))
             before.RemoveAt(before.Count - 1);
+        IReadOnlyList<MemoryVote>? votes = null;
+        if (before.Count > 0 && TryReadVotes(before[^1], out votes))
+        {
+            before.RemoveAt(before.Count - 1);
+            while (before.Count > 0 && string.IsNullOrWhiteSpace(before[^1]))
+                before.RemoveAt(before.Count - 1);
+        }
         if (after.Exists(IsFence))
         {
             // A fence around the line alone goes with it; one that closes an earlier block stays.
@@ -70,8 +81,53 @@ public static partial class WorkerStatus
                 before.AddRange(after);
         }
         var message = string.Join('\n', before).TrimEnd();
-        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange);
+        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange, votes);
     }
+
+    /// <summary>
+    /// Whether <paramref name="line"/> is the memory line, that is, "MEMORY:" followed only by <c>id=value</c> pairs, so
+    /// prose that starts the same way stays in the message. A pair with an unknown id or value casts no vote.
+    /// </summary>
+    private static bool TryReadVotes(string line, out IReadOnlyList<MemoryVote>? votes)
+    {
+        votes = null;
+        if (MemoryLine().Match(line.Trim()) is not { Success: true } match)
+            return false;
+
+        var pairs = match.Groups["rest"].Value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(item => item.Trim(VoteDecoration))
+            .Where(item => item.Length > 0)
+            .Select(item => VotePair().Match(item))
+            .ToList();
+        if (pairs.Count == 0 || !pairs.TrueForAll(pair => pair.Success))
+            return false;
+
+        var read = new List<MemoryVote>();
+        foreach (var pair in pairs)
+        {
+            var id = MemoryId().Match(pair.Groups["id"].Value);
+            var value = pair.Groups["value"].Value;
+            var useful = value.Equals("useful", StringComparison.OrdinalIgnoreCase);
+            if (!id.Success || (!useful && !value.Equals("wrong", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var key = id.Groups["prefix"].Value.ToLowerInvariant() + id.Groups["key"].Value;
+            if (!read.Exists(vote => vote.Id == key))
+                read.Add(new MemoryVote(key, useful));
+        }
+        votes = read.Count == 0 ? null : read;
+        return true;
+    }
+
+    private static readonly char[] VoteDecoration = [' ', '\t', '\r', '*', '_', '`', '~', '.'];
+
+    [GeneratedRegex(@"^[\s>#*_`~\-+]*memory[\s*_`~]*:(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MemoryLine();
+
+    [GeneratedRegex(@"^(?<id>[^\s=*`~]+)[\s*_`~]*=[\s*_`~]*(?<value>[^\s=*_`~]+)$")]
+    private static partial Regex VotePair();
+
+    [GeneratedRegex(@"^(?:(?<prefix>m)(?<key>[0-9]+)|(?<prefix>e:)(?<key>[\w\-]+))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MemoryId();
 
     private static bool IsFence(string line) => line.TrimStart().StartsWith("```", StringComparison.Ordinal);
 

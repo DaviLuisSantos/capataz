@@ -3,10 +3,10 @@
 .rail > * { flex: none; }
 .rail > .rail-gap { flex: 1 0 8px; }
 .rail hr { width: 28px; margin: 6px 0; border: 0; border-top: 1px solid var(--ln); }
-.rail-btn { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: none; border: 0; border-radius: 8px; color: var(--i2); text-decoration: none; cursor: pointer; }
+.rail-btn { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: none; border: 0; border-radius: var(--r-sm); color: var(--i2); text-decoration: none; cursor: pointer; }
 .rail-btn:hover { background: var(--g2); color: var(--ink); }
 .rail-btn.on { background: var(--g3); color: var(--ink); }
-.rail-logo { height: 40px; color: var(--ink); }
+.rail-logo { height: 40px; }
 .rail-count { font-size: calc(var(--k) * 13px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .rail-count.turn { color: var(--vezt); }
 .rail-count.run { color: var(--run); }
@@ -14,8 +14,7 @@
 .rail-health.down { color: var(--bad); }
 .rail .quotas { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
-.spin-icon { animation: spin-icon 1.4s linear infinite; }
-@keyframes spin-icon { to { transform: rotate(360deg); } }
+.spin-icon { animation: spin 1.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .spin-icon { animation: none; } }
 
 /* Narrow screens keep the list as a drawer. */
@@ -26,5 +25,5 @@
 .app.settings-mode.zen { grid-template-columns: minmax(0, 1fr); }
 .app.zen > .side, .app.zen > .side-resizer, .app.zen > .scrim, .app.zen .tabbar { display: none; }
 .zen-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px 0; flex: none; }
-.zen-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; background: none; border: 0; border-radius: 8px; color: var(--i2); font-weight: 600; font-size: calc(var(--k) * 13px); }
+.zen-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; background: none; border: 0; border-radius: var(--r-sm); color: var(--i2); font-weight: 600; font-size: calc(var(--k) * 13px); }
 .zen-btn:hover { background: var(--g2); color: var(--ink); }

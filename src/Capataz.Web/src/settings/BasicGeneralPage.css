@@ -1,0 +1,2 @@
+.set-bgen-page { display: flex; flex-direction: column; gap: 16px; }
+.set-bgen-warn { margin: 0; padding: 8px 16px 12px; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }

@@ -30,6 +30,7 @@ public sealed record JobSnapshot
     public string? Partial { get; init; }
     public bool Merged { get; init; }
     public bool Discarded { get; init; }
+    public bool WaitingApproval { get; init; }
 }
 
 /// <summary>Read-only polling client for the desktop app: /health and the job list.</summary>
@@ -94,6 +95,51 @@ public sealed class StatusClient : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             return false;
+        }
+    }
+
+    /// <summary>The server's version from /health ("version"); null when unreachable or absent.</summary>
+    public async Task<string?> TryGetHealthVersionAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            using var response = await _http.GetAsync("health", cts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String
+                && v.GetString() is { Length: > 0 } s ? s : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    /// <summary>GET /admin/update/available: the newer version when one is available; null otherwise or on any failure.</summary>
+    public async Task<string?> TryGetUpdateAvailableAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            using var response = await _http.GetAsync("admin/update/available", cts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("available", out var a) || a.ValueKind != JsonValueKind.True
+                || !root.TryGetProperty("latest", out var l) || l.ValueKind != JsonValueKind.String)
+                return null;
+            return l.GetString() is { Length: > 0 } s ? s : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
         }
     }
 

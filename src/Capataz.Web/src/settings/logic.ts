@@ -1,10 +1,13 @@
 // Pure logic of the settings screen: field values, grouping, search and the shape of what goes to and comes from the API.
+import { t } from '../i18n';
+import { serverText } from '../serverText';
 import type { ConfigField, ConfigOrigin, ConfigPatch, ConfigView } from '../types';
 import { SETTINGS_CATEGORIES } from './meta';
 import type { FieldItem, GroupView, PendingChange, SettingMeta } from './types';
 
 export const ORIGIN_LABEL: Record<ConfigOrigin, string> = {
-  default: 'padrão', base: 'base', detected: 'detectado', machine: 'máquina', env: 'ambiente', cli: 'cli',
+  default: t('settings.logic.originDefault'), base: t('settings.logic.originBase'), detected: t('settings.logic.originDetected'),
+  machine: t('settings.logic.originMachine'), env: t('settings.logic.originEnv'), cli: t('settings.logic.originCli'),
 };
 
 export function isSameValue(a: unknown, b: unknown): boolean {
@@ -90,7 +93,7 @@ export function parseFieldErrors(body: string): Record<string, string> {
   try {
     const errors = (JSON.parse(body) as { errors?: unknown } | null)?.errors;
     if (!errors || typeof errors !== 'object') return out;
-    for (const [k, v] of Object.entries(errors)) out[k] = (Array.isArray(v) ? v : [v]).map(String).join('; ');
+    for (const [k, v] of Object.entries(errors)) out[k] = (Array.isArray(v) ? v : [v]).map((m) => serverText(String(m)).text).join('; ');
   } catch {
     /* not JSON */
   }

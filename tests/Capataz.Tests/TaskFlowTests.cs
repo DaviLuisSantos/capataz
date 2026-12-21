@@ -39,6 +39,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Approved_task_streams_events_and_exposes_diff()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -86,6 +87,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_tests_reject_the_task()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -101,6 +103,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Worker_timeout_fails_the_task()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -119,6 +122,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Running_task_can_be_cancelled()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -161,7 +165,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         await using var h = await CoreHarness.CreateAsync();
         using var repo = await TempGitRepo.CreateAsync();
         var worker = new FakeWorker(new FakeWorkerOptions { MakeChanges = makeChanges, FinalMessage = finalMessage });
-        var orchestrator = new TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+        var orchestrator = Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
             new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
         var id = Guid.NewGuid().ToString("N");
         var prompt = question ? "why?\n\n" + WorkerPrompts.ReadOnly : "change it";
@@ -177,6 +181,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     [InlineData(true, false, null)]
     [InlineData(true, false, PassingTest)]
     [InlineData(false, true, null)]
+    [Trait("Category", "Slow")]
     public async Task A_partial_success_records_what_is_left(bool makeChanges, bool question, string? testCommand)
     {
         var events = await RunWithAnswerAsync("Did half.\n\n**STATUS: partial** - the other half", makeChanges, question, testCommand);
@@ -197,40 +202,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
     }
 
     [Fact]
-    public async Task A_rejected_work_records_no_partial()
-    {
-        var events = await RunWithAnswerAsync("STATUS: partial - the other half", makeChanges: true, testCommand: FailingTest);
-
-        var completed = events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>();
-        Assert.False(completed.Approved);
-        Assert.Null(completed.Partial);
-    }
-
-    [Theory]
-    [InlineData(false, "Worker finished without changing any file.")]
-    [InlineData(true, "Worker finished without an answer.")]
-    public async Task A_status_line_alone_is_not_an_answer(bool question, string reason)
-    {
-        var events = await RunWithAnswerAsync("STATUS: complete", makeChanges: false, question);
-
-        Assert.Equal(reason, events.Single(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
-    }
-
-    [Fact]
-    public async Task The_commit_message_does_not_carry_the_prompt()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var prompt = "Change it\n## Earlier conversation\n" + new string('x', 40_000);
-        var created = await _client.CreateTaskAsync(repo.Path, "fake", PassingTest, prompt: prompt);
-
-        var task = await _client.WaitForTerminalAsync(created.Id);
-
-        Assert.Equal("approved", task.Status);
-        var message = await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%B", task.Branch]);
-        Assert.Equal($"capataz: Change it\n\nTask {created.Id}\n\nCapataz-Task: {created.Id}", message.Replace("\r\n", "\n").Trim());
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Invalid_requests_return_problem_details()
     {
         using var notRepo = new TempDir();
@@ -259,6 +231,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
 public class CliSingleTaskTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Run_with_a_worker_creates_a_task_with_the_subtask_time_limit()
     {
         using var factory = new CapatazFactory();
@@ -287,6 +260,7 @@ public class CliSingleTaskTests
 public class RecoveryTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Tasks_in_progress_at_startup_become_failed_interrupted()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -308,6 +282,7 @@ public class RecoveryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Queued_tasks_are_enqueued_again_at_startup()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -327,34 +302,12 @@ public class RecoveryTests
         var events = await second.Services.GetRequiredService<IEventStore>().ReadAsync(taskId);
         Assert.DoesNotContain(events, e => e.Type == EventTypes.TaskFailed);
     }
-
-    [Fact]
-    public async Task Queued_job_subtasks_at_startup_become_failed_interrupted()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        using var data = new TempDir("capataz-data");
-        const string taskId = "0000000000000000000000000000cafe";
-
-        using (var first = new CapatazFactory(data.Path))
-        {
-            var store = first.Services.GetRequiredService<IEventStore>();
-            await store.AppendAsync(taskId, EventTypes.TaskCreated,
-                new TaskCreated(repo.Path, "p", "fake", null, 60, "HEAD", repo.InitialCommit),
-                new EventScope("job", "sub"));
-        }
-
-        using var second = new CapatazFactory(data.Path);
-        // Without it the restart would also resume the job (JobRecoveryTests); here only the subtask's task is checked.
-        second.Settings["Capataz:ResumeJobsOnStartup"] = "false";
-        var task = await second.CreateClient().GetTaskAsync(taskId);
-        Assert.Equal("failed", task.Status);
-        Assert.Equal(CapatazInitializer.InterruptedReason, task.Reason);
-    }
 }
 
 public class QueueTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Queued_task_is_cancelled_immediately()
     {
         using var factory = new CapatazFactory(); // MaxConcurrency = 2

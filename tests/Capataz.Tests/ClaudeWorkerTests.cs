@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Workers;
 
@@ -127,16 +128,49 @@ public class ClaudeWorkerTests
     {
         var servers = new ResolvedMcpServer[]
         {
-            new("figma", "http", Url: "https://mcp.figma.com/mcp", Headers: new Dictionary<string, string> { ["X-Api-Key"] = "k" }),
-            new("local", "stdio", Command: "node", Args: ["server.js"], Env: new Dictionary<string, string> { ["TOKEN"] = "t" }),
+            new("figma", "http", Url: "https://mcp.figma.com/mcp", Trusted: true),
+            new("local", "stdio", Command: "node", Args: ["server.js"], ReadTools: ["list"]),
         };
-        var settings = new WorkerSettings(Model: "sonnet", McpServers: servers, ChatMode: true);
+        var settings = new WorkerSettings(Model: "sonnet", McpServers: servers, ChatMode: true,
+            McpApproval: new McpApprovalEndpoint("http://127.0.0.1:5317/mcp-approval", "secret"));
         var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings, mcpConfigPath: "/tmp/mcp.json");
 
         Assert.Equal("/tmp/mcp.json", ValueAfter(args, "--mcp-config"));
         Assert.Contains("--strict-mcp-config", args);
-        Assert.Equal("mcp__figma__*,mcp__local__*", ValueAfter(args, "--allowedTools"));
+        Assert.Equal("mcp__figma__*,mcp__local__list", ValueAfter(args, "--allowedTools"));
+        Assert.Equal("mcp__capataz_approval__approve", ValueAfter(args, "--permission-prompt-tool"));
         Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
+        // --safe-mode would switch the MCP servers off.
+        Assert.DoesNotContain("--safe-mode", args);
+        // The user's hooks stay out all the same.
+        Assert.Equal("project", ValueAfter(args, "--setting-sources"));
+        // The secret goes in the config file, never in the command line.
+        Assert.DoesNotContain(args, a => a.Contains("secret", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Without_an_approval_server_nothing_else_is_allowed()
+    {
+        var settings = new WorkerSettings(McpServers: [new ResolvedMcpServer("mail", "http", Url: "https://mail.test")], ChatMode: true);
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings, mcpConfigPath: "/tmp/mcp.json");
+
+        Assert.DoesNotContain("--allowedTools", args);
+        Assert.DoesNotContain("--permission-prompt-tool", args);
+    }
+
+    [Fact]
+    public void The_approval_server_goes_in_the_mcp_config_with_a_long_timeout()
+    {
+        var json = ClaudeWorker.BuildMcpConfigJson(
+            [new ResolvedMcpServer("mail", "http", Url: "https://mail.test")],
+            new McpApprovalEndpoint("http://127.0.0.1:5317/mcp-approval", "secret"));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+
+        var approval = doc.RootElement.GetProperty("mcpServers").GetProperty("capataz_approval");
+        Assert.Equal("http", approval.GetProperty("type").GetString());
+        Assert.Equal("http://127.0.0.1:5317/mcp-approval", approval.GetProperty("url").GetString());
+        Assert.Equal(660_000, approval.GetProperty("timeout").GetInt64());
+        Assert.Equal("Bearer secret", approval.GetProperty("headers").GetProperty("Authorization").GetString());
     }
 
     [Fact]
@@ -169,7 +203,7 @@ public class ClaudeWorkerTests
     [Fact]
     public void Worker_is_named_claude()
     {
-        Assert.Equal("claude", new ClaudeWorker(new ClaudeWorkerOptions()).Name);
+        Assert.Equal("claude", Build.ClaudeWorker(new ClaudeWorkerOptions()).Name);
     }
 
     [Fact]
@@ -230,17 +264,17 @@ public class ClaudeWorkerTests
             await File.WriteAllTextAsync(exe, "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\ncat \"$d/out.json\"\n");
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-        var telemetry = new Capataz.Core.Budget.RateLimitTelemetry();
+        var telemetry = new RateLimitTelemetry();
         var before = DateTimeOffset.UtcNow.AddMinutes(-3);
-        telemetry.Report(new Capataz.Core.Budget.RateLimitSnapshot("claude", 0.38, 0.09, null, null, before));
-        var worker = new ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, MaxBudgetUsd = 0.75m }, telemetry);
+        telemetry.Report(new RateLimitSnapshot("claude", 0.38, 0.09, null, null, before));
+        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, MaxBudgetUsd = 0.75m }, telemetry);
 
         var result = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
 
         Assert.Contains("--max-budget-usd 0.75", File.ReadAllText(Path.Combine(dir.Path, "args.txt")));
         Assert.True(result.StepLimitHit);
         Assert.NotEqual(0, result.ExitCode);
-        var q = Assert.IsType<Capataz.Core.Budget.QuotaDelta>(result.Quota);
+        var q = Assert.IsType<QuotaDelta>(result.Quota);
         Assert.Equal(("claude", 0.38, 0.42, 0.09, 0.11, before, 0), (q.Source, q.FiveHourBefore, q.FiveHourAfter, q.SevenDayBefore, q.SevenDayAfter, q.BeforeAt, q.Concurrent));
         Assert.Equal(0.42, telemetry.Latest("claude")?.FiveHourUtilization);
 
@@ -249,6 +283,45 @@ public class ClaudeWorkerTests
         var plain = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None);
         Assert.Null(plain.Quota);
         Assert.False(plain.StepLimitHit);
+    }
+
+    [Fact]
+    public void Session_is_kept_and_forked_only_when_asked_and_enabled()
+    {
+        var resume = new WorkerSettings(ResumeSession: "abc", KeepSession: true);
+        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", resume);
+        Assert.DoesNotContain("--no-session-persistence", args);
+        Assert.Equal("abc", ValueAfter(args, "--resume"));
+        Assert.Contains("--fork-session", args);
+
+        var fresh = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(KeepSession: true));
+        Assert.DoesNotContain("--no-session-persistence", fresh);
+        Assert.DoesNotContain("--resume", fresh);
+        Assert.DoesNotContain("--fork-session", fresh);
+
+        var plain = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w");
+        Assert.Equal(plain, ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(ResumeSession: "abc")));
+        Assert.Equal(plain, ClaudeWorker.BuildArguments(new ClaudeWorkerOptions { ResumeSessions = false }, "/w", resume));
+        Assert.Contains("--no-session-persistence", plain);
+    }
+
+    [Fact]
+    public void Parse_reads_the_session_id()
+    {
+        Assert.Equal("s-1", ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok","session_id":"s-1"}""").SessionId);
+        Assert.Null(ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok"}""").SessionId);
+    }
+
+    [Fact]
+    public void Detects_compaction_and_an_unusable_session()
+    {
+        Assert.True(ClaudeWorker.IsSessionCompacted("{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\r\n"));
+        Assert.False(ClaudeWorker.IsSessionCompacted("""{"type":"assistant","text":"compact_boundary"}"""));
+
+        Assert.True(ClaudeWorker.IsSessionUnusable("", "No conversation found with session ID: abc"));
+        Assert.True(ClaudeWorker.IsSessionUnusable("""{"type":"result","is_error":true,"result":"This session was started with another account"}"""));
+        Assert.False(ClaudeWorker.IsSessionUnusable("""{"type":"result","is_error":true,"result":"boom"}""", ""));
+        Assert.False(ClaudeWorker.IsSessionUnusable("""{"type":"user","message":{"content":[{"type":"tool_result","content":"session not found"}]}}"""));
     }
 
     private static string RateLimitLine(double five, double seven) =>

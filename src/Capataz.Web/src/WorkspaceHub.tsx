@@ -25,6 +25,8 @@ import {
 } from './store';
 import { SpinIcon } from './Rail';
 import { groupSessions, type SessionEntry } from './sessionList';
+import { REASON_LABEL } from './labels';
+import { locale, t, tn } from './i18n';
 import type {
   WorkspaceDetail, WorkspaceStarterPrompt,
   WorkspaceContextItem,
@@ -41,6 +43,7 @@ import { TURN_MODES, fromTurnMode, type TurnMode } from './modes';
 import { Icon, MenuPill } from './ui';
 import { focused, newSession, openPicker, sendPrompt, setPaneError, openSession } from './store';
 import { markdownHtml, enhanceMarkdown } from './markdown';
+import { MemoryPanel } from './MemoryPanel';
 
 const WORKSPACE_HASH_PREFIX = '#/projeto/';
 
@@ -81,8 +84,8 @@ function SyncHash({ id }: { id: string | null }) {
   return null;
 }
 
-function Badge({ count, label }: { count: number; label: string }) {
-  return <span class="hub-badge">{count} {label}</span>;
+function Badge({ text }: { text: string }) {
+  return <span class="hub-badge">{text}</span>;
 }
 
 function TabButton({ active, label, onClick, count }: { active: boolean; label: string; onClick: () => void; count?: number }) {
@@ -96,24 +99,24 @@ function TabButton({ active, label, onClick, count }: { active: boolean; label: 
 
 function ContextItemRow({ item, onRemove }: { item: WorkspaceContextItem; onRemove: () => void }) {
   const kindLabel = item.kind === 'repo_path' ? '📁' : item.kind === 'file' ? '📎' : '📝';
-  const kindName = item.kind === 'repo_path' ? 'Caminho do repositório' : item.kind === 'file' ? 'Arquivo externo' : 'Nota';
+  const kindName = item.kind === 'repo_path' ? t('boards.hub.kindRepoPath') : item.kind === 'file' ? t('boards.hub.kindFile') : t('boards.hub.kindNote');
   return (
     <div class="hub-context-item">
       <span class="hub-context-kind" title={kindName}>{kindLabel}</span>
       <div class="hub-context-main">
         <strong>{item.label}</strong>
         <span class="muted">{item.value}</span>
-        {item.pinned && <span class="hub-pin" title="Fixado">📌</span>}
+        {item.pinned && <span class="hub-pin" title={t('boards.hub.pinned')}>📌</span>}
       </div>
-      <button type="button" class="icon-btn" title="Remover" onClick={onRemove}><Icon name="close" size={13} /></button>
+      <button type="button" class="icon-btn" title={t('boards.hub.remove')} onClick={onRemove}><Icon name="close" size={13} /></button>
     </div>
   );
 }
 
 const INSTRUCTIONS_MODE_LABEL: Record<InstructionsMode, string> = {
-  manual: 'Manual — só muda quando você edita',
-  suggest: 'Sugerir — a IA propõe e você aprova',
-  auto: 'Automático — a IA aplica sozinha',
+  manual: t('boards.hub.modeOptionManual'),
+  suggest: t('boards.hub.modeOptionSuggest'),
+  auto: t('boards.hub.modeOptionAuto'),
 };
 
 const EXTERNAL_FILE_ACCEPT = '.md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.js,.py';
@@ -121,18 +124,8 @@ const EXTERNAL_FILE_ACCEPT = '.md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.
 function formatDate(value?: string | null): string {
   if (!value) return '';
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale());
 }
-
-const REASON_LABEL: Record<string, string> = {
-  espera: 'Aguardando cota ociosa',
-  plano: 'Plano pronto para aprovar',
-  parou: 'Interrompida',
-  falhou: 'Falhou',
-  parcial: 'Entregue parcialmente',
-  aviso: 'Terminou com aviso',
-  merge: 'Pronta para merge',
-};
 
 function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject, onSplit }: {
   entry: SessionEntry;
@@ -202,15 +195,15 @@ function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject
         ) : (
           <span class="hub-session-title">{title}</span>
         )}
-        {movedFrom && <span class="hub-moved-from" title={`Movida de ${movedFrom}`}>← {movedFrom.slice(0, 8)}</span>}
+        {movedFrom && <span class="hub-moved-from" title={t('boards.hub.movedFrom', { id: movedFrom })}>← {movedFrom.slice(0, 8)}</span>}
       </div>
       {reason && <span class="hub-session-reason">{REASON_LABEL[reason] ?? reason}</span>}
       <div class="hub-session-actions">
-        <button type="button" class="btn btn-sm" onClick={onPin}>{isPinned ? 'Desafixar' : 'Fixar'}</button>
-        <button type="button" class="btn btn-sm" onClick={onArchive}>{isArchived ? 'Desarquivar' : 'Arquivar'}</button>
-        <button type="button" class="icon-btn" title="Renomear" onClick={startRename}><Icon name="pencil" size={13} /></button>
-        <button type="button" class="icon-btn" title="Separar sessão" onClick={onSplit}><Icon name="split" size={13} /></button>
-        <button type="button" class="icon-btn" title="Remover do projeto" onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
+        <button type="button" class="btn btn-sm" onClick={onPin}>{isPinned ? t('boards.hub.unpin') : t('boards.hub.pin')}</button>
+        <button type="button" class="btn btn-sm" onClick={onArchive}>{isArchived ? t('boards.hub.unarchive') : t('boards.hub.archive')}</button>
+        <button type="button" class="icon-btn" title={t('boards.hub.rename')} onClick={startRename}><Icon name="pencil" size={13} /></button>
+        <button type="button" class="icon-btn" title={t('boards.hub.split')} onClick={onSplit}><Icon name="split" size={13} /></button>
+        <button type="button" class="icon-btn" title={t('boards.hub.removeFromProject')} onClick={onRemoveFromProject}><Icon name="close" size={13} /></button>
       </div>
     </div>
   );
@@ -232,47 +225,47 @@ function StarterPromptsEditor({ saved, onSave }: {
     setDraft((draft ?? []).map((s, n) => (n === i ? { ...s, ...patch } : s)));
   const save = async () => {
     const list = (draft ?? []).map((s) => ({ title: s.title.trim(), prompt: s.prompt.trim() })).filter((s) => s.title || s.prompt);
-    if (list.some((s) => !s.title || !s.prompt)) { setProblem('Cada frase precisa de título e texto.'); return; }
+    if (list.some((s) => !s.title || !s.prompt)) { setProblem(t('boards.hub.starterIncomplete')); return; }
     setProblem(''); setBusy(true);
     const ok = await onSave(list);
     setBusy(false);
     if (ok) setDraft(null);
-    else setProblem('Não foi possível salvar as frases prontas.');
+    else setProblem(t('boards.hub.starterSaveFailed'));
   };
 
   return (
     <div class="hub-settings-group">
-      <h4>Frases prontas</h4>
+      <h4>{t('boards.hub.starterTitle')}</h4>
       {draft ? (
         <div class="hub-settings-grid">
           {draft.map((s, i) => (
             <div key={i}>
-              <label class="field-label" for={`starter-title-${i}`}>Título da frase {i + 1}</label>
+              <label class="field-label" for={`starter-title-${i}`}>{t('boards.hub.starterNameLabel', { n: i + 1 })}</label>
               <input id={`starter-title-${i}`} class="field" value={s.title} maxLength={STARTER_TITLE_MAX}
                 onInput={(e) => change(i, { title: e.currentTarget.value })} />
-              <textarea class="field" rows={3} value={s.prompt} maxLength={STARTER_PROMPT_MAX} aria-label={`Texto da frase ${i + 1}`}
+              <textarea class="field" rows={3} value={s.prompt} maxLength={STARTER_PROMPT_MAX} aria-label={t('boards.hub.starterTextAria', { n: i + 1 })}
                 onInput={(e) => change(i, { prompt: e.currentTarget.value })} />
-              <button type="button" class="btn btn-sm" onClick={() => setDraft(draft.filter((_, n) => n !== i))}>Remover</button>
+              <button type="button" class="btn btn-sm" onClick={() => setDraft(draft.filter((_, n) => n !== i))}>{t('boards.hub.remove')}</button>
             </div>
           ))}
           <div class="hub-panel-actions">
             <button type="button" class="btn" disabled={draft.length >= STARTER_MAX}
-              onClick={() => setDraft([...draft, { title: '', prompt: '' }])}>Adicionar frase</button>
-            <button type="button" class="btn" onClick={() => { setDraft(null); setProblem(''); }}>Cancelar</button>
-            <button type="button" class="btn btn-primary" disabled={busy} onClick={() => { void save(); }}>Salvar</button>
+              onClick={() => setDraft([...draft, { title: '', prompt: '' }])}>{t('boards.hub.starterAdd')}</button>
+            <button type="button" class="btn" onClick={() => { setDraft(null); setProblem(''); }}>{t('boards.hub.cancel')}</button>
+            <button type="button" class="btn btn-primary" disabled={busy} onClick={() => { void save(); }}>{t('boards.hub.save')}</button>
           </div>
         </div>
       ) : (
         <div class="hub-settings-row">
           <div class="hub-defaults-summary">
-            {saved.length ? saved.map((s, i) => <span key={i} title={s.prompt}>{s.title}</span>) : <span class="muted">Nenhuma frase pronta</span>}
+            {saved.length ? saved.map((s, i) => <span key={i} title={s.prompt}>{s.title}</span>) : <span class="muted">{t('boards.hub.starterNone')}</span>}
           </div>
           <button type="button" class="btn btn-sm"
-            onClick={() => setDraft(saved.length ? saved.map((s) => ({ ...s })) : [{ title: '', prompt: '' }])}>Editar</button>
+            onClick={() => setDraft(saved.length ? saved.map((s) => ({ ...s })) : [{ title: '', prompt: '' }])}>{t('boards.hub.edit')}</button>
         </div>
       )}
       {problem && <p class="t-bad" role="alert">{problem}</p>}
-      <p class="muted hub-settings-desc">Aparecem na tela vazia das sessões do projeto; o clique preenche a mensagem, sem enviar.</p>
+      <p class="muted hub-settings-desc">{t('boards.hub.starterHelp')}</p>
     </div>
   );
 }
@@ -280,7 +273,7 @@ function StarterPromptsEditor({ saved, onSave }: {
 export function WorkspaceHub({ id }: { id: string }) {
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'instructions' | 'knowledge' | 'settings' | 'sessions'>('instructions');
+  const [activeTab, setActiveTab] = useState<'instructions' | 'knowledge' | 'memory' | 'settings' | 'sessions'>('instructions');
   const [sessionsFilter, setSessionsFilter] = useState<'active' | 'pinned' | 'archived'>('active');
   const [sessionsSearch, setSessionsSearch] = useState('');
   const [editName, setEditName] = useState(false);
@@ -376,9 +369,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditName(false);
-      setSuccess('Nome salvo.');
+      setSuccess(t('boards.hub.nameSaved'));
     } else {
-      setError('Falha ao salvar nome.');
+      setError(t('boards.hub.nameFailed'));
     }
     clearMessages();
   };
@@ -389,9 +382,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditDesc(false);
-      setSuccess('Descrição salva.');
+      setSuccess(t('boards.hub.descSaved'));
     } else {
-      setError('Falha ao salvar descrição.');
+      setError(t('boards.hub.descFailed'));
     }
     clearMessages();
   };
@@ -402,9 +395,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditInstructions(false);
-      setSuccess('Instruções salvas.');
+      setSuccess(t('boards.hub.instructionsSaved'));
     } else {
-      setError('Falha ao salvar instruções.');
+      setError(t('boards.hub.instructionsFailed'));
     }
     clearMessages();
   };
@@ -418,9 +411,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditInstructionsMode(false);
-      setSuccess('Modo das instruções salvo.');
+      setSuccess(t('boards.hub.instructionsModeSaved'));
     } else {
-      setError('Falha ao salvar o modo das instruções.');
+      setError(t('boards.hub.instructionsModeFailed'));
     }
     clearMessages();
   };
@@ -430,12 +423,12 @@ export function WorkspaceHub({ id }: { id: string }) {
     try {
       const result = await refreshWorkspaceInstructions(id, false);
       if (!result) {
-        setError('Falha ao atualizar as instruções com IA.');
+        setError(t('boards.hub.refreshFailed'));
       } else if (result.updated) {
         setDetail(result.workspace);
-        setSuccess(result.applied ? 'Instruções atualizadas e aplicadas.' : 'Nova proposta de instruções pronta para revisão.');
+        setSuccess(result.applied ? t('boards.hub.refreshApplied') : t('boards.hub.refreshProposed'));
       } else {
-        setSuccess(result.reason ?? 'Nenhuma atualização necessária.');
+        setSuccess(result.reason ?? t('boards.hub.refreshNotNeeded'));
       }
     } finally {
       setRefreshing(false);
@@ -454,10 +447,10 @@ export function WorkspaceHub({ id }: { id: string }) {
       if (updated) {
         setDetail(updated);
         setSuccess(
-          action === 'accept' ? 'Proposta aplicada.' : action === 'discard' ? 'Proposta descartada.' : 'Instruções revertidas.'
+          action === 'accept' ? t('boards.hub.proposalApplied') : action === 'discard' ? t('boards.hub.proposalDiscarded') : t('boards.hub.instructionsReverted')
         );
       } else {
-        setError('Falha ao executar a ação de instruções.');
+        setError(t('boards.hub.instructionsActionFailed'));
       }
     } finally {
       setInstructionsBusy(false);
@@ -471,9 +464,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditMemoryMode(false);
-      setSuccess('Modo de memória salvo.');
+      setSuccess(t('boards.hub.memoryModeSaved'));
     } else {
-      setError('Falha ao salvar modo de memória.');
+      setError(t('boards.hub.memoryModeFailed'));
     }
     clearMessages();
   };
@@ -494,9 +487,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditDefaults(false);
-      setSuccess('Defaults salvos.');
+      setSuccess(t('boards.hub.defaultsSaved'));
     } else {
-      setError('Falha ao salvar defaults.');
+      setError(t('boards.hub.defaultsFailed'));
     }
     clearMessages();
   };
@@ -512,9 +505,9 @@ export function WorkspaceHub({ id }: { id: string }) {
       setDetail({ ...detail, contextItems: [...detail.contextItems, item] });
       setNewContextLabel('');
       setNewContextValue('');
-      setSuccess('Item de contexto adicionado.');
+      setSuccess(t('boards.hub.contextAdded'));
     } else {
-      setError('Falha ao adicionar item.');
+      setError(t('boards.hub.contextAddFailed'));
     }
     clearMessages();
   };
@@ -526,12 +519,12 @@ export function WorkspaceHub({ id }: { id: string }) {
       const item = await uploadWorkspaceFile(id, file.name, content);
       if (item) {
         setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
-        setSuccess(`Arquivo ${file.name} adicionado ao projeto.`);
+        setSuccess(t('boards.hub.fileAdded', { name: file.name }));
       } else {
-        setError(`Falha ao enviar ${file.name}.`);
+        setError(t('boards.hub.fileSendFailed', { name: file.name }));
       }
     } catch {
-      setError('Falha ao ler o arquivo selecionado.');
+      setError(t('boards.hub.fileReadFailed'));
     } finally {
       setUploading(false);
       clearMessages();
@@ -547,9 +540,9 @@ export function WorkspaceHub({ id }: { id: string }) {
         setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
         setUploadName('');
         setUploadContent('');
-        setSuccess('Arquivo de referência adicionado.');
+        setSuccess(t('boards.hub.textFileAdded'));
       } else {
-        setError('Falha ao adicionar o arquivo.');
+        setError(t('boards.hub.textFileFailed'));
       }
     } finally {
       setUploading(false);
@@ -562,9 +555,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     const ok = await removeWorkspaceContext(id, itemId);
     if (ok) {
       setDetail({ ...detail, contextItems: detail.contextItems.filter(i => i.id !== itemId) });
-      setSuccess('Item de contexto removido.');
+      setSuccess(t('boards.hub.contextRemoved'));
     } else {
-      setError('Falha ao remover item.');
+      setError(t('boards.hub.contextRemoveFailed'));
     }
     clearMessages();
   };
@@ -575,9 +568,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     const updated = await updateWorkspace(id, { ...detail.workspace, archived: archived });
     if (updated) {
       setDetail(updated);
-      setSuccess(archived ? 'Projeto arquivado.' : 'Projeto desarquivado.');
+      setSuccess(archived ? t('boards.hub.projectArchived') : t('boards.hub.projectUnarchived'));
     } else {
-      setError('Falha ao arquivar/desarquivar.');
+      setError(t('boards.hub.archiveFailed'));
     }
     clearMessages();
   };
@@ -587,9 +580,9 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (ok) {
       openWorkspaceHub(null);
       history.replaceState(null, '', location.pathname + location.search);
-      setSuccess('Projeto excluído.');
+      setSuccess(t('boards.hub.projectDeleted'));
     } else {
-      setError('Falha ao excluir projeto.');
+      setError(t('boards.hub.deleteFailed'));
     }
     clearMessages();
   };
@@ -627,7 +620,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   const sessions = Object.entries(threadMetaMap.value as Record<string, ThreadMetadata>)
     .filter(([, meta]) => meta.workspaceId === id)
     .map(([rootId, meta]) => {
-      const thread = storeThreads.find(t => t.rootId === rootId);
+      const thread = storeThreads.find(item => item.rootId === rootId);
       return thread ? { thread, meta } : null;
     })
     .filter((x): x is { thread: Thread; meta: ThreadMetadata } => x !== null);
@@ -659,20 +652,20 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   if (loading) {
     return (
-      <main class="hub hub-loading" aria-label="Carregando projeto">
-        <div class="hub-spinner" aria-busy="true">Carregando projeto…</div>
-      </main>
+      <div role="region" class="hub hub-loading" aria-label={t('boards.hub.loadingAria')}>
+        <div class="hub-spinner" aria-busy="true">{t('boards.hub.loading')}</div>
+      </div>
     );
   }
 
   if (!detail) {
     return (
-      <main class="hub" aria-label="Projeto não encontrado">
+      <div role="region" class="hub" aria-label={t('boards.hub.notFound')}>
         <div class="hub-empty">
-          <h2>Projeto não encontrado</h2>
-          <p class="muted">O projeto pode ter sido excluído ou o ID é inválido.</p>
+          <h2>{t('boards.hub.notFound')}</h2>
+          <p class="muted">{t('boards.hub.notFoundHelp')}</p>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -682,7 +675,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   return (
     <>
       <SyncHash id={id} />
-      <main class="hub" aria-label={`Projeto: ${ws.name}`}>
+      <div role="region" class="hub" aria-label={t('boards.hub.projectAria', { name: ws.name })}>
         <header class="hub-header">
           <div class="hub-header-main">
             {editName ? (
@@ -701,32 +694,32 @@ export function WorkspaceHub({ id }: { id: string }) {
               {ws.repoPath && (
                 <span class="hub-repo">
                   <Icon name="folder" size={14} />
-                  <span onClick={() => openPicker(() => { /* update repo path */ })} class="hub-repo-path" title="Clique para alterar">{ws.repoPath}</span>
+                  <span onClick={() => openPicker(() => { /* update repo path */ })} class="hub-repo-path" title={t('boards.hub.changeRepo')}>{ws.repoPath}</span>
                 </span>
               )}
-              {ws.defaultBaseRef && <span class="hub-branch"><Icon name="gitMerge" size={14} /> Base: {ws.defaultBaseRef}</span>}
+              {ws.defaultBaseRef && <span class="hub-branch"><Icon name="gitMerge" size={14} /> {t('boards.hub.base', { ref: ws.defaultBaseRef })}</span>}
               <span class={`hub-memory-mode ${ws.memoryMode === 'project_only' ? 'project-only' : ''}`}>
-                Memória: {ws.memoryMode === 'project_only' ? 'Isolada no projeto' : 'Herda do repositório'}
+                {t('boards.hub.memory', { mode: ws.memoryMode === 'project_only' ? t('boards.hub.memoryIsolated') : t('boards.hub.memoryInherit') })}
               </span>
-              <Badge count={detail.contextItems.length} label="itens de contexto" />
+              <Badge text={tn('boards.hub.contextItems', detail.contextItems.length)} />
             </div>
           </div>
           <div class="hub-header-actions">
             <button type="button" class="btn" onClick={handleArchive}>
-              {isArchived ? 'Desarquivar' : 'Arquivar'}
+              {isArchived ? t('boards.hub.unarchive') : t('boards.hub.archive')}
             </button>
-            <button type="button" class="btn btn-danger" onClick={() => setShowDeleteConfirm(true)}>Excluir</button>
+            <button type="button" class="btn btn-danger" onClick={() => setShowDeleteConfirm(true)}>{t('boards.hub.delete')}</button>
           </div>
         </header>
 
         {showDeleteConfirm && (
           <div class="modal-back" onClick={() => setShowDeleteConfirm(false)}>
             <div class="modal" onClick={e => e.stopPropagation()}>
-              <h3>Excluir projeto?</h3>
-              <p class="muted">Isso removerá o projeto e seus itens de contexto. As sessões vinculadas ficarão soltas (sem projeto).</p>
+              <h3>{t('boards.hub.deleteQuestion')}</h3>
+              <p class="muted">{t('boards.hub.deleteHelp')}</p>
               <div class="modal-actions">
-                <button type="button" class="btn" onClick={() => setShowDeleteConfirm(false)}>Cancelar</button>
-                <button type="button" class="btn btn-danger" onClick={handleDelete}>Excluir definitivamente</button>
+                <button type="button" class="btn" onClick={() => setShowDeleteConfirm(false)}>{t('boards.hub.cancel')}</button>
+                <button type="button" class="btn btn-danger" onClick={handleDelete}>{t('boards.hub.deleteConfirm')}</button>
               </div>
             </div>
           </div>
@@ -734,9 +727,9 @@ export function WorkspaceHub({ id }: { id: string }) {
 
         {/* Quick composer */}
         <section class="hub-composer">
-          <h3>Iniciar sessão neste projeto</h3>
+          <h3>{t('boards.hub.composerTitle')}</h3>
           <div class="hub-composer-row">
-            <textarea class="hub-composer-text" placeholder="O que você quer fazer? (opcional — pode enviar vazio para abrir o painel)"
+            <textarea class="hub-composer-text" placeholder={t('boards.hub.composerPlaceholder')}
               value={composerText} onInput={e => setComposerText(e.currentTarget.value)} onKeyDown={handleComposerKeyDown} rows={2} />
             <div class="hub-composer-pills">
               {ws.repoPath ? (
@@ -744,72 +737,73 @@ export function WorkspaceHub({ id }: { id: string }) {
                   value={composerTurn}
                   options={TURN_MODES.map(m => ({ value: m.id, label: m.label, hint: m.hint }))}
                   onChange={setComposerTurn}
-                  label="Modo"
-                  title="Modo"
+                  label={t('boards.hub.turnMode')}
+                  title={t('boards.hub.turnMode')}
                 />
               ) : (
-                <span class="muted hub-composer-note">Sem pasta: a sessão é só conversa.</span>
+                <span class="muted hub-composer-note">{t('boards.hub.noFolder')}</span>
               )}
               <MenuPill
                 value={composerWorker}
                 options={[
-                  { value: 'auto', label: 'Worker: Auto' },
+                  { value: 'auto', label: t('boards.hub.workerAuto') },
                   { value: 'dsh', label: 'dsh' },
                   { value: 'opencode', label: 'opencode' },
                   { value: 'codex', label: 'codex' },
                   { value: 'claude', label: 'claude' },
                 ]}
                 onChange={setComposerWorker}
-                label="Worker"
-                aria-label="Worker"
+                label={t('boards.hub.worker')}
+                aria-label={t('boards.hub.worker')}
               />
             </div>
           </div>
-          <button type="button" class="btn btn-primary" onClick={handleNewSession}>Nova sessão</button>
+          <button type="button" class="btn btn-primary" onClick={handleNewSession}>{t('boards.hub.newSession')}</button>
         </section>
 
         {/* Context tabs */}
-        <nav class="hub-tabs" role="tablist" aria-label="Abas de contexto do projeto">
-          <TabButton active={activeTab === 'instructions'} label="Instruções" onClick={() => setActiveTab('instructions')} />
-          <TabButton active={activeTab === 'knowledge'} label="Conhecimento" onClick={() => setActiveTab('knowledge')} count={detail.contextItems.length} />
-          <TabButton active={activeTab === 'settings'} label="Configurações" onClick={() => setActiveTab('settings')} />
-          <TabButton active={activeTab === 'sessions'} label="Sessões" onClick={() => setActiveTab('sessions')} count={sessions.length} />
+        <nav class="hub-tabs" role="tablist" aria-label={t('boards.hub.tabsAria')}>
+          <TabButton active={activeTab === 'instructions'} label={t('boards.hub.tabInstructions')} onClick={() => setActiveTab('instructions')} />
+          <TabButton active={activeTab === 'knowledge'} label={t('boards.hub.tabKnowledge')} onClick={() => setActiveTab('knowledge')} count={detail.contextItems.length} />
+          <TabButton active={activeTab === 'memory'} label={t('boards.hub.tabMemory')} onClick={() => setActiveTab('memory')} />
+          <TabButton active={activeTab === 'settings'} label={t('boards.hub.tabSettings')} onClick={() => setActiveTab('settings')} />
+          <TabButton active={activeTab === 'sessions'} label={t('boards.hub.tabSessions')} onClick={() => setActiveTab('sessions')} count={sessions.length} />
         </nav>
 
         {activeTab === 'instructions' && (
-          <section class="hub-panel" aria-label="Instruções do projeto">
+          <section class="hub-panel" aria-label={t('boards.hub.instructionsAria')}>
             <div class="hub-settings-group">
-              <h4>Modo das instruções</h4>
+              <h4>{t('boards.hub.instructionsMode')}</h4>
               {editInstructionsMode ? (
                 <div class="hub-settings-row">
-                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="manual" checked={instructionsModeDraft === 'manual'} onChange={() => setInstructionsModeDraft('manual')} /> Manual</label>
-                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="suggest" checked={instructionsModeDraft === 'suggest'} onChange={() => setInstructionsModeDraft('suggest')} /> Sugerir</label>
-                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="auto" checked={instructionsModeDraft === 'auto'} onChange={() => setInstructionsModeDraft('auto')} /> Automático</label>
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="manual" checked={instructionsModeDraft === 'manual'} onChange={() => setInstructionsModeDraft('manual')} /> {t('boards.hub.manual')}</label>
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="suggest" checked={instructionsModeDraft === 'suggest'} onChange={() => setInstructionsModeDraft('suggest')} /> {t('boards.hub.suggest')}</label>
+                  <label class="hub-radio"><input type="radio" name="instructionsMode" value="auto" checked={instructionsModeDraft === 'auto'} onChange={() => setInstructionsModeDraft('auto')} /> {t('boards.hub.auto')}</label>
                   <div class="hub-panel-actions">
-                    <button type="button" class="btn" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(false); }}>Cancelar</button>
-                    <button type="button" class="btn btn-primary" onClick={handleSaveInstructionsMode}>Salvar</button>
+                    <button type="button" class="btn" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(false); }}>{t('boards.hub.cancel')}</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveInstructionsMode}>{t('boards.hub.save')}</button>
                   </div>
                 </div>
               ) : (
                 <div class="hub-settings-row">
-                  <span class="hub-current-value">{(INSTRUCTIONS_MODE_LABEL[(ws.instructionsMode as InstructionsMode) ?? 'manual'] ?? ws.instructionsMode ?? 'Manual')}</span>
-                  <button type="button" class="btn btn-sm" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(true); }}>Editar</button>
+                  <span class="hub-current-value">{(INSTRUCTIONS_MODE_LABEL[(ws.instructionsMode as InstructionsMode) ?? 'manual'] ?? ws.instructionsMode ?? t('boards.hub.manual'))}</span>
+                  <button type="button" class="btn btn-sm" onClick={() => { setInstructionsModeDraft((ws.instructionsMode as InstructionsMode) ?? 'manual'); setEditInstructionsMode(true); }}>{t('boards.hub.edit')}</button>
                 </div>
               )}
               <p class="muted hub-settings-desc">
-                <strong>Manual:</strong> só muda quando você edita.<br/>
-                <strong>Sugerir:</strong> a IA propõe uma nova versão e você aprova em “Proposta pendente”.<br/>
-                <strong>Automático:</strong> a IA aplica a nova versão sozinha após as sessões.
+                <strong>{t('boards.hub.manualLead')}</strong> {t('boards.hub.manualHelp')}<br/>
+                <strong>{t('boards.hub.suggestLead')}</strong> {t('boards.hub.suggestHelp')}<br/>
+                <strong>{t('boards.hub.autoLead')}</strong> {t('boards.hub.autoHelp')}
               </p>
               <div class="hub-panel-actions">
                 <button type="button" class="btn btn-primary" disabled={refreshing} onClick={handleRefreshInstructions}>
-                  {refreshing ? 'Atualizando…' : 'Atualizar com IA'}
+                  {refreshing ? t('boards.hub.refreshing') : t('boards.hub.refresh')}
                 </button>
                 {ws.previousInstructions != null && (
-                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('revert')}>Reverter</button>
+                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('revert')}>{t('boards.hub.revert')}</button>
                 )}
                 <span class="muted hub-settings-desc">
-                  {ws.jobsSinceInstructionsUpdate ?? 0} sessão(ns) desde a última atualização
+                  {t('boards.hub.sinceUpdate', { n: ws.jobsSinceInstructionsUpdate ?? 0 })}
                   {ws.instructionsUpdatedAt ? ` · ${formatDate(ws.instructionsUpdatedAt)}` : ''}
                 </span>
               </div>
@@ -817,26 +811,26 @@ export function WorkspaceHub({ id }: { id: string }) {
 
             {ws.pendingInstructions != null && (
               <div class="hub-settings-group hub-instructions-pending">
-                <h4>Proposta pendente</h4>
+                <h4>{t('boards.hub.pending')}</h4>
                 {ws.pendingInstructionsReason && <p class="muted">{ws.pendingInstructionsReason}</p>}
-                {ws.pendingInstructionsAt && <p class="muted hub-settings-desc">Gerada em {formatDate(ws.pendingInstructionsAt)}</p>}
+                {ws.pendingInstructionsAt && <p class="muted hub-settings-desc">{t('boards.hub.generatedAt', { date: formatDate(ws.pendingInstructionsAt) })}</p>}
                 <MarkdownView html={markdownHtml(ws.pendingInstructions)} />
                 <div class="hub-panel-actions">
-                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('discard')}>Descartar</button>
-                  <button type="button" class="btn btn-primary" disabled={instructionsBusy} onClick={() => handleInstructionsAction('accept')}>Aplicar proposta</button>
+                  <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('discard')}>{t('boards.hub.discard')}</button>
+                  <button type="button" class="btn btn-primary" disabled={instructionsBusy} onClick={() => handleInstructionsAction('accept')}>{t('boards.hub.applyProposal')}</button>
                 </div>
               </div>
             )}
 
             <div class="hub-settings-group">
-              <h4>Instruções ativas</h4>
+              <h4>{t('boards.hub.activeInstructions')}</h4>
               {editInstructions ? (
               <div class="hub-edit-instructions">
                 <textarea class="hub-instructions-text" value={instructionsDraft} onInput={e => setInstructionsDraft(e.currentTarget.value)}
-                  placeholder="Instruções persistentes do projeto (Markdown) — system prompt compartilhado por todas as sessões" rows={12} />
+                  placeholder={t('boards.hub.instructionsPlaceholder')} rows={12} />
                 <div class="hub-panel-actions">
-                  <button type="button" class="btn" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(false); }}>Cancelar</button>
-                  <button type="button" class="btn btn-primary" onClick={handleSaveInstructions}>Salvar</button>
+                  <button type="button" class="btn" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(false); }}>{t('boards.hub.cancel')}</button>
+                  <button type="button" class="btn btn-primary" onClick={handleSaveInstructions}>{t('boards.hub.save')}</button>
                 </div>
               </div>
             ) : (
@@ -844,9 +838,9 @@ export function WorkspaceHub({ id }: { id: string }) {
                 {ws.instructions ? (
                   <MarkdownView html={markdownHtml(ws.instructions)} />
                 ) : (
-                  <p class="muted">Nenhuma instrução definida. Clique em Editar para adicionar.</p>
+                  <p class="muted">{t('boards.hub.noInstructions')}</p>
                 )}
-                <button type="button" class="btn btn-sm" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(true); }}>Editar</button>
+                <button type="button" class="btn btn-sm" onClick={() => { setInstructionsDraft(ws.instructions ?? ''); setEditInstructions(true); }}>{t('boards.hub.edit')}</button>
               </div>
             )}
             </div>
@@ -854,36 +848,36 @@ export function WorkspaceHub({ id }: { id: string }) {
         )}
 
         {activeTab === 'knowledge' && (
-          <section class="hub-panel" aria-label="Conhecimento do projeto">
+          <section class="hub-panel" aria-label={t('boards.hub.knowledgeAria')}>
             <div class="hub-knowledge-add">
-              <h4>Arquivo de referência externo</h4>
+              <h4>{t('boards.hub.externalFile')}</h4>
               <div class="hub-file-drop">
                 <input type="file" accept={EXTERNAL_FILE_ACCEPT} disabled={uploading}
                   onChange={e => { const file = e.currentTarget.files?.[0]; if (file) void handleUploadFile(file); e.currentTarget.value = ''; }} />
-                <span class="muted">{uploading ? 'Enviando…' : 'Envia um arquivo (Markdown, texto, código) para o contexto do projeto.'}</span>
+                <span class="muted">{uploading ? t('boards.hub.sending') : t('boards.hub.sendHelp')}</span>
               </div>
               <div class="hub-knowledge-form">
-                <input class="field" placeholder="Nome do arquivo (ex: spec.md)" value={uploadName} onInput={e => setUploadName(e.currentTarget.value)} />
-                <textarea class="field" placeholder="Conteúdo do arquivo" rows={4} value={uploadContent} onInput={e => setUploadContent(e.currentTarget.value)} />
-                <button type="button" class="btn" disabled={uploading} onClick={handleAddTextFile}>Adicionar texto</button>
+                <input class="field" placeholder={t('boards.hub.fileNamePlaceholder')} value={uploadName} onInput={e => setUploadName(e.currentTarget.value)} />
+                <textarea class="field" placeholder={t('boards.hub.fileContentPlaceholder')} rows={4} value={uploadContent} onInput={e => setUploadContent(e.currentTarget.value)} />
+                <button type="button" class="btn" disabled={uploading} onClick={handleAddTextFile}>{t('boards.hub.addText')}</button>
               </div>
             </div>
             <div class="hub-knowledge-add">
-              <h4>Adicionar item de conhecimento</h4>
+              <h4>{t('boards.hub.addKnowledge')}</h4>
               <div class="hub-knowledge-form">
                 <select class="field" value={newContextKind} onChange={e => setNewContextKind(e.currentTarget.value as any)}>
-                  <option value="repo_path">Caminho do repositório (repo_path)</option>
-                  <option value="note">Nota livre (note)</option>
-                  <option value="file">Arquivo externo (file)</option>
+                  <option value="repo_path">{t('boards.hub.optionRepoPath')}</option>
+                  <option value="note">{t('boards.hub.optionNote')}</option>
+                  <option value="file">{t('boards.hub.optionFile')}</option>
                 </select>
-                <input class="field" placeholder="Rótulo (ex: src/routes.ts, Spec da API)" value={newContextLabel} onInput={e => setNewContextLabel(e.currentTarget.value)} />
-                <input class="field" placeholder={newContextKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'} value={newContextValue} onInput={e => setNewContextValue(e.currentTarget.value)} />
-                <button type="button" class="btn btn-primary" onClick={handleAddContext}>Adicionar</button>
+                <input class="field" placeholder={t('boards.hub.labelPlaceholder')} value={newContextLabel} onInput={e => setNewContextLabel(e.currentTarget.value)} />
+                <input class="field" placeholder={newContextKind === 'repo_path' ? t('boards.hub.repoPathPlaceholder') : t('boards.hub.notePlaceholder')} value={newContextValue} onInput={e => setNewContextValue(e.currentTarget.value)} />
+                <button type="button" class="btn btn-primary" onClick={handleAddContext}>{t('boards.hub.add')}</button>
               </div>
             </div>
             <div class="hub-knowledge-list">
               {detail.contextItems.length === 0 ? (
-                <p class="muted">Nenhum item de conhecimento. Adicione caminhos do repositório ou notas acima.</p>
+                <p class="muted">{t('boards.hub.noKnowledge')}</p>
               ) : (
                 detail.contextItems
                   .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.sortOrder - b.sortOrder)
@@ -895,65 +889,67 @@ export function WorkspaceHub({ id }: { id: string }) {
           </section>
         )}
 
+        {activeTab === 'memory' && <MemoryPanel key={ws.id} repoPath={ws.repoPath} workspaceId={ws.id} />}
+
         {activeTab === 'settings' && (
-          <section class="hub-panel" aria-label="Configurações do projeto">
+          <section class="hub-panel" aria-label={t('boards.hub.settingsAria')}>
             <div class="hub-settings-group">
-              <h4>Modo de memória</h4>
+              <h4>{t('boards.hub.memoryMode')}</h4>
               {editMemoryMode ? (
                 <div class="hub-settings-row">
-                  <label class="hub-radio"><input type="radio" name="memoryMode" value="inherit" checked={memoryModeDraft === 'inherit'} onChange={() => setMemoryModeDraft('inherit')} /> Herda do repositório (inherit)</label>
-                  <label class="hub-radio"><input type="radio" name="memoryMode" value="project_only" checked={memoryModeDraft === 'project_only'} onChange={() => setMemoryModeDraft('project_only')} /> Isolada neste projeto (project_only)</label>
+                  <label class="hub-radio"><input type="radio" name="memoryMode" value="inherit" checked={memoryModeDraft === 'inherit'} onChange={() => setMemoryModeDraft('inherit')} /> {t('boards.hub.memoryOptionInherit')}</label>
+                  <label class="hub-radio"><input type="radio" name="memoryMode" value="project_only" checked={memoryModeDraft === 'project_only'} onChange={() => setMemoryModeDraft('project_only')} /> {t('boards.hub.memoryOptionProjectOnly')}</label>
                   <div class="hub-panel-actions">
-                    <button type="button" class="btn" onClick={() => { setMemoryModeDraft(ws.memoryMode as 'inherit' | 'project_only'); setEditMemoryMode(false); }}>Cancelar</button>
-                    <button type="button" class="btn btn-primary" onClick={handleSaveMemoryMode}>Salvar</button>
+                    <button type="button" class="btn" onClick={() => { setMemoryModeDraft(ws.memoryMode as 'inherit' | 'project_only'); setEditMemoryMode(false); }}>{t('boards.hub.cancel')}</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveMemoryMode}>{t('boards.hub.save')}</button>
                   </div>
                 </div>
               ) : (
                 <div class="hub-settings-row">
-                  <span class="hub-current-value">{ws.memoryMode === 'project_only' ? 'Isolada neste projeto (project_only)' : 'Herda do repositório (inherit)'}</span>
-                  <button type="button" class="btn btn-sm" onClick={() => setEditMemoryMode(true)}>Editar</button>
+                  <span class="hub-current-value">{ws.memoryMode === 'project_only' ? t('boards.hub.memoryOptionProjectOnly') : t('boards.hub.memoryOptionInherit')}</span>
+                  <button type="button" class="btn btn-sm" onClick={() => setEditMemoryMode(true)}>{t('boards.hub.edit')}</button>
                 </div>
               )}
               <p class="muted hub-settings-desc">
-                <strong>inherit:</strong> sessões do projeto leem memórias globais do repo + memórias do próprio projeto.<br/>
-                <strong>project_only:</strong> sessões leem APENAS memórias criadas dentro deste projeto (isolamento total).
+                <strong>inherit:</strong> {t('boards.hub.memoryInheritHelp')}<br/>
+                <strong>project_only:</strong> {t('boards.hub.memoryProjectOnlyHelp')}
               </p>
             </div>
 
             <div class="hub-settings-group">
-              <h4>Defaults operacionais</h4>
+              <h4>{t('boards.hub.defaults')}</h4>
               {editDefaults ? (
                 <div class="hub-settings-grid">
                   <div>
-                    <label class="field-label">Worker padrão</label>
-                    <input class="field" value={defaultWorkerDraft} onInput={e => setDefaultWorkerDraft(e.currentTarget.value)} placeholder="ex: dsh, opencode, codex, claude" />
+                    <label class="field-label">{t('boards.hub.defaultWorker')}</label>
+                    <input class="field" value={defaultWorkerDraft} onInput={e => setDefaultWorkerDraft(e.currentTarget.value)} placeholder={t('boards.hub.defaultWorkerPlaceholder')} />
                   </div>
                   <div>
-                    <label class="field-label">Modelo padrão</label>
-                    <input class="field" value={defaultModelDraft} onInput={e => setDefaultModelDraft(e.currentTarget.value)} placeholder="ex: gpt-4o, claude-3.5-sonnet" />
+                    <label class="field-label">{t('boards.hub.defaultModel')}</label>
+                    <input class="field" value={defaultModelDraft} onInput={e => setDefaultModelDraft(e.currentTarget.value)} placeholder={t('boards.hub.defaultModelPlaceholder')} />
                   </div>
                   <div>
-                    <label class="field-label">Branch base padrão</label>
-                    <input class="field" value={defaultBaseRefDraft} onInput={e => setDefaultBaseRefDraft(e.currentTarget.value)} placeholder="ex: main, feat/v2" />
+                    <label class="field-label">{t('boards.hub.defaultBaseRef')}</label>
+                    <input class="field" value={defaultBaseRefDraft} onInput={e => setDefaultBaseRefDraft(e.currentTarget.value)} placeholder={t('boards.hub.defaultBaseRefPlaceholder')} />
                   </div>
                   <div>
-                    <label class="field-label">Comando de teste</label>
-                    <input class="field" value={testCommandDraft} onInput={e => setTestCommandDraft(e.currentTarget.value)} placeholder="ex: npm test, dotnet test" />
+                    <label class="field-label">{t('boards.hub.testCommand')}</label>
+                    <input class="field" value={testCommandDraft} onInput={e => setTestCommandDraft(e.currentTarget.value)} placeholder={t('boards.hub.testCommandPlaceholder')} />
                   </div>
                   <div>
-                    <label class="field-label">Comando de build</label>
-                    <input class="field" value={buildCommandDraft} onInput={e => setBuildCommandDraft(e.currentTarget.value)} placeholder="ex: npm run build, dotnet build" />
+                    <label class="field-label">{t('boards.hub.buildCommand')}</label>
+                    <input class="field" value={buildCommandDraft} onInput={e => setBuildCommandDraft(e.currentTarget.value)} placeholder={t('boards.hub.buildCommandPlaceholder')} />
                   </div>
                   <div class="hub-checkbox-row">
-                    <label class="hub-checkbox"><input type="checkbox" checked={autoMergeDraft} onChange={e => setAutoMergeDraft(e.currentTarget.checked)} /> Merge automático</label>
+                    <label class="hub-checkbox"><input type="checkbox" checked={autoMergeDraft} onChange={e => setAutoMergeDraft(e.currentTarget.checked)} /> {t('boards.hub.autoMerge')}</label>
                   </div>
                   <div class="hub-checkbox-row">
-                    <label class="hub-checkbox"><input type="checkbox" checked={defaultModeDraft === 'chat'} onChange={e => setDefaultModeDraft(e.currentTarget.checked ? 'chat' : 'code')} /> Começar em Só conversar</label>
+                    <label class="hub-checkbox"><input type="checkbox" checked={defaultModeDraft === 'chat'} onChange={e => setDefaultModeDraft(e.currentTarget.checked ? 'chat' : 'code')} /> {t('boards.hub.startInTalk')}</label>
                   </div>
                   <div>
-                    <label class="field-label">Servidores MCP</label>
+                    <label class="field-label">{t('boards.hub.mcpServers')}</label>
                     {mcpCatalog.length === 0 ? (
-                      <p class="muted">Nenhum servidor MCP configurado no servidor.</p>
+                      <p class="muted">{t('boards.hub.noMcpServers')}</p>
                     ) : (
                       <div class="hub-checkbox-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
                         {mcpCatalog.map(s => (
@@ -964,7 +960,7 @@ export function WorkspaceHub({ id }: { id: string }) {
                         ))}
                       </div>
                     )}
-                    <p class="muted">Os MCPs ativados são injetados nas sessões de chat deste projeto.</p>
+                    <p class="muted">{t('boards.hub.mcpHelp')}</p>
                   </div>
                   <div class="hub-panel-actions">
                     <button type="button" class="btn" onClick={() => {
@@ -977,23 +973,23 @@ export function WorkspaceHub({ id }: { id: string }) {
                       setDefaultModeDraft((ws.defaultMode as WorkspaceMode) ?? 'code');
                       setMcpServersDraft(ws.mcpServers ?? []);
                       setEditDefaults(false);
-                    }}>Cancelar</button>
-                    <button type="button" class="btn btn-primary" onClick={handleSaveDefaults}>Salvar</button>
+                    }}>{t('boards.hub.cancel')}</button>
+                    <button type="button" class="btn btn-primary" onClick={handleSaveDefaults}>{t('boards.hub.save')}</button>
                   </div>
                 </div>
               ) : (
                 <div class="hub-settings-row">
                   <div class="hub-defaults-summary">
-                    {ws.defaultWorker && <span><strong>Worker:</strong> {ws.defaultWorker}</span>}
-                    {ws.defaultModel && <span><strong>Modelo:</strong> {ws.defaultModel}</span>}
-                    {ws.defaultBaseRef && <span><strong>Branch base:</strong> {ws.defaultBaseRef}</span>}
-                    {ws.testCommand && <span><strong>Teste:</strong> {ws.testCommand}</span>}
-                    {ws.buildCommand && <span><strong>Build:</strong> {ws.buildCommand}</span>}
-                    {ws.autoMerge && <span><strong>Auto-merge:</strong> ligado</span>}
-                    <span><strong>Começa em:</strong> {ws.defaultMode === 'chat' ? 'Só conversar' : 'Auto'}</span>
-                    {ws.mcpServers && ws.mcpServers.length > 0 && <span><strong>MCP:</strong> {ws.mcpServers.join(', ')}</span>}
+                    {ws.defaultWorker && <span><strong>{t('boards.hub.summaryWorker')}</strong> {ws.defaultWorker}</span>}
+                    {ws.defaultModel && <span><strong>{t('boards.hub.summaryModel')}</strong> {ws.defaultModel}</span>}
+                    {ws.defaultBaseRef && <span><strong>{t('boards.hub.summaryBaseRef')}</strong> {ws.defaultBaseRef}</span>}
+                    {ws.testCommand && <span><strong>{t('boards.hub.summaryTest')}</strong> {ws.testCommand}</span>}
+                    {ws.buildCommand && <span><strong>{t('boards.hub.summaryBuild')}</strong> {ws.buildCommand}</span>}
+                    {ws.autoMerge && <span><strong>{t('boards.hub.summaryAutoMerge')}</strong> {t('boards.hub.on')}</span>}
+                    <span><strong>{t('boards.hub.summaryStartsIn')}</strong> {ws.defaultMode === 'chat' ? t('boards.hub.talkOnly') : t('boards.hub.modeAuto')}</span>
+                    {ws.mcpServers && ws.mcpServers.length > 0 && <span><strong>{t('boards.hub.summaryMcp')}</strong> {ws.mcpServers.join(', ')}</span>}
                   </div>
-                  <button type="button" class="btn btn-sm" onClick={() => setEditDefaults(true)}>Editar</button>
+                  <button type="button" class="btn btn-sm" onClick={() => setEditDefaults(true)}>{t('boards.hub.edit')}</button>
                 </div>
               )}
             </div>
@@ -1006,19 +1002,19 @@ export function WorkspaceHub({ id }: { id: string }) {
               }} />
 
             <div class="hub-settings-group">
-              <h4>Repositório vinculado</h4>
+              <h4>{t('boards.hub.linkedRepo')}</h4>
               <div class="hub-settings-row">
                 {ws.repoPath ? (
                   <span class="hub-repo-path">{ws.repoPath}</span>
                 ) : (
-                  <span class="muted">Nenhum repositório vinculado</span>
+                  <span class="muted">{t('boards.hub.noLinkedRepo')}</span>
                 )}
                 <button type="button" class="btn btn-sm" onClick={() => openPicker(async (path) => {
                   if (!detail) return;
                   const updated = await updateWorkspace(id, { ...detail.workspace, repoPath: path });
                   if (updated) setDetail(updated);
                 })}>
-                  <Icon name="folder" size={14} /> {ws.repoPath ? 'Alterar' : 'Escolher'}
+                  <Icon name="folder" size={14} /> {ws.repoPath ? t('boards.hub.change') : t('boards.hub.choose')}
                 </button>
               </div>
             </div>
@@ -1026,18 +1022,18 @@ export function WorkspaceHub({ id }: { id: string }) {
         )}
 
         {activeTab === 'sessions' && (
-          <section class="hub-panel" aria-label="Sessões do projeto">
+          <section class="hub-panel" aria-label={t('boards.hub.sessionsAria')}>
             <div class="hub-sessions-toolbar">
-              <input class="field hub-search" type="search" placeholder="Filtrar sessões…" value={sessionsSearch} onInput={e => setSessionsSearch(e.currentTarget.value)} />
-              <div class="hub-sessions-filter" role="tablist" aria-label="Filtro de sessões">
-                <button type="button" role="tab" class={`chip${sessionsFilter === 'active' ? ' sel' : ''}`} onClick={() => setSessionsFilter('active')}>Ativas ({activeCount})</button>
-                <button type="button" role="tab" class={`chip${sessionsFilter === 'pinned' ? ' sel' : ''}`} onClick={() => setSessionsFilter('pinned')}>Fixadas ({pinnedCount})</button>
-                <button type="button" role="tab" class={`chip${sessionsFilter === 'archived' ? ' sel' : ''}`} onClick={() => setSessionsFilter('archived')}>Arquivadas ({archivedCount})</button>
+              <input class="field hub-search" type="search" placeholder={t('boards.hub.filterPlaceholder')} value={sessionsSearch} onInput={e => setSessionsSearch(e.currentTarget.value)} />
+              <div class="hub-sessions-filter" role="tablist" aria-label={t('boards.hub.filterAria')}>
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'active' ? ' sel' : ''}`} onClick={() => setSessionsFilter('active')}>{t('boards.hub.filterActive', { n: activeCount })}</button>
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'pinned' ? ' sel' : ''}`} onClick={() => setSessionsFilter('pinned')}>{t('boards.hub.filterPinned', { n: pinnedCount })}</button>
+                <button type="button" role="tab" class={`chip${sessionsFilter === 'archived' ? ' sel' : ''}`} onClick={() => setSessionsFilter('archived')}>{t('boards.hub.filterArchived', { n: archivedCount })}</button>
               </div>
             </div>
             <div class="hub-sessions-list">
               {filteredSessions.length === 0 ? (
-                <p class="muted">Nenhuma sessão neste filtro.</p>
+                <p class="muted">{t('boards.hub.noSessions')}</p>
               ) : (
                 groups.map(group => (
                   <div class="hub-sessions-group" key={group.id}>
@@ -1078,7 +1074,7 @@ export function WorkspaceHub({ id }: { id: string }) {
 
         {error && <div class="hub-error" role="alert">{error}</div>}
         {success && <div class="hub-success" role="status">{success}</div>}
-      </main>
+      </div>
     </>
   );
 }

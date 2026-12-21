@@ -19,7 +19,7 @@ public class EventStoreTests
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(options);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         var hub = new TaskEventHub();
         return (factory, new SqliteEventStore(factory, hub, TimeProvider.System), hub);
     }

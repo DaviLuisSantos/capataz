@@ -1,6 +1,7 @@
 // Groups the sessions for the session list, by what they need from the user.
 import { statusOf } from './derive';
 import { stepLimited } from './fmt';
+import { t } from './i18n';
 import type { AttentionKind, JobSummary, Thread, ThreadMetadata, Tone } from './types';
 
 export type SessionGroupId = 'turn' | 'running' | 'pinned' | 'recent';
@@ -20,15 +21,15 @@ export interface SessionGroup {
 }
 
 const GROUPS: readonly { id: SessionGroupId; title: string }[] = [
-  { id: 'turn', title: 'Sua vez' },
-  { id: 'running', title: 'Rodando' },
-  { id: 'pinned', title: 'Fixadas' },
-  { id: 'recent', title: 'Recentes' },
+  { id: 'turn', title: t('session.sessions.groupTurn') },
+  { id: 'running', title: t('session.sessions.groupRunning') },
+  { id: 'pinned', title: t('session.sessions.groupPinned') },
+  { id: 'recent', title: t('session.sessions.groupRecent') },
 ];
 
 /** One word on why the session is where it is; empty when there is nothing to say. */
 export function sessionReason(last: JobSummary, att: AttentionKind | undefined): string {
-  if (!last.isTerminal) return last.deferred ? 'espera' : '';
+  if (!last.isTerminal) return last.waitingApproval ? 'aprovar' : last.deferred ? 'espera' : '';
   if (last.status === 'planned') return 'plano';
   if (last.status === 'failed' && !last.escalatedTo) return /^interrupted/.test(last.reason || '') ? 'parou' : 'falhou';
   if (last.partial) return 'parcial';

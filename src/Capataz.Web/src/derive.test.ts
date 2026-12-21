@@ -1,6 +1,7 @@
+import { canContinue } from './derive';
 // What the interface says about a request in each of its endings.
 import { describe, expect, it } from 'vitest';
-import { attentionOf, pipeline, statusOf, summaryOf } from './derive';
+import { attentionOf, describeEvent, pipeline, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
 import { FINALS } from './test/fixtures';
 import type { AttentionKind } from './types';
@@ -46,7 +47,7 @@ const cases: Record<string, { attention: AttentionKind; status: StatusInfo; step
     steps: [plan('done'), subs('1/2', 'bad'), integ('wait'), check('wait')],
   },
   needsHuman: {
-    attention: 'needs_attention', status: { text: 'falhou · precisa de você', tone: 'bad' },
+    attention: 'needs_attention', status: { text: 'falhou · sua vez', tone: 'bad' },
     steps: [plan('done'), subs('0/1', 'bad'), integ('wait'), check('wait')],
   },
   outOfCredit: {
@@ -120,6 +121,14 @@ describe.each(Object.entries(cases))('%s', (key, expected) => {
   });
 });
 
+describe('an MCP action that waits for the user', () => {
+  it('needs attention while the job runs', () => {
+    const waiting = { ...summaryOf(FINALS.running.job), waitingApproval: true };
+    expect(attentionOf(waiting, () => false, () => false)).toBe('needs_attention');
+    expect(summaryOf({ ...FINALS.running.job, waitingApproval: true }).waitingApproval).toBe(true);
+  });
+});
+
 describe('summaryOf', () => {
   it('keeps chat and workspaceId', () => {
     expect(summaryOf(FINALS.chat.job)).toMatchObject({ chat: true, workspaceId: 'fx-workspace' });
@@ -129,5 +138,29 @@ describe('summaryOf', () => {
     const summary = summaryOf(FINALS.approved.job);
     expect(summary.chat).toBeUndefined();
     expect(summary.workspaceId).toBeUndefined();
+  });
+});
+
+describe('canContinue', () => {
+  it.each([
+    [{ status: 'failed', failureKind: 'needs_human' }, true],
+    [{ status: 'failed' }, true],
+    [{ status: 'cancelled' }, true],
+    [{ status: 'failed', failureKind: 'budget_exceeded' }, false],
+    [{ status: 'failed', escalatedTo: 'abc' }, false],
+    [{ status: 'completed' }, false],
+  ])('%o -> %s', (job, expected) => {
+    expect(canContinue(job)).toBe(expected);
+  });
+});
+
+describe('describeEvent: memory', () => {
+  const line = (type: string, payload: Record<string, unknown>) =>
+    describeEvent({ id: 1, type, at: '2026-12-20T12:00:00Z', subtaskId: null, payload })?.text;
+
+  it('writes a line for each memory event', () => {
+    expect(line('memory.injected', { items: [{}, {}] })).toBe('2 memórias incluídas');
+    expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
+    expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });
 });

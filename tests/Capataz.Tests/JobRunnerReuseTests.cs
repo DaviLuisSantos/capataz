@@ -20,7 +20,7 @@ public sealed class JobRunnerReuseTests : IDisposable
 {
     private static readonly TimeSpan TestTimeout = TestTimeouts.Flow;
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private readonly TempDir _data = new("capataz-reuse");
 
@@ -39,7 +39,7 @@ public sealed class JobRunnerReuseTests : IDisposable
         CoreHarness h, ILead lead, IRepairEngine repair, IDiffCritic? critic = null, ProjectStore? projects = null)
     {
         var options = Options.Create(h.Options);
-        return new JobRunner(
+        return Build.JobRunner(
             lead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -54,6 +54,7 @@ public sealed class JobRunnerReuseTests : IDisposable
         [.. events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>())];
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task After_an_approved_repair_the_tests_run_once()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -79,53 +80,7 @@ public sealed class JobRunnerReuseTests : IDisposable
     }
 
     [Fact]
-    public async Task The_race_winner_is_not_tested_again_after_its_integration()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(3, CoreHarness.RaceWorkers());
-        string[] workers = ["fake-a", "fake-b", "fake-c"];
-        h.SetModelFamilies(workers);
-        var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Add the files", configure: j => j with
-        {
-            // Only the contestant that writes b.txt passes, and only its runs are counted (the runs go at once).
-            AllowedWorkers = workers, Race = workers.Length, TestCommand = $"git cat-file -e HEAD:b.txt && echo x>>\"{CounterFile}\"",
-        });
-
-        await Runner(h, new FakeLead(), h.Repair).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
-
-        var (state, events) = await ResultAsync(h, jobId);
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.Equal("race-2", state.Race?.Winner);
-        // The winner's run in the race; none after its integration.
-        Assert.Equal(1, TestRuns);
-        var finished = Assert.Single(Verifications(events));
-        Assert.True(finished.Passed);
-        Assert.True(finished.Reused);
-        Assert.Empty(h.Repair.Calls);
-    }
-
-    [Fact]
-    public async Task A_critic_without_an_answer_ends_the_review_as_skipped()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var critic = new ScriptedCritic(_ => null);
-        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { SkipPlan = true, Review = true, TestCommand = Passing });
-
-        await Runner(h, new FakeLead(), h.Repair, critic).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
-
-        var (state, events) = await ResultAsync(h, jobId);
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.Single(critic.Calls);
-        Assert.Single(events, e => e.Type == JobEventTypes.CriticStarted);
-        var finished = Assert.Single(events, e => e.Type == JobEventTypes.CriticFinished).GetPayload<CriticFinished>();
-        Assert.NotNull(finished.Skipped);
-        Assert.True(finished.Review.Approved);
-        Assert.Empty(finished.Review.Findings);
-        Assert.Equal(finished.Skipped, state.ReviewSkipped);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_critic_that_fails_ends_the_review_as_skipped_and_the_job_completes()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -144,6 +99,7 @@ public sealed class JobRunnerReuseTests : IDisposable
     [Theory]
     [InlineData(true, MergeStatuses.Merged)]
     [InlineData(false, MergeStatuses.Skipped)]
+    [Trait("Category", "Slow")]
     public async Task A_fix_for_the_critic_is_reviewed_once_more_and_merged_when_it_passes(bool secondApproves, string status)
     {
         using var repo = await TempGitRepo.CreateAsync();

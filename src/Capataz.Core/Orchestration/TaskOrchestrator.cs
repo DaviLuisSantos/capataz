@@ -29,12 +29,12 @@ public sealed class TaskOrchestrator(
     DataPaths paths,
     TimeProvider time,
     ILogger<TaskOrchestrator> logger,
-    DependencySync? dependencySync = null,
-    SharedWorktreePool? sharedWorktrees = null,
-    IWorkerHealth? health = null,
-    IOptions<CapatazOptions>? options = null,
-    WorkerSteeringRegistry? steeringRegistry = null,
-    ToolCallRecorder? recorder = null)
+    DependencySync dependencySync,
+    SharedWorktreePool sharedWorktrees,
+    IWorkerHealth health,
+    IOptions<CapatazOptions> options,
+    WorkerSteeringRegistry steeringRegistry,
+    ToolCallRecorder recorder)
 {
     /// <summary>Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up.</summary>
     private static readonly TimeSpan MinRestartLimit = TimeSpan.FromSeconds(30);
@@ -105,7 +105,7 @@ public sealed class TaskOrchestrator(
 
     private sealed record Terminal(string Type, object Payload);
 
-    private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason));
+    private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     /// <summary>
     /// The task's model and effort; a worker that can continue a conversation also gets the job as its session, so
@@ -323,7 +323,12 @@ public sealed class TaskOrchestrator(
         }
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
         if (result.FailureReason is not null)
-            return Failed($"{WorkerFailures.Denied}: {result.FailureReason}");
+        {
+            var failureReason = WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+            return Failed(failureReason);
+        }
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return ReadOnlyOutcome(result);
@@ -557,7 +562,7 @@ public sealed class TaskOrchestrator(
     }
 
     private Task FailAsync(string taskId, string reason) =>
-        AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason));
+        AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     private void PublishOutput(TaskState state, string type, OutputLine line) =>
         hub.Publish(StreamEvent.Transient(state.Id, type, time.GetUtcNow(), new

@@ -1,0 +1,105 @@
+using Capataz.Core.Verification;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Runs the job's test command on the integrated commit, guarding the existing tests and repairing once.</summary>
+internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection protection, IntegrationRepair repairs, JobEnder ender)
+{
+    /// <summary>
+    /// The commit that passed (the repair's, when there was one; the same commit without a test command); null after writing
+    /// the terminal event of a job that stopped here.
+    /// </summary>
+    /// <param name="priorVerification">
+    /// A run of the test command already made (a race winner's); reused when the integration commit is that same commit.
+    /// </param>
+    internal async Task<string?> VerifyAsync(
+        JobDelivery delivery, IntegratedCommit integrated, VerifiedCommit? priorVerification, CancellationToken ct, CancellationToken shutdown)
+    {
+        var (jobId, job) = (delivery.JobId, delivery.Job);
+        var (branch, commit) = integrated;
+        if (string.IsNullOrWhiteSpace(job.TestCommand))
+            return commit;
+
+        var testCommand = job.TestCommand!;
+        // A skipped test or a removed assertion goes to repair; an existing test the workers changed is verified as it
+        // was in the base.
+        var (overlay, tamper) = await protection.GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
+        // The race winner's tip, integrated as is, was already tested with this command: without an overlay.
+        var verifyCommand = testCommand;
+        VerificationResult? verification = null;
+        if (tamper is null)
+        {
+            if (priorVerification is { Result.Passed: true } prior
+                && overlay is null
+                && string.Equals(prior.Commit, commit, StringComparison.OrdinalIgnoreCase))
+            {
+                verification = await verifier.ReuseAsync(jobId, commit, testCommand, prior.Result).ConfigureAwait(false);
+            }
+            else
+            {
+                var (verified, focusedCommand) = await verifier.VerifyWithCommandAsync(
+                    jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+                verification = verified;
+                verifyCommand = focusedCommand;
+            }
+        }
+        if (verification?.Cancelled == true || ct.IsCancellationRequested)
+        {
+            await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
+            return null;
+        }
+
+        if (tamper is not null || verification is { Passed: false })
+        {
+            IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;
+            var request = new RepairRequest(
+                jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, verifyCommand,
+                [], failureTail, [], null, BaseCommit: job.BaseCommit);
+            var repair = await repairs.RepairAsync(request, ct).ConfigureAwait(false);
+            if (!IntegrationRepair.Succeeded(repair))
+            {
+                await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed, "integration tests failed and could not be repaired",
+                    repair.LastOutput.Count > 0 ? repair.LastOutput : failureTail).ConfigureAwait(false);
+                return null;
+            }
+
+            var preRepair = commit;
+            commit = repair.Commit!;
+            // A successful repair is one whose commit passed this same command in the repair engine: not run again.
+            await verifier.ReuseAsync(jobId, commit, testCommand, IntegrationRepair.Passed(repair.LastOutput)).ConfigureAwait(false);
+
+            // A green repair can be a false green: it may have undone the worker's change in production code.
+            var undone = await protection.UndoneProductionFilesAsync(job, preRepair, commit, ct).ConfigureAwait(false);
+            if (undone.Count > 0)
+            {
+                await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed,
+                    $"o reparo desfez a mudança do worker em {string.Join(", ", undone)}", repair.LastOutput).ConfigureAwait(false);
+                return null;
+            }
+
+            // The repair engine verified its commit with the tests it restored from the base; the final commit may need that too.
+            overlay = await protection.FinalOverlayAsync(job, commit, ct).ConfigureAwait(false);
+        }
+
+        // Whatever was accepted with restored tests must also hold with the branch's own tests.
+        if (overlay is not null)
+        {
+            var ownCommand = TestProtection.OwnTestCommand(testCommand, overlay);
+            var own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+            if (own.Cancelled || ct.IsCancellationRequested)
+            {
+                await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
+                return null;
+            }
+
+            if (!own.Passed)
+            {
+                await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed,
+                    "a branch falha nos próprios testes (os testes restaurados pela proteção passaram)", own.OutputTail).ConfigureAwait(false);
+                return null;
+            }
+        }
+
+        return commit;
+    }
+}

@@ -45,6 +45,21 @@ export const META: Record<string, PartialMeta> = {
     label: 'Prefixo estável do prompt',
     description: 'Mantém o início do prompt igual entre execuções para reaproveitar o cache do provedor.',
   },
+  'ClaudeWorker.ResumeSessions': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Retomar sessão do turno anterior',
+    description: 'Quando ativado (padrão), o chat retoma a sessão do agente do turno anterior em vez de começar do zero.',
+  },
+  'ClaudeWorker.LiveSessions': {
+    group: 'Desempenho', tier: 'advanced', control: 'switch',
+    label: 'Manter a conversa aberta',
+    description: 'Mantém o processo do Claude da conversa vivo entre as mensagens: a próxima resposta não espera o Claude e os MCPs subirem de novo. Precisa de "Retomar sessão do turno anterior".',
+  },
+  'ClaudeWorker.LiveIdleSeconds': {
+    group: 'Desempenho', tier: 'expert', control: 'number',
+    label: 'Fechar conversa parada após (s)',
+    description: 'Tempo sem mensagem nova até o processo da conversa ser fechado. A próxima mensagem retoma a sessão num processo novo.',
+  },
   // OpenAI Codex CLI
   'CodexExecutable': {
     group: 'Acesso', tier: 'advanced', control: 'text',
@@ -123,6 +138,21 @@ export const META: Record<string, PartialMeta> = {
     label: 'Modelo principal',
     description: 'Modelo do Gemini usado por padrão.',
   },
+  'Gemini.ChatModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo da conversa',
+    description: 'Modelo do Gemini usado numa conversa sem modelo pedido; vazio = o modelo principal.',
+  },
+  'Gemini.ModelRotation': {
+    group: 'Modelos', tier: 'advanced', control: 'switch',
+    label: 'Alternar entre modelos',
+    description: 'Quando um modelo falha por um motivo que não é da conta, tenta o próximo da lista.',
+  },
+  'Gemini.RotationModels': {
+    group: 'Modelos', tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos da rotação',
+    description: 'Modelos tentados, em ordem; vazio = os modelos do plano gratuito, menos os gemma.',
+  },
   'Gemini.RouterModel': {
     group: 'Modelos', tier: 'essential', control: 'text',
     label: 'Modelo do roteador',
@@ -184,6 +214,12 @@ export const META: Record<string, PartialMeta> = {
     durationUnit: 's', min: 30, step: 30,
     label: 'Tempo limite por chamada',
     description: 'Tempo máximo de espera por uma chamada ao Gemini.',
+  },
+  'Gemini.FirstAnswerSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 5,
+    label: 'Espera pela primeira resposta',
+    description: 'Quanto tempo uma chamada em streaming espera a primeira resposta quando há outro modelo para tentar; 0 = sem limite próprio.',
   },
   'Gemini.Price.InputPerMillion': {
     group: 'Preços', tier: 'expert', control: 'currency',

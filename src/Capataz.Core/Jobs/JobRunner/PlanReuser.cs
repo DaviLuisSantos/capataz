@@ -1,0 +1,45 @@
+using Capataz.Core.Events;
+using Capataz.Core.Persistence;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Takes the plan of an earlier identical job instead of asking the lead.</summary>
+internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptions<CapatazOptions> options, ILogger logger)
+{
+    /// <summary>
+    /// The plan of an earlier job with the same <paramref name="key"/> (see <see cref="PlanCache"/>), written again as
+    /// this job's plan.created with <see cref="PlanCreated.ReusedFrom"/> and no lead attempts; null when reuse is off,
+    /// there is none, it no longer validates against the workers or the lookup fails (only logged).
+    /// </summary>
+    internal async Task<Plan?> ReusedPlanAsync(
+        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, string? jobPrompt, CancellationToken ct)
+    {
+        var o = options.Value.Lead;
+        if (!o.ReusePlans)
+            return null;
+        try
+        {
+            var from = DateTimeOffset.UtcNow.AddDays(-Math.Max(0, o.ReusePlanDays));
+            var found = await PlanCache.FindAsync(store, key, jobId, from, ct).ConfigureAwait(false);
+            if (found is not { } hit)
+                return null;
+            var (source, sourceJob) = hit;
+            var (workers, _) = await workersTask.ConfigureAwait(false);
+            var sourceEvents = await store.ReadJobAsync(sourceJob, 0, ct).ConfigureAwait(false);
+            var sourceState = JobProjection.Fold(sourceEvents, DateTimeOffset.UtcNow);
+            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)));
+            if (!validation.IsValid || validation.Plan is not { } valid)
+                return null;
+            await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
+                new PlanCreated(1, valid, validation.AddedDependencies, [], key, sourceJob)).ConfigureAwait(false);
+            return valid;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: could not look for a plan to reuse", jobId);
+            return null;
+        }
+    }
+}

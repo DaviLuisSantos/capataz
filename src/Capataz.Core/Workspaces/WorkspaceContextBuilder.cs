@@ -10,6 +10,8 @@ public static class WorkspaceContextBuilder
     public const int DefaultMaxChars = 16_000;
     public const int MaxFileChars = 4_000;
 
+    private const string PartialNotice = "[partial file: only the sections that match the request, in document order]\n";
+
     /// <summary>
     /// Builds the stable Markdown context block for a workspace (project), returning null when empty.
     /// </summary>
@@ -40,6 +42,8 @@ public static class WorkspaceContextBuilder
     /// <param name="maxFileChars">Maximum characters read from a single file before truncation.</param>
     /// <param name="filesRoot">Optional root path for uploaded files (e.g. <DataDirectory>/workspace-files/{workspaceId}).</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="query">The request being worked on: a file above <paramref name="maxFileChars"/> then enters by its
+    /// matching sections instead of its beginning.</param>
     /// <returns>The built block and its budget report.</returns>
     public static async Task<WorkspaceContextBuildResult> BuildWithReportAsync(
         WorkspaceDetail detail,
@@ -47,7 +51,8 @@ public static class WorkspaceContextBuilder
         int maxChars = DefaultMaxChars,
         int maxFileChars = MaxFileChars,
         string? filesRoot = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? query = null)
     {
         var items = detail.ContextItems?
             .OrderByDescending(i => i.Pinned)
@@ -169,19 +174,15 @@ public static class WorkspaceContextBuilder
                         continue;
                     }
 
-                    var contentToUse = fileContent;
-                    if (fileContent.Length > maxFileChars)
-                    {
-                        contentToUse = fileContent[..maxFileChars] + "\n[... truncated]";
-                        truncated = true;
-                    }
+                    var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
+                    truncated = fileContent.Length > maxFileChars;
 
                     var needed = fileHeader.Length + contentToUse.Length + 1;
                     if (needed <= remaining)
                     {
                         sb.Append(fileHeader).Append(contentToUse).Append('\n');
                         remaining -= needed;
-                        includedChars = truncated ? maxFileChars : fileContent.Length;
+                        includedChars = contentChars;
                     }
                     else
                     {
@@ -219,19 +220,15 @@ public static class WorkspaceContextBuilder
                         continue;
                     }
 
-                    var contentToUse = fileContent;
-                    if (fileContent.Length > maxFileChars)
-                    {
-                        contentToUse = fileContent[..maxFileChars] + "\n[... truncated]";
-                        truncated = true;
-                    }
+                    var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
+                    truncated = fileContent.Length > maxFileChars;
 
                     var needed = fileHeader.Length + contentToUse.Length + 1;
                     if (needed <= remaining)
                     {
                         sb.Append(fileHeader).Append(contentToUse).Append('\n');
                         remaining -= needed;
-                        includedChars = truncated ? maxFileChars : fileContent.Length;
+                        includedChars = contentChars;
                     }
                     else
                     {
@@ -277,6 +274,18 @@ public static class WorkspaceContextBuilder
             instructionsChars,
             instructionsTruncated,
             budgets);
+    }
+
+    // A file that fits enters whole; a longer one by the sections that match the query, else by its beginning.
+    private static (string Content, int IncludedChars) FitFile(string content, int maxFileChars, string? query, string? repoKey)
+    {
+        if (content.Length <= maxFileChars)
+            return (content, content.Length);
+
+        if (!string.IsNullOrWhiteSpace(query) && DocumentSections.Select(content, query, repoKey, maxFileChars) is { } sections)
+            return (PartialNotice + sections, sections.Length);
+
+        return (content[..maxFileChars] + "\n[... truncated]", maxFileChars);
     }
 
     private static string? TryResolveRepoFile(string repoRoot, string relativePath)

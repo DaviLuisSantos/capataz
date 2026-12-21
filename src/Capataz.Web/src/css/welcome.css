@@ -1,0 +1,14 @@
+/* First opening: the three steps from nothing to an integrated delivery, joined by one line like a branch. */
+.welcome h1 { margin-bottom: 20px; }
+.welcome .welcome-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 20px; padding: 10px 12px; border: 1px solid var(--vezt); border-radius: var(--r-md); background: color-mix(in srgb, var(--vezt) 8%, transparent); color: var(--ink); }
+.welcome-warn span { flex: 1 1 220px; }
+.welcome-steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.welcome-steps > li { position: relative; counter-increment: step; min-width: 0; padding: 2px 0 22px 40px; }
+.welcome-steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid var(--run); border-radius: var(--r-pill); color: var(--run); font-size: calc(var(--k, 1) * 12px); font-weight: 600; }
+.welcome-steps > li:not(:last-child)::after { content: ''; position: absolute; left: 12.5px; top: 30px; bottom: 4px; width: 1px; background: var(--ln); }
+.welcome-steps > li:last-child { padding-bottom: 0; }
+.welcome-steps h2 { margin: 0 0 4px; font-size: calc(var(--k, 1) * 15px); font-weight: 600; line-height: 1.5; color: var(--ink); }
+.welcome .welcome-steps p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.welcome-steps p:last-child { margin-bottom: 0; }
+.welcome-example { display: block; max-width: 100%; text-align: left; padding: 9px 12px; border: 1px dashed var(--fio); border-radius: var(--r-md); background: var(--g0); color: var(--ink); line-height: 1.45; }
+.welcome-example:hover { border-color: var(--run); }

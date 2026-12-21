@@ -1,5 +1,7 @@
 // Appearance and browser notifications. Both live in this browser only and apply immediately.
 import { useEffect, useState } from 'preact/hooks';
+import { LANGS, langChoice, setLang, t, type LangChoice } from '../i18n';
+import { BrandIcon } from '../BrandIcon';
 import { announce, appearance, notifyEnabled, setAppearance, toggleNotify } from '../store';
 import { PRESETS, deriveTheme, parseThemeJson } from '../theme';
 import type { Appearance, ThemeColors, ThemeId } from '../theme';
@@ -9,12 +11,12 @@ import './AppearanceCard.css';
 const permissionDenied = () => typeof Notification !== 'undefined' && Notification.permission === 'denied';
 
 const COLORS: readonly { key: keyof ThemeColors; label: string }[] = [
-  { key: 'fundo', label: 'Fundo' },
-  { key: 'texto', label: 'Texto' },
-  { key: 'vez', label: 'Sua vez' },
-  { key: 'rodando', label: 'Rodando' },
-  { key: 'passou', label: 'Passou' },
-  { key: 'falhou', label: 'Falhou' },
+  { key: 'fundo', label: t('settings.appearance.background') },
+  { key: 'texto', label: t('settings.appearance.text') },
+  { key: 'vez', label: t('settings.appearance.yourTurn') },
+  { key: 'rodando', label: t('settings.appearance.running') },
+  { key: 'passou', label: t('settings.appearance.passed') },
+  { key: 'falhou', label: t('settings.appearance.failed') },
 ];
 
 function currentTheme(a: Appearance): ThemeColors & { nome: string } {
@@ -61,7 +63,7 @@ function ThemeSection() {
   ];
 
   const setColor = (key: keyof ThemeColors, value: string) => {
-    const nome = a.theme === 'meu' && a.custom ? a.custom.nome : 'Meu tema';
+    const nome = a.theme === 'meu' && a.custom ? a.custom.nome : t('settings.appearance.myTheme');
     setAppearance({ theme: 'meu', custom: { ...cur, nome, [key]: value.toLowerCase() } });
   };
 
@@ -69,23 +71,23 @@ function ThemeSection() {
     setStatus('');
     const parsed = parseThemeJson(text);
     if (!parsed) {
-      setError('Não é um tema válido. O JSON precisa de "nome" e das seis cores no formato #rrggbb: fundo, texto, vez, rodando, passou e falhou, sem outros campos.');
+      setError(t('settings.appearance.badTheme'));
       return;
     }
     setError('');
     setAppearance({ theme: 'meu', custom: parsed });
-    setStatus(`Tema "${parsed.nome}" aplicado.`);
-    announce('Tema aplicado');
+    setStatus(t('settings.appearance.themeApplied', { name: parsed.nome }));
+    announce(t('settings.appearance.themeAnnounce'));
   };
 
   const copy = async () => {
     setError('');
     try {
       await navigator.clipboard.writeText(json);
-      setStatus('Tema copiado.');
+      setStatus(t('settings.appearance.themeCopied'));
     } catch {
       setStatus('');
-      setError('O navegador não deixou copiar. Selecione o texto e use Ctrl+C.');
+      setError(t('settings.appearance.copyBlocked'));
     }
   };
 
@@ -95,29 +97,42 @@ function ThemeSection() {
       setText(await navigator.clipboard.readText());
       setError('');
     } catch {
-      setError('O navegador não deixou ler a área de transferência. Clique no texto e use Ctrl+V.');
+      setError(t('settings.appearance.pasteBlocked'));
     }
   };
 
   return (
     <section class="ap-section" aria-labelledby="ap-theme-title">
-      <h3 class="ap-title" id="ap-theme-title">Tema</h3>
-      <p class="ap-desc">Um tema são seis cores. Fundos, linhas, textos de apoio e contraste são calculados a partir delas. Vale na hora, só neste navegador.</p>
-      <div class="ap-themes" role="group" aria-label="Tema">
-        {options.map((t) => (
-          <button key={t.id} type="button" class={`ap-theme${a.theme === t.id ? ' on' : ''}`}
-            aria-pressed={a.theme === t.id} onClick={() => setAppearance({ theme: t.id })}>
-            <Miniature colors={t.colors} />
+      <h3 class="ap-title" id="ap-theme-title">{t('settings.appearance.theme')}</h3>
+      <p class="ap-desc">{t('settings.appearance.themeHint')}</p>
+      <div class="ap-themes" role="group" aria-label={t('settings.appearance.theme')}>
+        {options.map((o) => (
+          <button key={o.id} type="button" class={`ap-theme${a.theme === o.id ? ' on' : ''}`}
+            aria-pressed={a.theme === o.id} onClick={() => setAppearance({ theme: o.id })}>
+            <Miniature colors={o.colors} />
             <span class="ap-theme-name">
-              <span>{t.label}</span>
-              {a.theme === t.id && <small>em uso</small>}
+              <span>{o.label}</span>
+              {a.theme === o.id && <small>{t('settings.appearance.inUse')}</small>}
             </span>
           </button>
         ))}
       </div>
+      <div class="ap-row ap-icon-row">
+        <div class="ap-row-text">
+          <label for="ap-icon-follows">{t('settings.appearance.iconFollows')}</label>
+          <span class="ap-note">{t('settings.appearance.iconFollowsHint')}</span>
+        </div>
+        <div class="ap-icon-control">
+          <BrandIcon size={32} />
+          <button type="button" id="ap-icon-follows" class={`btn btn-sm${a.iconFollowsTheme ? ' btn-primary' : ''}`}
+            role="switch" aria-checked={a.iconFollowsTheme} onClick={() => setAppearance({ iconFollowsTheme: !a.iconFollowsTheme })}>
+            {a.iconFollowsTheme ? t('settings.appearance.iconOn') : t('settings.appearance.iconOff')}
+          </button>
+        </div>
+      </div>
       <div class="ap-cols">
         <div>
-          <h4 class="ap-subtitle">As seis cores</h4>
+          <h4 class="ap-subtitle">{t('settings.appearance.sixColors')}</h4>
           <div class="ap-colors">
             {COLORS.map((c) => (
               <label key={c.key} class="ap-color">
@@ -129,15 +144,15 @@ function ThemeSection() {
           </div>
         </div>
         <div>
-          <h4 class="ap-subtitle"><label for="ap-json">O mesmo tema em arquivo</label></h4>
+          <h4 class="ap-subtitle"><label for="ap-json">{t('settings.appearance.themeFile')}</label></h4>
           <textarea id="ap-json" class="ap-json" spellcheck={false} value={text}
             aria-invalid={!!error} aria-describedby="ap-json-hint"
             onInput={(e) => { setText(e.currentTarget.value); setError(''); setStatus(''); }} />
-          <p class="ap-hint" id="ap-json-hint">Cole aqui um tema de outra pessoa, ou copie o seu.</p>
+          <p class="ap-hint" id="ap-json-hint">{t('settings.appearance.pasteHint')}</p>
           <div class="ap-actions">
-            <button type="button" class="btn btn-sm" onClick={copy}>Copiar</button>
-            <button type="button" class="btn btn-sm" onClick={paste}>Colar</button>
-            <button type="button" class="btn btn-sm btn-primary" disabled={text === json} onClick={apply}>Aplicar</button>
+            <button type="button" class="btn btn-sm" onClick={copy}>{t('settings.common.copy')}</button>
+            <button type="button" class="btn btn-sm" onClick={paste}>{t('settings.appearance.paste')}</button>
+            <button type="button" class="btn btn-sm btn-primary" disabled={text === json} onClick={apply}>{t('settings.appearance.apply')}</button>
           </div>
           {error && <p class="ap-error" role="alert">{error}</p>}
           {status && !error && <p class="ap-status" role="status">{status}</p>}
@@ -167,21 +182,21 @@ function FontSection() {
   const a = appearance.value;
   return (
     <section class="ap-section" aria-labelledby="ap-fonts-title">
-      <h3 class="ap-title" id="ap-fonts-title">Fontes</h3>
+      <h3 class="ap-title" id="ap-fonts-title">{t('settings.appearance.fonts')}</h3>
       <div>
-        <FontRow<Appearance['title']> id="ap-font-title" label="Títulos" sample="Quatro agentes em obra" font="var(--ft)"
+        <FontRow<Appearance['title']> id="ap-font-title" label={t('settings.appearance.titles')} sample={t('settings.appearance.titlesSample')} font="var(--ft)"
           value={a.title} onChange={(title) => setAppearance({ title })}
-          options={[{ id: 'barlow', label: 'Barlow Condensed' }, { id: 'interface', label: 'A mesma da interface' }]} />
-        <FontRow<Appearance['ui']> id="ap-font-ui" label="Interface" sample="Testes e revisão aprovaram. Sua main não mudou." font="var(--fi)"
+          options={[{ id: 'barlow', label: 'Barlow Condensed' }, { id: 'interface', label: t('settings.appearance.sameAsInterface') }]} />
+        <FontRow<Appearance['ui']> id="ap-font-ui" label={t('settings.appearance.interface')} sample={t('settings.appearance.interfaceSample')} font="var(--fi)"
           value={a.ui} onChange={(ui) => setAppearance({ ui })}
-          options={[{ id: 'plex', label: 'IBM Plex Sans' }, { id: 'inter', label: 'Inter' }, { id: 'system', label: 'Do sistema' }]} />
-        <FontRow<Appearance['mono']> id="ap-font-mono" label="Código" sample="git merge --no-ff capataz/pedido" font="var(--fm)"
+          options={[{ id: 'plex', label: 'IBM Plex Sans' }, { id: 'inter', label: 'Inter' }, { id: 'system', label: t('settings.appearance.systemFont') }]} />
+        <FontRow<Appearance['mono']> id="ap-font-mono" label={t('settings.appearance.code')} sample={t('settings.appearance.codeSample')} font="var(--fm)"
           value={a.mono} onChange={(mono) => setAppearance({ mono })}
           options={[{ id: 'plex-mono', label: 'IBM Plex Mono' }, { id: 'jetbrains', label: 'JetBrains Mono' }, { id: 'consolas', label: 'Consolas' }]} />
         <div class="ap-row">
           <div class="ap-row-text">
-            <label for="ap-size">Tamanho do texto</label>
-            <span class="ap-note">Padrão: 14 px</span>
+            <label for="ap-size">{t('settings.appearance.textSize')}</label>
+            <span class="ap-note">{t('settings.appearance.defaultSize')}</span>
           </div>
           <div class="ap-range">
             <input id="ap-size" type="range" min={12} max={18} step={1} value={a.size}
@@ -192,18 +207,29 @@ function FontSection() {
         </div>
         <div class="ap-row">
           <div class="ap-row-text">
-            <span>Espaçamento</span>
-            <span class="ap-note">Altura das linhas das listas</span>
+            <span>{t('settings.appearance.spacing')}</span>
+            <span class="ap-note">{t('settings.appearance.spacingHint')}</span>
           </div>
-          <div class="ap-actions" role="group" aria-label="Espaçamento">
+          <div class="ap-actions" role="group" aria-label={t('settings.appearance.spacing')}>
             <button type="button" class={`btn btn-sm${!a.compact ? ' btn-primary' : ''}`} aria-pressed={!a.compact}
-              onClick={() => setAppearance({ compact: false })}>Confortável</button>
+              onClick={() => setAppearance({ compact: false })}>{t('settings.appearance.comfortable')}</button>
             <button type="button" class={`btn btn-sm${a.compact ? ' btn-primary' : ''}`} aria-pressed={a.compact}
-              onClick={() => setAppearance({ compact: true })}>Compacto</button>
+              onClick={() => setAppearance({ compact: true })}>{t('settings.appearance.compact')}</button>
           </div>
         </div>
       </div>
     </section>
+  );
+}
+
+/** Choosing a language reloads the page. */
+export function LanguageSelect() {
+  return (
+    <select class="field" aria-label={t('settings.appearance.language')} value={langChoice()}
+      onChange={(e) => setLang(e.currentTarget.value as LangChoice)}>
+      <option value="auto">{t('settings.appearance.languageAuto')}</option>
+      {LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+    </select>
   );
 }
 
@@ -217,24 +243,36 @@ export function AppearanceCard() {
 
   return (
     <>
-      <ThemeSection />
-      <FontSection />
-      <section class="set-card" aria-label="Notificações">
-        <h3 class="set-card-title">Notificações</h3>
+      <section class="set-card" aria-label={t('settings.appearance.language')}>
+        <h3 class="set-card-title">{t('settings.appearance.language')}</h3>
         <div class="set-row">
           <div class="set-row-text">
-            <span>Notificações do navegador</span>
-            <p>Avisa quando um pedido termina com a aba em segundo plano. Vale na hora, só neste navegador</p>
-            {!supported && <p role="status">Este navegador não oferece notificações.</p>}
+            <span>{t('settings.appearance.language')}</span>
+            <p>{t('settings.appearance.languageHint')}</p>
+          </div>
+          <div class="set-row-control">
+            <LanguageSelect />
+          </div>
+        </div>
+      </section>
+      <ThemeSection />
+      <FontSection />
+      <section class="set-card" aria-label={t('settings.appearance.notifications')}>
+        <h3 class="set-card-title">{t('settings.appearance.notifications')}</h3>
+        <div class="set-row">
+          <div class="set-row-text">
+            <span>{t('settings.appearance.browserNotifications')}</span>
+            <p>{t('settings.appearance.notificationsHint')}</p>
+            {!supported && <p role="status">{t('settings.appearance.unsupported')}</p>}
             {supported && denied && (
-              <p role="status">O navegador negou a permissão de notificação. Libere nas permissões do site para receber os avisos.</p>
+              <p role="status">{t('settings.appearance.denied')}</p>
             )}
           </div>
           <div class="set-row-control">
             <button type="button" class={`btn btn-sm${notifyEnabled.value ? ' btn-primary' : ''}`}
               role="switch" aria-checked={notifyEnabled.value}
               disabled={!supported || (denied && !notifyEnabled.value)} onClick={onToggle}>
-              {notifyEnabled.value ? 'Ligadas' : 'Desligadas'}
+              {notifyEnabled.value ? t('settings.appearance.notificationsOn') : t('settings.appearance.notificationsOff')}
             </button>
           </div>
         </div>

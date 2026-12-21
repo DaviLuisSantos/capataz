@@ -177,6 +177,7 @@ public class TrajectoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_shadow_service_replays_worker_logs_of_finished_tasks()
     {
         await using var harness = await CoreHarness.CreateAsync();
@@ -231,9 +232,9 @@ public class TrajectoryTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var harness = await CoreHarness.CreateAsync();
         var registry = new WorkerRegistry([worker]);
-        var tasks = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
+        var tasks = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
         var options = new CapatazOptions { Trajectory = trajectory };
-        var orchestrator = new TaskOrchestrator(
+        var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, options: Options.Create(options));
 
@@ -261,6 +262,7 @@ public class TrajectoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task In_shadow_mode_the_run_goes_on_and_the_verdict_is_stored_on_worker_finished()
     {
         var (state, events) = await RunTaskAsync(new WanderingWorker(8, hang: false), Rule(noChange: 5, escalate: false));

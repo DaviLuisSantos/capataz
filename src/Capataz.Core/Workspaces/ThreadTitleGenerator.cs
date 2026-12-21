@@ -1,21 +1,7 @@
-using Capataz.Core.Workers;
+using Capataz.Core.Completions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workspaces;
-
-internal static class DshLead
-{
-    public static string ExtractJson(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "{}";
-        var start = text.IndexOf('{');
-        var end = text.LastIndexOf('}');
-        if (start >= 0 && end > start)
-            return text[start..(end + 1)];
-        return text;
-    }
-}
 
 /// <summary>
 /// Generates short titles for root jobs (threads) based on the prompt.
@@ -23,9 +9,11 @@ internal static class DshLead
 /// </summary>
 public sealed class ThreadTitleGenerator(
     IOptions<CapatazOptions> options,
-    IOllamaClient? ollama = null,
-    IOpenRouterClient? openRouter = null)
+    TextCompletionRegistry completions)
 {
+    /// <summary>The providers that write titles; the others of <c>Memory:Providers</c> are skipped.</summary>
+    private static readonly string[] Writers = ["openrouter", "ollama"];
+
     private const int MaxTitleLength = 60;
     private const int MinPromptLengthForLlm = 50;
 
@@ -41,19 +29,12 @@ public sealed class ThreadTitleGenerator(
         // Try LLM providers in order
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {
-            var enabled = provider switch
-            {
-                "openrouter" => openRouter is { IsEnabled: true },
-                "ollama" => ollama is { IsEnabled: true },
-                _ => false
-            };
-
-            if (!enabled)
+            if (!(Writers.Contains(provider) || options.Value.CompatibleProvider(provider) is not null) || completions.Find(provider) is not { IsAvailable: true } completion)
                 continue;
 
             try
             {
-                var title = await TryGenerateWithProviderAsync(provider, prompt, ct).ConfigureAwait(false);
+                var title = await TryGenerateWithProviderAsync(completion, prompt, ct).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(title))
                     return Truncate(ExtractFirstSentence(title), MaxTitleLength);
             }
@@ -67,13 +48,14 @@ public sealed class ThreadTitleGenerator(
         return FallbackTitle(prompt);
     }
 
-    private async Task<string?> TryGenerateWithProviderAsync(string provider, string prompt, CancellationToken ct)
+    private async Task<string?> TryGenerateWithProviderAsync(ITextCompletion completion, string prompt, CancellationToken ct)
     {
         if (prompt.Length < MinPromptLengthForLlm)
             return null;
 
         var timeout = TimeSpan.FromSeconds(Math.Max(5,
-            provider == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
+            completion.Name == "openrouter" ? options.Value.OpenRouter.TimeoutSeconds :
+            options.Value.CompatibleProvider(completion.Name) is { } compatible ? compatible.TimeoutSeconds :
             options.Value.Ollama.TimeoutSeconds));
 
         var sb = new System.Text.StringBuilder();
@@ -82,17 +64,12 @@ public sealed class ThreadTitleGenerator(
         sb.AppendLine();
         sb.AppendLine($"Tarefa: {prompt}");
 
-        string? content = provider switch
-        {
-            "openrouter" => (await openRouter!.ChatAsync(sb.ToString(), TitleSchema, timeout, ct).ConfigureAwait(false)).Content,
-            "ollama" => (await ollama!.ChatAsync(sb.ToString(), TitleSchema, timeout, ct, think: false).ConfigureAwait(false)).Content,
-            _ => null
-        };
-
-        if (string.IsNullOrWhiteSpace(content))
+        var result = await completion.CompleteAsync(
+            new TextCompletionRequest(sb.ToString(), TitleSchema, timeout, Think: false), ct).ConfigureAwait(false);
+        if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
             return null;
 
-        using var doc = System.Text.Json.JsonDocument.Parse(DshLead.ExtractJson(content));
+        using var doc = System.Text.Json.JsonDocument.Parse(result.Json);
         var root = doc.RootElement;
         if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
             return null;

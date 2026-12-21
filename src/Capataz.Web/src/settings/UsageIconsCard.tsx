@@ -1,6 +1,7 @@
 // Which usage icons the sidebar shows, and in which order. Lives in this browser only and applies immediately.
 import type { JSX } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
+import { t } from '../i18n';
 import { announce, usage, workers } from '../store';
 import {
   hasReading, iconPrefs, iconStates, moveIcon, resetIcons, setIconMode,
@@ -10,17 +11,17 @@ import './base.css';
 import './UsageIconsCard.css';
 
 const MODES: readonly { id: IconMode; label: string }[] = [
-  { id: 'auto', label: 'Automático' },
-  { id: 'always', label: 'Sempre' },
-  { id: 'never', label: 'Nunca' },
+  { id: 'auto', label: t('settings.icons.auto') },
+  { id: 'always', label: t('settings.icons.always') },
+  { id: 'never', label: t('settings.icons.never') },
 ];
 
 function situation({ entry, mode, visible, forced }: IconState): string {
-  if (forced) return 'Visível porque está parado';
-  if (visible) return 'Visível';
-  if (mode === 'auto' && !entry.active) return 'Oculto: provedor desligado';
-  if (mode === 'auto' && !hasReading(entry)) return 'Oculto: sem leitura';
-  return 'Oculto';
+  if (forced) return t('settings.icons.forced');
+  if (visible) return t('settings.icons.visible');
+  if (mode === 'auto' && !entry.active) return t('settings.icons.providerOff');
+  if (mode === 'auto' && !hasReading(entry)) return t('settings.icons.noReading');
+  return t('settings.icons.hidden');
 }
 
 export function UsageIconsCard(): JSX.Element {
@@ -46,15 +47,15 @@ export function UsageIconsCard(): JSX.Element {
   const move = (s: IconState, delta: -1 | 1) => {
     moved.current = { id: s.entry.id, delta };
     moveIcon(s.entry.id, delta, ids);
-    announce(`${s.entry.name}: posição ${ids.indexOf(s.entry.id) + delta + 1} de ${ids.length}`);
+    announce(t('settings.icons.moved', { name: s.entry.name, position: ids.indexOf(s.entry.id) + delta + 1, total: ids.length }));
   };
 
   return (
     <section class="set-card" data-card="usage-icons" aria-labelledby="ui-icons-title">
-      <h3 class="set-card-title" id="ui-icons-title">Ícones de uso</h3>
-      <p class="ui-icons-intro">Vale na hora, só neste navegador. Estatísticas continua mostrando tudo.</p>
-      {!states && <p class="ui-icons-empty" role="status">Carregando…</p>}
-      {states?.length === 0 && <p class="ui-icons-empty" role="status">Nenhum provedor com uso para mostrar.</p>}
+      <h3 class="set-card-title" id="ui-icons-title">{t('settings.icons.title')}</h3>
+      <p class="ui-icons-intro">{t('settings.icons.intro')}</p>
+      {!states && <p class="ui-icons-empty" role="status">{t('settings.common.loading')}</p>}
+      {states?.length === 0 && <p class="ui-icons-empty" role="status">{t('settings.icons.empty')}</p>}
       {states && states.length > 0 && (
         <ul ref={list} class="ui-icons-list">
           {states.map((s, i) => (
@@ -64,7 +65,7 @@ export function UsageIconsCard(): JSX.Element {
                 <small>{situation(s)}</small>
               </div>
               <div class="set-row-control">
-                <div class="ui-icons-mode" role="group" aria-label={`Exibição de ${s.entry.name}`}>
+                <div class="ui-icons-mode" role="group" aria-label={t('settings.icons.displayOf', { name: s.entry.name })}>
                   {MODES.map((m) => (
                     <button key={m.id} type="button" class={`btn btn-sm${s.mode === m.id ? ' btn-primary' : ''}`}
                       aria-pressed={s.mode === m.id} onClick={() => setIconMode(s.entry.id, m.id)}>
@@ -74,11 +75,11 @@ export function UsageIconsCard(): JSX.Element {
                 </div>
                 <div class="ui-icons-move">
                   <button type="button" class="btn btn-sm" data-move="-1" disabled={i === 0}
-                    aria-label={`Subir ${s.entry.name}`} title="Subir" onClick={() => move(s, -1)}>
+                    aria-label={t('settings.common.upItem', { item: s.entry.name })} title={t('settings.common.up')} onClick={() => move(s, -1)}>
                     <span aria-hidden="true">↑</span>
                   </button>
                   <button type="button" class="btn btn-sm" data-move="1" disabled={i === states.length - 1}
-                    aria-label={`Descer ${s.entry.name}`} title="Descer" onClick={() => move(s, 1)}>
+                    aria-label={t('settings.common.downItem', { item: s.entry.name })} title={t('settings.common.down')} onClick={() => move(s, 1)}>
                     <span aria-hidden="true">↓</span>
                   </button>
                 </div>
@@ -89,7 +90,7 @@ export function UsageIconsCard(): JSX.Element {
       )}
       {saved && (
         <div class="ui-icons-foot">
-          <button type="button" class="btn btn-sm" onClick={resetIcons}>Restaurar padrão</button>
+          <button type="button" class="btn btn-sm" onClick={resetIcons}>{t('settings.common.restoreDefault')}</button>
         </div>
       )}
     </section>

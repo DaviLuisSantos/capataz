@@ -64,7 +64,8 @@ public class LeadPlanningTests
         var subtasks = Enumerable.Range(1, PlanSchema.MaxSubtasks + 5).Select(i => new
         {
             id = $"T{i}", title = "t", description = new string('d', PlanSchema.MaxDescriptionChars + 100),
-            files = Enumerable.Range(0, PlanSchema.MaxFiles + 1).Select(f => $"f{i}-{f}.cs").ToArray(),
+            // Only the first subtask exceeds the file cap: the validator compares files pairwise across subtasks.
+            files = Enumerable.Range(0, i == 1 ? PlanSchema.MaxFiles + 1 : 1).Select(f => $"f{i}-{f}.cs").ToArray(),
             dependsOn = Array.Empty<string>(), acceptance = "ok", worker = "dsh",
         }).ToArray();
         var json = JsonSerializer.Serialize(new { summary = "s", subtasks });
@@ -73,7 +74,7 @@ public class LeadPlanningTests
 
         Assert.Null(result.Error);
         Assert.Equal(PlanSchema.MaxSubtasks + 5, result.Plan!.Subtasks.Count);
-        Assert.True(PlanValidator.Validate(result.Plan, ["dsh"]).IsValid);
+        Assert.True(PlanValidator.Validate(result.Plan, ["dsh"], fileExists: _ => true).IsValid);
     }
 
     [Fact]

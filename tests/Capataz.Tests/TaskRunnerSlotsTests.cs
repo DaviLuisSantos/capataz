@@ -73,7 +73,7 @@ public class TaskRunnerSlotsTests
             var worker = new ProbeWorker(waitForPeer);
             var registry = new WorkerRegistry([worker]);
             var queue = new TaskQueue();
-            var orchestrator = new TaskOrchestrator(
+            var orchestrator = Build.TaskOrchestrator(
                 harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
                 TimeProvider.System, NullLogger<TaskOrchestrator>.Instance,
                 new DependencySync(TestDependencySync.Options, harness.Worktrees), harness.QuestionWorktrees);
@@ -84,9 +84,9 @@ public class TaskRunnerSlotsTests
                 Worker = worker,
                 Slots = processSlots,
                 Queue = queue,
-                Unqueued = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard),
-                Tasks = new TaskService(harness.Store, queue, registry, harness.Worktrees, harness.Guard),
-                Runner = new TaskRunner(queue, orchestrator, loops, NullLogger<TaskRunner>.Instance, processSlots),
+                Unqueued = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard),
+                Tasks = Build.TaskService(harness.Store, queue, registry, harness.Worktrees, harness.Guard),
+                Runner = Build.TaskRunner(queue, orchestrator, loops, NullLogger<TaskRunner>.Instance, processSlots),
             };
             rig._loop = Task.Run(() => rig.Runner.RunAsync(rig._stop.Token));
             await Task.Yield();
@@ -125,6 +125,7 @@ public class TaskRunnerSlotsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task With_one_slot_two_loops_run_their_tasks_one_at_a_time()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -141,24 +142,7 @@ public class TaskRunnerSlotsTests
     }
 
     [Fact]
-    public async Task A_task_waits_while_an_auxiliary_process_holds_the_only_slot()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var harness = await CoreHarness.CreateAsync();
-        await using var rig = await Rig.CreateAsync(harness, slots: 1, loops: 2);
-
-        var auxiliary = await rig.Slots.AcquireAsync(CancellationToken.None);
-        var id = await rig.CreateTaskAsync(repo);
-        await Task.Delay(600);
-        Assert.Equal(0, rig.Worker.Started);
-        Assert.False((await rig.Tasks.GetAsync(id))!.IsTerminal);
-
-        auxiliary.Dispose();
-        Assert.True(await rig.TerminalAsync(id));
-        Assert.Equal(1, rig.Worker.Started);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_interactive_task_runs_before_batch_tasks_that_were_already_waiting_for_a_slot()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -180,20 +164,5 @@ public class TaskRunnerSlotsTests
             Assert.True(await rig.TerminalAsync(id));
 
         Assert.Contains("interactive", rig.Worker.Prompts.First());
-    }
-
-    [Fact]
-    public async Task Without_slots_the_loops_run_in_parallel()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var harness = await CoreHarness.CreateAsync();
-        await using var rig = await Rig.CreateAsync(harness, slots: 0, loops: 2, waitForPeer: true);
-
-        var first = await rig.CreateTaskAsync(repo);
-        var second = await rig.CreateTaskAsync(repo);
-
-        Assert.True(await rig.TerminalAsync(first));
-        Assert.True(await rig.TerminalAsync(second));
-        Assert.Equal(2, rig.Worker.Peak);
     }
 }

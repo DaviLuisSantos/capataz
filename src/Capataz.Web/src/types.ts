@@ -123,6 +123,16 @@ export interface JobSummary {
   behind?: RemoteBehind | null;
   /** The job.discarded event was recorded: the branches were deleted. */
   discarded?: boolean;
+  /** An MCP action waits for the user. */
+  waitingApproval?: boolean;
+}
+
+/** An MCP action that waits for the user; `input` is the whole input, as indented JSON. */
+export interface ApprovalRequested {
+  approvalId: string;
+  server: string;
+  tool: string;
+  input: string;
 }
 
 export interface TokenUsage {
@@ -211,6 +221,8 @@ export interface JobState extends JobSummary {
   merged?: boolean;
   autoMerge?: AutoMergeResult | null;
   answer?: string | null;
+  answerSessionId?: string | null;
+  answerResumedFrom?: string | null;
   testCommand?: string | null;
   buildCommand?: string | null;
   plan?: { subtasks: PlanSubtask[]; summary?: string | null; atomic?: boolean } | null;
@@ -234,6 +246,7 @@ export interface JobState extends JobSummary {
   reproTest?: boolean;
   routes?: JobRoute[];
   advice?: AdvisorSuggestion | null;
+  pendingApprovals?: ApprovalRequested[];
 }
 
 export interface ProjectGroup {
@@ -392,6 +405,15 @@ export interface WorkerMemoryInfo {
   bytes: number;
 }
 
+/** GET /admin/update/available. */
+export interface UpdateAvailability {
+  current: string;
+  latest: string | null;
+  channel: string;
+  available: boolean;
+  checkedAt: string | null;
+}
+
 export interface HealthInfo {
   status: string;
   workingSetBytes: number;
@@ -426,6 +448,40 @@ export interface JobBaseSyncResult {
 }
 
 /** A durable job event as received over SSE. */
+export type MemoryKind = 'fact' | 'decision' | 'pitfall';
+export type MemoryStatus = 'candidate' | 'active' | 'superseded' | 'rejected';
+
+/** One lesson about a repository, as `GET /memory` returns it. */
+export interface MemoryItem {
+  id: number;
+  repoKey: string;
+  polarity: string;
+  text: string;
+  files: string[];
+  sourceJobId: string;
+  createdAt: string;
+  expiresAt: string;
+  workspaceId?: string | null;
+  kind: MemoryKind;
+  reason?: string | null;
+  citations?: { path: string; symbol?: string | null }[] | null;
+  status: MemoryStatus;
+  supersededBy?: number | null;
+  origin?: string | null;
+  helpful: number;
+  harmful: number;
+  lastConfirmedAt?: string | null;
+}
+
+/** One item of a `memory.injected` event. */
+export interface MemoryInjectedItem {
+  id: string;
+  source: string;
+  score: number;
+  why: string;
+  warning?: string | null;
+}
+
 export interface JobEvent {
   id: number;
   type: string;
@@ -522,6 +578,9 @@ export interface MachineCapabilities {
   openRouterKey: boolean;
   agyPath?: string | null;
   dshPath?: string | null;
+  claudeFound?: boolean;
+  codexFound?: boolean;
+  geminiKey?: boolean;
   notes: Record<string, string>;
 }
 

@@ -28,6 +28,9 @@ public interface IWorkerDefaults
     string? DefaultEffort { get; }
 }
 
+/// <summary>Worker que usa outro modelo por padrão numa conversa.</summary>
+public interface IChatModelDefault { string? DefaultChatModel { get; } }
+
 public static class WorkerValues
 {
     /// <summary>The trimmed value, or null when there is none.</summary>
@@ -45,7 +48,13 @@ public static class WorkerValues
 /// </param>
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
-public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null, WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false);
+/// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
+public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
+    WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
+    McpApprovalEndpoint? McpApproval = null,
+    string? ResumeSession = null,   // id da sessão a retomar (fork); null = sessão nova
+    bool KeepSession = false,       // a execução deve guardar a sessão e devolver o id
+    bool StreamText = false);       // o texto da resposta deve sair em pedaços, enquanto é escrito
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -55,7 +64,15 @@ public sealed record ResolvedMcpServer(
     IReadOnlyDictionary<string, string>? Headers = null,
     string? Command = null,
     IReadOnlyList<string>? Args = null,
-    IReadOnlyDictionary<string, string>? Env = null);
+    IReadOnlyDictionary<string, string>? Env = null,
+    IReadOnlyList<string>? ReadTools = null,
+    bool Trusted = false);
+
+/// <summary>
+/// The address and the secret of the approval server of one run. <paramref name="Adopt"/> lets the run answer the
+/// requests of a process started by an earlier run, which carries that run's secret (until the returned handle is disposed).
+/// </summary>
+public sealed record McpApprovalEndpoint(string Url, string Token, Func<string, IDisposable>? Adopt = null);
 
 public sealed record WorkerResult(
     int ExitCode,
@@ -68,7 +85,13 @@ public sealed record WorkerResult(
     bool StepLimitHit = false,
     string? ErrorTail = null,
     string? FailureReason = null,
-    Capataz.Core.Budget.QuotaDelta? Quota = null);
+    QuotaDelta? Quota = null,
+    string? SessionId = null,        // id da sessão desta execução
+    bool SessionCompacted = false,   // o CLI compactou a sessão durante a execução
+    bool SessionUnusable = false);   // a retomada falhou antes de o agente começar (sessão inexistente ou de outra conta)
+
+/// <summary>Worker que guarda a sessão de uma execução e sabe retomá-la.</summary>
+public interface ISessionWorker { bool ResumesSessions { get; } }
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
@@ -121,6 +144,11 @@ public static class WorkerFailures
     /// <summary>Whether a failure reason (which carries the worker's stderr tail) says the provider account is empty.</summary>
     public static bool SaysOutOfCredit(string? reason) =>
         reason is not null && OutOfCreditPattern.IsMatch(reason) && !SaysShortLimit(reason);
+
+    /// <summary>Whether the failure reason is a permission denial (as opposed to a provider error).</summary>
+    public static bool IsPermissionDenial(string? reason) =>
+        reason is not null && (reason.StartsWith("ACP worker ", StringComparison.OrdinalIgnoreCase)
+            || reason.StartsWith("permission check failed", StringComparison.OrdinalIgnoreCase));
 }
 
 public static class WorkerPrompts
@@ -138,31 +166,6 @@ public static class WorkerPrompts
         IsReadOnly(prompt) || prompt.Contains(EditOnly, StringComparison.Ordinal)
             ? prompt
             : prompt.TrimEnd() + "\n\n" + EditOnly;
-}
-
-/// <param name="CacheWrite5mInputTokens">Part of <paramref name="CacheWriteInputTokens"/> written with the 5-minute TTL; null when the provider does not say.</param>
-/// <param name="CacheWrite1hInputTokens">Part of <paramref name="CacheWriteInputTokens"/> written with the 1-hour TTL (priced higher); null when the provider does not say.</param>
-public sealed record TokenUsage(
-    long InputTokens,
-    long CachedInputTokens,
-    long CacheWriteInputTokens,
-    long OutputTokens,
-    long ReasoningOutputTokens,
-    long? CacheWrite5mInputTokens = null,
-    long? CacheWrite1hInputTokens = null)
-{
-    public long TotalTokens => InputTokens + OutputTokens;
-
-    public TokenUsage Add(TokenUsage other) => new(
-        InputTokens + other.InputTokens,
-        CachedInputTokens + other.CachedInputTokens,
-        CacheWriteInputTokens + other.CacheWriteInputTokens,
-        OutputTokens + other.OutputTokens,
-        ReasoningOutputTokens + other.ReasoningOutputTokens,
-        Sum(CacheWrite5mInputTokens, other.CacheWrite5mInputTokens),
-        Sum(CacheWrite1hInputTokens, other.CacheWrite1hInputTokens));
-
-    private static long? Sum(long? a, long? b) => a is null && b is null ? null : (a ?? 0) + (b ?? 0);
 }
 
 public sealed class WorkerRegistry(IEnumerable<IWorker> workers)

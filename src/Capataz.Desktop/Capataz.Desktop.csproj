@@ -15,8 +15,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>capataz-desktop</AssemblyName>
+    <AssemblyTitle>Capataz Desktop</AssemblyTitle>
+    <Description>Capataz Desktop</Description>
     <RootNamespace>Capataz.Desktop</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>capataz.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>

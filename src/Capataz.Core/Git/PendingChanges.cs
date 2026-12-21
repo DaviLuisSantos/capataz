@@ -2,7 +2,7 @@ namespace Capataz.Core.Git;
 
 /// <summary>
 /// How many files of a working tree have changes that are not committed (modified, staged or new). The prompt box asks
-/// it to warn that a job works from the last commit, not from those changes.
+/// it to warn when a job starts from a branch and so leaves those changes out.
 /// </summary>
 public sealed class PendingChanges(GitClient? git = null, TimeSpan? limit = null)
 {

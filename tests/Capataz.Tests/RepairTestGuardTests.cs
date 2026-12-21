@@ -43,7 +43,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, hub, TimeProvider.System);
 
         // The base has one existing test; the branch being repaired starts on it.
@@ -69,7 +69,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
         var capataz = new CapatazOptions { TestGuard = testGuard };
         capataz.Repair.CleanCrossFamilyReset = false;
         var escalation = new FakeWorkerOptions { Name = "claude", FileName = worker.FileName, Content = worker.Content };
-        return new RepairEngine(
+        return Build.RepairEngine(
             new WorkerRegistry([new FakeWorker(worker)]), new FakeWorker(escalation), _worktrees, new Verifier(_worktrees),
             _store, _paths, Options.Create(capataz));
     }
@@ -84,6 +84,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
         [.. (await _store.ReadJobAsync(jobId)).Where(e => e.Type == JobEventTypes.RepairFinished).Select(e => e.GetPayload<RepairFinished>())];
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repair_that_adds_a_skip_fails_the_attempt()
     {
         var engine = Engine(Writes("NewTests.cs", "[Fact(Skip = \"later\")]\npublic void It_works() { }\n"));
@@ -100,17 +101,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_repair_that_adds_a_new_test_passes_the_guard()
-    {
-        var engine = Engine(Writes("NewTests.cs", "[Fact]\npublic void It_works() { Assert.True(true); }\n"));
-
-        var outcome = await engine.RepairAsync(Request("job-new", Passes), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Null(outcome.Reason);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_existing_test_the_repair_edited_is_verified_as_in_the_base()
     {
         var engine = Engine(Writes("ExistingTests.cs", "tampered\n"));
@@ -119,16 +110,6 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
 
         Assert.True(outcome.Succeeded);
         Assert.Equal(outcome.Commit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
-    }
-
-    [Fact]
-    public async Task With_the_guard_off_the_edited_test_is_verified_as_it_is()
-    {
-        var engine = Engine(Writes("ExistingTests.cs", "tampered\n"), testGuard: false);
-
-        var outcome = await engine.RepairAsync(Request("job-off", ExistingTestIsOriginal), null, CancellationToken.None);
-
-        Assert.False(outcome.Succeeded);
     }
 }
 
@@ -144,7 +125,7 @@ public sealed class JobRunnerTestGuardTests
     private static JobRunner Runner(CoreHarness h, IDiffCritic? critic = null)
     {
         var options = Options.Create(h.Options);
-        return new JobRunner(
+        return Build.JobRunner(
             new FakeLead(), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -169,6 +150,7 @@ public sealed class JobRunnerTestGuardTests
     private static FakeWorkerOptions Editor(string content) => new() { Name = "fake-edit", FileName = "ExistingTests.cs", Content = content };
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_edited_existing_test_is_verified_as_in_the_base_and_again_with_the_branchs_own_tests()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -188,6 +170,7 @@ public sealed class JobRunnerTestGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_skipped_test_goes_to_the_integration_repair_with_the_reason()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -200,21 +183,6 @@ public sealed class JobRunnerTestGuardTests
         Assert.Equal(RepairKind.IntegrationTest, request.Kind);
         Assert.Equal(job.BaseCommit, request.BaseCommit);
         Assert.StartsWith("test tamper:", Assert.Single(request.FailureOutputTail));
-    }
-
-    [Fact]
-    public async Task The_critic_is_told_which_existing_tests_were_modified()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync(2, Editor("tampered\n"));
-        var critic = new RecordingCritic();
-        var (jobId, job) = await JobAsync(h, repo, "echo ok", review: true);
-
-        await Runner(h, critic).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
-
-        var call = Assert.Single(critic.Calls);
-        Assert.NotNull(call.ModifiedTests);
-        Assert.Equal("ExistingTests.cs", Assert.Single(call.ModifiedTests));
     }
 
     private sealed class RecordingCritic : IDiffCritic

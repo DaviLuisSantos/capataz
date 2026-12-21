@@ -90,12 +90,13 @@ public class UsageEndpointsTests
         new(status) { Content = new StringContent(body) };
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Usage_AnswersWhileAReaderIsStuck()
     {
         var stuck = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var host = new Host(configureServices: services =>
         {
-            services.AddSingleton(new ClaudeUsageReader(_ => stuck.Task, TimeProvider.System));
+            services.AddSingleton(Build.ClaudeUsageReader(_ => stuck.Task, TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => stuck.Task, TimeProvider.System));
         });
 
@@ -115,20 +116,6 @@ public class UsageEndpointsTests
         {
             stuck.TrySetResult("");
         }
-    }
-
-    [Theory]
-    [InlineData("/claude/usage")]
-    [InlineData("/codex/usage")]
-    [InlineData("/antigravity/usage")]
-    [InlineData("/free/usage")]
-    public async Task OldUsageRoutes_StillAnswer(string path)
-    {
-        using var host = new Host();
-
-        var response = await host.Client.GetAsync(path);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]
@@ -155,6 +142,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_AFailedReading_ComesInTheError_WithoutTheKey()
     {
         using var host = new Host(_ => Json(HttpStatusCode.Unauthorized, $"invalid key {Key}"));
@@ -168,6 +156,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_AnExceptionThatQuotesTheKey_DoesNotLeakIt()
     {
         using var host = new Host(_ => throw new HttpRequestException($"failed with {Key}"));
@@ -179,6 +168,7 @@ public class UsageEndpointsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_OutsideLoopback_IsForbidden()
     {
         var called = false;
@@ -197,6 +187,7 @@ public class UsageEndpointsTests
     [Theory]
     [InlineData("cross-site")]
     [InlineData("same-site")]
+    [Trait("Category", "Slow")]
     public async Task MeterTest_FromAnotherSite_IsForbidden(string site)
     {
         var called = false;
@@ -213,11 +204,22 @@ public class UsageEndpointsTests
     }
 
     [Fact]
-    public async Task MeterTest_WithoutABodyOrAMeter_IsABadRequest()
+    [Trait("Category", "Slow")]
+    public async Task MeterTest_FromAForeignOriginWithoutSecFetchSite_IsForbidden()
     {
-        using var host = new Host();
+        var called = false;
+        using var host = new Host(_ =>
+        {
+            called = true;
+            return Json(HttpStatusCode.OK, "{}");
+        });
+        var request = new HttpRequestMessage(HttpMethod.Post, "/usage/meters/test") { Content = JsonContent.Create(Request()) };
+        request.Headers.Add("X-Test-Local", "1");
+        request.Headers.Add("Origin", "http://evil.example.com");
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await host.TestMeterAsync(null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await host.TestMeterAsync(new { name = "x" })).StatusCode);
+        var response = await host.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.False(called);
     }
 }

@@ -1,15 +1,24 @@
 // Side menu of the settings screen: back, search, sections and the two cross-category filters.
 import type { JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { t, tn } from '../i18n';
+import { SegmentedControl } from '../SettingsControls';
 import { Icon } from '../ui';
 import { isModified } from './logic';
 import { SETTINGS_CATEGORIES, metaFor } from './meta';
-import { settingsCategory, settingsHash } from './route';
-import { fieldAt, filterMode, items, pending, pendingCount, query } from './state';
-import type { FilterMode, SettingsCategoryId } from './types';
+import { basicHash, basicPage, settingsCategory, settingsHash, settingsMode, switchMode } from './route';
+import { fieldAt, filterMode, items, pending, pendingCount, query, view } from './state';
+import type { BasicPageId, FilterMode, SettingsCategoryId, SettingsMode } from './types';
 import './SettingsNav.css';
 
 type IconName = Parameters<typeof Icon>[0]['name'];
+
+const BASIC_ITEMS: { id: BasicPageId; title: string; icon: IconName }[] = [
+  { id: 'equipe', title: t('settings.common.team'), icon: 'board' },
+  { id: 'provedores', title: t('settings.common.providers'), icon: 'box' },
+  { id: 'geral', title: t('settings.common.general'), icon: 'gear' },
+];
+const MODE_LABELS: Record<SettingsMode, string> = { basic: t('settings.nav.basic'), advanced: t('settings.nav.advanced') };
 
 function pendingByCategory(): Partial<Record<SettingsCategoryId, number>> {
   const out: Partial<Record<SettingsCategoryId, number>> = {};
@@ -24,6 +33,9 @@ function pendingByCategory(): Partial<Record<SettingsCategoryId, number>> {
 export function SettingsNav(p: { onBack: () => void }): JSX.Element {
   const list = useRef<HTMLElement>(null);
   const category = settingsCategory.value;
+  const appMode = settingsMode.value;
+  const basic = appMode === 'basic';
+  const page = basicPage.value;
   const mode = filterMode.value;
   const browsing = query.value.trim() === '' && mode === 'all';
   const counts = pendingByCategory();
@@ -34,7 +46,7 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
   // On narrow screens the sections scroll sideways; keep the current one in sight.
   useEffect(() => {
     list.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [category, browsing]);
+  }, [category, page, appMode, browsing]);
 
   const select = (e: MouseEvent, id: SettingsCategoryId) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -42,6 +54,20 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
     filterMode.value = 'all';
     // Also set here: the category can change without the hash (a validation error), and then no hashchange fires.
     settingsCategory.value = id;
+  };
+
+  const selectBasic = (e: MouseEvent, id: BasicPageId) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    query.value = '';
+    filterMode.value = 'all';
+    basicPage.value = id;
+  };
+
+  const changeMode = (v: unknown) => {
+    if (v !== 'basic' && v !== 'advanced') return;
+    query.value = '';
+    filterMode.value = 'all';
+    switchMode(v);
   };
 
   const toggle = (next: FilterMode) => {
@@ -52,10 +78,14 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
   return (
     <aside class="set-nav">
       <div class="set-nav-top">
-        <button type="button" class="set-nav-back" onClick={p.onBack}>← Voltar</button>
+        <button type="button" class="set-nav-back" onClick={p.onBack}>← {t('settings.nav.back')}</button>
+        <div class="set-nav-mode">
+          <SegmentedControl id="settings-mode" label={t('settings.nav.mode')} choices={['basic', 'advanced']}
+            choiceLabels={MODE_LABELS} value={appMode} disabled={false} onChange={changeMode} />
+        </div>
         <search class="set-nav-search">
           <Icon name="search" size={14} />
-          <input type="search" placeholder="Buscar" aria-label="Buscar configuração"
+          <input type="search" placeholder={t('settings.nav.search')} aria-label={t('settings.nav.searchLabel')}
             value={query.value}
             onInput={(e) => { query.value = e.currentTarget.value; }}
             onKeyDown={(e) => {
@@ -68,8 +98,16 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
       </div>
 
       <div class="set-nav-scroll">
-        <nav ref={list} class="set-nav-list" aria-label="Seções das configurações">
-          {SETTINGS_CATEGORIES.map((c) => {
+        <nav ref={list} class="set-nav-list" aria-label={t('settings.nav.sections')}>
+          {basic && BASIC_ITEMS.map((b) => (
+            <a key={b.id} class="set-nav-item" href={basicHash(b.id)}
+              aria-current={page === b.id ? 'page' : undefined}
+              onClick={(e) => selectBasic(e, b.id)}>
+              <Icon name={b.icon} />
+              <span class="set-nav-label">{b.title}</span>
+            </a>
+          ))}
+          {!basic && SETTINGS_CATEGORIES.map((c) => {
             const count = counts[c.id] ?? 0;
             return (
               <a key={c.id} class="set-nav-item" href={settingsHash(c.id)}
@@ -80,7 +118,7 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
                 {count > 0 && (
                   <span class="set-nav-count">
                     <span aria-hidden="true">{count}</span>
-                    <span class="set-nav-sr">{count === 1 ? '1 alteração pendente' : `${count} alterações pendentes`}</span>
+                    <span class="set-nav-sr">{tn('settings.common.pendingChanges', count)}</span>
                   </span>
                 )}
               </a>
@@ -88,18 +126,18 @@ export function SettingsNav(p: { onBack: () => void }): JSX.Element {
           })}
         </nav>
 
-        <div class="set-nav-filters" role="group" aria-label="Filtrar configurações">
+        {!basic && <div class="set-nav-filters" role="group" aria-label={t('settings.nav.filters')}>
           <button type="button" class="set-nav-item" aria-pressed={mode === 'modified'}
             onClick={() => toggle('modified')}>
             <Icon name="pencil" />
-            <span class="set-nav-label">Alteradas ({modifiedCount})</span>
+            <span class="set-nav-label">{t('settings.nav.modified')}{view.value ? ` (${modifiedCount})` : ''}</span>
           </button>
           <button type="button" class="set-nav-item" aria-pressed={mode === 'pending'}
             onClick={() => toggle('pending')}>
             <Icon name="clock" />
-            <span class="set-nav-label">Pendentes ({pendingCount.value})</span>
+            <span class="set-nav-label">{t('settings.nav.pending')}{view.value ? ` (${pendingCount.value})` : ''}</span>
           </button>
-        </div>
+        </div>}
       </div>
     </aside>
   );

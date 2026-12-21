@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { usage, workers } from './store';
 import { whenAhead, whenLong, workerShort } from './fmt';
+import { locale, t, tn } from './i18n';
 import { hasReading, iconPrefs, iconStates, looseWorkers, type IconState } from './usageIcons';
 import { deltaShort, deltaText, normalDelta, normalMark } from './quotaHistory';
 import type { UsageAmount, UsageEntry, UsageWindow, WorkerInfo } from './types';
 
 const WARN_USED = 75;
 const BAD_USED = 90;
-const FORCED_NOTE = 'Oculto nas configurações; aparece porque está parado.';
+const FORCED_NOTE = t('boards.quotas.forced');
 
 type Mark = UsageEntry['mark'];
 
@@ -36,14 +37,14 @@ const tightest = (ws: UsageWindow[]) => ws.reduce((a, b) => (b.usedPercent > a.u
 const ringsOf = (q: Quota) => (q.entry?.windows ?? []).filter((w) => w.ring).slice(0, 2);
 
 function number(n: number, min: number, max: number): string {
-  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: min, maximumFractionDigits: max }).format(n);
+  return new Intl.NumberFormat(locale(), { minimumFractionDigits: min, maximumFractionDigits: max }).format(n);
 }
 
 /** The whole amount, e.g. "US$ 3,50". */
 export function amountText(a: UsageAmount): string {
   if (!a.currency) return number(a.amount, 0, 2);
   try {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: a.currency }).format(a.amount);
+    return new Intl.NumberFormat(locale(), { style: 'currency', currency: a.currency }).format(a.amount);
   } catch {
     return `${a.currency} ${number(a.amount, 2, 2)}`;
   }
@@ -54,7 +55,7 @@ function amountShort(a: UsageAmount): string {
   let symbol = '';
   if (a.currency) {
     try {
-      symbol = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: a.currency, currencyDisplay: 'narrowSymbol' })
+      symbol = new Intl.NumberFormat(locale(), { style: 'currency', currency: a.currency, currencyDisplay: 'narrowSymbol' })
         .formatToParts(0).find((p) => p.type === 'currency')?.value ?? '';
     } catch { /* not an ISO code: the number alone */ }
   }
@@ -65,9 +66,10 @@ function amountShort(a: UsageAmount): string {
   return n < 9.995 ? `${symbol}${number(a.amount, 2, 2)}` : `${symbol}${number(a.amount, 0, 1)}`;
 }
 
-const callsText = (calls: number) => `${calls} ${calls === 1 ? 'chamada' : 'chamadas'}`;
+const callsText = (calls: number) => tn('boards.quotas.calls', calls);
 
-const cooldownText = (w: WorkerInfo) => `${workerShort(w.name)} pausado até ${whenAhead(w.circuitOpenUntil!)}`;
+const cooldownText = (w: WorkerInfo) => 
+  t('boards.quotas.pausedUntil', { worker: workerShort(w.name), when: whenAhead(w.circuitOpenUntil!) });
 
 function cardOf(s: IconState): Quota {
   const e = s.entry;
@@ -82,7 +84,7 @@ function looseCard(entries: UsageEntry[], now: number): Quota[] {
   const loose = looseWorkers(entries, workers.value, now);
   if (loose.length === 0) return [];
   return [{
-    id: 'circuit', name: 'Executores pausados', short: 'pausa', mark: 'thirdparty', entry: null,
+    id: 'circuit', name: t('boards.quotas.pausedWorkers'), short: t('boards.quotas.pause'), mark: 'thirdparty', entry: null,
     cooldowns: loose.map(cooldownText), paused: true, forced: false,
   }];
 }
@@ -123,7 +125,7 @@ function MarkIcon({ mark, short }: { mark: Mark; short: string }) {
       return (
         <svg {...common}>
           <text x="12" y="12.500" text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="700" fill="currentColor">
-            {(Array.from(short.trim())[0] ?? '?').toLocaleUpperCase('pt-BR')}
+            {(Array.from(short.trim())[0] ?? '?').toLocaleUpperCase(locale())}
           </text>
         </svg>
       );
@@ -167,7 +169,7 @@ function emptyText(q: Quota): string | null {
   const e = q.entry;
   if (!e || hasReading(e)) return null;
   if (q.cooldowns.length > 0) return e.note || null;
-  return e.error || e.note || (e.checking ? 'verificando' : 'indisponível');
+  return e.error || e.note || (e.checking ? t('boards.quotas.checking') : t('boards.quotas.unavailable'));
 }
 
 function Details({ q, stats }: { q: Quota; stats?: boolean }) {
@@ -181,18 +183,18 @@ function Details({ q, stats }: { q: Quota; stats?: boolean }) {
       {q.cooldowns.map((c) => <small key={c} class="left-bad">{c}</small>)}
       {e?.windows.map((w, i) => (
         <div class="usage" key={`${i}:${w.label}`}>
-          <div class="foot-line"><span>{w.label}</span><span class={`mono left-${tone(w)}`}>{Math.round(left(w))}% livre</span></div>
+          <div class="foot-line"><span>{w.label}</span><span class={`mono left-${tone(w)}`}>{t('boards.quotas.free', { percent: Math.round(left(w)) })}</span></div>
           <div class="quota-bar">
-            <div class="bar" role="meter" aria-label={`${q.name}, ${w.label}, livre`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
+            <div class="bar" role="meter" aria-label={t('boards.quotas.freeAria', { name: q.name, window: w.label })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left(w)}>
               <div class={`bar-fill ${tone(w) === 'bad' ? 'full' : tone(w) === 'warn' ? 'warn' : ''}`} style={{ width: `${left(w)}%` }} />
             </div>
             {normalMark(w) != null && <span class="quota-normal" style={{ left: `${normalMark(w)}%` }} aria-hidden="true" />}
           </div>
           {normalDelta(w) != null
             ? <small>{deltaText(normalDelta(w)!)}</small>
-            : stats && e.kind === 'subscription' && <small>ainda sem histórico suficiente</small>}
+            : stats && e.kind === 'subscription' && <small>{t('boards.quotas.noHistory')}</small>}
           {w.detail && <small>{w.detail}</small>}
-          {w.resetsAt && <small>zera {whenAhead(w.resetsAt)}</small>}
+          {w.resetsAt && <small>{t('boards.quotas.resets', { when: whenAhead(w.resetsAt) })}</small>}
         </div>
       ))}
       {e?.balance && (
@@ -209,15 +211,15 @@ function Details({ q, stats }: { q: Quota; stats?: boolean }) {
         </div>
       )}
       {e?.note && (hasReading(e) || (e.error && q.cooldowns.length === 0)) && <small>{e.note}</small>}
-      {e?.error && hasReading(e) && <small>{e.fetchedAt ? `Última leitura ${whenLong(e.fetchedAt)}. ` : ''}{e.error}</small>}
+      {e?.error && hasReading(e) && <small>{e.fetchedAt ? t('boards.quotas.lastReading', { when: whenLong(e.fetchedAt) }) : ''}{e.error}</small>}
     </>
   );
 }
 
 function windowSummary(w: UsageWindow): string {
   const delta = normalDelta(w);
-  const extra = [delta != null && deltaText(delta), w.detail, w.resetsAt && `zera ${whenAhead(w.resetsAt)}`].filter(Boolean);
-  return [`${w.label} ${Math.round(left(w))}% livre`, ...extra].join(', ');
+  const extra = [delta != null && deltaText(delta), w.detail, w.resetsAt && t('boards.quotas.resets', { when: whenAhead(w.resetsAt) })].filter(Boolean);
+  return [t('boards.quotas.windowFree', { window: w.label, percent: Math.round(left(w)) }), ...extra].join(', ');
 }
 
 /** What a screen reader hears: the entry, then each window with its free share and reset, or the balance. */
@@ -229,7 +231,7 @@ function summary(q: Quota): string {
   if (empty) parts.push(empty);
   parts.push(...q.cooldowns);
   if (q.forced) parts.push(FORCED_NOTE);
-  return `${q.name}: ${q.paused ? 'pausa. ' : ''}${parts.join('; ')}`;
+  return `${q.name}: ${q.paused ? t('boards.quotas.pausedPrefix') : ''}${parts.join('; ')}`;
 }
 
 const POP_MARGIN = 8;
@@ -347,7 +349,7 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
         {!compact && (
           <>
             <span class={`quota-pct${q.paused ? ' left-bad' : worst ? ` left-${tone(worst)}` : ''}`}>
-              {q.paused ? 'pausa' : worst ? `${Math.round(left(worst))}%` : balance ? amountShort(balance) : '—'}
+              {q.paused ? t('boards.quotas.pause') : worst ? `${Math.round(left(worst))}%` : balance ? amountShort(balance) : '—'}
             </span>
             <span class="quota-name">{q.short}</span>
             {delta != null && <span class="quota-delta">{deltaShort(delta)}</span>}
@@ -385,7 +387,7 @@ export function QuotaRings({ compact }: { compact?: boolean }) {
   const list = ringQuotas();
   if (list.length === 0) return null;
   return (
-    <div class={`quotas${compact ? ' compact' : ''}`} role="group" aria-label="Cotas">
+    <div class={`quotas${compact ? ' compact' : ''}`} role="group" aria-label={t('boards.quotas.group')}>
       {list.map((q) => <QuotaItem key={q.id} q={q} compact={compact} />)}
     </div>
   );

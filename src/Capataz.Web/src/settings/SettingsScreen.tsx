@@ -6,8 +6,12 @@ import {
   AcpWorkersEditor, AntigravityProfilesEditor, DependencySyncRulesEditor, LeadComplexityEditor,
   McpServersEditor, NotifiersEditor, RouterOrderEditor, WorkersCatalogEditor, type EditorContext,
 } from '../SettingsControls';
+import { t, tn } from '../i18n';
 import { closeSettings, refreshHeader } from '../store';
 import { AppearanceCard } from './AppearanceCard';
+import { BasicGeneralPage } from './BasicGeneralPage';
+import { BasicProvidersPage } from './BasicProvidersPage';
+import { TeamPage } from './TeamPage';
 import { Notices } from './Notices';
 import { ProvidersPage } from './ProvidersPage';
 import { SaveBar } from './SaveBar';
@@ -18,11 +22,11 @@ import { UsageIconsCard } from './UsageIconsCard';
 import { UsageMetersEditor } from './UsageMetersEditor';
 import { groupFields, isModified, searchFields } from './logic';
 import { SETTINGS_CATEGORIES, metaFor } from './meta';
-import { settingsCategory } from './route';
+import { basicPage, settingsCategory, settingsMode } from './route';
 import {
   editorContext, fieldAt, fieldErrors, filterMode, items, load, message, pending, query, readPath, view,
 } from './state';
-import type { FieldItem, SettingsCategoryId, StructuredEditorId } from './types';
+import type { BasicPageId, FieldItem, SettingsCategoryId, StructuredEditorId } from './types';
 import './base.css';
 
 interface StructuredCard {
@@ -30,21 +34,21 @@ interface StructuredCard {
 }
 
 const STRUCTURED_CARDS: StructuredCard[] = [
-  { id: 'antigravity-profiles', category: 'provedores', title: 'Perfis do Antigravity', description: 'Modelos e escopos de cota que o Antigravity oferece via ACP.', keywords: 'antigravity profiles perfis agy acp model quotascope' },
-  { id: 'lead-complexity', category: 'orquestracao', title: 'Modelo por complexidade', description: 'Qual modelo e quanto esforço o Lead usa em cada nível de complexidade do pedido.', keywords: 'lead bycomplexity trivial simple moderate complex model effort' },
-  { id: 'router-order', category: 'roteamento', title: 'Ordem de preferência dos agentes', description: 'Quem é tentado primeiro nas tarefas simples e nas tarefas comuns.', keywords: 'router order simple default workers preferencia' },
-  { id: 'workers-catalog', category: 'roteamento', title: 'Ajustes por agente', description: 'Liga, desliga e ajusta modelos, custo e contexto de cada agente do catálogo.', keywords: 'workers catalog override direct cheaprepair simpleonly models' },
-  { id: 'acp-workers', category: 'roteamento', title: 'Agentes ACP próprios', description: 'Programas compatíveis com o Agent Client Protocol que entram no roteamento.', keywords: 'acp workers custom executable pooled' },
-  { id: 'dependency-sync-rules', category: 'reparo', title: 'Sincronização de lockfiles', description: 'Comandos executados depois que um manifesto de dependências muda.', keywords: 'dependency sync rules manifest lockfile npm pnpm' },
-  { id: 'mcp-servers', category: 'integracoes', title: 'Servidores MCP', description: 'Servidores HTTP, SSE ou Stdio compartilhados entre os projetos.', keywords: 'mcp servers http sse stdio tools context7' },
-  { id: 'notifiers', category: 'integracoes', title: 'Webhooks de notificação', description: 'Avisa no Discord, no Slack ou em uma URL quando um pedido termina ou falha.', keywords: 'notifiers webhooks discord slack json' },
-  { id: 'usage-meters', category: 'orcamento', title: 'Medidores próprios', description: 'Mostram o uso de outros provedores. Não executam tarefas nem mudam a escolha de modelos.', keywords: 'usage meters medidores uso cota saldo api comando provedor' },
+  { id: 'antigravity-profiles', category: 'provedores', title: t('settings.screen.antigravityTitle'), description: t('settings.screen.antigravityDescription'), keywords: t('settings.screen.antigravityKeywords') },
+  { id: 'lead-complexity', category: 'orquestracao', title: t('settings.screen.complexityTitle'), description: t('settings.screen.complexityDescription'), keywords: t('settings.screen.complexityKeywords') },
+  { id: 'router-order', category: 'roteamento', title: t('settings.screen.routerTitle'), description: t('settings.screen.routerDescription'), keywords: t('settings.screen.routerKeywords') },
+  { id: 'workers-catalog', category: 'roteamento', title: t('settings.screen.workersTitle'), description: t('settings.screen.workersDescription'), keywords: t('settings.screen.workersKeywords') },
+  { id: 'acp-workers', category: 'roteamento', title: t('settings.screen.acpTitle'), description: t('settings.screen.acpDescription'), keywords: t('settings.screen.acpKeywords') },
+  { id: 'dependency-sync-rules', category: 'reparo', title: t('settings.screen.syncTitle'), description: t('settings.screen.syncDescription'), keywords: t('settings.screen.syncKeywords') },
+  { id: 'mcp-servers', category: 'integracoes', title: t('settings.screen.mcpTitle'), description: t('settings.screen.mcpDescription'), keywords: t('settings.screen.mcpKeywords') },
+  { id: 'notifiers', category: 'integracoes', title: t('settings.screen.notifiersTitle'), description: t('settings.screen.notifiersDescription'), keywords: t('settings.screen.notifiersKeywords') },
+  { id: 'usage-meters', category: 'orcamento', title: t('settings.screen.metersTitle'), description: t('settings.screen.metersDescription'), keywords: t('settings.screen.metersKeywords') },
 ];
 
 // Not a structured editor: it has no config fields, so search finds it only by these words.
 const USAGE_ICONS_CARD = {
-  category: 'orcamento', title: 'Ícones de uso', description: 'Quais ícones de uso aparecem na barra lateral, e em que ordem.',
-  keywords: 'icones uso cota barra lateral ordem visivel oculto',
+  category: 'orcamento', title: t('settings.screen.iconsTitle'), description: t('settings.screen.iconsDescription'),
+  keywords: t('settings.screen.iconsKeywords'),
 } as const;
 
 function renderEditor(id: StructuredEditorId, ctx: EditorContext): JSX.Element {
@@ -107,6 +111,14 @@ function CategoryPage({ id }: { id: SettingsCategoryId }) {
   );
 }
 
+function BasicPage({ id }: { id: BasicPageId }) {
+  switch (id) {
+    case 'equipe': return <TeamPage />;
+    case 'provedores': return <BasicProvidersPage />;
+    case 'geral': return <BasicGeneralPage />;
+  }
+}
+
 function results(): { rows: FieldItem[]; editors: StructuredCard[] } {
   const text = query.value.trim();
   const mode = filterMode.value;
@@ -138,7 +150,8 @@ function Results() {
   const { rows, editors } = results();
   const icons = mode === 'all' && text !== '' && cardMatches(USAGE_ICONS_CARD, text);
   const total = rows.length + editors.length + (icons ? 1 : 0);
-  const title = text ? `Resultados para “${text}”` : mode === 'pending' ? 'Alterações pendentes' : 'Opções alteradas';
+  const title = text ? t('settings.screen.resultsFor', { query: text })
+    : mode === 'pending' ? t('settings.screen.pendingTitle') : t('settings.screen.modifiedTitle');
   const clear = () => batch(() => {
     query.value = '';
     filterMode.value = 'all';
@@ -148,14 +161,15 @@ function Results() {
     <>
       <header class="set-head">
         <h1>{title}</h1>
-        {total > 0 && <p role="status">{total === 1 ? '1 item' : `${total} itens`}</p>}
+        {total > 0 && <p role="status">{tn('settings.screen.items', total)}</p>}
       </header>
       {total === 0 && (
         <div class="set-empty" role="status">
           <p>
-            {text ? `Nada encontrado para “${text}”.` : mode === 'pending' ? 'Nenhuma alteração pendente.' : 'Nenhuma opção alterada.'}
+            {text ? t('settings.screen.nothingFor', { query: text })
+              : mode === 'pending' ? t('settings.screen.noPending') : t('settings.screen.noModified')}
           </p>
-          <button type="button" class="btn btn-sm" onClick={clear}>{text ? 'Limpar busca' : 'Limpar filtro'}</button>
+          <button type="button" class="btn btn-sm" onClick={clear}>{text ? t('settings.screen.clearSearch') : t('settings.screen.clearFilter')}</button>
         </div>
       )}
       {icons && <UsageIconsCard />}
@@ -204,6 +218,8 @@ export function SettingsScreen(): JSX.Element {
   const seenErrors = useRef(fieldErrors.peek());
   const cancelReveal = useRef<(() => void) | null>(null);
   const category = settingsCategory.value;
+  const mode = settingsMode.value;
+  const page = basicPage.value;
   const browsing = query.value.trim() === '' && filterMode.value === 'all';
 
   useEffect(() => {
@@ -214,7 +230,7 @@ export function SettingsScreen(): JSX.Element {
 
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [category, browsing]);
+  }, [category, mode, page, browsing]);
 
   // Only a new refusal moves the page: editing a refused field just removes its error.
   useSignalEffect(() => {
@@ -235,26 +251,28 @@ export function SettingsScreen(): JSX.Element {
   if (!view.value) {
     content = (
       <>
-        {browsing && category === 'geral' && <AppearanceCard />}
-        {message.value?.tone !== 'error' && <p class="muted" role="status">Carregando…</p>}
+        {browsing && mode === 'advanced' && category === 'geral' && <AppearanceCard />}
+        {message.value?.tone !== 'error' && <p class="muted" role="status">{t('settings.common.loading')}</p>}
       </>
     );
   } else if (!browsing) {
     content = <Results />;
+  } else if (mode === 'basic') {
+    content = <BasicPage id={page} />;
   } else {
     content = <CategoryPage key={category} id={category} />;
   }
 
   return (
-    <main class="set-shell" aria-label="Configurações">
+    <div role="region" class="set-shell" aria-label={t('settings.screen.region')}>
       <SettingsNav onBack={closeSettings} />
       <div ref={scroller} class="set-main">
-        <div class="set-page">
+        <div class={`set-page${mode === 'basic' && browsing && page === 'equipe' ? ' wide' : ''}`}>
           <Notices />
           {content}
         </div>
         <SaveBar />
       </div>
-    </main>
+    </div>
   );
 }

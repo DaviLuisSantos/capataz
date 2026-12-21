@@ -1,8 +1,19 @@
 // Display metadata of every setting: category, group, label and control. Curated entries live in one file per category.
+import { lang, t } from '../../i18n';
 import type { ConfigField } from '../../types';
 import type {
   PartialMeta, ProviderId, SettingMeta, SettingTier, SettingsCategory, SettingsCategoryId, StructuredEditorId,
 } from '../types';
+import { EN as enExecucao } from './en/execucao';
+import { EN as enGeral } from './en/geral';
+import { EN as enIntegracoes } from './en/integracoes';
+import { EN as enMemoria } from './en/memoria';
+import { EN as enOrcamento } from './en/orcamento';
+import { EN as enOrquestracao } from './en/orquestracao';
+import { EN as enProvedores } from './en/provedores';
+import { EN as enReparo } from './en/reparo';
+import { EN as enRoteamento } from './en/roteamento';
+import { EN as enSistema } from './en/sistema';
 import { META as execucao } from './execucao';
 import { META as geral } from './geral';
 import { META as integracoes } from './integracoes';
@@ -15,16 +26,16 @@ import { META as roteamento } from './roteamento';
 import { META as sistema } from './sistema';
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
-  { id: 'geral', title: 'Geral', subtitle: 'Perfil, porta, resposta direta, git e retomada de jobs', icon: 'sun' },
-  { id: 'execucao', title: 'Execução', subtitle: 'Paralelismo, verificação e proteção de arquivos', icon: 'terminal' },
-  { id: 'provedores', title: 'Provedores', subtitle: 'Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot e Antigravity', icon: 'box' },
-  { id: 'orquestracao', title: 'Agentes', subtitle: 'Planejamento, crítico revisando diffs, scout, repro e corrida', icon: 'spark' },
-  { id: 'roteamento', title: 'Roteamento', subtitle: 'Ordem de preferência, advisor, overrides e workers ACP', icon: 'gitMerge' },
-  { id: 'orcamento', title: 'Limites e cotas', subtitle: 'Tetos de gasto, limites do Claude, ritmo de cota e fila diferida', icon: 'chart' },
-  { id: 'reparo', title: 'Reparo', subtitle: 'Tentativas de reparo, sync de dependências, loop e circuit breaker', icon: 'wrench' },
-  { id: 'memoria', title: 'Memória e projetos', subtitle: 'Lições por repositório, instruções vivas e uploads de projeto', icon: 'messageSquare' },
-  { id: 'integracoes', title: 'Integrações', subtitle: 'Servidores MCP, webhooks, acesso remoto e telemetria OpenTelemetry', icon: 'globe' },
-  { id: 'sistema', title: 'Sistema', subtitle: 'Capacidades desta máquina, caminhos de arquivo, atualização e debug', icon: 'flask' },
+  { id: 'orquestracao', title: t('common.meta.category.team'), subtitle: t('common.meta.category.teamSubtitle'), icon: 'board' },
+  { id: 'provedores', title: t('common.meta.category.providers'), subtitle: t('common.meta.category.providersSubtitle'), icon: 'box' },
+  { id: 'roteamento', title: t('common.meta.category.routing'), subtitle: t('common.meta.category.routingSubtitle'), icon: 'gitMerge' },
+  { id: 'orcamento', title: t('common.meta.category.budget'), subtitle: t('common.meta.category.budgetSubtitle'), icon: 'chart' },
+  { id: 'reparo', title: t('common.meta.category.repair'), subtitle: t('common.meta.category.repairSubtitle'), icon: 'wrench' },
+  { id: 'execucao', title: t('common.meta.category.execution'), subtitle: t('common.meta.category.executionSubtitle'), icon: 'terminal' },
+  { id: 'memoria', title: t('common.meta.category.memory'), subtitle: t('common.meta.category.memorySubtitle'), icon: 'messageSquare' },
+  { id: 'integracoes', title: t('common.meta.category.integrations'), subtitle: t('common.meta.category.integrationsSubtitle'), icon: 'globe' },
+  { id: 'geral', title: t('common.meta.category.general'), subtitle: t('common.meta.category.generalSubtitle'), icon: 'sun' },
+  { id: 'sistema', title: t('common.meta.category.system'), subtitle: t('common.meta.category.systemSubtitle'), icon: 'flask' },
 ];
 
 const BY_CATEGORY: Record<SettingsCategoryId, Record<string, PartialMeta>> = {
@@ -36,20 +47,79 @@ for (const [category, entries] of Object.entries(BY_CATEGORY) as Array<[Settings
   for (const [path, entry] of Object.entries(entries)) EXACT.set(path, { category, entry });
 }
 
+/** The English texts laid over the curated entries, by the same path. */
+const ENGLISH = new Map(Object.entries({
+  ...enGeral, ...enExecucao, ...enProvedores, ...enOrquestracao, ...enRoteamento,
+  ...enOrcamento, ...enReparo, ...enMemoria, ...enIntegracoes, ...enSistema,
+}));
+
+// Units and choice names are written in Portuguese inside the entries; those not listed read the same in both.
+const WORDS = new Map<string, string>([
+  ['US$', t('common.meta.unit.usd')],
+  ['amostras', t('common.meta.unit.samples')],
+  ['caracteres', t('common.meta.unit.characters')],
+  ['chamadas', t('common.meta.unit.calls')],
+  ['créditos', t('common.meta.unit.credits')],
+  ['duelos', t('common.meta.unit.duels')],
+  ['execuções', t('common.meta.unit.runs')],
+  ['falhas', t('common.meta.unit.failures')],
+  ['itens', t('common.meta.unit.items')],
+  ['linhas', t('common.meta.unit.lines')],
+  ['passos', t('common.meta.unit.steps')],
+  ['reparos', t('common.meta.unit.repairs')],
+  ['req/dia', t('common.meta.unit.requestsPerDay')],
+  ['subtarefas', t('common.meta.unit.subtasks')],
+  ['tentativas', t('common.meta.unit.attempts')],
+  ['turnos', t('common.meta.unit.turns')],
+  ['vezes', t('common.meta.unit.times')],
+  ['Triagem', t('common.meta.choice.triage')],
+  ['Resposta', t('common.meta.choice.answer')],
+  ['Planejamento', t('common.meta.choice.plan')],
+  ['Execução direta', t('common.meta.choice.direct')],
+  ['Subtarefa', t('common.meta.choice.subtask')],
+  ['Revisão', t('common.meta.choice.review')],
+  ['Reparo', t('common.meta.choice.repair')],
+  ['Automático', t('common.meta.choice.auto')],
+  ['Multi-provedor', t('common.meta.choice.multi')],
+  ['Somente Claude', t('common.meta.choice.claudeOnly')],
+  ['Desligado', t('common.meta.choice.disabledMasculine')],
+  ['Desligada', t('common.meta.choice.disabledFeminine')],
+  ['Ajustada', t('common.meta.choice.fitted')],
+  ['Personalizado', t('common.meta.choice.custom')],
+  ['Legado', t('common.meta.choice.legacy')],
+  ['Observação', t('common.meta.choice.observation')],
+  ['Observação (só registra)', t('common.meta.choice.observationOnly')],
+  ['Ativo', t('common.meta.choice.active')],
+  ['Ativo (regras)', t('common.meta.choice.activeRules')],
+  ['Híbrido (regras + modelo)', t('common.meta.choice.hybrid')],
+  ['Bandit (aprende com o histórico)', t('common.meta.choice.bandit')],
+  ['Baixo', t('common.meta.choice.low')],
+  ['Médio', t('common.meta.choice.medium')],
+  ['Alto', t('common.meta.choice.high')],
+  ['Nenhum', t('common.meta.choice.none')],
+  ['Mínimo', t('common.meta.choice.minimal')],
+  ['Muito alto', t('common.meta.choice.xhigh')],
+  ['Máximo', t('common.meta.choice.max')],
+]);
+
+const word = (s: string | undefined) => (s === undefined ? undefined : WORDS.get(s) ?? s);
+const words = (labels: Record<string, string> | undefined) =>
+  labels && Object.fromEntries(Object.entries(labels).map(([value, label]) => [value, WORDS.get(label) ?? label]));
+
 export function isCurated(path: string): boolean {
   return EXACT.has(path);
 }
 
 const STRUCTURED_PATTERNS: Array<{ match: (path: string) => boolean; category: SettingsCategoryId; editor: StructuredEditorId; group: string }> = [
-  { match: (p) => /^Router\.Order(\.|$)/i.test(p), category: 'roteamento', editor: 'router-order', group: 'Ordem de Preferência dos Workers' },
-  { match: (p) => /^Lead\.ByComplexity\./i.test(p), category: 'orquestracao', editor: 'lead-complexity', group: 'Lead por Complexidade' },
+  { match: (p) => /^Router\.Order(\.|$)/i.test(p), category: 'roteamento', editor: 'router-order', group: t('common.meta.group.routerOrder') },
+  { match: (p) => /^Lead\.ByComplexity\./i.test(p), category: 'orquestracao', editor: 'lead-complexity', group: t('common.meta.group.leadComplexity') },
   { match: (p) => /^Antigravity\.Profiles\./i.test(p), category: 'provedores', editor: 'antigravity-profiles', group: 'Antigravity (agy acp)' },
-  { match: (p) => /^Workers\./i.test(p), category: 'roteamento', editor: 'workers-catalog', group: 'Overrides por Worker' },
-  { match: (p) => /^McpServers\./i.test(p), category: 'integracoes', editor: 'mcp-servers', group: 'Servidores MCP' },
-  { match: (p) => /^AcpWorkers\./i.test(p), category: 'roteamento', editor: 'acp-workers', group: 'Workers ACP Customizados' },
-  { match: (p) => /^DependencySync\.Rules$/i.test(p), category: 'reparo', editor: 'dependency-sync-rules', group: 'Correção Determinística & Sync' },
-  { match: (p) => /^Notifiers$/i.test(p), category: 'integracoes', editor: 'notifiers', group: 'Notificações (Webhooks)' },
-  { match: (p) => /^Usage\./i.test(p), category: 'orcamento', editor: 'usage-meters', group: 'Medidores próprios' },
+  { match: (p) => /^Workers\./i.test(p), category: 'roteamento', editor: 'workers-catalog', group: t('common.meta.group.workerOverrides') },
+  { match: (p) => /^McpServers\./i.test(p), category: 'integracoes', editor: 'mcp-servers', group: t('common.meta.group.mcpServers') },
+  { match: (p) => /^AcpWorkers\./i.test(p), category: 'roteamento', editor: 'acp-workers', group: t('common.meta.group.acpWorkers') },
+  { match: (p) => /^DependencySync\.Rules$/i.test(p), category: 'reparo', editor: 'dependency-sync-rules', group: t('common.meta.group.dependencySync') },
+  { match: (p) => /^Notifiers$/i.test(p), category: 'integracoes', editor: 'notifiers', group: t('common.meta.group.notifiers') },
+  { match: (p) => /^Usage\./i.test(p), category: 'orcamento', editor: 'usage-meters', group: t('common.meta.group.usageMeters') },
 ];
 
 const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [
@@ -74,7 +144,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'DirectAnswer':
     case 'GitSync':
     case 'AutoResumeInterrupted':
-      return { category: 'geral', group: 'Geral', defaultTier: 'advanced' };
+      return { category: 'geral', group: t('common.meta.group.general'), defaultTier: 'advanced' };
     case 'MaxConcurrency':
     case 'MaxConcurrentVerifications':
     case 'WarmPool':
@@ -95,7 +165,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'ProtectedFiles':
     case 'ValidateCommands':
     case 'VerifyEachWave':
-      return { category: 'execucao', group: root === 'ProtectedFiles' ? 'Verificação & Segurança de Código' : 'Execução & Verificação', defaultTier: 'advanced' };
+      return { category: 'execucao', group: root === 'ProtectedFiles' ? t('common.meta.group.codeSafety') : t('common.meta.group.execution'), defaultTier: 'advanced' };
     case 'Gemini':
     case 'OpenRouter':
     case 'Ollama':
@@ -120,12 +190,12 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
       return { category: 'orquestracao', group: root, defaultTier: 'advanced' };
     case 'Router':
       if (/^Router\.(WarnAtPercent|AvoidAtPercent|QuotaPacing|PaceCeilingPercent|MinRemainingPercent|PreferIdleSubscription)$/i.test(path)) {
-        return { category: 'orcamento', group: 'Ritmo de Cotas (Pacing)', defaultTier: 'advanced' };
+        return { category: 'orcamento', group: t('common.meta.group.pacing'), defaultTier: 'advanced' };
       }
       if (/^Router\.(Bandit|Multidimensional)\./i.test(path)) {
-        return { category: 'roteamento', group: 'Roteamento Multidimensional & Bandit', defaultTier: 'expert' };
+        return { category: 'roteamento', group: t('common.meta.group.multidimensional'), defaultTier: 'expert' };
       }
-      return { category: 'roteamento', group: 'Roteador Inteligente', defaultTier: 'advanced' };
+      return { category: 'roteamento', group: t('common.meta.group.smartRouter'), defaultTier: 'advanced' };
     case 'Workers':
     case 'AcpWorkers':
     case 'ContextRouting':
@@ -142,14 +212,14 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
       return { category: 'reparo', group: root, defaultTier: root === 'Trajectory' ? 'expert' : 'advanced' };
     case 'Memory':
     case 'Workspaces':
-      return { category: 'memoria', group: root === 'Memory' ? 'Memória do Repositório' : 'Projetos (Workspaces)', defaultTier: 'advanced' };
+      return { category: 'memoria', group: root === 'Memory' ? t('common.meta.group.repoMemory') : t('common.meta.group.workspaces'), defaultTier: 'advanced' };
     case 'McpServers':
     case 'Notifiers':
     case 'Remote':
     case 'Telemetry':
       return { category: 'integracoes', group: root, defaultTier: 'advanced' };
     case 'Providers':
-      return { category: 'sistema', group: 'Catálogo de provedores', defaultTier: 'expert' };
+      return { category: 'sistema', group: t('common.meta.group.providersCatalog'), defaultTier: 'expert' };
     case 'Update':
     case 'Golden':
     case 'EnableFakeWorker':
@@ -194,25 +264,26 @@ export function metaFor(f: ConfigField): SettingMeta {
   const autoControl = inferControl(f);
   const curated = EXACT.get(f.path);
   const exact = curated?.entry;
+  const english = lang === 'en' ? ENGLISH.get(f.path) : undefined;
   const structured = STRUCTURED_PATTERNS.find((s) => s.match(f.path));
   const catalog = isProvidersCatalog(f.path);
   const category = curated?.category ?? structured?.category ?? inferred.category;
 
   return {
     category,
-    group: exact?.group ?? structured?.group ?? inferred.group,
-    label: exact?.label ?? (catalog ? 'Catálogo de provedores (sem efeito)' : humanizePath(f.path)),
-    description: exact?.description ?? f.description ?? undefined,
+    group: english?.group ?? exact?.group ?? structured?.group ?? inferred.group,
+    label: english?.label ?? exact?.label ?? (catalog ? t('common.meta.providersCatalogLabel') : humanizePath(f.path)),
+    description: english?.description ?? exact?.description ?? f.description ?? undefined,
     tier: exact?.tier ?? inferred.defaultTier,
     legacy: exact?.legacy ?? (catalog || undefined),
     control: exact?.control ?? autoControl.control,
-    unit: exact?.unit ?? autoControl.unit,
+    unit: word(exact?.unit ?? autoControl.unit),
     durationUnit: exact?.durationUnit ?? autoControl.durationUnit,
     min: exact?.min ?? autoControl.min,
     max: exact?.max ?? autoControl.max,
     step: exact?.step ?? autoControl.step,
     placeholder: exact?.placeholder,
-    choiceLabels: exact?.choiceLabels,
+    choiceLabels: words(exact?.choiceLabels),
     structuredEditor: exact?.structuredEditor ?? structured?.editor,
     dependsOn: exact?.dependsOn,
     provider: exact?.provider ?? (category === 'provedores'

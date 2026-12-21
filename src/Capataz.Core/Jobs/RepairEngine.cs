@@ -4,6 +4,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
@@ -36,15 +37,16 @@ public sealed class RepairEngine(
     IEventStore store,
     DataPaths paths,
     IOptions<CapatazOptions> options,
-    TimeProvider? clock = null,
-    IBudgetGuard? budget = null,
-    DependencySync? dependencySync = null,
-    IModelPolicy? policy = null,
-    IWorkerHealth? health = null,
-    ProcessSlots? slots = null,
-    TaskEventHub? hub = null,
-    IWorkerCatalog? catalog = null,
-    ToolCallRecorder? recorder = null) : IRepairEngine
+    IModelPolicy policy,
+    TimeProvider clock,
+    IBudgetGuard budget,
+    DependencySync dependencySync,
+    IWorkerHealth health,
+    ProcessSlots slots,
+    TaskEventHub hub,
+    IWorkerCatalog catalog,
+    ToolCallRecorder recorder,
+    MemoryRecall recall) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -54,7 +56,7 @@ public sealed class RepairEngine(
     private const int MaxDiagnosticDiffChars = 12_000;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(store, options, budget);
+    private readonly IModelPolicy _policy = policy;
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
@@ -217,7 +219,9 @@ public sealed class RepairEngine(
         await AppendAsync(request, JobEventTypes.EscalationStarted,
             new EscalationStarted(target, 2, RaceRung, string.Join('+', picks.Select(p => p.Name)))).ConfigureAwait(false);
         var branches = picks.Select((_, i) => $"{request.Branch}-race-{i + 1}").ToList();
-        var runs = picks.Select(_ => new RunState(run.LastOutput)).ToList();
+        // The contestants read the same earlier job as the ladder: it is recalled once per repair.
+        var similarJob = SimilarJobAsync(request, run, ct);
+        var runs = picks.Select(_ => new RunState(run.LastOutput) { SimilarJob = similarJob }).ToList();
         try
         {
             foreach (var branch in branches)
@@ -503,7 +507,8 @@ public sealed class RepairEngine(
             if (request.Kind == RepairKind.IntegrationConflict && request.MergeBranch is not null)
                 conflicts = await worktrees.StartMergeAsync(worktree, request.MergeBranch, ct).ConfigureAwait(false);
 
-            var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput);
+            var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput,
+                await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             // The repository's own setup (files to copy, install command) the worker expects in its worktree.
@@ -615,7 +620,10 @@ public sealed class RepairEngine(
             if (work.FailureReason is not null)
             {
                 health?.RecordFailure(workerName, work.FailureReason, route.Model);
-                return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Denied}: {work.FailureReason}");
+                var failureReason = WorkerFailures.IsPermissionDenial(work.FailureReason)
+                    ? $"{WorkerFailures.Denied}: {work.FailureReason}"
+                    : work.FailureReason;
+                return new AttemptResult(null, tokens, cost, quota, [], failureReason);
             }
             if (work.ExitCode == 0)
                 health?.RecordSuccess(workerName, route.Model);
@@ -683,11 +691,36 @@ public sealed class RepairEngine(
                 overlay = report.Overlay(guardBase);
             }
 
+            ValueTask OnVerifyOutput(OutputLine line)
+            {
+                PublishOutput(request, taskId, EventTypes.VerifyOutput, line);
+                return ValueTask.CompletedTask;
+            }
+
+            var verifyTimeout = TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds));
+            // A failed test in the integration is first re-checked against only the tests that failed: a still-failing
+            // test ends the attempt without paying for the whole suite, and a pass still needs the complete command.
+            var fastCommand = o.Repair.FailFastRepair && request.Kind == RepairKind.IntegrationTest
+                ? TestImpact.NarrowToFailedTests(request.VerifyCommand, request.FailureOutputTail)
+                : null;
+            if (fastCommand is not null)
+            {
+                var fast = await verifier.VerifyAsync(
+                    request.RepoPath, commit, verifyPath, fastCommand, verifyTimeout,
+                    OnVerifyOutput, ct, overlay).ConfigureAwait(false);
+                if (fast.Cancelled)
+                    throw new OperationCanceledException(ct);
+                if (!fast.Passed)
+                {
+                    var fastOutput = fast.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
+                    return new AttemptResult(null, tokens, cost, quota, fastOutput,
+                        fast.TimedOut ? "verification timed out" : $"verification failed (exit {fast.ExitCode})");
+                }
+            }
+
             var verification = await verifier.VerifyAsync(
-                request.RepoPath, commit, verifyPath, request.VerifyCommand,
-                TimeSpan.FromSeconds(Math.Max(1, o.Repair.JobVerifyTimeoutSeconds)),
-                line => { PublishOutput(request, taskId, EventTypes.VerifyOutput, line); return ValueTask.CompletedTask; },
-                ct, overlay).ConfigureAwait(false);
+                request.RepoPath, commit, verifyPath, request.VerifyCommand, verifyTimeout,
+                OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
             var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
@@ -793,5 +826,15 @@ public sealed class RepairEngine(
         public IReadOnlyList<string> LastOutput = initialOutput;
         /// <summary>Model family of the last attempt and the branch's commit when it started.</summary>
         public (string Family, string? Base)? Previous;
+        /// <summary>The earlier job like this one, recalled by the first attempt that needs it; shared by the race.</summary>
+        public Task<string?>? SimilarJob;
     }
+
+    /// <summary>
+    /// What a past job like this one fixed and failed, recalled once per repair (not per attempt), so the job gets a single
+    /// <c>memory.injected</c> for it. Never fails the repair.
+    /// </summary>
+    private Task<string?> SimilarJobAsync(RepairRequest request, RunState run, CancellationToken ct) =>
+        run.SimilarJob ??= recall.ForRepairAsync(
+            request.JobId, request.RepoPath, string.Join('\n', request.FailureOutputTail), ct);
 }

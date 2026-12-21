@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Capataz.Client.I18n;
 using Capataz.Core.Api;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -89,19 +90,19 @@ public sealed class InteractiveSession(
                 }
                 catch (ApiException ex)
                 {
-                    stderr.WriteLine($"Erro: {ex.Message}");
+                    stderr.WriteLine(Text("error", ("message", ex.Message)));
                 }
                 catch (HttpRequestException ex)
                 {
-                    stderr.WriteLine($"Nao foi possivel falar com o servidor em {client.BaseUri}: {ex.Message}");
+                    stderr.WriteLine(Text("unreachable", ("uri", client.BaseUri), ("message", ex.Message)));
                 }
                 catch (OperationCanceledException)
                 {
-                    stderr.WriteLine($"O servidor em {client.BaseUri} nao respondeu a tempo.");
+                    stderr.WriteLine(Text("timeout", ("uri", client.BaseUri)));
                 }
                 catch (System.Text.Json.JsonException ex)
                 {
-                    stderr.WriteLine($"Resposta inesperada do servidor: {ex.Message}");
+                    stderr.WriteLine(Text("unexpectedResponse", ("message", ex.Message)));
                 }
             }
         }
@@ -110,6 +111,9 @@ public sealed class InteractiveSession(
             Console.CancelKeyPress -= onCancel;
         }
     }
+
+    private static string Text(string name, params (string Name, object? Value)[] args) =>
+        Texts.T("cli-events.session." + name, args);
 
     // ---------------------------------------------------------------- input
 
@@ -149,22 +153,22 @@ public sealed class InteractiveSession(
             _lastInterruptAt = now;
         }
         stdout.WriteLine();
-        stdout.WriteLine("(Ctrl+C de novo para sair)");
+        stdout.WriteLine(Text("interruptAgain"));
     }
 
     // ---------------------------------------------------------------- dispatch
 
     private void WriteHeader()
     {
-        stdout.WriteLine("Capataz - sessao interativa");
+        stdout.WriteLine(Text("title"));
         stdout.WriteLine($"  repo:  {settings.RepoPath}");
-        var detected = settings.DetectedKind is { } kind ? $" (detectado: {kind})" : "";
+        var detected = settings.DetectedKind is { } kind ? " " + Text("detected", ("kind", kind)) : "";
         stdout.WriteLine($"  build: {settings.BuildCommand ?? "-"}   test: {settings.TestCommand ?? "-"}{detected}");
         if (settings.Workers is { Count: > 0 } workers)
             stdout.WriteLine($"  workers: {string.Join(", ", workers)}");
         if (settings.TestCommand is null)
-            stderr.WriteLine("Aviso: sem comando de teste; os jobs terminam sem verificacao (defina testCommand em .capataz.json).");
-        stdout.WriteLine("Escreva um pedido para criar um job; /ajuda lista os comandos; /sair encerra.");
+            stderr.WriteLine(Text("noTestCommand"));
+        stdout.WriteLine(Text("intro"));
     }
 
     /// <summary>Returns false when the session should end.</summary>
@@ -191,14 +195,14 @@ public sealed class InteractiveSession(
                 _continuesFrom = null;
                 _planNext = false;
                 _questionNext = null;
-                stdout.WriteLine("Nova conversa: o proximo pedido parte do HEAD atual do repositorio.");
+                stdout.WriteLine(Text("newConversation"));
                 break;
             case "planejar":
                 _planNext = true;
                 if (_questionNext is true)
                     _questionNext = null;
                 if (arg is null)
-                    stdout.WriteLine("O proximo pedido passa pelo lead (plano), sem atalho de tarefa unica.");
+                    stdout.WriteLine(Text("nextPlanned"));
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
                 break;
@@ -206,36 +210,36 @@ public sealed class InteractiveSession(
                 _questionNext = true;
                 _planNext = false;
                 if (arg is null)
-                    stdout.WriteLine("O proximo pedido e uma pergunta: so leitura, nada e alterado nem testado.");
+                    stdout.WriteLine(Text("nextQuestion"));
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
                 break;
             case "alterar":
                 _questionNext = false;
                 if (arg is null)
-                    stdout.WriteLine("O proximo pedido e uma alteracao: os arquivos podem ser modificados.");
+                    stdout.WriteLine(Text("nextChange"));
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
                 break;
             case "modelo" or "model":
                 _model = string.IsNullOrWhiteSpace(arg) || arg is "-" or "auto" ? null : arg;
                 stdout.WriteLine(_model is null
-                    ? "Modelo: o servidor decide."
-                    : $"Modelo dos proximos pedidos: {_model}.");
+                    ? Text("modelServer")
+                    : Text("modelSet", ("model", _model)));
                 break;
             case "esforco" or "effort":
                 if (string.IsNullOrWhiteSpace(arg) || arg is "-" or "auto")
                 {
                     _effort = null;
-                    stdout.WriteLine("Esforco: o servidor decide.");
+                    stdout.WriteLine(Text("effortServer"));
                 }
                 else if (arg.ToLowerInvariant() is "low" or "medium" or "high")
                 {
                     _effort = arg.ToLowerInvariant();
-                    stdout.WriteLine($"Esforco dos proximos pedidos: {_effort}.");
+                    stdout.WriteLine(Text("effortSet", ("effort", _effort)));
                 }
                 else
-                    stderr.WriteLine("/esforco aceita low, medium, high ou auto.");
+                    stderr.WriteLine(Text("effortInvalid"));
                 break;
             case "revisar" or "review":
                 if (arg is null || arg.ToLowerInvariant() is "on" or "sim")
@@ -244,12 +248,10 @@ public sealed class InteractiveSession(
                     _review = false;
                 else
                 {
-                    stderr.WriteLine("/revisar aceita on ou off.");
+                    stderr.WriteLine(Text("reviewInvalid"));
                     break;
                 }
-                stdout.WriteLine(_review
-                    ? "Revisao cruzada do diff ligada para os proximos pedidos."
-                    : "Revisao cruzada do diff desligada.");
+                stdout.WriteLine(Text(_review ? "reviewOn" : "reviewOff"));
                 break;
             case "retomar":
                 if (RequireJobId(arg, "retomar") is { } resumeId)
@@ -277,7 +279,7 @@ public sealed class InteractiveSession(
                 if (RequireJobId(arg, "cancelar") is { } cancelId)
                 {
                     await client.CancelJobAsync(cancelId, CancellationToken.None).ConfigureAwait(false);
-                    stdout.WriteLine($"Job {cancelId}: cancelamento pedido.");
+                    stdout.WriteLine(Text("cancelRequested", ("id", cancelId)));
                 }
                 break;
             case "corrigir" or "steer":
@@ -293,7 +295,7 @@ public sealed class InteractiveSession(
                 Reports.WriteBudget(stdout, await client.GetBudgetAsync(CancellationToken.None).ConfigureAwait(false));
                 break;
             default:
-                stdout.WriteLine($"Comando desconhecido: /{name}");
+                stdout.WriteLine(Text("unknownCommand", ("name", name)));
                 WriteHelp();
                 break;
         }
@@ -302,36 +304,16 @@ public sealed class InteractiveSession(
 
     private void WriteHelp()
     {
-        stdout.WriteLine("Comandos:");
-        stdout.WriteLine("  <texto>           cria um job com o pedido (continua o job anterior se ele foi entregue)");
-        stdout.WriteLine("  /status [id]      mostra um job (padrao: o ultimo) ou, sem job, a saude do servidor");
-        stdout.WriteLine("  /diff [id]        diff da branch de integracao");
-        stdout.WriteLine("  /merge [id]       faz o merge da integracao na branch atual do repositorio (so quando voce pede)");
-        stdout.WriteLine("  /descartar [id]   apaga as branches do job");
-        stdout.WriteLine("  /cancelar [id]    cancela um job em andamento");
-        stdout.WriteLine("  /corrigir [@sub] <texto>  corrige o rumo do worker em andamento do ultimo job, sem cancelar");
-        stdout.WriteLine("  /planejar [texto] forca o lead a planejar o proximo pedido");
-        stdout.WriteLine("  /pergunta [texto] o proximo pedido e uma pergunta (so leitura, responde na tela)");
-        stdout.WriteLine("  /alterar [texto]  o proximo pedido e uma alteracao (sem /pergunta nem /alterar, o servidor decide)");
-        stdout.WriteLine("  /retomar [id]     retoma um job interrompido, mantendo as subtarefas prontas");
-        stdout.WriteLine("  /executar [id] [sub=worker ...]  executa o plano de um job planejado (opcionalmente trocando o worker de subtarefas)");
-        stdout.WriteLine("  /modelo [nome]    modelo dos proximos pedidos (sem nome ou auto: o servidor decide)");
-        stdout.WriteLine("  /esforco [nivel]  esforco: low, medium, high ou auto");
-        stdout.WriteLine("  /revisar [on|off] revisao cruzada do diff depois da integracao");
-        stdout.WriteLine("  /novo             recomeca: o proximo pedido nao continua o anterior");
-        stdout.WriteLine("  /jobs             lista os jobs recentes");
-        stdout.WriteLine("  /stats            uso e custo do mes");
-        stdout.WriteLine("  /budget           orcamento e limites de chamadas Claude");
-        stdout.WriteLine("  /ajuda            esta lista");
-        stdout.WriteLine("  /sair             encerra a sessao");
-        stdout.WriteLine("Ctrl+C durante um job para de acompanhar (o job segue); duas vezes no prompt sai.");
+        // Line by line, so each one ends with the line break of the platform.
+        foreach (var line in Text("help").Split('\n'))
+            stdout.WriteLine(line);
     }
 
     private string? RequireJobId(string? arg, string command)
     {
         var id = !string.IsNullOrWhiteSpace(arg) ? arg : _lastJobId;
         if (id is null)
-            stderr.WriteLine($"/{command} precisa de um id de job (ainda nao ha um job nesta sessao).");
+            stderr.WriteLine(Text("needsJobId", ("command", command)));
         return id;
     }
 
@@ -341,25 +323,25 @@ public sealed class InteractiveSession(
         var (subtask, text) = ParseSteer(arg);
         if (string.IsNullOrWhiteSpace(text))
         {
-            stderr.WriteLine("Uso: /corrigir [@subtarefa] <texto>, ex.: /corrigir use a API nova em vez da antiga");
+            stderr.WriteLine(Text("steerUsage"));
             return;
         }
         if (_lastJobId is not { } jobId)
         {
-            stderr.WriteLine("/corrigir precisa de um job em andamento nesta sessao.");
+            stderr.WriteLine(Text("steerNeedsJob"));
             return;
         }
 
         var result = await client.SteerAsync(jobId, subtask, text, CancellationToken.None).ConfigureAwait(false);
         var sub = result.TryGetProperty("subtaskId", out var s) ? s.GetString() : subtask;
         var how = result.TryGetProperty("method", out var m) ? m.GetString() : null;
-        stdout.WriteLine($"Correcao enviada para {sub}: " + how switch
+        stdout.WriteLine(Text("steerSent", ("subtask", sub), ("how", Text(how switch
         {
-            "turn_interrupt" => "o turno foi interrompido e segue com a correcao.",
-            "session_cancel" => "o prompt foi cancelado e segue com a correcao.",
-            "restart" => "o worker recomeca na mesma worktree com a correcao, mantendo o que ja fez.",
-            _ => "enviada.",
-        });
+            "turn_interrupt" => "steerTurnInterrupted",
+            "session_cancel" => "steerPromptCancelled",
+            "restart" => "steerRestarted",
+            _ => "steerDone",
+        }))));
     }
 
     /// <summary>Splits "@sub texto" into the subtask and the text; without "@" the subtask is null.</summary>
@@ -386,7 +368,7 @@ public sealed class InteractiveSession(
         if (await client.TryHealthAsync(CancellationToken.None).ConfigureAwait(false) is { } health)
             Reports.WriteHealth(stdout, health);
         else
-            stderr.WriteLine($"O servidor nao esta respondendo em {client.BaseUri}.");
+            stderr.WriteLine(Text("serverDown", ("uri", client.BaseUri)));
     }
 
     private void WriteMerge(MergeResponse result)
@@ -394,28 +376,30 @@ public sealed class InteractiveSession(
         if (result.Status == MergeStatuses.Merged)
         {
             var commit = result.Commit is { Length: > 10 } c ? c[..10] : result.Commit;
-            stdout.WriteLine($"Merge feito: {result.Branch} -> {commit}{(result.Message is { Length: > 0 } m ? $" ({m})" : "")}");
+            stdout.WriteLine(Text("merged", ("branch", result.Branch), ("commit", commit))
+                + (result.Message is { Length: > 0 } m ? $" ({m})" : ""));
             return;
         }
 
         var reason = result.Status switch
         {
-            MergeStatuses.NotFound => "job nao encontrado",
-            MergeStatuses.NotFinished => "o job ainda esta em andamento",
-            MergeStatuses.NoIntegration => "o job nao tem branch de integracao",
-            MergeStatuses.Dirty => "a arvore de trabalho tem alteracoes nao commitadas",
-            MergeStatuses.Detached => "o repositorio esta em HEAD destacado (sem branch)",
-            MergeStatuses.Conflict => "conflito; o merge foi abortado e a branch ficou como estava",
+            MergeStatuses.NotFound => Text("mergeNotFound"),
+            MergeStatuses.NotFinished => Text("mergeNotFinished"),
+            MergeStatuses.NoIntegration => Text("mergeNoIntegration"),
+            MergeStatuses.Dirty => Text("mergeDirty"),
+            MergeStatuses.Detached => Text("mergeDetached"),
+            MergeStatuses.Conflict => Text("mergeConflict"),
             _ => result.Status,
         };
-        stderr.WriteLine($"Merge nao feito ({result.Status}): {reason}{(result.Message is { Length: > 0 } m2 ? $" - {m2}" : "")}");
+        stderr.WriteLine(Text("notMerged", ("status", result.Status), ("reason", reason))
+            + (result.Message is { Length: > 0 } m2 ? $" - {m2}" : ""));
     }
 
     private async Task ResumeAsync(string id)
     {
         var state = await client.ResumeJobAsync(id, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = state.Id;
-        stdout.WriteLine($"Job {state.Id}: retomado ({state.CompletedSubtasks.Count} de {state.Subtasks.Count} subtarefas mantidas).");
+        stdout.WriteLine(Text("resumed", ("id", state.Id), ("done", state.CompletedSubtasks.Count), ("total", state.Subtasks.Count)));
         await FollowWithInterruptAsync(state.Id).ConfigureAwait(false);
     }
 
@@ -433,7 +417,7 @@ public sealed class InteractiveSession(
                 id = token;
             else
             {
-                stderr.WriteLine("Uso: /executar [id] [subtarefa=worker ...]");
+                stderr.WriteLine(Text("executeUsage"));
                 return;
             }
         }
@@ -441,13 +425,14 @@ public sealed class InteractiveSession(
         id ??= _lastJobId;
         if (id is null)
         {
-            stderr.WriteLine("/executar precisa de um id de job (ainda nao ha um job nesta sessao).");
+            stderr.WriteLine(Text("needsJobId", ("command", "executar")));
             return;
         }
 
         var state = await client.ExecutePlanAsync(id, swaps.Count > 0 ? swaps : null, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = state.Id;
-        stdout.WriteLine($"Job {state.Id}: executando o plano{(swaps.Count > 0 ? $" ({string.Join(", ", swaps.Select(s => $"{s.Key}={s.Value}"))})" : "")}.");
+        stdout.WriteLine(Text("executing", ("id", state.Id),
+            ("swaps", swaps.Count > 0 ? $" ({string.Join(", ", swaps.Select(s => $"{s.Key}={s.Value}"))})" : "")));
         await FollowWithInterruptAsync(state.Id).ConfigureAwait(false);
     }
 
@@ -455,8 +440,8 @@ public sealed class InteractiveSession(
     {
         var deleted = await client.DiscardAsync(id, CancellationToken.None).ConfigureAwait(false);
         stdout.WriteLine(deleted.Count == 0
-            ? $"Job {id}: nada a apagar."
-            : $"Job {id}: branches apagadas: {string.Join(", ", deleted)}");
+            ? Text("nothingToDelete", ("id", id))
+            : Text("branchesDeleted", ("id", id), ("branches", string.Join(", ", deleted))));
         if (id == _continuesFrom)
             _continuesFrom = null; // its integration branch is gone
     }
@@ -474,24 +459,26 @@ public sealed class InteractiveSession(
         if (!continuing)
             await WarnUncommittedAsync().ConfigureAwait(false);
         if (await client.TryRemoteBehindAsync(settings.RepoPath, CancellationToken.None).ConfigureAwait(false) is { } behind)
-            stderr.WriteLine($"Aviso: {BehindText(behind)}.");
+            stderr.WriteLine(Text("warning", ("message", BehindText(behind) + ".")));
 
         var request = continuing
             // The server inherits repo, commands and workers from the job it continues.
             ? new CreateJobRequest(null, prompt, null, null, null, null, null,
                 settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom, question,
-                Model: _model, Effort: _effort, Review: _review ? true : null)
+                Model: _model, Effort: _effort, Review: _review ? true : null,
+                Origin: new JobOrigin("cli", null, null))
             : new CreateJobRequest(settings.RepoPath, prompt, settings.TestCommand, settings.BuildCommand,
                 // Configured workers are for changes: a question goes to the server default (DeepSeek, read-only).
                 question is true ? null : settings.Workers, null, null,
                 settings.ForceClaude ? true : null, skipPlan, Question: question,
-                Model: _model, Effort: _effort, Review: _review ? true : null);
+                Model: _model, Effort: _effort, Review: _review ? true : null,
+                Origin: new JobOrigin("cli", null, null));
 
         var created = await client.CreateJobAsync(request, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = created.Id;
         stdout.WriteLine(continuing
-            ? $"Job {created.Id} criado (continua {_continuesFrom})."
-            : $"Job {created.Id} criado.");
+            ? Text("jobContinued", ("id", created.Id), ("previous", _continuesFrom))
+            : Text("jobCreated", ("id", created.Id)));
 
         await FollowWithInterruptAsync(created.Id).ConfigureAwait(false);
     }
@@ -508,7 +495,7 @@ public sealed class InteractiveSession(
         catch (OperationCanceledException) when (follow.IsCancellationRequested)
         {
             stdout.WriteLine();
-            stdout.WriteLine($"Parou de acompanhar; o job {_lastJobId} segue no servidor (/status, /cancelar).");
+            stdout.WriteLine(Text("stoppedFollowing", ("id", _lastJobId)));
         }
         finally
         {
@@ -523,7 +510,7 @@ public sealed class InteractiveSession(
     private static string BehindText(RemoteBehind behind)
     {
         var commit = behind.RemoteCommit.Length > 10 ? behind.RemoteCommit[..10] : behind.RemoteCommit;
-        return $"o checkout esta atras de {behind.Upstream} (commit remoto {commit}): os workers nao veem os commits mais novos; considere 'git pull'";
+        return Text("behind", ("upstream", behind.Upstream), ("commit", commit));
     }
 
     private async Task WarnUncommittedAsync()
@@ -532,7 +519,7 @@ public sealed class InteractiveSession(
         {
             var pending = await UncommittedSnapshot.PendingAsync(settings.RepoPath, CancellationToken.None).ConfigureAwait(false);
             if (pending.Count > 0)
-                stderr.WriteLine($"Aviso: {pending.Count} alteracao(oes) nao commitada(s) NAO ficam visiveis para os workers (commite antes, ou use 'capataz run --include-uncommitted').");
+                stderr.WriteLine(Text("uncommitted", ("count", pending.Count)));
         }
         catch (InvalidOperationException)
         {
@@ -550,7 +537,7 @@ public sealed class InteractiveSession(
             var finished = await FollowAsync(current, renderer, ct).ConfigureAwait(false);
             if (!finished)
             {
-                stderr.WriteLine($"Perdi o fluxo de eventos; veja com /status {current}.");
+                stderr.WriteLine(Text("lostStream", ("id", current)));
                 return;
             }
 
@@ -566,7 +553,7 @@ public sealed class InteractiveSession(
             if (final.EscalatedTo is not { Length: > 0 } next)
                 return;
             stdout.WriteLine();
-            stdout.WriteLine($"Escalado para o job planejado {next}");
+            stdout.WriteLine(Text("escalated", ("id", next)));
             _lastJobId = next;
             current = next;
         }
@@ -577,30 +564,31 @@ public sealed class InteractiveSession(
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
-            stderr.WriteLine("Aviso: concluido SEM verificacao: nao havia comando de teste, entao nada foi testado.");
+            stderr.WriteLine(Text("unverified"));
         if (final.Warning is not null)
-            stderr.WriteLine($"Aviso: {final.Warning}");
+            stderr.WriteLine(Text("warning", ("message", final.Warning)));
         if (final.Partial is { } left)
-            stderr.WriteLine($"Aviso: entregue PARCIALMENTE, falta: {left}");
+            stderr.WriteLine(Text("partial", ("left", left)));
         if (final.ContextCut)
-            stderr.WriteLine("Aviso: a conversa anterior era longa demais e foi cortada: os workers viram so a parte mais recente.");
+            stderr.WriteLine(Text("contextCut"));
         if (final.Behind is { } behind)
-            stderr.WriteLine($"Aviso: {BehindText(behind)}.");
+            stderr.WriteLine(Text("warning", ("message", BehindText(behind) + ".")));
         if (final.Reason is not null)
-            stdout.WriteLine($"  motivo: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
+            stdout.WriteLine("  " + Text("reason", ("reason", final.Reason))
+                + (final.FailureKind is not null ? $" [{final.FailureKind}]" : ""));
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
         {
-            stdout.WriteLine("  ultima saida dos testes:");
+            stdout.WriteLine("  " + Text("lastTestOutput"));
             foreach (var l in final.LastTestOutput.TakeLast(15))
                 stdout.WriteLine($"    {l}");
         }
         Reports.WriteJobFooter(stdout, final, answerShown: answerShown);
         if (final.Status == JobStatus.Completed && final.IntegrationBranch is not null)
-            stdout.WriteLine("  /diff para ver, /merge para trazer para a sua branch; o proximo pedido continua deste job (/novo recomeca).");
+            stdout.WriteLine("  " + Text("hintDelivered"));
         else if (final.Status == JobStatus.Completed && (final.Question || final.NoChanges))
-            stdout.WriteLine("  o proximo pedido continua deste job (/novo recomeca).");
+            stdout.WriteLine("  " + Text("hintContinue"));
         else if (final.Status == JobStatus.Planned)
-            stdout.WriteLine("  /executar roda o plano (aceita subtarefa=worker para trocar o worker); o proximo pedido continua deste job (/novo recomeca).");
+            stdout.WriteLine("  " + Text("hintPlanned"));
     }
 
     /// <summary>

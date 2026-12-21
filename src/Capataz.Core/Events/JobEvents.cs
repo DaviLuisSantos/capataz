@@ -1,5 +1,5 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Git;
-using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Events;
@@ -57,6 +57,31 @@ public static class JobEventTypes
     public const string AdvisorAnswered = "advisor.answered";
     /// <summary>A person corrected a running worker without cancelling the job: see <see cref="Events.SubtaskSteered"/>.</summary>
     public const string SubtaskSteered = "subtask.steered";
+    /// <summary>An MCP tool call waits for the user: see <see cref="Events.ApprovalRequested"/>.</summary>
+    public const string ApprovalRequested = "approval.requested";
+    /// <summary>The user (or the time limit) answered: see <see cref="Events.ApprovalDecided"/>.</summary>
+    public const string ApprovalDecided = "approval.decided";
+    /// <summary>MCP servers left out of a run: see <see cref="Events.McpSkipped"/>.</summary>
+    public const string McpSkipped = "mcp.skipped";
+
+    /// <summary>A worker claimed a subtask from the shared task list.</summary>
+    public const string SubtaskClaimed = "subtask.claimed";
+
+    /// <summary>Progress update for a claimed subtask.</summary>
+    public const string SubtaskProgress = "subtask.progress";
+
+    /// <summary>A subtask completed successfully.</summary>
+    public const string SubtaskCompleted = "subtask.completed";
+
+    /// <summary>A subtask failed.</summary>
+    public const string SubtaskFailed = "subtask.failed";
+
+    /// <summary>Memories were put into a prompt: see <see cref="Events.MemoryInjected"/>.</summary>
+    public const string MemoryInjected = "memory.injected";
+    /// <summary>A worker said which memories helped or were wrong: see <see cref="Events.MemoryFeedback"/>.</summary>
+    public const string MemoryFeedback = "memory.feedback";
+    /// <summary>The lessons of a finished job were written: see <see cref="Events.MemoryConsolidated"/>.</summary>
+    public const string MemoryConsolidated = "memory.consolidated";
 
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
@@ -95,7 +120,8 @@ public sealed record JobCreated(
     bool ExecutesPlan = false,
     string? WorkspaceId = null,
     bool Chat = false,
-    IReadOnlyList<string>? McpServers = null);
+    IReadOnlyList<string>? McpServers = null,
+    JobOrigin? Origin = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 
@@ -111,10 +137,6 @@ public sealed record WaveVerified(
     IReadOnlyList<string> OutputTail, string? Skipped = null);
 
 public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
-
-/// <param name="Quota">How the lead's call moved the Claude subscription windows; null when its stream had no rate_limit_event.</param>
-public sealed record LeadUsage(TokenUsage? Tokens, decimal? CostUsd, long DurationMs, string? Model, bool Lean, int? Turns = null, string? Provider = null,
-    Capataz.Core.Budget.QuotaDelta? Quota = null);
 
 /// <param name="CacheKey">Identifies the request the plan answers (see <see cref="PlanCache"/>); null on older events.</param>
 /// <param name="ReusedFrom">
@@ -174,7 +196,8 @@ public sealed record JobFailed(
     string Reason,
     IReadOnlyList<string> CompletedSubtasks,
     string? FailureKind = null,
-    IReadOnlyList<string>? LastTestOutput = null);
+    IReadOnlyList<string>? LastTestOutput = null,
+    FailureCategory Category = FailureCategory.Other);
 
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
 
@@ -233,7 +256,7 @@ public sealed record RepairFinished(
     long DurationMs,
     string? Reason,
     // How the attempt moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
-    Capataz.Core.Budget.QuotaDelta? Quota = null);
+    QuotaDelta? Quota = null);
 
 /// <summary><paramref name="Value"/>: the expected-value reckoning that skipped rung 1, when that is why.</summary>
 public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker, RepairValue? Value = null);
@@ -343,10 +366,57 @@ public sealed record AdvisorAnswered(
     TokenUsage? Tokens,
     decimal? CostUsd,
     long DurationMs,
-    Capataz.Core.Budget.QuotaDelta? Quota = null);
+    QuotaDelta? Quota = null);
 
 /// <summary>
 /// A correction (<c>/corrigir</c>) sent to the worker of a running subtask. <paramref name="Method"/> says how it reached
 /// the worker (<see cref="Capataz.Core.Workers.SteerMethods"/>): turn_interrupt, session_cancel or restart.
 /// </summary>
 public sealed record SubtaskSteered(string SubtaskId, string TaskId, string Text, string Method);
+
+/// <summary>An MCP tool call that waits for the user. <paramref name="Input"/> is the whole input, as indented JSON.</summary>
+public sealed record ApprovalRequested(string ApprovalId, string Server, string Tool, string Input);
+
+public sealed record ApprovalDecided(string ApprovalId, string Server, string Tool, bool Allowed, string? Reason = null);
+
+/// <summary>The servers <paramref name="Worker"/> did not receive because it cannot ask the user before using them.</summary>
+public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers);
+
+/// <summary>A worker claimed a subtask from the shared task list.</summary>
+public sealed record SubtaskClaimed(string SubtaskId, string WorkerName);
+
+/// <summary>Progress update for a claimed subtask.</summary>
+public sealed record SubtaskProgress(string SubtaskId, SubtaskExecutionStatus Status, string? Note);
+
+/// <summary>A subtask completed successfully.</summary>
+public sealed record SubtaskCompleted(string SubtaskId, string TaskId, string? Commit, string? Report, IReadOnlyList<string>? ChangedFiles);
+
+/// <summary>A subtask failed.</summary>
+public sealed record SubtaskFailed(string SubtaskId, string Reason);
+
+/// <summary>One item put into a prompt: <paramref name="Id"/> and <paramref name="Source"/> as in <see cref="RetrievalResult"/>.</summary>
+public sealed record MemoryInjectedItem(string Id, string Source, double Score, string Why, string? Warning = null);
+
+/// <summary>
+/// <paramref name="HeldOut"/> says the job was left without memory on purpose (<c>Memory.HoldoutPercent</c>).
+/// <paramref name="Target"/> is prompt or repair.
+/// </summary>
+public sealed record MemoryInjected(IReadOnlyList<MemoryInjectedItem> Items, bool HeldOut = false, string Target = "prompt");
+
+public sealed record MemoryFeedback(IReadOnlyList<MemoryVote> Votes);
+
+/// <summary><paramref name="Rejected"/> holds the reasons of the lessons the entry gate turned down.</summary>
+public sealed record MemoryConsolidated(int Added, IReadOnlyList<string> Rejected);
+
+/// <summary>Execution status of a subtask.</summary>
+public enum SubtaskExecutionStatus
+{
+    Pending,      // Not yet available (dependencies not met)
+    Available,    // Dependencies met, not yet claimed
+    Claimed,      // Claimed by a worker, not yet started
+    InProgress,   // Worker is actively working on it
+    Completed,    // Successfully completed
+    Failed,       // Failed (may be retried)
+    Blocked,      // Blocked by external factor
+    Skipped       // Skipped (e.g., job cancelled, dependency failed)
+}

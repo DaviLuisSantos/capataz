@@ -340,6 +340,42 @@ public class WorkspaceContextBuilderTests
     }
 
     [Fact]
+    public async Task BuildWithReport_takes_the_matching_section_of_a_large_file()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var filler = string.Concat(Enumerable.Repeat("## Other\nnothing to see here\n", 700));
+            var content = "# Manual\n" + filler + "## Billing\nThe invoice rounding uses banker rules.\n";
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "manual.md"), content);
+
+            var detail = MakeDetail(
+                instructions: null,
+                repoPath: tempDir,
+                items: [new WorkspaceContextItem(Guid.CreateVersion7().ToString("N"), "ws", WorkspaceContextKinds.RepoPath, "Manual", "manual.md", Pinned: false, SortOrder: 0, DateTimeOffset.UtcNow)]);
+
+            var result = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir, query: "fix the invoice rounding");
+
+            Assert.True(content.Length > 20_000);
+            Assert.Contains("banker rules", result.Text);
+            Assert.Contains("[partial file:", result.Text);
+            Assert.DoesNotContain("nothing to see here", result.Text);
+            Assert.True(Assert.Single(result.Items).Truncated);
+
+            var unmatched = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir, query: "kubernetes");
+            var noQuery = await WorkspaceContextBuilder.BuildWithReportAsync(detail, tempDir);
+            Assert.Equal(noQuery.Text, unmatched.Text);
+            Assert.Contains("[... truncated]", noQuery.Text);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
     public async Task BuildWithReport_honors_custom_max_file_chars()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"capataz_test_{Guid.NewGuid():N}");

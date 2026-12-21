@@ -7,9 +7,11 @@ highest layer that defines it.
 
 1. **code**: `CapatazOptions` and the worker catalog. Fine tuning (models, rates, context sizes, cost ranks) lives here.
 2. **base**: `config/base.json` (embedded in the binary as a fallback; `Capataz:BaseConfigPath` points to another file).
-   Project policy only: which providers and accounts are used, and which features spend calls.
-3. **detected**: what this machine has (Antigravity, `dsh`, Ollama reachable, OpenRouter key present). Detection can
-   only switch things off, never on.
+   Project policy only: model lists, free-tier limits and which features spend calls. It names no account or provider
+   for a role, so it fits any machine.
+3. **detected**: what this machine has (`claude`, `codex`, Antigravity, `dsh`, Ollama reachable, Gemini and OpenRouter
+   keys present). It switches off what is missing and picks the provider of a role whose own is missing (see "Provider
+   detection"); it never switches anything on.
 4. **machine**: `<DataDirectory>/config.json`, the exceptions of one machine (`Budget.MonthlyMoneyUsd`, `Dsh.Executable`).
 5. **env**: environment variables.
 6. **cli**: server command line arguments.
@@ -24,15 +26,33 @@ equal to the code default. To change a default, change the code; to change the p
 
 | Key | Why it is policy |
 | --- | --- |
-| `Lead.Provider`, `Lead.Fallback`, `Lead.EscalationProvider` | which account plans and which one rescues it |
-| `Lead.Explorer`, `Lead.WebResearch`, `Lead.Primer`, `Lead.PlanSkipSignals` | features that spend calls |
-| `Critic.Provider` | which account reviews |
-| `Router.Providers`, `Router.PlanForWorkers` | which providers route and which workers need a plan |
-| `Memory.Providers` | which providers write memory |
-| `Gemini.Enabled`, `Ollama.Enabled`, `OpenCode.Enabled`, `OpenRouter.Enabled` | which providers exist for the project |
-| `Workers.codex.Enabled`, `Workers.claude.Direct` | which workers are used and whether Claude answers directly |
-| `Antigravity.Profiles` (`agy-gemini`, `agy-claude`) | which accounts and models the profiles use |
-| `Budget.ClaudeCallsPerDay`, `Budget.ClaudeCallsPerWeek` | the call allowance of the project |
+| `Lead.GeminiGoogleSearch`, `Lead.WebResearch`, `Lead.Primer`, `Lead.PlanSkipSignals` | features that spend calls |
+| `Gemini.Enabled`, `Ollama.Enabled`, `OpenCode.Enabled`, `OpenRouter.Enabled` | which providers may be used when the machine has them |
+| `Gemini.FreeTierOnly`, `Gemini.FreeLimits` | the free-tier guardrail and limits |
+| `Gemini.*Model`, `OpenCode.Models`, `OpenRouter.Models`, `OpenRouter.RouterModel` | which models are used |
+
+Provider choices, Antigravity profiles, worker switches and call allowances are personal: they go in the machine file,
+`<DataDirectory>/config.json`. For example:
+
+```json
+{
+  "Capataz": {
+    "Lead": { "Provider": "gemini", "Fallback": "openrouter" },
+    "Critic": { "Provider": "gemini" },
+    "Router": { "Providers": ["gemini", "openrouter", "ollama"] },
+    "Budget": { "ClaudeCallsPerDay": 40 }
+  }
+}
+```
+
+## Provider detection
+
+When the provider of the lead, the critic or the router is not available on the machine, and the machine file does not
+set that key, the role takes the first available one in this order: `claude`, `codex`, `gemini`, `openrouter`, `ollama`.
+`claude` and `codex` count as available when their executable is found, `gemini` and `openrouter` when their API key
+variable is set, and `ollama` when it answers. The lead cannot use `ollama`. Detection does not check the login of a CLI.
+
+With no provider for the lead, the server still starts, and `capataz doctor` and the startup log say what to install.
 
 ## Worker order (`Router.Order`)
 
@@ -45,6 +65,13 @@ Ranking is: non-direct first, then health, then the position in the list (listed
 after), then the older criteria (simple, idle subscription, effective cost, money, name). A configured list replaces the
 default, it never concatenates. `{"default": []}` turns the list off and restores the automatic ranking. Workers
 without quota, with an open circuit or unhealthy are still excluded or demoted whatever the list says.
+
+## Updates (`Update`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Update:Channel` | `beta` on a pre-release, `stable` on a final release | `stable` takes only final releases; `beta` takes every release, pre-releases included. `capataz update --channel` overrides it for one run. |
+| `Update:Check` | `true` | The server looks for a newer release at start (after 1 min) and every 12 h. It only reports it (`GET /admin/update/available`, `capataz status`, Web UI); it never applies. |
 
 ## Inspecting the effective configuration
 
@@ -66,10 +93,63 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `Capataz:Gemini:FreeTierOnly` | bool | Hard guardrail: when `true`, only `FreeModels` are sent to the Gemini REST API (never bills accidentally). `capataz doctor` warns when Gemini is enabled and this is off. |
-| `Capataz:Gemini:FreeModels` | string[] | Free models allowed under the guardrail (default: `gemini-4-hydrogen`, `gemini-3.5-flash-lite`). Gemma models are filtered out of the worker entry. |
+| `Capataz:Gemini:FreeModels` | string[] | Free models allowed under the guardrail (default: `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemma-4`). Gemma models are filtered out of the worker entry. |
+| `Capataz:Gemini:ChatModel` | string | Worker model for a conversation (chat) that asks for none (default: `gemini-3.5-flash-lite`); empty = the same as `Model`. |
+| `Capataz:Gemini:ModelRotation` | bool | When a model fails for a reason that is not the account's, the worker tries the next one in the list (default: `true`). |
+| `Capataz:Gemini:RotationModels` | string[] | Models of the rotation, in order; empty = `FreeModels` without the Gemma models. |
+| `Capataz:Gemini:FirstAnswerSeconds` | int | Seconds a streaming call waits for the first answer when there is another model to try (default: `45`). |
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
+
+## Providers OpenAI-compatíveis
+
+Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
+`Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
+não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábrica, desligados; só falta a chave na variável.
+
+| Campo | Padrão | Significado |
+| --- | --- | --- |
+| `Enabled` | `false` | Liga o provider. Sem a chave em `ApiKeyVariable`, ele fica indisponível. |
+| `BaseUrl` | do preset | Base da API; o pedido vai a `{BaseUrl}/chat/completions`. |
+| `ApiKeyVariable` | do preset | Variável de ambiente com a chave (`Authorization: Bearer`). |
+| `Models` | do preset | Tentados em ordem: 404, 429 e 5xx passam ao próximo. |
+| `RouterModel` | primeiro de `Models` | Modelo pedido pelo roteador. |
+| `MaxRequestsPerMinute` | `30` | Limite local de pedidos por minuto (janela de 1 min). |
+| `TimeoutSeconds` | `30` | Tempo de cada tentativa; também o prazo das chamadas de título e memória. |
+| `MaxContextTokens` | do preset | Prompt estimado (caracteres / 4) acima disso não é enviado. Vazio = sem limite. |
+| `SchemaMode` | `json_schema` | `json_object` põe o schema no prompt, para modelos sem `json_schema`. |
+
+Presets: `cerebras` (`https://api.cerebras.ai/v1`, `CEREBRAS_API_KEY`, `gpt-oss-120b`, 30 por minuto, contexto de 8192) e
+`groq` (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, `openai/gpt-oss-20b`, 10 por minuto). Os campos do preset são
+sobrepostos pela configuração. Um provider novo é uma entrada nova com `BaseUrl`, `ApiKeyVariable` e `Models`.
+
+Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `CEREBRAS_API_KEY` definida):
+
+```json
+{
+  "Capataz": {
+    "OpenAiCompatible": { "cerebras": { "Enabled": true } },
+    "Router": { "Providers": ["cerebras", "gemini"] }
+  }
+}
+```
+
+A resposta é gratuita para o custo registrado (0). Os mesmos nomes valem em `Memory:Providers`.
+
+## Repository memory (`Memory`)
+
+Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory works.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `true` | Turns learning from jobs and giving memory to jobs on or off |
+| `Providers` | empty | Ordered providers that write the lessons, the project instructions and the thread titles; empty falls back to `UseOpenRouter` / `UseOllama` |
+| `MaxItems` | `3` | Most memories put into one prompt |
+| `MaxChars` | `2000` | Most characters of memory put into one prompt |
+| `TtlDays` | `60` | Validity of a memory, renewed when it is confirmed |
+| `HoldoutPercent` | `0` | Percentage of jobs left without memory, for comparison |
+| `LocalOnlyRepos` | empty | Repositories (full path or folder name) whose lessons and project instructions only `ollama` may write; see [privacy.md](privacy.md) |
 
 ## Usage meters
 
@@ -164,3 +244,25 @@ error. Every field is optional, but at least one of `windows`, `balance` or `err
 ```
 
 A failed read keeps the previous windows and balance and shows the error.
+
+## MCP servers (`McpServers`)
+
+A chat, or a question about a folder, may use the servers of this catalog. Before a tool runs, Capataz asks you in the Web UI:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ReadTools` | empty | Exact names of the tools that only read. They run without asking. Wildcards are ignored. |
+| `Trusted` | `false` | Every tool of the server runs without asking. Only for a server that cannot do harm. |
+
+```json
+"McpServers": {
+  "mail": { "Type": "http", "Url": "https://mail.example.com/mcp", "ReadTools": ["list_mail", "read_mail"] },
+  "docs": { "Type": "http", "Url": "https://docs.example.com/mcp", "Trusted": true }
+}
+```
+
+- A request without an answer in 10 minutes is refused. So is an input of more than 20,000 characters.
+- Only the `claude` worker can ask. `agy-*` and the workers of `AcpWorkers` receive trusted servers only; the others receive none.
+  The job records `mcp.skipped` when a server was left out.
+- A run that used MCP servers is never repeated by another worker, because it could do the same action twice.
+- The whole input of each request is kept in the job's history, in the local database.

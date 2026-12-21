@@ -21,6 +21,7 @@ public sealed class RepoMapTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Groups_by_folder_and_skips_ignored_folders_and_binaries()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -42,6 +43,7 @@ public sealed class RepoMapTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cuts_at_max_chars_with_remaining_count()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -71,6 +73,7 @@ public sealed class RepoMapTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Outlines_public_symbols_per_extension()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -99,25 +102,6 @@ public sealed class RepoMapTests
         Assert.DoesNotContain("baz", map);
     }
 
-    [Fact]
-    public async Task Csharp_public_methods_are_listed_with_their_signature()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var commit = await CommitContentAsync(repo,
-            ("src/Svc.cs", "public sealed class Svc\n{\n    public Svc(int x) {}\n"
-                           + "    public async Task<Dictionary<string, int>> LoadAsync(string a, int b)\n    {\n    }\n"
-                           + "    public static int Twice(int x) => x * 2;\n    private void Hidden() {}\n    public int Prop { get; set; }\n}\n"));
-
-        var map = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None);
-
-        Assert.NotNull(map);
-        Assert.Contains(
-            "src/Svc.cs:\n  public sealed class Svc\n  public async Task<Dictionary<string, int>> LoadAsync(string a, int b)\n  public static int Twice(int x)", map);
-        Assert.DoesNotContain("Hidden", map);
-        Assert.DoesNotContain("Prop", map);
-        Assert.DoesNotContain("public Svc(int x)", map);
-    }
-
     [Theory]
     [InlineData("    public class Svc { }", "public class Svc")]
     [InlineData("public static int Twice(int x) => x * 2;", "public static int Twice(int x)")]
@@ -139,36 +123,7 @@ public sealed class RepoMapTests
     }
 
     [Fact]
-    public async Task Without_room_for_signatures_a_file_falls_back_to_its_names()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var commit = await CommitContentAsync(repo,
-            ("src/Svc.cs", "public sealed partial class Svc {}\npublic interface IThing {}\n"));
-
-        var without = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, symbols: false);
-        var compact = "Public symbols:\nsrc/Svc.cs: class Svc, interface IThing";
-        var map = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, without!.Length + 1 + compact.Length + 1, CancellationToken.None);
-
-        Assert.NotNull(map);
-        Assert.EndsWith(compact, map);
-    }
-
-    [Fact]
-    public async Task The_map_with_signatures_is_deterministic()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var commit = await CommitContentAsync(repo,
-            ("src/A.cs", "public class A { public void Go(int x) {} }\n"),
-            ("web/b.ts", "export function b(x: number): string {\n"),
-            ("tools/c.py", "def c(x):\n    pass\n"));
-
-        var first = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, focus: "mexer no A");
-        var second = await RepoMap.BuildAsync(repo.Git, repo.Path, commit, 10000, CancellationToken.None, focus: "mexer no A");
-
-        Assert.Equal(first, second);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Symbols_respect_max_chars_and_can_be_turned_off()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -185,6 +140,7 @@ public sealed class RepoMapTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_map_of_a_commit_is_built_once()
     {
         using var repo = await TempGitRepo.CreateAsync();

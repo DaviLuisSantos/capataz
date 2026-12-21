@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Api;
-using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -31,20 +30,17 @@ public interface IOpenRouterClient
 /// <summary>OpenRouter chat completions client, failing over through the configured (free) models.</summary>
 public sealed partial class OpenRouterClient(
     IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IFreeQuotaTracker freeQuota,
     HttpClient? http = null,
-    TimeProvider? time = null,
-    Func<string, string?>? environment = null,
-    IFreeQuotaTracker? freeQuota = null) : IOpenRouterClient
+    Func<string, string?>? environment = null) : IOpenRouterClient
 {
     private const string FallbackModel = "openrouter/free";
-    private static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
 
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
-
-    /// <summary>Timestamps of the requests sent inside the current window, oldest first.</summary>
-    private readonly Queue<long> _sent = new();
+    private readonly RequestRateWindow _rate = new(time ?? TimeProvider.System);
 
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
     private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null);
@@ -70,13 +66,11 @@ public sealed partial class OpenRouterClient(
         // A long call (a plan) needs more than the limit of the short ones, and still leaves time for another model.
         var perAttempt = configured > total / 2 ? configured : total / 2;
 
-        JsonElement? schema = null;
         if (!string.IsNullOrWhiteSpace(jsonSchema))
         {
             try
             {
                 using var schemaDoc = JsonDocument.Parse(jsonSchema);
-                schema = schemaDoc.RootElement.Clone();
             }
             catch (JsonException ex)
             {
@@ -112,14 +106,14 @@ public sealed partial class OpenRouterClient(
             if (remaining <= TimeSpan.Zero)
                 return Failure($"openrouter timed out after {(int)total.TotalSeconds}s", lastModel, started);
 
-            if (!TryTakeSlot(o.MaxRequestsPerMinute))
+            if (!_rate.TryTake(o.MaxRequestsPerMinute))
                 return Failure(
                     $"openrouter limit of {o.MaxRequestsPerMinute} requests per minute reached",
                     lastModel, started, exhausted: true);
 
             lastModel = candidate;
             var attempt = await SendAsync(
-                $"{baseUrl}/chat/completions", apiKey, candidate, prompt, schema,
+                $"{baseUrl}/chat/completions", apiKey, candidate, prompt, jsonSchema,
                 remaining < perAttempt ? remaining : perAttempt, ct).ConfigureAwait(false);
 
             // Every free-model attempt counts toward the account's daily allowance, including 429s.
@@ -239,46 +233,33 @@ public sealed partial class OpenRouterClient(
     }
 
     private async Task<Attempt> SendAsync(
-        string endpoint, string apiKey, string model, string prompt, JsonElement? schema,
+        string endpoint, string apiKey, string model, string prompt, string? schema,
         TimeSpan timeout, CancellationToken ct)
     {
         try
         {
-            var payload = new Dictionary<string, object?>
-            {
-                ["model"] = model,
-                ["messages"] = new[] { new { role = "user", content = prompt } },
-            };
-
-            if (schema is { } s)
-            {
-                payload["response_format"] = new
-                {
-                    type = "json_schema",
-                    json_schema = new { name = "out", strict = true, schema = s },
-                };
-            }
+            var body = ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(timeout);
 
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
             req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
 
             using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            var answer = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
 
             if (resp.IsSuccessStatusCode)
-                return ParseResponse(body, model);
+                return ParseResponse(answer, model);
 
             var status = (int)resp.StatusCode;
-            return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(body)}",
-                IsUnavailable(status, body), OpenRouterLimits.SaysDailyFreeLimit(body), status);
+            return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
+                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -309,11 +290,11 @@ public sealed partial class OpenRouterClient(
                     OpenRouterLimits.SaysDailyFreeLimit(message), code);
             }
 
-            var content = ExtractContent(root);
-            if (string.IsNullOrWhiteSpace(content))
+            var parsed = ChatCompletionsProtocol.Parse(body);
+            if (string.IsNullOrWhiteSpace(parsed.Content))
                 return Failed($"openrouter returned empty content ({model})", tryNext: true);
 
-            return new Attempt(content, ExtractTokens(root), Clean(GetString(root, "model")), null, false);
+            return new Attempt(parsed.Content, parsed.Tokens, Clean(parsed.Model), null, false);
         }
         catch (JsonException)
         {
@@ -321,50 +302,8 @@ public sealed partial class OpenRouterClient(
         }
     }
 
-    private static string? ExtractContent(JsonElement root)
-    {
-        if (!root.TryGetProperty("choices", out var choices)
-            || choices.ValueKind != JsonValueKind.Array
-            || choices.GetArrayLength() == 0
-            || choices[0].ValueKind != JsonValueKind.Object
-            || !choices[0].TryGetProperty("message", out var message)
-            || message.ValueKind != JsonValueKind.Object)
-            return null;
-
-        var content = GetString(message, "content");
-        return content is null ? null : ThinkBlock().Replace(content, "").Trim();
-    }
-
-    private static TokenUsage? ExtractTokens(JsonElement root)
-    {
-        if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
-            return null;
-
-        var input = GetLong(usage, "prompt_tokens");
-        var output = GetLong(usage, "completion_tokens");
-        return input > 0 || output > 0 ? new TokenUsage(input, 0, 0, output, 0) : null;
-    }
-
     private static bool IsUnavailable(int status, string body) =>
-        status is 404 or 429 or >= 500 || body.Contains("No endpoints", StringComparison.OrdinalIgnoreCase);
-
-    private bool TryTakeSlot(int limit)
-    {
-        if (limit <= 0)
-            return true;
-
-        lock (_sent)
-        {
-            while (_sent.Count > 0 && _time.GetElapsedTime(_sent.Peek()) >= RateWindow)
-                _sent.Dequeue();
-
-            if (_sent.Count >= limit)
-                return false;
-
-            _sent.Enqueue(_time.GetTimestamp());
-            return true;
-        }
-    }
+        ChatCompletionsProtocol.IsRetryable((System.Net.HttpStatusCode)status) || body.Contains("No endpoints", StringComparison.OrdinalIgnoreCase);
 
     private List<string> Candidates(string? preferred)
     {
@@ -409,14 +348,7 @@ public sealed partial class OpenRouterClient(
     private static string? Clean(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static string Clip(string? text)
-    {
-        var t = (text ?? "").Trim();
-        return t.Length > 300 ? t[..300] + "..." : t;
-    }
-
-    [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
-    private static partial Regex ThinkBlock();
+    private static string Clip(string? text) => ChatCompletionsProtocol.Clip(text);
 }
 
 /// <summary>The limits of OpenRouter's free models, shared by its client and the OpenCode worker.</summary>

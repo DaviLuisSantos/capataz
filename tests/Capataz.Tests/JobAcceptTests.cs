@@ -43,15 +43,20 @@ public sealed class JobAcceptTests : IAsyncLifetime
 
         public Task Called => _called.Task;
 
+        public RouteRequest? Last { get; private set; }
+
+        public bool SaysQuestion { get; set; }
+
         public void Release() => _gate.TrySetResult();
 
         public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
         {
+            Last = request;
             _called.TrySetResult();
             await _gate.Task.WaitAsync(ct).ConfigureAwait(false);
             if (Failure is not null)
                 throw Failure;
-            return new RouteDecision(false, "dsh", null, null, false, "reason", "haiku");
+            return new RouteDecision(SaysQuestion, "dsh", null, null, false, "reason", "haiku");
         }
     }
 
@@ -84,7 +89,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
                 return job;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Job {jobId} stuck in {job.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
@@ -96,6 +101,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
         new(repoPath ?? _repo.Path, "Add the thing", null, null, null, null, null);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Accept_returns_before_the_slow_preparation_and_the_job_runs_after_it()
     {
         var service = Start();
@@ -123,6 +129,52 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_request_an_ai_client_repeats_returns_the_job_it_already_has()
+    {
+        var service = Start();
+        var request = Request() with { Origin = new JobOrigin(JobOrigin.Mcp, "claude-code", "session-1") };
+
+        // Together, as a client that retries does; the origin is not part of what makes them equal.
+        var same = await Task.WhenAll(
+            service.AcceptAsync(request),
+            service.AcceptAsync(request with { Origin = new JobOrigin(JobOrigin.Mcp) }));
+        var other = await service.AcceptAsync(request with { TestCommand = "dotnet test" });
+        var fromCli = await service.AcceptAsync(Request());
+        await _router.Called.WaitAsync(TestTimeouts.Flow);
+
+        Assert.Equal(same[0].Id, same[1].Id);
+        Assert.Single(same, j => j.Duplicate == true);
+        Assert.Equal(3, new[] { same[0].Id, other.Id, fromCli.Id }.Distinct().Count());
+        Assert.Null(other.Duplicate);
+        Assert.Null(fromCli.Duplicate);
+    }
+
+    [Fact]
+    public async Task A_request_that_says_it_is_a_change_is_planned_even_when_the_router_took_it_for_a_question()
+    {
+        var service = Start();
+        _router.SaysQuestion = true;
+        _router.Release();
+
+        var accepted = await service.AcceptAsync(Request() with { Question = false });
+        var job = await WaitTerminalAsync(service, accepted.Id);
+
+        Assert.False(job.Question);
+        Assert.True(job.Decision!.Plan);
+    }
+
+    [Fact]
+    public async Task A_job_of_an_ai_client_is_left_out_of_the_lead_trial()
+    {
+        var service = Start();
+
+        await service.AcceptAsync(Request() with { Origin = new JobOrigin(JobOrigin.Mcp) });
+        await _router.Called.WaitAsync(TestTimeouts.Flow);
+
+        Assert.False(_router.Last!.PlanTrial);
+    }
+
+    [Fact]
     public async Task Accept_validates_the_request_before_writing_anything()
     {
         var service = Start();
@@ -134,6 +186,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failed_preparation_fails_the_job()
     {
         var service = Start();
@@ -149,6 +202,7 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Cancelling_a_job_being_prepared_stops_the_preparation()
     {
         var service = Start();

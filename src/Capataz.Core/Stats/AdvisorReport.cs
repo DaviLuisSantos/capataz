@@ -43,8 +43,11 @@ public interface IAdvisorReportService
 /// The off-policy block uses only the decisions the bandit applied, and keeps the failed and cancelled jobs. The kNN
 /// block (<see cref="KnnPriorEvaluation"/>) needs the past runs of <paramref name="arms"/>; without it, it is null.
 /// </summary>
-public sealed class AdvisorReportService(IEventStore store, IOptions<CapatazOptions> options, IArmStatsSource? arms = null,
-    ITaskEmbedder? embedder = null) : IAdvisorReportService
+public sealed class AdvisorReportService(
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    IArmStatsSource arms,
+    ITaskEmbedder embedder) : IAdvisorReportService
 {
     public const int MinDecisions = 20;
     public const double MinRate = 0.8;

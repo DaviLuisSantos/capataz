@@ -59,10 +59,11 @@ public class AdvisorTests
         options.Advisor.Executable = exe;
         options.Advisor.TimeoutSeconds = 30;
         options.Advisor.MaxBudgetUsd = cap;
-        return new AdvisorService(env.Store, Options.Create(options), budget);
+        return Build.AdvisorService(env.Store, Options.Create(options), budget);
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Asks_opus_read_only_with_the_cap_and_records_the_answer_on_the_subtask()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 10));
@@ -155,7 +156,7 @@ public class AdvisorTests
         await SeedJobAsync(env, repo);
         var options = new CapatazOptions();
         options.Budget.ClaudeCallsPerDay = 1;
-        var guard = new BudgetGuard(env.Store, Options.Create(options), env.Time);
+        var guard = Build.BudgetGuard(env.Store, Options.Create(options), env.Time);
 
         var first = await Service(env, exe, guard).AskAsync(Job, "T1", "one", CancellationToken.None);
         var second = await Service(env, exe, guard).AskAsync(Job, "T1", "two", CancellationToken.None);

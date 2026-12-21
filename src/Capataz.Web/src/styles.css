@@ -18,3 +18,13 @@
 @import './css/chat.css';
 @import './css/rail.css';
 @import './css/panel.css';
+@import './css/team.css';
+@import './css/welcome.css';
+
+/* Memory tab of the project hub and the memories line of a turn. */
+.mem-list { display: flex; flex-direction: column; gap: 8px; }
+.mem-list .hub-context-item { flex-wrap: wrap; }
+.mem-list .hub-context-main { min-width: 240px; }
+.mem-list .hub-context-main .muted { white-space: normal; }
+.mem-line { margin: 8px 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.mem-line ul { margin: 4px 0 0; padding-left: 18px; }

@@ -29,8 +29,8 @@ public class ConfigShowTests
         var w = new StringWriter();
         ConfigShow.Write(w, Json, "Router", true);
         var text = w.ToString();
-        Assert.Contains("Capataz:Router:Order = {}   [código]", text);
-        Assert.Contains("PlanTrialRate = 0.5   [máquina]", text);
+        Assert.Contains("Capataz:Router:Order = {}   [code]", text);
+        Assert.Contains("PlanTrialRate = 0.5   [machine]", text);
         Assert.DoesNotContain("Lead", text);
         Assert.DoesNotContain("Routerx", text);
     }

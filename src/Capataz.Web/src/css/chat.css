@@ -4,7 +4,7 @@
 .assistant-turn[aria-label='Resposta em andamento'] .assistant-head { flex-wrap: wrap; row-gap: 4px; }
 .assistant-turn[aria-label='Resposta em andamento'] .assistant-head .btn { flex: none; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap { gap: 4px; margin-top: -2px; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: 999px; background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: var(--r-pill); background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn:hover { color: var(--i2); border-color: var(--fio); text-decoration: none; }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn[aria-expanded='true'] { color: var(--i2); border-color: var(--fio); background: var(--g0); }
 .assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .timeline { margin-top: 4px; }
@@ -27,3 +27,9 @@
 @container pane (max-width: 520px) {
   .empty.project-welcome { padding: 18px 16px 20px; }
 }
+
+/* ---------- aprovação de ação MCP ---------- */
+.approval-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; border: 1px solid var(--vezt); border-radius: var(--r-md); padding: 10px 12px; background: color-mix(in srgb, var(--vezt) 8%, transparent); }
+.approval-title { font-size: calc(var(--k, 1) * 13px); color: var(--ink); overflow-wrap: anywhere; }
+.approval-input { margin: 0; padding: 8px 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(var(--k, 1) * 12px); background: var(--g0); color: var(--ink); border-radius: var(--r-sm); }
+.approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: calc(var(--k, 1) * 12px); }

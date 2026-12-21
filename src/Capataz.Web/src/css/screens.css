@@ -9,11 +9,13 @@
 .search-box { display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); color: var(--i3); }
 .search-box .field { border: 0; background: none; padding: 6px 0; }
 .board-cols { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
-.board-col { background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-lg); display: flex; flex-direction: column; max-height: calc(100vh - 130px); }
+.board-col { background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-lg); display: flex; flex-direction: column; min-width: 0; max-height: calc(100vh - 130px); }
 .board-col-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--ln); }
 .board-col-head h2 { margin: 0; font-size: calc(var(--k, 1) * 13px); font-weight: 600; flex: 1; }
 .board-col-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
-.board-card { background: var(--g1); }
+.board-card { background: var(--g1); min-width: 0; }
+/* O motivo da falha é longo: quebra a linha em vez de rolar a coluna para o lado. */
+.board-card .state { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .board-prompt { background: none; border: 0; padding: 0; text-align: left; color: var(--ink); font-weight: 500; font-size: calc(var(--k, 1) * 13px); line-height: 1.4; overflow-wrap: anywhere; }
 .board-prompt:hover { color: var(--run); }
 .stats { flex: 1; min-height: 0; overflow-y: auto; background: var(--g1); }
@@ -28,13 +30,15 @@
 .tile-value { font: 600 calc(var(--k, 1) * 20px) var(--fm); overflow-wrap: anywhere; }
 .table-wrap { overflow-x: auto; background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: calc(var(--k, 1) * 12px); }
-.table-wrap th, .table-wrap td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--ln); }
+.table-wrap th, .table-wrap td { padding: 7px 7px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--ln); }
 .table-wrap th { color: var(--i3); font-weight: 500; }
+.table-wrap thead th { white-space: normal; }
 .table-wrap tbody tr:last-child > * { border-bottom: 0; }
 .table-wrap th:first-child, .table-wrap td:first-child { text-align: left; }
-.table-wrap tbody th { color: var(--ink); }
+.table-wrap tbody th { color: var(--ink); white-space: normal; overflow-wrap: break-word; }
 .table-wrap td { font-family: var(--fm); color: var(--i2); }
-.table-wrap td.bar-cell { min-width: 140px; }
+.table-wrap td.bar-cell { min-width: 72px; }
+.table-wrap .cell-sub { color: var(--i3); font-size: calc(var(--k, 1) * 11px); }
 .table-wrap td.t-warn { color: var(--vezt); }
 .bar-cell .bar { margin-top: 4px; }
 .stats-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 22px 16px; align-items: start; }

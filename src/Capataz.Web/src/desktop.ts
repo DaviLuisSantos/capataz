@@ -1,4 +1,5 @@
 // Bridge with the desktop app (WebView2). In a plain browser `window.chrome.webview` does not exist and nothing is installed.
+import { t } from './i18n';
 import { sideOpen } from './Sidebar';
 import { addFolder, announce, dialog, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob } from './store';
 
@@ -22,7 +23,7 @@ declare global {
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 
 /** An error the user has to see (`announce` only reaches screen readers). */
-const showError = (text: string) => { dialog.value = { text, okLabel: 'OK', onOk: () => {} }; };
+const showError = (text: string) => { dialog.value = { text, okLabel: t('shell.desktop.ok'), onOk: () => {} }; };
 
 /** Closes what would cover the session about to be shown. */
 function uncover() {
@@ -45,7 +46,7 @@ export function installDesktop(ready: Promise<unknown>): () => void {
       await started;
       if (!threadOfJob.value.has(id)) await loadExtra(id);
       const thread = threadOfJob.value.get(id);
-      if (!thread) { announce('Pedido não encontrado no servidor.'); return; }
+      if (!thread) { announce(t('shell.shared.requestNotFound')); return; }
       uncover();
       openSession(thread.rootId);
     },
@@ -59,7 +60,7 @@ export function installDesktop(ready: Promise<unknown>): () => void {
       started.then(async () => {
         try {
           const info = await addFolder(path);
-          if (!info.isRepo) { showError('Esta pasta não é um repositório git.'); return; }
+          if (!info.isRepo) { showError(t('shell.shared.notRepo')); return; }
           uncover();
           picker.value = null;
           newSession(info.path);

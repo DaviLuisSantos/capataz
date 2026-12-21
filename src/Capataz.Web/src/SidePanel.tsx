@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { closeDoc, docs, isDirty } from './docState';
+import { t as tr } from './i18n';
 import { closePanel, openPanel, panels, panelTabs, type PanelState, type PanelTab } from './panel';
 import { ActivityTab } from './panel/ActivityTab';
 import { ContextTab } from './panel/ContextTab';
@@ -13,12 +14,12 @@ import type { Thread } from './types';
 import { Icon, startPointerResize } from './ui';
 
 const TABS: Record<PanelTab, { label: string; body: (p: Props & { state: PanelState }) => JSX.Element | null }> = {
-  diff: { label: 'Diff', body: DiffTab },
-  activity: { label: 'Atividade', body: ActivityTab },
-  decisions: { label: 'Decisões', body: DecisionsTab },
-  context: { label: 'Contexto', body: ContextTab },
-  team: { label: 'Equipe', body: TeamTab },
-  doc: { label: 'Documento', body: DocTab },
+  diff: { label: tr('shell.sidePanel.diff'), body: DiffTab },
+  activity: { label: tr('shell.sidePanel.activity'), body: ActivityTab },
+  decisions: { label: tr('shell.sidePanel.decisions'), body: DecisionsTab },
+  context: { label: tr('shell.sidePanel.context'), body: ContextTab },
+  team: { label: tr('shell.sidePanel.team'), body: TeamTab },
+  doc: { label: tr('shell.sidePanel.doc'), body: DocTab },
 };
 
 interface Props { k: string; thread: Thread | null; workspaceId: string | null }
@@ -27,18 +28,19 @@ interface Props { k: string; thread: Thread | null; workspaceId: string | null }
 export function closePanelAsking(k: string): void {
   const go = () => { closeDoc(k); closePanel(k); };
   if (!isDirty(docs.value[k])) { go(); return; }
-  dialog.value = { text: 'Fechar o documento sem salvar? As edições que não foram salvas se perdem.', okLabel: 'Fechar sem salvar', danger: true, onOk: go };
+  dialog.value = { text: tr('shell.sidePanel.closeUnsaved'), okLabel: tr('shell.sidePanel.closeUnsavedOk'), danger: true, onOk: go };
 }
 
 export function SidePanel({ k, thread, workspaceId }: Props) {
   const state = panels.value[k];
   if (!state) return null;
   const jobId = state.jobId ?? thread?.jobs.at(-1)?.id;
+  const job = jobId ? jobData.value[jobId]?.j : undefined;
   const tabs = panelTabs({
     hasDiff: !!lastDelivered(thread),
     hasJob: !!thread?.jobs.length,
     hasWorkspace: !!workspaceId || !!sessionFolder(k),
-    subtasks: jobId ? jobData.value[jobId]?.j?.subtasks.length ?? 0 : 0,
+    subtasks: job ? Math.max(job.subtasks.length, job.plan?.subtasks.length ?? 0) : 0,
     hasDoc: !!docs.value[k],
   });
   if (!tabs.length) return null;
@@ -82,12 +84,12 @@ function OpenPanel({ k, thread, workspaceId, state, tabs }: Props & { state: Pan
 
   return (
     <>
-      <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painel"
+      <div class="insp-resizer" role="separator" aria-orientation="vertical" aria-label={tr('shell.sidePanel.resize')}
         onPointerDown={startResize} />
-      <aside class="side-panel" ref={ref} aria-label={`Painel lateral: ${TABS[state.tab].label}`}
+      <aside class="side-panel" ref={ref} aria-label={tr('shell.sidePanel.label', { tab: TABS[state.tab].label })}
         style={{ '--panel-w': `${inspectorWidth.value}px` }}>
         <div class="side-panel-head">
-          <nav class="side-panel-tabs" aria-label="Abas do painel">
+          <nav class="side-panel-tabs" aria-label={tr('shell.sidePanel.tabs')}>
             {tabs.map((t) => (
               <button key={t} type="button" class="side-panel-tab" aria-pressed={t === state.tab}
                 onClick={() => openPanel(k, { ...state, tab: t })}>
@@ -95,7 +97,7 @@ function OpenPanel({ k, thread, workspaceId, state, tabs }: Props & { state: Pan
               </button>
             ))}
           </nav>
-          <button type="button" class="icon-btn" title="Fechar o painel lateral (Esc)" aria-label="Fechar o painel lateral"
+          <button type="button" class="icon-btn" title={tr('shell.sidePanel.closeKey')} aria-label={tr('shell.sidePanel.close')}
             onClick={() => closePanelAsking(k)}>
             <Icon name="close" />
           </button>

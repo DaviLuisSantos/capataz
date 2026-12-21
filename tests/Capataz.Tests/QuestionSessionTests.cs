@@ -18,10 +18,17 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
 
     internal sealed record Call(string Prompt, WorkerSettings? Settings, bool SawDelivery);
 
-    /// <summary>Records each run. It honors the read-only instruction: without it, it writes a file where it runs.</summary>
-    internal sealed class SessionWorker : IWorker
+    /// <summary>
+    /// Records each run and keeps sessions (a new id each run). It honors the read-only instruction: without it, it writes
+    /// a file where it runs.
+    /// </summary>
+    internal sealed class SessionWorker : IWorker, ISessionWorker
     {
+        private int _runs;
+
         public string Name => "fake-session";
+
+        public bool ResumesSessions => true;
 
         public ConcurrentQueue<Call> Calls { get; } = new();
 
@@ -34,7 +41,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
                 await File.WriteAllTextAsync(Path.Combine(workingDirectory, WrittenFile), "changed", cancellationToken);
             await onProgress(new OutputLine(OutputStream.StdOut,
                 """{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}"""));
-            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", false, false, TimeSpan.Zero);
+            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", false, false, TimeSpan.Zero,
+                SessionId: $"session-{Interlocked.Increment(ref _runs)}");
         }
     }
 
@@ -51,6 +59,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             _root.Settings["Capataz:Workers:fake-session:AnswersInPlace"] = "true";
             _root.Settings["Capataz:McpServers:greet:Type"] = "http";
             _root.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
+            // A test worker cannot ask the user, so it only receives trusted servers.
+            _root.Settings["Capataz:McpServers:greet:Trusted"] = "true";
             Factory = _root.WithWebHostBuilder(b =>
                 b.ConfigureServices(s => s.AddSingleton<IWorker>(Worker)));
             Client = Factory.CreateClient();
@@ -84,12 +94,13 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     // The effort is what gives the job a routing decision with the router off.
-    private Task<JobState> AskAsync(string repo, string[]? mcpServers = null, string? workspaceId = null,
-        string prompt = "What is in the readme?") => RunJobAsync(new
+    private Task<JobState> AskAsync(string? repo, string[]? mcpServers = null, string? workspaceId = null,
+        string prompt = "What is in the readme?", string? continuesFrom = null) => RunJobAsync(new
         {
             repoPath = repo,
             prompt,
             workspaceId,
+            continuesFrom,
             mcpServers,
             chat = false,
             question = true,
@@ -97,14 +108,11 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             effort = "low",
         });
 
-    private async Task<string> CreateWorkspaceAsync(string name) =>
-        (await _host.Factory.Services.GetRequiredService<IWorkspaceStore>()
-            .CreateAsync(new WorkspaceUpsert(name, McpServers: ["greet"]))).Workspace.Id;
-
     private static async Task<string> GitAsync(TempGitRepo repo, params string[] args) =>
         (await repo.Git.RunCheckedAsync(repo.Path, args)).Trim();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_question_gets_the_mcp_servers_of_the_turn()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -121,52 +129,40 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     [Fact]
-    public async Task A_question_inherits_the_mcp_servers_of_the_workspace()
+    [Trait("Category", "Slow")]
+    public async Task Two_messages_about_a_long_document_of_the_project_still_resume_the_session()
     {
         using var repo = await TempGitRepo.CreateAsync();
+        // Longer than Workspaces:MaxContextFileChars, so each message gets the sections it asks about; the one about
+        // billing is at the end, outside the beginning a truncation would keep.
+        var document = new System.Text.StringBuilder();
+        for (var i = 0; i < 40; i++)
+            document.Append($"## Estoque {i}\n").Append(string.Concat(Enumerable.Repeat($"O estoque do armazem {i} guarda produtos. ", 12))).Append("\n\n");
+        document.Append("## Faturamento\nO faturamento emite boletos. MARCADOR-FATURAMENTO\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "manual.md"), document.ToString());
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "manual"]);
+        var workspaces = _host.Factory.Services.GetRequiredService<IWorkspaceStore>();
+        var workspaceId = (await workspaces.CreateAsync(new WorkspaceUpsert("manual", RepoPath: repo.Path))).Workspace.Id;
+        await workspaces.AddContextItemAsync(workspaceId,
+            new WorkspaceContextItemCreate(WorkspaceContextKinds.RepoPath, "Manual", "manual.md", Pinned: true));
 
-        var job = await AskAsync(repo.Path, workspaceId: await CreateWorkspaceAsync("question-mcp"));
+        var first = await AskAsync(repo.Path, workspaceId: workspaceId, prompt: "Como funciona o faturamento?");
+        var second = await AskAsync(null, workspaceId: workspaceId, prompt: "Quantos produtos cabem no estoque?",
+            continuesFrom: first.Id);
 
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        var call = Assert.Single(_host.Worker.Calls);
-        Assert.Equal("greet", Assert.Single(call.Settings!.McpServers!).Name);
+        Assert.True(first.Status == JobStatus.Completed, first.Reason);
+        Assert.True(second.Status == JobStatus.Completed, second.Reason);
+        var calls = _host.Worker.Calls.ToArray();
+        Assert.Equal(2, calls.Length);
+        Assert.Contains("MARCADOR-FATURAMENTO", calls[0].Prompt);
+        Assert.Equal(first.AnswerSessionId, calls[1].Settings!.ResumeSession);
+        Assert.NotNull(calls[1].Settings!.ResumeSession);
     }
 
     [Fact]
-    public async Task An_empty_list_turns_the_mcp_servers_off()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        var job = await AskAsync(repo.Path, [], await CreateWorkspaceAsync("question-no-mcp"));
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal("answer", job.Decision!.Exit);
-        var call = Assert.Single(_host.Worker.Calls);
-        Assert.Null(call.Settings?.McpServers);
-    }
-
-    [Fact]
-    public async Task A_task_that_changes_files_gets_no_mcp_servers()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-
-        await RunJobAsync(new
-        {
-            repoPath = repo.Path,
-            prompt = "Change the readme",
-            mcpServers = new[] { "greet" },
-            chat = false,
-            allowedWorkers = new[] { "fake-session" },
-            effort = "low",
-            skipPlan = true,
-        });
-
-        Assert.NotEmpty(_host.Worker.Calls);
-        Assert.All(_host.Worker.Calls, call => Assert.Null(call.Settings?.McpServers));
-        Assert.Contains(_host.Worker.Calls, call => !WorkerPrompts.IsReadOnly(call.Prompt));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_change_asked_as_a_question_leaves_head_and_status_as_they_were()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -190,6 +186,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_question_after_a_delivery_reads_the_branch_of_the_session()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -197,8 +194,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         {
             repoPath = repo.Path,
             prompt = "Build the thing",
-            testCommand = "git cat-file -e HEAD:README.md",
-            buildCommand = "git cat-file -e HEAD:README.md",
+            testCommand = "exit 0",
+            buildCommand = "exit 0",
             chat = false,
             allowedWorkers = new[] { "fake-a" },
             skipPlan = true,

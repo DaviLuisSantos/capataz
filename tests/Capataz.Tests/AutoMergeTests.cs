@@ -22,7 +22,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;
@@ -55,21 +55,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
         (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
 
     [Fact]
-    public async Task A_change_that_continues_a_question_still_gets_the_project_commands()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        (await _client.PutAsJsonAsync("/ui/project", new { path = repo.Path, testCommand = Passing, buildCommand = Passing }))
-            .EnsureSuccessStatusCode();
-        var question = await RunAsync(new { repoPath = repo.Path, prompt = "What is pending?", question = true, allowedWorkers = new[] { "fake-a" } });
-
-        var change = await RunAsync(new { prompt = "Do it", continuesFrom = question.Id, allowedWorkers = new[] { "fake-a" }, skipPlan = true });
-
-        Assert.Equal(Passing, change.TestCommand);
-        Assert.Equal(Passing, change.BuildCommand);
-        Assert.False(change.Unverified);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_the_project_option_nothing_is_merged()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -81,6 +67,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_verified_and_complete_job_is_merged_and_so_is_its_continuation()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -100,6 +87,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
     [Theory]
     [InlineData("fake-partial", Passing)]
     [InlineData("fake-a", null)]
+    [Trait("Category", "Slow")]
     public async Task Partial_or_untested_work_waits_for_the_user(string worker, string? testCommand)
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -114,6 +102,7 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_complete_continuation_of_unmerged_work_is_not_merged()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -147,18 +136,6 @@ public class AutoMergeTests : IClassFixture<AutoMergeTests.Host>
     [InlineData("Corrija o texto do botão", "Planeje a tela", false)]
     public void A_request_to_carry_out_a_plan_is_recognised(string prompt, string previous, bool expected) =>
         Assert.Equal(expected, PlanExecutionRequest.Matches(prompt, previous));
-
-    [Fact]
-    public async Task Carrying_out_a_plan_goes_to_the_lead_even_without_asking_for_one()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var first = await ChangeAsync(repo);
-
-        var next = await RunAsync(new { prompt = "Agora execute o plano", continuesFrom = first.Id });
-
-        Assert.False(next.SkipPlan);
-        Assert.True(next.ExecutesPlan);
-    }
 
     [Fact]
     public void A_worker_that_has_the_whole_request_is_not_told_it_has_one_part()

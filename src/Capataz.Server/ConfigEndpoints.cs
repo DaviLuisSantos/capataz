@@ -78,8 +78,6 @@ public static class ConfigEndpoints
     {
         if (!IsLocal(context))
             return Forbidden();
-        if (IsCrossSite(context))
-            return CrossSiteForbidden();
 
         // This server stops once the replacement is launched, so a file that fails its startup would leave none running.
         if (StartupProblem(startup, paths) is { } problem)
@@ -177,8 +175,6 @@ public static class ConfigEndpoints
     {
         if (!IsLocal(context))
             return Forbidden();
-        if (IsCrossSite(context))
-            return CrossSiteForbidden();
 
         var current = Current(startup, paths);
         // What the machine would get without its file: the base plus what detection says with no exceptions at all.
@@ -257,18 +253,23 @@ public static class ConfigEndpoints
             return errors;
 
         var merged = ConfigLayers.Merge(ConfigLayers.Merge(baseLayer, detected), machine);
+        // Besides the known names, the ones of OpenAiCompatible: the presets and those the user added.
+        var compatible = new CapatazOptions().OpenAiCompatible.Keys.ToList();
+        if (Find(merged, [CapatazOptions.Section, nameof(CapatazOptions.OpenAiCompatible)]) is JsonObject named)
+            compatible.AddRange(named.Select(entry => entry.Key));
         foreach (var path in ConfigSchema.ProviderListPaths)
         {
             if (Find(merged, [CapatazOptions.Section, .. path.Split('.')]) is not JsonArray list)
                 continue;
             var unknown = list
                 .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : n?.ToJsonString() ?? "null")
-                .Where(name => !ConfigSchema.ProviderChoices.Contains(name, StringComparer.OrdinalIgnoreCase))
+                .Where(name => !ConfigSchema.ProviderChoices.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    && !compatible.Contains(name, StringComparer.OrdinalIgnoreCase))
                 .ToList();
             if (unknown.Count > 0)
                 errors[path] =
                 [
-                    $"Provedor desconhecido: {string.Join(", ", unknown.Select(u => $"'{u}'"))}. Opções: {string.Join(", ", ConfigSchema.ProviderChoices)}.",
+                    $"Provedor desconhecido: {string.Join(", ", unknown.Select(u => $"'{u}'"))}. Opções: {string.Join(", ", ConfigSchema.ProviderChoices.Concat(compatible).Distinct(StringComparer.OrdinalIgnoreCase))}.",
                 ];
         }
         if (errors.Count > 0)
@@ -362,22 +363,6 @@ public static class ConfigEndpoints
 
     internal static bool IsLocal(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
-
-    /// <summary>
-    /// A request a browser marks as coming from another site (<c>Sec-Fetch-Site</c> other than same-origin or none). The POSTs
-    /// without a body carry no content type to force a preflight, so a page on another site could otherwise trigger them.
-    /// </summary>
-    internal static bool IsCrossSite(HttpContext context)
-    {
-        if (!context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var values) || values.Count == 0)
-            return false;
-        var site = values[0];
-        return !string.Equals(site, "same-origin", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(site, "none", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static IResult CrossSiteForbidden() =>
-        Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Esta ação não pode ser pedida a partir de outro site.");
 
     private static IResult Forbidden() =>
         Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Alterar a configuração só é permitido a partir da própria máquina.");

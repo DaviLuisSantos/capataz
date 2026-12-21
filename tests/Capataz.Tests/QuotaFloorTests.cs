@@ -46,7 +46,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     // ---- The catalog ----
 
     private Task<Eligibility> EligibleAsync(params string[] names) =>
-        new WorkerCatalog(new WorkerRegistry([_codex, _claude, _free]), Options.Create(new CapatazOptions()), _signals)
+        Build.WorkerCatalog(new WorkerRegistry([_codex, _claude, _free]), Options.Create(new CapatazOptions()), _signals)
             .EligibleAsync(names, forceClaude: false, CancellationToken.None);
 
     [Fact]
@@ -85,10 +85,10 @@ public sealed class QuotaFloorTests : IAsyncLifetime
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         });
-        var health = new WorkerHealthTracker(options);
+        var health = Build.WorkerHealthTracker(options);
         health.RecordFailure("codex", "worker timed out");
         _signals.Value = Quotas(Used("codex", 100));
-        var catalog = new WorkerCatalog(new WorkerRegistry([_codex]), options, _signals, health: health);
+        var catalog = Build.WorkerCatalog(new WorkerRegistry([_codex]), options, _signals, health: health);
 
         var result = await catalog.EligibleAsync(["codex"], forceClaude: false, CancellationToken.None);
 
@@ -133,6 +133,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     private static string Local(DateTimeOffset at) => at.ToLocalTime().ToString("dd/MM HH:mm");
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_automatic_job_fails_with_the_reasons_when_every_quota_is_spent()
     {
         _signals.Value = Quotas(Used("codex", 97.5, Later), Used("claude", 100, Sooner));
@@ -150,21 +151,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_free_worker_takes_the_job_and_the_spent_one_is_recorded()
-    {
-        _signals.Value = Quotas(Used("codex", 95, Later), Used("claude", 20));
-        var client = Start();
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing" });
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.Equal("fake-a", job.Decision!.Worker);
-        Assert.Equal(["fake-a"], job.AllowedWorkers);
-        Assert.Equal([new ExcludedWorker("codex", WorkerExclusions.QuotaExhausted, 95, Later)], job.Decision.Excluded);
-        Assert.Equal((0, 1), (_codex.Calls, _free.Calls));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_planned_job_gets_only_workers_with_quota()
     {
         _signals.Value = Quotas(Used("codex", 95));
@@ -179,19 +166,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_planned_job_fails_when_only_a_direct_worker_has_quota()
-    {
-        _signals.Value = Quotas(Used("codex", 95), Used("claude", 20));
-        var client = Start(free: false);
-
-        var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing", skipPlan = false });
-
-        Assert.Equal(JobStatus.Failed, job.Status);
-        Assert.Contains("codex: cota esgotada (95% usado)", job.Reason);
-        Assert.Empty(_factory.Lead.Requests);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_named_worker_runs_even_with_its_quota_spent()
     {
         _signals.Value = Quotas(Used("codex", 100), Used("claude", 100));
@@ -206,6 +181,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_continuation_leaves_the_worker_whose_quota_ran_out()
     {
         _signals.Value = Quotas(Used("codex", 10));

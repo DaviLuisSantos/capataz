@@ -28,6 +28,7 @@ public sealed record SubtaskState
     public string? Warning { get; init; }
     public bool NoChanges { get; init; }
     public string? Partial { get; init; }
+    public FailureCategory? FailureCategory { get; init; }
 }
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
@@ -57,13 +58,27 @@ public sealed record JobState
     public bool Chat { get; init; }
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     public IReadOnlyList<string>? McpServers { get; init; }
+    /// <summary>MCP tool calls that wait for the user; always empty once the job ended.</summary>
+    public IReadOnlyList<ApprovalRequested> PendingApprovals { get; init; } = [];
+    public bool WaitingApproval => PendingApprovals.Count > 0;
     public string? GitSync { get; init; }
+    /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
+    public JobOrigin? Origin { get; init; }
+
+    /// <summary>
+    /// True only in the answer to a create request that repeated this job (see <see cref="JobService.AcceptAsync"/>):
+    /// no new job was created.
+    /// </summary>
+    public bool? Duplicate { get; init; }
 
     /// <summary>
     /// The last final message of a worker, or the answer recorded when the job completed: of a question job (also when
     /// it failed) or of a job that changed nothing.
     /// </summary>
     public string? Answer { get; init; }
+    /// <summary>Session the direct answer left, and the one it resumed (null: it started a new one).</summary>
+    public string? AnswerSessionId { get; init; }
+    public string? AnswerResumedFrom { get; init; }
 
     /// <summary>First subtask warning of a completed job.</summary>
     public string? Warning => Status == JobStatus.Completed
@@ -107,6 +122,7 @@ public sealed record JobState
     public string? ReviewSkipped { get; init; }
     public IReadOnlyList<string> LastTestOutput { get; init; } = [];
     public string? FailureKind { get; init; }
+    public FailureCategory? FailureCategory { get; init; }
     public long DurationMs { get; init; }
     public string? Reason { get; init; }
     public IReadOnlyList<string> CompletedSubtasks { get; init; } = [];
@@ -173,7 +189,8 @@ public static class JobProjection
                 req.ForceClaude ?? false, req.SkipPlan ?? false, req.EscalateOnFailure ?? false,
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
-                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers);
+                WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
+                Origin: req.Origin);
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -194,6 +211,7 @@ public static class JobProjection
         }
 
         string? integrationBranch = null, integrationCommit = null, failureKind = null;
+        FailureCategory? failureCategory = null;
         var baseCommit = created.BaseCommit;
         IReadOnlyList<string> lastTestOutput = [];
         var repairCost = 0m;
@@ -204,12 +222,15 @@ public static class JobProjection
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
         string? answer = null;
+        // Where the workers ran, when it was not the repository itself.
+        var worktrees = new List<string>();
         CriticReview? reviewResult = null;
         var routes = new List<JobRoute>();
         // A direct answer has no plan, so its run is not one of the subtasks.
         var directTokens = ZeroTokens;
         var directCost = 0m;
         string? directPartial = null;
+        string? answerSession = null, answerResumedFrom = null;
         JobAutoMerged? autoMerge = null;
         RaceFinished? race = null;
         int? raceSize = created.Race;
@@ -220,6 +241,7 @@ public static class JobProjection
         var syncing = false;
         JobSynced? lastSync = null;
         string? reviewSkipped = null;
+        var approvals = new List<ApprovalRequested>();
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -259,6 +281,19 @@ public static class JobProjection
                 continue;
             }
 
+            if (e.Type == JobEventTypes.ApprovalRequested)
+            {
+                approvals.Add(e.GetPayload<ApprovalRequested>());
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.ApprovalDecided)
+            {
+                var decided = e.GetPayload<ApprovalDecided>();
+                approvals.RemoveAll(a => a.ApprovalId == decided.ApprovalId);
+                continue;
+            }
+
             if (e.Type == JobEventTypes.ScoutFinished)
             {
                 var sf = e.GetPayload<ScoutFinished>();
@@ -293,6 +328,7 @@ public static class JobProjection
 
             if (e.Type == JobEventTypes.JobResumed)
             {
+                approvals.Clear();
                 // Back to running: only what already succeeded stays; the rest starts over.
                 terminal = false;
                 terminalAt = null;
@@ -308,7 +344,11 @@ public static class JobProjection
                 continue;
             }
 
-            // No continue: the subtask fold below also needs this event.
+            // No continue: the subtask fold below also needs these events.
+            if (e.Type == EventTypes.WorktreeCreated)
+                worktrees.Add(e.GetPayload<WorktreeCreated>().Path);
+            else if (e.Type == EventTypes.TaskCreated && e.GetPayload<TaskCreated>().RepoPath is { } ranIn && ranIn != created.RepoPath)
+                worktrees.Add(ranIn);
             if (e.Type == EventTypes.WorkerFinished)
                 answer = WorkerStatus.Parse(e.GetPayload<WorkerFinished>().FinalMessage).Message ?? answer;
 
@@ -319,6 +359,8 @@ public static class JobProjection
                     var run = e.GetPayload<WorkerFinished>();
                     directCost += run.EstimatedCostUsd ?? 0m;
                     if (run.Tokens is not null) directTokens = directTokens.Add(run.Tokens);
+                    // The last run wins: a retry after a session that could not be resumed starts a new one.
+                    (answerSession, answerResumedFrom) = (run.SessionId, run.ResumedFrom);
                 }
                 else if (e.Type == EventTypes.TaskCompleted)
                 {
@@ -473,6 +515,7 @@ public static class JobProjection
                     status = JobStatus.Failed;
                     reason = jf.Reason;
                     failureKind = jf.FailureKind;
+                    failureCategory = jf.Category;
                     if (jf.LastTestOutput is not null) lastTestOutput = jf.LastTestOutput;
                     terminalCompleted = jf.CompletedSubtasks;
                     Terminal(e);
@@ -540,8 +583,10 @@ public static class JobProjection
             Question = created.Question,
             Chat = created.Chat,
             McpServers = created.McpServers,
+            PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,
-            Answer = created.Question || noChanges ? answer : null,
+            Origin = created.Origin,
+            Answer = created.Question || noChanges ? AnswerPaths.InRepo(answer, worktrees, created.RepoPath) : null,
             Decision = created.Decision,
             Advice = created.Advice,
             NoChanges = noChanges,
@@ -564,6 +609,8 @@ public static class JobProjection
             AddedDependencies = added,
             PlanAttempts = attempts,
             Subtasks = subtasks,
+            AnswerSessionId = answerSession,
+            AnswerResumedFrom = answerResumedFrom,
             Tokens = tokens,
             LeadCostUsd = leadCost,
             WorkerCostUsd = workerCost,
@@ -583,6 +630,7 @@ public static class JobProjection
                 ? $"git merge {integrationBranch}" : null,
             LastTestOutput = lastTestOutput,
             FailureKind = failureKind,
+            FailureCategory = failureCategory,
             DurationMs = Math.Max(0, (long)(end - first.OccurredAt).TotalMilliseconds),
             Reason = reason,
             CompletedSubtasks = terminalCompleted
@@ -632,7 +680,7 @@ public static class JobProjection
 
             case EventTypes.TaskFailed:
                 var tf = e.GetPayload<TaskFailed>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category });
                 break;
 
             case EventTypes.TaskCancelled:

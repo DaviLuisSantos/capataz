@@ -117,4 +117,27 @@ public class GeminiProgressTests
 
         Assert.Equal(new WorkerReport("The answer.", null, why), report);
     }
+
+    [Fact]
+    public async Task A_streamed_answer_reports_each_piece_of_text_and_comes_back_as_one_body()
+    {
+        const string sse =
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"thinking\",\"thought\":true}]}}]}\n\n" +
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}]}\n\n" +
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"}]}}],\"usageMetadata\":{\"promptTokenCount\":7,\"candidatesTokenCount\":2}}\n\n";
+        using var response = new HttpResponseMessage { Content = new StringContent(sse) };
+        var deltas = new AnswerDeltaParser();
+        var shown = new System.Text.StringBuilder();
+
+        var body = await GeminiWorker.ReadStreamAsync(response, line =>
+        {
+            shown.Append(deltas.Feed(line.Text));
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal("Hello", shown.ToString());
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(3, doc.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").GetArrayLength());
+        Assert.Equal(7, doc.RootElement.GetProperty("usageMetadata").GetProperty("promptTokenCount").GetInt32());
+    }
 }

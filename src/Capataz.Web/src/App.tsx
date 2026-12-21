@@ -10,9 +10,10 @@ import { ProjectPicker } from './ProjectPicker';
 import { ProjectsPage } from './ProjectsPage';
 import { Rail } from './Rail';
 import { toggleZen, zen } from './shell';
+import { t } from './i18n';
 import { Sidebar, sideOpen } from './Sidebar';
 import { SettingsScreen } from './settings/SettingsScreen';
-import { isSettingsHash, parseSettingsHash, settingsCategory, settingsHash } from './settings/route';
+import { applySettingsHash, currentSettingsHash, isSettingsHash } from './settings/route';
 import './settings/mode.css';
 import { Stats } from './Stats';
 import { TabBar } from './TabBar';
@@ -35,7 +36,7 @@ const tracksOf = (weights: number[]) => weights.map((w) => `minmax(0,${w}fr)`).j
 const clampShare = (v: number) => Math.min(0.85, Math.max(0.15, v));
 
 export function App() {
-  const panesRef = useRef<HTMLElement>(null);
+  const panesRef = useRef<HTMLDivElement>(null);
 
   // A layout effect, so `window.capataz` already exists when the desktop app sees the page loaded.
   useLayoutEffect(() => installDesktop(start()), []);
@@ -54,18 +55,18 @@ export function App() {
   // The address bar follows the focused session, so a reload (or a shared link) reopens it.
   useSignalEffect(() => {
     const k = focused.value;
-    const t = k ? threadOfKey(k) : null;
+    const thread = k ? threadOfKey(k) : null;
     if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
     else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
     else if (projectsOpen.value && workspaceHubId.value === null) history.replaceState(null, '', PROJECTS_HASH);
     else if (settingsOpen.value) {
       // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
-      const h = settingsHash(settingsCategory.value);
+      const h = currentSettingsHash();
       if (location.hash === h) return;
       if (isSettingsHash(location.hash)) history.replaceState(null, '', h);
       else history.pushState(null, '', h);
     }
-    else if (t) history.replaceState(null, '', '#/fio/' + encodeURIComponent(t.rootId));
+    else if (thread) history.replaceState(null, '', '#/fio/' + encodeURIComponent(thread.rootId));
     else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === PROJECTS_HASH || isSettingsHash(location.hash)) {
       history.replaceState(null, '', location.pathname + location.search);
     }
@@ -75,7 +76,7 @@ export function App() {
     // Batched: the address effect must not see a half-applied route and rewrite the hash.
     const onHash = () => batch(() => {
       const hash = location.hash;
-      if (isSettingsHash(hash)) settingsCategory.value = parseSettingsHash(hash);
+      if (isSettingsHash(hash)) applySettingsHash(hash);
       statsOpen.value = hash === STATS_HASH;
       boardOpen.value = hash === BOARD_HASH;
       projectsOpen.value = hash === PROJECTS_HASH;
@@ -243,7 +244,7 @@ export function App() {
       <Sidebar />
       {sidebarCollapsed.value && !zen.value && <Rail />}
       {!sidebarCollapsed.value && !zen.value && (
-        <div class="side-resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar barra lateral"
+        <div class="side-resizer" role="separator" aria-orientation="vertical" aria-label={t('shell.app.resizeSidebar')}
           style={{ gridColumn: 2, gridRow: 1, cursor: 'col-resize', touchAction: 'none' } as any}
           onPointerDown={startSidebarResize}
           onDblClick={() => {
@@ -256,54 +257,57 @@ export function App() {
         <TabBar />
         {zen.value && (
           <div class="zen-bar">
-            <button type="button" class="zen-btn" title="Sair de só a conversa (Ctrl+.)" onClick={toggleZen}>
-              <Icon name="panelLeft" size={16} /> Mostrar tudo
+            <button type="button" class="zen-btn" title={t('shell.app.exitZen')} onClick={toggleZen}>
+              <Icon name="panelLeft" size={16} /> {t('shell.shared.showAll')}
             </button>
-            <button type="button" class="zen-btn" title="Buscar / comandos (Ctrl+K)" aria-label="Buscar / comandos (Ctrl+K)"
+            <button type="button" class="zen-btn" title={t('shell.shared.searchCommands')} aria-label={t('shell.shared.searchCommands')}
               onClick={() => { paletteOpen.value = true; }}>
               <Icon name="search" size={16} /> Ctrl K
             </button>
           </div>
         )}
+        {/* The app's only main landmark. It repeats the column of .main, so each screen is laid out as a direct child. */}
+        <main style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
-        <main ref={panesRef}
+        <div ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
           style={panesStyle as any}
-          aria-label="Sessões" hidden={statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value || workspaceHubId.value !== null}>
+          role="region" aria-label={t('shell.app.sessions')} hidden={statsOpen.value || boardOpen.value || settingsOpen.value || projectsOpen.value || workspaceHubId.value !== null}>
           {panes.value.map((k) => <Pane key={k} k={k} />)}
           {hasSplit && (
-            <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Redimensionar painéis"
+            <div class="resizer" role="separator" aria-orientation="vertical" aria-label={t('shell.app.resizePanes')}
               onPointerDown={startPrimaryResize}
               onDblClick={() => resetSplitRatios(mode as 'split' | 'spotlight')} />
           )}
           {/* Explicit grid placement on the row splitters keeps the panes' :first-of-type placement intact. */}
           {isSpotlight && spotlightRowWeights.slice(0, -1).map((_, i) => (
             <div key={`spotlight-row-${i}`} class="resizer splitter-row resizer-row" role="separator" aria-orientation="horizontal"
-              aria-label="Redimensionar painéis"
+              aria-label={t('shell.app.resizePanes')}
               style={{ gridColumn: 3, gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'y', 1 + i, 2 + i, spotlightRowWeights, i, setSpotlightRows, () => resetSplitRatios('spotlightRows'))}
               onDblClick={() => resetSplitRatios('spotlightRows')} />
           ))}
           {isGrid && gridColWeights.slice(0, -1).map((_, j) => (
             <div key={`grid-col-${j}`} class="resizer splitter-col resizer-col" role="separator" aria-orientation="vertical"
-              aria-label="Redimensionar painéis"
+              aria-label={t('shell.app.resizePanes')}
               style={{ gridColumn: 2 * j + 2, gridRow: '1 / -1', cursor: 'col-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'x', j, j + 1, gridColWeights, j, setGridCols, () => resetSplitRatios('gridCols'))}
               onDblClick={() => resetSplitRatios('gridCols')} />
           ))}
           {isGrid && gridRowWeights.slice(0, -1).map((_, i) => (
             <div key={`grid-row-${i}`} class="resizer splitter-row resizer-row" role="separator" aria-orientation="horizontal"
-              aria-label="Redimensionar painéis"
+              aria-label={t('shell.app.resizePanes')}
               style={{ gridColumn: '1 / -1', gridRow: 2 * i + 2, cursor: 'row-resize', touchAction: 'none' } as any}
               onPointerDown={(e) => startPairResize(e, 'y', i * gridColsCount, (i + 1) * gridColsCount, gridRowWeights, i, setGridRows, () => resetSplitRatios('gridRows'))}
               onDblClick={() => resetSplitRatios('gridRows')} />
           ))}
-        </main>
+        </div>
         {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
         {projectsOpen.value && workspaceHubId.value === null && <ProjectsPage />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
         {settingsOpen.value && <SettingsScreen />}
+        </main>
       </div>
       <WorkspaceCreateModal />
       <ProjectPicker />

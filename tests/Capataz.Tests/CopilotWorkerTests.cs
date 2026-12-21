@@ -116,6 +116,7 @@ public class CopilotWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Read_only_task_rejects_the_edit_and_passes_deny_tool_write()
     {
         using var dir = new TempDir("capataz-copilot-ro");
@@ -135,6 +136,7 @@ public class CopilotWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Signed_out_copilot_fails_as_an_auth_problem()
     {
         using var dir = new TempDir("capataz-copilot-auth");

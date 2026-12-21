@@ -1,3 +1,4 @@
+import { t, tn, type Key } from './i18n';
 import { newAcpWorker, newMcpServer } from './settings/newEntries';
 import { useEffect, useId, useState } from 'preact/hooks';
 import type { ConfigField } from './types';
@@ -11,13 +12,13 @@ export const isSameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null)
 export function formatValue(v: unknown): string {
   if (v === null || v === undefined) return '—';
   if (typeof v === 'string') return v === '' ? '""' : v;
-  if (typeof v === 'boolean') return v ? 'ligado' : 'desligado';
+  if (typeof v === 'boolean') return v ? t('settings.controls.boolOn') : t('settings.controls.boolOff');
   return JSON.stringify(v);
 }
 
 export function formatDurationPreview(value: number, unit: 's' | 'm' | 'h' | 'd'): string {
   if (!Number.isFinite(value) || value < 0) return '';
-  if (value === 0) return '0 (sem espera / imediato)';
+  if (value === 0) return t('settings.controls.noWait');
   const seconds = unit === 's' ? value : unit === 'm' ? value * 60 : unit === 'h' ? value * 3600 : value * 86400;
   if (seconds < 60) return `${seconds} s`;
   if (seconds < 3600) {
@@ -31,7 +32,7 @@ export function formatDurationPreview(value: number, unit: 's' | 'm' | 'h' | 'd'
     return mins ? `${hrs} h ${mins} min` : `${hrs} h`;
   }
   const days = (seconds / 86400).toFixed(1).replace(/\.0$/, '');
-  return `${days} dias`;
+  return t('settings.controls.days', { n: days });
 }
 
 export function formatBytesPreview(bytes: number): string {
@@ -96,8 +97,8 @@ export function SegmentedControl({ id, label, choices, choiceLabels, value, null
         );
       })}
       {nullable && cur !== '' && !disabled && (
-        <button type="button" class="cfg-seg-btn clear" title="Remover escolha (deixar vazio)"
-          onClick={() => onChange(null)}>Limpar</button>
+        <button type="button" class="cfg-seg-btn clear" title={t('settings.controls.clearChoice')}
+          onClick={() => onChange(null)}>{t('settings.common.clear')}</button>
       )}
     </div>
   );
@@ -115,7 +116,7 @@ function SelectControl({ id, label, choices, choiceLabels, value, nullable, disa
         const v = e.currentTarget.value;
         onChange(v === '' && nullable ? null : v);
       }}>
-      {nullable && <option value="">— Nenhum / padrão —</option>}
+      {nullable && <option value="">{t('settings.controls.noneOrDefault')}</option>}
       {cur && !hasCur && <option value={cur}>{cur}</option>}
       {choices.map((c) => <option key={c} value={c}>{choiceLabels?.[c] ?? c}</option>)}
     </select>
@@ -136,7 +137,7 @@ function RangeNumberControl({ id, label, isRatio, value, min = 0, max = 100, ste
   return (
     <div class="cfg-range">
       <input type="range" min={sliderMin} max={sliderMax} step={sliderStep} disabled={disabled}
-        aria-label={`${label} (controle deslizante)`}
+        aria-label={t('settings.controls.slider', { label })}
         value={sliderVal}
         onInput={(e) => {
           const pct = Number(e.currentTarget.value);
@@ -179,7 +180,8 @@ function UnitNumberControl({ id, label, f, meta, value, disabled, onChange }: {
         : null
     : null;
   const suffix = meta.control === 'duration'
-    ? (meta.durationUnit === 's' ? 'seg' : meta.durationUnit === 'm' ? 'min' : meta.durationUnit === 'h' ? 'horas' : 'dias')
+    ? t(meta.durationUnit === 's' ? 'settings.controls.suffixSeconds' : meta.durationUnit === 'm' ? 'settings.controls.suffixMinutes'
+      : meta.durationUnit === 'h' ? 'settings.controls.suffixHours' : 'settings.controls.suffixDays')
     : meta.control === 'bytes' ? 'bytes'
       : meta.control === 'megabytes' ? 'MB'
         : meta.control === 'currency' ? undefined : meta.unit;
@@ -188,20 +190,20 @@ function UnitNumberControl({ id, label, f, meta, value, disabled, onChange }: {
     const trimmed = raw.trim();
     if (trimmed === '') {
       if (f.nullable) { setErr(null); onChange(null); }
-      else setErr('Informe um número válido.');
+      else setErr(t('settings.controls.needNumber'));
       return;
     }
     const parsed = f.type === 'int' ? Math.trunc(Number(trimmed)) : Number(trimmed);
     if (!Number.isFinite(parsed)) {
-      setErr('Número inválido.');
+      setErr(t('settings.controls.badNumber'));
       return;
     }
     if (meta.min !== undefined && parsed < meta.min) {
-      setErr(`Mínimo permitido: ${meta.min}.`);
+      setErr(t('settings.controls.min', { n: meta.min }));
       return;
     }
     if (meta.max !== undefined && parsed > meta.max) {
-      setErr(`Máximo permitido: ${meta.max}.`);
+      setErr(t('settings.controls.max', { n: meta.max }));
       return;
     }
     setErr(null);
@@ -212,12 +214,12 @@ function UnitNumberControl({ id, label, f, meta, value, disabled, onChange }: {
     <div class="cfg-unit-wrap">
       <div class="cfg-unit-row">
         <div class="cfg-unit-input">
-          {meta.control === 'currency' && <span class="cfg-unit-prefix">US$</span>}
+          {meta.control === 'currency' && <span class="cfg-unit-prefix">{t('settings.controls.currencyPrefix')}</span>}
           <input id={id} class="field cfg-num" type="number"
             min={meta.min} max={meta.max}
             step={f.type === 'int' ? (meta.step ?? 1) : (meta.step ?? 'any')}
             disabled={disabled} aria-label={label} aria-invalid={!!err}
-            placeholder={f.nullable ? 'Sem limite' : undefined}
+            placeholder={f.nullable ? t('settings.controls.noLimit') : undefined}
             value={draft}
             onInput={(e) => {
               const raw = e.currentTarget.value;
@@ -234,7 +236,7 @@ function UnitNumberControl({ id, label, f, meta, value, disabled, onChange }: {
         </div>
         {f.nullable && numeric !== null && !disabled && (
           <button type="button" class="btn btn-sm" onClick={() => { setDraft(''); setErr(null); onChange(null); }}>
-            Sem limite
+            {t('settings.controls.noLimit')}
           </button>
         )}
       </div>
@@ -266,27 +268,27 @@ export function OrderedListControl({ id, label, choices, choiceLabels, value, di
   return (
     <div id={id} class="cfg-list">
       <ol>
-        {value.length === 0 && <li class="muted">lista vazia</li>}
+        {value.length === 0 && <li class="muted">{t('settings.controls.emptyList')}</li>}
         {value.map((item, i) => (
           <li key={`${String(item)}:${i}`}>
             <span class="cfg-list-item">{choiceLabels?.[String(item)] ?? formatValue(item)}</span>
-            <button type="button" class="icon-btn" disabled={disabled || i === 0} title="Subir" aria-label={`Subir ${formatValue(item)}`}
+            <button type="button" class="icon-btn" disabled={disabled || i === 0} title={t('settings.common.up')} aria-label={t('settings.common.upItem', { item: formatValue(item) })}
               onClick={() => move(i, -1)}><span aria-hidden="true">↑</span></button>
-            <button type="button" class="icon-btn" disabled={disabled || i === value.length - 1} title="Descer" aria-label={`Descer ${formatValue(item)}`}
+            <button type="button" class="icon-btn" disabled={disabled || i === value.length - 1} title={t('settings.common.down')} aria-label={t('settings.common.downItem', { item: formatValue(item) })}
               onClick={() => move(i, 1)}><span aria-hidden="true">↓</span></button>
-            <button type="button" class="icon-btn" disabled={disabled} title="Remover" aria-label={`Remover ${formatValue(item)}`}
+            <button type="button" class="icon-btn" disabled={disabled} title={t('settings.common.remove')} aria-label={t('settings.common.removeItem', { item: formatValue(item) })}
               onClick={() => onChange(value.filter((_, k) => k !== i))}><Icon name="close" size={13} /></button>
           </li>
         ))}
       </ol>
       {!disabled && (choices ? free.length > 0 && (
-        <select class="field" aria-label={`Adicionar a ${label}`} value="" onChange={(e) => add(e.currentTarget.value)}>
-          <option value="">Adicionar item…</option>
+        <select class="field" aria-label={t('settings.controls.addTo', { label })} value="" onChange={(e) => add(e.currentTarget.value)}>
+          <option value="">{t('settings.controls.addItem')}</option>
           {free.map((c) => <option key={c} value={c}>{choiceLabels?.[c] ?? c}</option>)}
         </select>
       ) : (
         <div class="cfg-add">
-          <input class="field" placeholder="Novo item" aria-label={`Adicionar a ${label}`} value={draft}
+          <input class="field" placeholder={t('settings.controls.newItem')} aria-label={t('settings.controls.addTo', { label })} value={draft}
             spellcheck={false} autocorrect="off" autocapitalize="none"
             onInput={(e) => setDraft(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -295,7 +297,7 @@ export function OrderedListControl({ id, label, choices, choiceLabels, value, di
                 add(draft);
               }
             }} />
-          <button type="button" class="btn btn-sm" disabled={!draft.trim()} onClick={() => add(draft)}>Adicionar</button>
+          <button type="button" class="btn btn-sm" disabled={!draft.trim()} onClick={() => add(draft)}>{t('settings.controls.add')}</button>
         </div>
       ))}
     </div>
@@ -322,26 +324,26 @@ function SecretKvControl({ id, label, value, disabled, onChange }: {
 
   return (
     <div id={id} class="cfg-kv-secret">
-      <p class="muted cfg-preview">Somente escrita: valores já salvos não são exibidos por segurança. Preencha abaixo para definir/substituir.</p>
+      <p class="muted cfg-preview">{t('settings.controls.kvHint')}</p>
       {pairs.map((row, idx) => (
         <div key={idx} class="cfg-kv-row">
-          <input class="field mono" placeholder="CHAVE" aria-label={`${label} chave ${idx + 1}`}
+          <input class="field mono" placeholder={t('settings.controls.kvKeyPlaceholder')} aria-label={t('settings.controls.kvKey', { label, n: idx + 1 })}
             disabled={disabled} spellcheck={false} autocorrect="off" autocapitalize="none"
             value={row.k} onInput={(e) => emit(pairs.map((r, i) => i === idx ? { ...r, k: e.currentTarget.value } : r))} />
-          <input class="field mono" type={row.show ? 'text' : 'password'} placeholder="Valor secreto"
-            aria-label={`${label} valor ${idx + 1}`} disabled={disabled}
+          <input class="field mono" type={row.show ? 'text' : 'password'} placeholder={t('settings.controls.kvValuePlaceholder')}
+            aria-label={t('settings.controls.kvValue', { label, n: idx + 1 })} disabled={disabled}
             value={row.v} onInput={(e) => emit(pairs.map((r, i) => i === idx ? { ...r, v: e.currentTarget.value } : r))} />
           <button type="button" class="btn btn-sm" aria-pressed={row.show} disabled={disabled}
             onClick={() => setPairs(pairs.map((r, i) => i === idx ? { ...r, show: !r.show } : r))}>
-            {row.show ? 'Ocultar' : 'Mostrar'}
+            {row.show ? t('settings.common.hide') : t('settings.common.show')}
           </button>
-          <button type="button" class="icon-btn" disabled={disabled} aria-label="Remover par"
+          <button type="button" class="icon-btn" disabled={disabled} aria-label={t('settings.controls.kvRemove')}
             onClick={() => emit(pairs.filter((_, i) => i !== idx))}><Icon name="close" size={13} /></button>
         </div>
       ))}
       {!disabled && (
         <button type="button" class="btn btn-sm" onClick={() => setPairs([...pairs, { k: '', v: '', show: false }])}>
-          + Adicionar par
+          {t('settings.controls.kvAdd')}
         </button>
       )}
     </div>
@@ -380,7 +382,7 @@ function JsonControl({ id, label, value, disabled, onChange }: {
             setBad(true);
           }
         }} />
-      {bad && <span class="field-err" role="alert">JSON inválido: corrija antes de salvar.</span>}
+      {bad && <span class="field-err" role="alert">{t('settings.controls.badJson')}</span>}
     </div>
   );
 }
@@ -394,10 +396,10 @@ function TextLikeControl({ id, f, meta, value, disabled, onChange }: {
     return (
       <div class="cfg-secret-inline">
         <input id={id} class="field mono" type={showSecret ? 'text' : 'password'} disabled={disabled}
-          aria-label={meta.label} placeholder="Somente escrita (vazio mantém o atual)"
+          aria-label={meta.label} placeholder={t('settings.controls.writeOnly')}
           value={str} onInput={(e) => onChange(e.currentTarget.value || null)} />
         <button type="button" class="btn btn-sm" aria-pressed={showSecret} disabled={disabled}
-          onClick={() => setShowSecret(!showSecret)}>{showSecret ? 'Ocultar' : 'Mostrar'}</button>
+          onClick={() => setShowSecret(!showSecret)}>{showSecret ? t('settings.common.hide') : t('settings.common.show')}</button>
       </div>
     );
   }
@@ -411,7 +413,7 @@ function TextLikeControl({ id, f, meta, value, disabled, onChange }: {
         <input id={id} class={`field${isIdentifier ? ' mono' : ''}`}
           type={meta.control === 'url' ? 'url' : 'text'}
           disabled={disabled} aria-label={meta.label}
-          placeholder={meta.placeholder ?? (f.nullable ? 'Padrão / vazio' : undefined)}
+          placeholder={meta.placeholder ?? (f.nullable ? t('settings.controls.defaultOrEmpty') : undefined)}
           spellcheck={isIdentifier ? false : undefined}
           autocorrect={isIdentifier ? 'off' : undefined}
           autocapitalize={isIdentifier ? 'none' : undefined}
@@ -421,12 +423,12 @@ function TextLikeControl({ id, f, meta, value, disabled, onChange }: {
             onChange(v === '' && f.nullable ? null : v);
           }} />
         {f.nullable && str !== '' && !disabled && (
-          <button type="button" class="btn btn-sm" onClick={() => onChange(null)}>Limpar</button>
+          <button type="button" class="btn btn-sm" onClick={() => onChange(null)}>{t('settings.common.clear')}</button>
         )}
       </div>
       {envStatus && (
         <span class={`origin-badge ${envStatus === 'defined' ? 't-ok' : 't-warn'}`}>
-          variável {str || '—'}: {envStatus === 'defined' ? 'definida' : 'ausente'}
+          {t(envStatus === 'defined' ? 'settings.controls.envDefined' : 'settings.controls.envMissing', { name: str || '—' })}
         </span>
       )}
     </div>
@@ -539,44 +541,44 @@ export function RouterOrderEditor({ ctx }: { ctx: EditorContext }) {
     <div class="cfg-crud-stack">
       <div class="cfg-two-col">
         <div class="cfg-crud-card">
-          <h4>Tarefas simples</h4>
-          <p class="muted cfg-preview">Workers testados em ordem para mudanças simples.</p>
-          <OrderedListControl id="order-simple" label="Ordem para tarefas simples"
+          <h4>{t('settings.router.simpleTitle')}</h4>
+          <p class="muted cfg-preview">{t('settings.router.simpleHint')}</p>
+          <OrderedListControl id="order-simple" label={t('settings.router.simpleOrder')}
             choices={allWorkers} value={Array.isArray(val.simple) ? val.simple : []}
             disabled={ctx.readOnly} onChange={(next) => updateList('simple', next)} />
         </div>
         <div class="cfg-crud-card">
-          <h4>Tarefas padrão</h4>
-          <p class="muted cfg-preview">Workers testados em ordem para tarefas comuns ou complexas.</p>
-          <OrderedListControl id="order-default" label="Ordem para tarefas padrão"
+          <h4>{t('settings.router.defaultTitle')}</h4>
+          <p class="muted cfg-preview">{t('settings.router.defaultHint')}</p>
+          <OrderedListControl id="order-default" label={t('settings.router.defaultOrder')}
             choices={allWorkers} value={Array.isArray(val.default) ? val.default : []}
             disabled={ctx.readOnly} onChange={(next) => updateList('default', next)} />
         </div>
       </div>
       {f && (f.machine !== null && f.machine !== undefined) && !ctx.readOnly && (
         <div>
-          <button type="button" class="btn btn-sm" onClick={() => ctx.onRevert(f)}>Voltar ordem pra base</button>
+          <button type="button" class="btn btn-sm" onClick={() => ctx.onRevert(f)}>{t('settings.router.revert')}</button>
         </div>
       )}
     </div>
   );
 }
 
-const COMPLEXITY_LABELS: Array<{ key: string; label: string }> = [
-  { key: 'trivial', label: 'Trivial' },
-  { key: 'simple', label: 'Simples' },
-  { key: 'moderate', label: 'Moderada' },
-  { key: 'complex', label: 'Complexa' },
+const COMPLEXITY_LABELS: Array<{ key: string; label: Key }> = [
+  { key: 'trivial', label: 'settings.complexity.trivial' },
+  { key: 'simple', label: 'settings.complexity.simple' },
+  { key: 'moderate', label: 'settings.complexity.moderate' },
+  { key: 'complex', label: 'settings.complexity.complex' },
 ];
 const EFFORT_CHOICES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export function LeadComplexityEditor({ ctx }: { ctx: EditorContext }) {
   return (
     <div class="cfg-crud-card">
-      <p class="muted cfg-preview">Modelo e esforço usados pelo Lead conforme a complexidade estimada pelo roteador.</p>
-      <table class="cfg-table" aria-label="Modelo e esforço por complexidade">
+      <p class="muted cfg-preview">{t('settings.complexity.hint')}</p>
+      <table class="cfg-table" aria-label={t('settings.complexity.table')}>
         <thead>
-          <tr><th>Complexidade</th><th>Modelo</th><th>Esforço</th></tr>
+          <tr><th>{t('settings.complexity.column')}</th><th>{t('settings.common.model')}</th><th>{t('settings.common.effort')}</th></tr>
         </thead>
         <tbody>
           {COMPLEXITY_LABELS.map(({ key, label }) => {
@@ -586,16 +588,16 @@ export function LeadComplexityEditor({ ctx }: { ctx: EditorContext }) {
             const effort = (readEffective(ctx, ePath, '') ?? '') as string;
             return (
               <tr key={key}>
-                <td><strong>{label}</strong></td>
+                <td><strong>{t(label)}</strong></td>
                 <td>
-                  <input class="field mono" aria-label={`Modelo para ${label}`} disabled={ctx.readOnly}
-                    spellcheck={false} value={model} placeholder="padrão"
+                  <input class="field mono" aria-label={t('settings.complexity.modelFor', { label: t(label) })} disabled={ctx.readOnly}
+                    spellcheck={false} value={model} placeholder={t('settings.common.defaultLower')}
                     onInput={(e) => ctx.onSet(mPath, e.currentTarget.value || null)} />
                 </td>
                 <td>
-                  <select class="field" aria-label={`Esforço para ${label}`} disabled={ctx.readOnly}
+                  <select class="field" aria-label={t('settings.complexity.effortFor', { label: t(label) })} disabled={ctx.readOnly}
                     value={effort} onChange={(e) => ctx.onSet(ePath, e.currentTarget.value || null)}>
-                    <option value="">— padrão —</option>
+                    <option value="">{t('settings.complexity.defaultOption')}</option>
                     {EFFORT_CHOICES.map((ef) => <option key={ef} value={ef}>{ef}</option>)}
                   </select>
                 </td>
@@ -667,7 +669,7 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
 
   return (
     <div class="cfg-crud-stack">
-      {names.length === 0 && <p class="muted">Nenhum perfil Antigravity configurado.</p>}
+      {names.length === 0 && <p class="muted">{t('settings.antigravity.empty')}</p>}
       {names.map((name) => {
         const enabled = valOf(name, 'Enabled', true) === true;
         const model = String(valOf(name, 'Model', '') ?? '');
@@ -684,28 +686,28 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
         return (
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
-              <ItemToggle name={name} state={enabled ? 'Ativo' : 'Inativo'} model={model || 'modelo padrão'}
+              <ItemToggle name={name} state={enabled ? t('settings.common.active') : t('settings.common.inactive')} model={model || t('settings.antigravity.defaultModel')}
                 open={open} controls={bodyId} onToggle={() => toggleItem(name)} />
-              <SwitchControl id={`agy-${name}`} label={`Ativar ${name}`} value={enabled} disabled={ctx.readOnly}
+              <SwitchControl id={`agy-${name}`} label={t('settings.common.enableItem', { name })} value={enabled} disabled={ctx.readOnly}
                 onChange={(v) => setProp(name, 'Enabled', v)} />
               {!ctx.readOnly && (
                 <button type="button" class="btn btn-sm" onClick={() => {
                   if (isPendingCreate) ctx.onRemovePending(`Antigravity.Profiles.${name}`);
                   else if (hasMachine && !hasBase) ctx.onDeletePath(`Antigravity.Profiles.${name}`);
                   else ctx.onSet(`Antigravity.Profiles.${name}`, null);
-                }}>Remover</button>
+                }}>{t('settings.common.remove')}</button>
               )}
             </div>
             <div id={bodyId} class="cfg-crud-grid" hidden={!open} style={open ? undefined : { display: 'none' }}>
-              <label>Modelo<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false}
+              <label>{t('settings.common.model')}<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false}
                 onInput={(e) => setProp(name, 'Model', e.currentTarget.value || null)} /></label>
-              <label>Escopo de cota<input class="field mono" disabled={ctx.readOnly} value={scope} spellcheck={false} placeholder="gemini ou claude"
+              <label>{t('settings.antigravity.quotaScope')}<input class="field mono" disabled={ctx.readOnly} value={scope} spellcheck={false} placeholder={t('settings.antigravity.quotaScopePlaceholder')}
                 onInput={(e) => setProp(name, 'QuotaScope', e.currentTarget.value || null)} /></label>
-              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="50"
+              <label>{t('settings.common.costPriority')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="50"
                 onInput={(e) => setProp(name, 'CostRank', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
-              <label>Família<input class="field mono" disabled={ctx.readOnly} value={family} spellcheck={false} placeholder="auto"
+              <label>{t('settings.antigravity.family')}<input class="field mono" disabled={ctx.readOnly} value={family} spellcheck={false} placeholder={t('settings.antigravity.familyPlaceholder')}
                 onInput={(e) => setProp(name, 'ModelFamily', e.currentTarget.value || null)} /></label>
-              <label>Contexto máx. (tokens)<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={maxCtx ?? ''} placeholder="padrão"
+              <label>{t('settings.common.maxContext')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={maxCtx ?? ''} placeholder={t('settings.common.defaultLower')}
                 onInput={(e) => setProp(name, 'MaxContextTokens', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
             </div>
           </div>
@@ -713,10 +715,10 @@ export function AntigravityProfilesEditor({ ctx }: { ctx: EditorContext }) {
       })}
       {!ctx.readOnly && (
         <div class="cfg-add">
-          <input class="field mono" placeholder="Nome do novo perfil (ex: agy-pro)" aria-label="Nome do novo perfil Antigravity"
+          <input class="field mono" placeholder={t('settings.antigravity.newPlaceholder')} aria-label={t('settings.antigravity.newLabel')}
             value={newName} spellcheck={false} onInput={(e) => setNewName(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addProfile(); } }} />
-          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addProfile}>+ Adicionar perfil</button>
+          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addProfile}>{t('settings.antigravity.add')}</button>
         </div>
       )}
     </div>
@@ -759,53 +761,53 @@ export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
         const isPendingCreate = !!getDraftObj(name);
         const open = openItems.has(name);
         const bodyId = `${baseId}-${name}`;
-        const state = enabled === null || enabled === undefined ? 'Padrão'
-          : String(enabled) === 'true' ? 'Ativo' : 'Inativo';
-        const modelList = Array.isArray(models) && models.length > 0 ? models.join(', ') : 'modelo padrão';
+        const state = enabled === null || enabled === undefined ? t('settings.common.default')
+          : String(enabled) === 'true' ? t('settings.common.active') : t('settings.common.inactive');
+        const modelList = Array.isArray(models) && models.length > 0 ? models.join(', ') : t('settings.antigravity.defaultModel');
         return (
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
               <ItemToggle name={name} state={state} model={modelList}
                 open={open} controls={bodyId} onToggle={() => toggleItem(name)} />
               {!ctx.readOnly && isPendingCreate && (
-                <button type="button" class="btn btn-sm" onClick={() => ctx.onRemovePending(`Workers.${name}`)}>Cancelar</button>
+                <button type="button" class="btn btn-sm" onClick={() => ctx.onRemovePending(`Workers.${name}`)}>{t('settings.common.cancel')}</button>
               )}
             </div>
             <div id={bodyId} class="cfg-crud-stack" hidden={!open} style={open ? undefined : { display: 'none' }}>
             <div class="cfg-crud-head">
-              <span class="muted">Ativo</span>
-              <SegmentedControl id={`wk-en-${name}`} label={`Ativo: ${name}`} choices={['padrão', 'true', 'false']}
-                choiceLabels={{ 'padrão': 'Padrão', 'true': 'Ligado', 'false': 'Desligado' }}
-                value={enabled === null || enabled === undefined ? 'padrão' : String(enabled)} disabled={ctx.readOnly}
-                onChange={(v) => setProp(name, 'Enabled', v === 'padrão' ? null : v === 'true')} />
+              <span class="muted">{t('settings.common.active')}</span>
+              <SegmentedControl id={`wk-en-${name}`} label={t('settings.workers.activeOf', { name })} choices={['default', 'true', 'false']}
+                choiceLabels={{ default: t('settings.common.default'), 'true': t('settings.common.on'), 'false': t('settings.common.off') }}
+                value={enabled === null || enabled === undefined ? 'default' : String(enabled)} disabled={ctx.readOnly}
+                onChange={(v) => setProp(name, 'Enabled', v === 'default' ? null : v === 'true')} />
             </div>
             <div class="cfg-crud-grid">
-              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder="catálogo"
+              <label>{t('settings.common.costPriority')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank ?? ''} placeholder={t('settings.workers.catalog')}
                 onInput={(e) => setProp(name, 'CostRank', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
-              <label>Contexto máx. (tokens)<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={maxCtx ?? ''} placeholder="catálogo"
+              <label>{t('settings.common.maxContext')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={maxCtx ?? ''} placeholder={t('settings.workers.catalog')}
                 onInput={(e) => setProp(name, 'MaxContextTokens', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
-              <label>Somente execução direta (sem plano)
+              <label>{t('settings.workers.direct')}
                 <select class="field" disabled={ctx.readOnly} value={direct === null || direct === undefined ? '' : String(direct)}
                   onChange={(e) => setProp(name, 'Direct', e.currentTarget.value === '' ? null : e.currentTarget.value === 'true')}>
-                  <option value="">Padrão do catálogo</option><option value="true">Sim</option><option value="false">Não</option>
+                  <option value="">{t('settings.workers.catalogDefault')}</option><option value="true">{t('settings.workers.yes')}</option><option value="false">{t('settings.workers.no')}</option>
                 </select>
               </label>
-              <label>Elegível para reparo barato (Degrau 1)
+              <label>{t('settings.workers.cheapRepair')}
                 <select class="field" disabled={ctx.readOnly} value={cheapRepair === null || cheapRepair === undefined ? '' : String(cheapRepair)}
                   onChange={(e) => setProp(name, 'CheapRepair', e.currentTarget.value === '' ? null : e.currentTarget.value === 'true')}>
-                  <option value="">Padrão do catálogo</option><option value="true">Sim</option><option value="false">Não</option>
+                  <option value="">{t('settings.workers.catalogDefault')}</option><option value="true">{t('settings.workers.yes')}</option><option value="false">{t('settings.workers.no')}</option>
                 </select>
               </label>
-              <label>Preferido apenas para tarefas simples
+              <label>{t('settings.workers.simpleOnly')}
                 <select class="field" disabled={ctx.readOnly} value={simpleOnly === null || simpleOnly === undefined ? '' : String(simpleOnly)}
                   onChange={(e) => setProp(name, 'SimpleOnly', e.currentTarget.value === '' ? null : e.currentTarget.value === 'true')}>
-                  <option value="">Padrão do catálogo</option><option value="true">Sim</option><option value="false">Não</option>
+                  <option value="">{t('settings.workers.catalogDefault')}</option><option value="true">{t('settings.workers.yes')}</option><option value="false">{t('settings.workers.no')}</option>
                 </select>
               </label>
             </div>
             <div class="cfg-crud-sub">
-              <span class="muted">Modelos (vazio = padrão do catálogo):</span>
-              <OrderedListControl id={`wk-models-${name}`} label={`Modelos de ${name}`}
+              <span class="muted">{t('settings.workers.modelsHint')}</span>
+              <OrderedListControl id={`wk-models-${name}`} label={t('settings.workers.modelsOf', { name })}
                 value={Array.isArray(models) ? models : []} disabled={ctx.readOnly}
                 onChange={(next) => setProp(name, 'Models', next.length > 0 ? next : null)} />
             </div>
@@ -814,7 +816,7 @@ export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
         );
       })}
       {!ctx.readOnly && availableToAdd.length > 0 && (
-        <select class="field" aria-label="Configurar ajuste para worker" value=""
+        <select class="field" aria-label={t('settings.workers.configure')} value=""
           onChange={(e) => {
             const w = e.currentTarget.value;
             if (w) {
@@ -822,7 +824,7 @@ export function WorkersCatalogEditor({ ctx }: { ctx: EditorContext }) {
               toggleItem(w, true);
             }
           }}>
-          <option value="">+ Configurar ajuste de worker…</option>
+          <option value="">{t('settings.workers.configureOption')}</option>
           {availableToAdd.map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
       )}
@@ -858,12 +860,14 @@ export function McpServersEditor({ ctx }: { ctx: EditorContext }) {
 
   return (
     <div class="cfg-crud-stack">
-      {names.length === 0 && <p class="muted">Nenhum servidor MCP cadastrado no catálogo.</p>}
+      {names.length === 0 && <p class="muted">{t('settings.mcp.empty')}</p>}
       {names.map((name) => {
         const type = String(valOf(name, 'Type', 'http') ?? 'http');
         const url = String(valOf(name, 'Url', '') ?? '');
         const command = String(valOf(name, 'Command', '') ?? '');
         const args = valOf(name, 'Args', []) as string[];
+        const readTools = valOf(name, 'ReadTools', []) as string[];
+        const trusted = valOf(name, 'Trusted', false) === true;
         const isStdio = type.toLowerCase() === 'stdio';
         const isPendingCreate = !!getDraftObj(name);
         const hasMachine = ctx.fields.some((f) => f.path.toLowerCase().startsWith(`mcpservers.${name.toLowerCase()}.`) && f.machine != null);
@@ -873,60 +877,73 @@ export function McpServersEditor({ ctx }: { ctx: EditorContext }) {
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
               <strong class="mono">{name}</strong>
-              <SegmentedControl id={`mcp-type-${name}`} label={`Tipo de ${name}`} choices={['http', 'sse', 'stdio']}
-                choiceLabels={{ http: 'HTTP', sse: 'SSE', stdio: 'Stdio (local)' }}
+              <SegmentedControl id={`mcp-type-${name}`} label={t('settings.mcp.typeOf', { name })} choices={['http', 'sse', 'stdio']}
+                choiceLabels={{ http: 'HTTP', sse: 'SSE', stdio: t('settings.mcp.stdio') }}
                 value={type} disabled={ctx.readOnly} onChange={(v) => setProp(name, 'Type', v)} />
               {!ctx.readOnly && (
                 <button type="button" class="btn btn-sm" onClick={() => {
                   if (isPendingCreate) ctx.onRemovePending(`McpServers.${name}`);
                   else if (hasMachine && !hasBase) ctx.onDeletePath(`McpServers.${name}`);
                   else ctx.onSet(`McpServers.${name}`, null);
-                }}>Remover</button>
+                }}>{t('settings.common.remove')}</button>
               )}
             </div>
             {!isStdio ? (
               <>
-                <label class="cfg-crud-full">URL do servidor
+                <label class="cfg-crud-full">{t('settings.mcp.url')}
                   <input class="field mono" type="url" disabled={ctx.readOnly} value={url} spellcheck={false}
-                    placeholder="https://mcp.exemplo.com/mcp"
+                    placeholder={t('settings.mcp.urlPlaceholder')}
                     onInput={(e) => setProp(name, 'Url', e.currentTarget.value || null)} />
                 </label>
                 <div class="cfg-crud-sub">
-                  <span class="muted">Headers HTTP (somente escrita):</span>
-                  <SecretKvControl id={`mcp-hdr-${name}`} label={`Headers de ${name}`}
+                  <span class="muted">{t('settings.mcp.headersHint')}</span>
+                  <SecretKvControl id={`mcp-hdr-${name}`} label={t('settings.mcp.headersOf', { name })}
                     value={valOf(name, 'Headers', null)} disabled={ctx.readOnly}
                     onChange={(v) => setProp(name, 'Headers', v)} />
                 </div>
               </>
             ) : (
               <>
-                <label class="cfg-crud-full">Executável / Comando
+                <label class="cfg-crud-full">{t('settings.mcp.command')}
                   <input class="field mono" disabled={ctx.readOnly} value={command} spellcheck={false} placeholder="npx"
                     onInput={(e) => setProp(name, 'Command', e.currentTarget.value || null)} />
                 </label>
                 <div class="cfg-crud-sub">
-                  <span class="muted">Argumentos:</span>
-                  <OrderedListControl id={`mcp-args-${name}`} label={`Argumentos de ${name}`}
+                  <span class="muted">{t('settings.common.arguments')}</span>
+                  <OrderedListControl id={`mcp-args-${name}`} label={t('settings.common.argumentsOf', { name })}
                     value={Array.isArray(args) ? args : []} disabled={ctx.readOnly}
                     onChange={(next) => setProp(name, 'Args', next)} />
                 </div>
                 <div class="cfg-crud-sub">
-                  <span class="muted">Variáveis de ambiente (somente escrita):</span>
-                  <SecretKvControl id={`mcp-env-${name}`} label={`Env de ${name}`}
+                  <span class="muted">{t('settings.mcp.envHint')}</span>
+                  <SecretKvControl id={`mcp-env-${name}`} label={t('settings.mcp.envOf', { name })}
                     value={valOf(name, 'Env', null)} disabled={ctx.readOnly}
                     onChange={(v) => setProp(name, 'Env', v)} />
                 </div>
               </>
+            )}
+            <div class="cfg-crud-sub">
+              <span class="muted">{t('settings.mcp.trustHint')}</span>
+              <SwitchControl id={`mcp-trusted-${name}`} label={t('settings.mcp.trust', { name })} value={trusted}
+                disabled={ctx.readOnly} onChange={(v) => setProp(name, 'Trusted', v)} />
+            </div>
+            {!trusted && (
+              <div class="cfg-crud-sub">
+                <span class="muted">{t('settings.mcp.readHint')}</span>
+                <OrderedListControl id={`mcp-read-${name}`} label={t('settings.mcp.readOf', { name })}
+                  value={Array.isArray(readTools) ? readTools : []} disabled={ctx.readOnly}
+                  onChange={(next) => setProp(name, 'ReadTools', next)} />
+              </div>
             )}
           </div>
         );
       })}
       {!ctx.readOnly && (
         <div class="cfg-add">
-          <input class="field mono" placeholder="Nome do servidor MCP (ex: context7)" aria-label="Nome do novo servidor MCP"
+          <input class="field mono" placeholder={t('settings.mcp.newPlaceholder')} aria-label={t('settings.mcp.newLabel')}
             value={newName} spellcheck={false} onInput={(e) => setNewName(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addServer(); } }} />
-          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addServer}>+ Adicionar servidor MCP</button>
+          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addServer}>{t('settings.mcp.add')}</button>
         </div>
       )}
     </div>
@@ -961,7 +978,7 @@ export function AcpWorkersEditor({ ctx }: { ctx: EditorContext }) {
 
   return (
     <div class="cfg-crud-stack">
-      {names.length === 0 && <p class="muted">Nenhum worker ACP customizado cadastrado.</p>}
+      {names.length === 0 && <p class="muted">{t('settings.acp.empty')}</p>}
       {names.map((name) => {
         const enabled = valOf(name, 'Enabled', true) === true;
         const executable = String(valOf(name, 'Executable', '') ?? '');
@@ -978,39 +995,39 @@ export function AcpWorkersEditor({ ctx }: { ctx: EditorContext }) {
           <div key={name} class="cfg-crud-card">
             <div class="cfg-crud-head">
               <strong class="mono">{name}</strong>
-              <SwitchControl id={`acp-en-${name}`} label={`Ativar ${name}`} value={enabled} disabled={ctx.readOnly}
+              <SwitchControl id={`acp-en-${name}`} label={t('settings.common.enableItem', { name })} value={enabled} disabled={ctx.readOnly}
                 onChange={(v) => setProp(name, 'Enabled', v)} />
               {!ctx.readOnly && (
                 <button type="button" class="btn btn-sm" onClick={() => {
                   if (isPendingCreate) ctx.onRemovePending(`AcpWorkers.${name}`);
                   else if (hasMachine && !hasBase) ctx.onDeletePath(`AcpWorkers.${name}`);
                   else ctx.onSet(`AcpWorkers.${name}`, null);
-                }}>Remover</button>
+                }}>{t('settings.common.remove')}</button>
               )}
             </div>
             <div class="cfg-crud-grid">
-              <label>Executável<input class="field mono" disabled={ctx.readOnly} value={executable} spellcheck={false}
+              <label>{t('settings.common.executable')}<input class="field mono" disabled={ctx.readOnly} value={executable} spellcheck={false}
                 onInput={(e) => setProp(name, 'Executable', e.currentTarget.value)} /></label>
-              <label>Modelo<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false} placeholder="opcional"
+              <label>{t('settings.common.model')}<input class="field mono" disabled={ctx.readOnly} value={model} spellcheck={false} placeholder={t('settings.acp.optional')}
                 onInput={(e) => setProp(name, 'Model', e.currentTarget.value || null)} /></label>
-              <label>Prioridade de custo<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank}
+              <label>{t('settings.common.costPriority')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={costRank}
                 onInput={(e) => setProp(name, 'CostRank', Math.trunc(Number(e.currentTarget.value || 20)))} /></label>
-              <label>Timeout (seg)<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={timeout ?? ''} placeholder="padrão"
+              <label>{t('settings.acp.timeout')}<input class="field cfg-num" type="number" disabled={ctx.readOnly} value={timeout ?? ''} placeholder={t('settings.common.defaultLower')}
                 onInput={(e) => setProp(name, 'TimeoutSeconds', e.currentTarget.value === '' ? null : Math.trunc(Number(e.currentTarget.value)))} /></label>
               <label class="cfg-check">
                 <input type="checkbox" disabled={ctx.readOnly} checked={pooled}
-                  onChange={(e) => setProp(name, 'Pooled', e.currentTarget.checked)} /> Manter processo aquecido (Pooled)
+                  onChange={(e) => setProp(name, 'Pooled', e.currentTarget.checked)} /> {t('settings.acp.pooled')}
               </label>
             </div>
             <div class="cfg-crud-sub">
-              <span class="muted">Argumentos:</span>
-              <OrderedListControl id={`acp-args-${name}`} label={`Argumentos de ${name}`}
+              <span class="muted">{t('settings.common.arguments')}</span>
+              <OrderedListControl id={`acp-args-${name}`} label={t('settings.common.argumentsOf', { name })}
                 value={Array.isArray(args) ? args : []} disabled={ctx.readOnly}
                 onChange={(next) => setProp(name, 'Arguments', next)} />
             </div>
             <div class="cfg-crud-sub">
-              <span class="muted">Ambiente (somente escrita):</span>
-              <SecretKvControl id={`acp-env-${name}`} label={`Ambiente de ${name}`}
+              <span class="muted">{t('settings.acp.envHint')}</span>
+              <SecretKvControl id={`acp-env-${name}`} label={t('settings.acp.envOf', { name })}
                 value={valOf(name, 'Environment', null)} disabled={ctx.readOnly}
                 onChange={(v) => setProp(name, 'Environment', v)} />
             </div>
@@ -1019,10 +1036,10 @@ export function AcpWorkersEditor({ ctx }: { ctx: EditorContext }) {
       })}
       {!ctx.readOnly && (
         <div class="cfg-add">
-          <input class="field mono" placeholder="Nome do worker ACP (ex: goose)" aria-label="Nome do novo worker ACP"
+          <input class="field mono" placeholder={t('settings.acp.newPlaceholder')} aria-label={t('settings.acp.newLabel')}
             value={newName} spellcheck={false} onInput={(e) => setNewName(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addWorker(); } }} />
-          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addWorker}>+ Adicionar worker ACP</button>
+          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={addWorker}>{t('settings.acp.add')}</button>
         </div>
       )}
     </div>
@@ -1052,29 +1069,29 @@ export function DependencySyncRulesEditor({ ctx }: { ctx: EditorContext }) {
   return (
     <div class="cfg-crud-stack">
       <div class="cfg-crud-head">
-        <span class="muted">{usingDefaults ? 'Usando regras padrão embutidas (npm e pnpm).' : `${rules.length} regra(s) personalizada(s).`}</span>
+        <span class="muted">{usingDefaults ? t('settings.sync.defaults') : tn('settings.sync.custom', rules.length)}</span>
         {!usingDefaults && !ctx.readOnly && (
-          <button type="button" class="btn btn-sm" onClick={() => setRules(null)}>Restaurar padrão</button>
+          <button type="button" class="btn btn-sm" onClick={() => setRules(null)}>{t('settings.common.restoreDefault')}</button>
         )}
       </div>
       {rules.map((r, i) => (
         <div key={i} class="cfg-crud-card">
           <div class="cfg-crud-grid">
-            <label>Manifesto<input class="field mono" disabled={ctx.readOnly} value={r.manifest} spellcheck={false} placeholder="package.json"
+            <label>{t('settings.sync.manifest')}<input class="field mono" disabled={ctx.readOnly} value={r.manifest} spellcheck={false} placeholder="package.json"
               onInput={(e) => setRules(rules.map((x, k) => k === i ? { ...x, manifest: e.currentTarget.value } : x))} /></label>
-            <label>Lockfile<input class="field mono" disabled={ctx.readOnly} value={r.lockfile} spellcheck={false} placeholder="package-lock.json"
+            <label>{t('settings.sync.lockfile')}<input class="field mono" disabled={ctx.readOnly} value={r.lockfile} spellcheck={false} placeholder="package-lock.json"
               onInput={(e) => setRules(rules.map((x, k) => k === i ? { ...x, lockfile: e.currentTarget.value } : x))} /></label>
-            <label class="cfg-crud-full">Comando<input class="field mono" disabled={ctx.readOnly} value={r.command} spellcheck={false}
+            <label class="cfg-crud-full">{t('settings.common.command')}<input class="field mono" disabled={ctx.readOnly} value={r.command} spellcheck={false}
               onInput={(e) => setRules(rules.map((x, k) => k === i ? { ...x, command: e.currentTarget.value } : x))} /></label>
           </div>
           {!ctx.readOnly && (
-            <button type="button" class="btn btn-sm" onClick={() => setRules(rules.filter((_, k) => k !== i))}>Remover regra</button>
+            <button type="button" class="btn btn-sm" onClick={() => setRules(rules.filter((_, k) => k !== i))}>{t('settings.sync.removeRule')}</button>
           )}
         </div>
       ))}
       {!ctx.readOnly && (
         <button type="button" class="btn btn-sm" onClick={() => setRules([...rules, { manifest: '', lockfile: '', command: '' }])}>
-          + Adicionar regra
+          {t('settings.sync.addRule')}
         </button>
       )}
     </div>
@@ -1109,33 +1126,33 @@ export function NotifiersEditor({ ctx }: { ctx: EditorContext }) {
   return (
     <div class="cfg-crud-stack">
       <p class="muted cfg-preview">
-        Por segurança, URLs e headers salvos em webhooks não são exibidos após gravar (somente escrita). Ao adicionar/editar aqui e salvar, a lista de webhooks da máquina será substituída pela lista abaixo.
+        {t('settings.notifiers.hint')}
       </p>
       {items.map((item, i) => (
         <div key={i} class="cfg-crud-card">
           <div class="cfg-crud-head">
-            <input class="field" placeholder="Nome (ex: discord-equipe)" aria-label={`Nome do webhook ${i + 1}`}
+            <input class="field" placeholder={t('settings.notifiers.namePlaceholder')} aria-label={t('settings.notifiers.nameOf', { n: i + 1 })}
               disabled={ctx.readOnly} value={item.name}
               onInput={(e) => update(items.map((x, k) => k === i ? { ...x, name: e.currentTarget.value } : x))} />
-            <SegmentedControl id={`wh-fmt-${i}`} label={`Formato do webhook ${i + 1}`}
+            <SegmentedControl id={`wh-fmt-${i}`} label={t('settings.notifiers.formatOf', { n: i + 1 })}
               choices={['json', 'discord', 'slack']} choiceLabels={{ json: 'JSON', discord: 'Discord', slack: 'Slack' }}
               value={item.format} disabled={ctx.readOnly}
               onChange={(v) => update(items.map((x, k) => k === i ? { ...x, format: v as 'json' | 'discord' | 'slack' } : x))} />
             {!ctx.readOnly && (
-              <button type="button" class="btn btn-sm" onClick={() => update(items.filter((_, k) => k !== i))}>Remover</button>
+              <button type="button" class="btn btn-sm" onClick={() => update(items.filter((_, k) => k !== i))}>{t('settings.common.remove')}</button>
             )}
           </div>
           <div class="cfg-secret-inline">
             <input class="field mono" type={showUrls[i] ? 'text' : 'password'} placeholder="https://discord.com/api/webhooks/..."
-              aria-label={`URL do webhook ${i + 1}`} disabled={ctx.readOnly} value={item.url} spellcheck={false}
+              aria-label={t('settings.notifiers.urlOf', { n: i + 1 })} disabled={ctx.readOnly} value={item.url} spellcheck={false}
               onInput={(e) => update(items.map((x, k) => k === i ? { ...x, url: e.currentTarget.value } : x))} />
             <button type="button" class="btn btn-sm" aria-pressed={!!showUrls[i]}
               onClick={() => setShowUrls({ ...showUrls, [i]: !showUrls[i] })}>
-              {showUrls[i] ? 'Ocultar' : 'Mostrar'}
+              {showUrls[i] ? t('settings.common.hide') : t('settings.common.show')}
             </button>
           </div>
           <div class="cfg-crud-head">
-            <span class="muted">Eventos:</span>
+            <span class="muted">{t('settings.notifiers.events')}</span>
             {NOTIFIER_EVENTS.map((ev) => (
               <label key={ev} class="cfg-check">
                 <input type="checkbox" disabled={ctx.readOnly} checked={item.events.includes(ev)}
@@ -1146,12 +1163,12 @@ export function NotifiersEditor({ ctx }: { ctx: EditorContext }) {
                   }} /> {ev}
               </label>
             ))}
-            <label>Timeout (s)
+            <label>{t('settings.notifiers.timeout')}
               <input class="field cfg-num" type="number" min={1} max={120} disabled={ctx.readOnly} value={item.timeoutSeconds}
                 onInput={(e) => update(items.map((x, k) => k === i ? { ...x, timeoutSeconds: Math.trunc(Number(e.currentTarget.value || 10)) } : x))} />
             </label>
           </div>
-          <SecretKvControl id={`wh-hdr-${i}`} label={`Headers do webhook ${i + 1}`} value={item.headers} disabled={ctx.readOnly}
+          <SecretKvControl id={`wh-hdr-${i}`} label={t('settings.notifiers.headersOf', { n: i + 1 })} value={item.headers} disabled={ctx.readOnly}
             onChange={(hdr) => update(items.map((x, k) => k === i ? { ...x, headers: hdr ?? {} } : x))} />
         </div>
       ))}
@@ -1159,11 +1176,11 @@ export function NotifiersEditor({ ctx }: { ctx: EditorContext }) {
         {!ctx.readOnly && (
           <button type="button" class="btn btn-sm"
             onClick={() => update([...items, { name: 'webhook', url: '', format: 'json', events: [...NOTIFIER_EVENTS], timeoutSeconds: 10, headers: {} }])}>
-            + Configurar novo webhook
+            {t('settings.notifiers.add')}
           </button>
         )}
         {f && !ctx.readOnly && (
-          <button type="button" class="btn btn-sm" onClick={() => ctx.onRevert(f)}>Remover webhooks da máquina</button>
+          <button type="button" class="btn btn-sm" onClick={() => ctx.onRevert(f)}>{t('settings.notifiers.removeAll')}</button>
         )}
       </div>
     </div>

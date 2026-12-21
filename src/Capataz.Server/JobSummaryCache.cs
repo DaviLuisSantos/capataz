@@ -36,7 +36,10 @@ public sealed class JobSummaryCache : IDisposable
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private volatile bool _loaded;
 
-    public JobSummaryCache(IEventStore store, TaskEventHub hub, TimeProvider? time = null)
+    public JobSummaryCache(
+        IEventStore store,
+        TaskEventHub hub,
+        TimeProvider time)
     {
         _store = store;
         _time = time ?? TimeProvider.System;
@@ -140,7 +143,8 @@ public sealed class JobSummaryCache : IDisposable
         new(s.Id, s.Status, s.RepoPath, s.Prompt, s.EstimatedCostUsd, s.DurationMs, s.CreatedAt, s.IsTerminal,
             s.Reason, s.FailureKind, s.SkipPlan, s.Unverified, s.EscalatedTo,
             s.ContinuesFrom, s.IntegrationBranch, s.Question, s.Warning, s.Decision, s.NoChanges,
-            s.Partial, s.ContextCut, s.Behind, s.Merged, s.Discarded, s.WorkspaceId, s.Chat);
+            s.Partial, s.ContextCut, s.Behind, s.Merged, s.Discarded, s.WorkspaceId, s.Chat,
+            s.WaitingApproval);
 
     public void Dispose()
     {

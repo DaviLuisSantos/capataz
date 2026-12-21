@@ -1,6 +1,4 @@
 using System.Text.Json;
-using Capataz.Core.Budget;
-using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -119,7 +117,10 @@ public sealed class DshRunAccumulator(ModelPrice? price = null)
 /// Runs `dsh --profile headless --json ...` with the prompt on stdin. With <paramref name="balance"/>, an account read as
 /// empty fails the run at once, before dsh starts, with the same reason the provider would give.
 /// </summary>
-public sealed class DshWorker(DshOptions options, TimeProvider? time = null, IWorkerBalance? balance = null)
+public sealed class DshWorker(
+    DshOptions options,
+    TimeProvider time,
+    IWorkerBalance balance)
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     /// <summary>Reason of a run refused by the balance check; it matches <see cref="WorkerFailures.SaysOutOfCredit"/>.</summary>
@@ -164,7 +165,7 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null, IWo
             string[] patchArgs = [];
             if (patchPath is not null)
             {
-                await File.WriteAllTextAsync(patchPath, DshLead.PatchYaml(model!), cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(patchPath, PatchYaml(model!), cancellationToken).ConfigureAwait(false);
                 patchArgs = ["--patch", patchPath];
             }
 
@@ -194,6 +195,9 @@ public sealed class DshWorker(DshOptions options, TimeProvider? time = null, IWo
             }
         }
     }
+
+    internal static string PatchYaml(string model) =>
+        "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: " + model + "\n";
 
     private async Task<WorkerResult> RunCoreAsync(
         ProcessSpec spec,

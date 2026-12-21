@@ -29,7 +29,8 @@ public sealed record JobSummary(
     bool Merged = false,
     bool Discarded = false,
     string? WorkspaceId = null,
-    bool Chat = false);
+    bool Chat = false,
+    bool WaitingApproval = false);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);
@@ -79,3 +80,11 @@ public sealed record KeySpendDto(
     decimal? LimitUsd,
     decimal? LimitRemainingUsd,
     decimal LocalSpentUsd);
+
+/// <summary><c>GET /admin/update/available</c>: the running version against the newest release of the channel.</summary>
+public sealed record UpdateAvailability(
+    string Current,
+    string? Latest,
+    string Channel,
+    bool Available,
+    DateTimeOffset? CheckedAt);

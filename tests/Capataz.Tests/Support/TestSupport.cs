@@ -9,6 +9,7 @@ using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests.Support;
@@ -54,7 +55,49 @@ public sealed class TempGitRepo : IDisposable
     public string Path => _dir.Path;
     public string InitialCommit { get; private set; } = "";
 
+    /// <summary>
+    /// One repository made with git, copied by every <see cref="CreateAsync"/>: making one takes five git processes, and
+    /// hundreds of tests need one.
+    /// </summary>
+    private static readonly Lazy<Task<TempGitRepo>> Template = new(() =>
+    {
+        // Process exit, not a test, ends its life.
+        var template = BuildAsync();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (template.IsCompletedSuccessfully)
+                template.Result.Dispose();
+        };
+        return template;
+    });
+
     public static async Task<TempGitRepo> CreateAsync()
+    {
+        var template = await Template.Value;
+        var repo = new TempGitRepo { InitialCommit = template.InitialCommit };
+        Copy(new DirectoryInfo(template.Path), repo.Path);
+        // The index records inode and change time, which a copy cannot keep outside Windows.
+        if (!OperatingSystem.IsWindows())
+            await repo.Git.RunCheckedAsync(repo.Path, ["update-index", "-q", "--refresh"]);
+        return repo;
+    }
+
+    private static void Copy(DirectoryInfo from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in from.EnumerateFiles())
+        {
+            var target = System.IO.Path.Combine(to, file.Name);
+            file.CopyTo(target);
+            // The index compares the creation time on Windows: without it git would take the copy for a changed file.
+            if (OperatingSystem.IsWindows() && !file.IsReadOnly)
+                File.SetCreationTimeUtc(target, file.CreationTimeUtc);
+        }
+        foreach (var dir in from.EnumerateDirectories())
+            Copy(dir, System.IO.Path.Combine(to, dir.Name));
+    }
+
+    private static async Task<TempGitRepo> BuildAsync()
     {
         var repo = new TempGitRepo();
         // Same as `init -b main`, which git before 2.28 does not know.
@@ -65,6 +108,8 @@ public sealed class TempGitRepo : IDisposable
         await repo.Git.RunCheckedAsync(repo.Path,
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"]);
         repo.InitialCommit = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        foreach (var sample in Directory.EnumerateFiles(System.IO.Path.Combine(repo.Path, ".git", "hooks"), "*.sample"))
+            File.Delete(sample);
         return repo;
     }
 
@@ -147,6 +192,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             dataDirectory = _ownedDir.Path;
         }
         DataDirectory = dataDirectory;
+        TestDb.Seed(new DataPaths(dataDirectory).DatabasePath);
     }
 
     public string DataDirectory { get; }
@@ -214,10 +260,12 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
             // worker: the tests must not depend on the hour they run at.
             services.Configure<CapatazOptions>(o => o.Dsh.Price.PeakWindowsUtc = []);
             // The usage readers would run the real CLIs, also at startup: these answer nothing readable.
-            services.AddSingleton(new ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
+            services.AddSingleton(Build.ClaudeUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             services.AddSingleton(new CodexUsageReader(_ => Task.FromResult(""), TimeProvider.System));
             // The default limit of a few seconds drops the warning on a loaded machine.
             services.AddSingleton(new RemoteChecker(TimeProvider.System, limit: TestTimeouts.Flow));
+            // No test may depend on the network: every MCP host counts as reachable.
+            services.AddSingleton(new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)));
             services.AddSingleton<ILead>(Lead);
             services.AddSingleton<IWorker>(FixWorker);
             services.AddSingleton<IWorker>(StubbornWorker);
@@ -246,8 +294,11 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
-            _ownedDir?.Dispose();
+        if (!disposing || _ownedDir is null)
+            return;
+        // A pooled connection keeps the database open, and the folder could not be deleted: two seconds of retries a test.
+        SqliteConnection.ClearAllPools();
+        _ownedDir.Dispose();
     }
 }
 
@@ -297,7 +348,7 @@ public static class ApiExtensions
                 return task;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Task {id} stuck in {task.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
@@ -308,7 +359,7 @@ public static class ApiExtensions
     public static Task<List<SseFrame>> ReadEventsAsync(this HttpClient client, string id, int? lastEventId = null) =>
         client.ReadSseAsync($"/tasks/{id}/events", lastEventId);
 
-    private static async Task<List<SseFrame>> ReadSseAsync(this HttpClient client, string url, long? lastEventId)
+    private static async Task<List<SseFrame>> ReadSseAsync(this HttpClient client, string url, long? lastEventId, Action? onConnected = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (lastEventId is { } last)
@@ -317,6 +368,7 @@ public static class ApiExtensions
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        onConnected?.Invoke();
 
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
         var frames = new List<SseFrame>();
@@ -359,7 +411,7 @@ public static class ApiExtensions
                 return job;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Job {id} stuck in {job.Status}.");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
@@ -367,8 +419,8 @@ public static class ApiExtensions
         client.WaitForJobAsync(id, j => j.IsTerminal);
 
     /// <summary>Reads the job's SSE stream until the server closes it.</summary>
-    public static Task<List<SseFrame>> ReadJobEventsAsync(this HttpClient client, string id, long? lastEventId = null) =>
-        client.ReadSseAsync($"/jobs/{id}/events", lastEventId);
+    public static Task<List<SseFrame>> ReadJobEventsAsync(this HttpClient client, string id, long? lastEventId = null, Action? onConnected = null) =>
+        client.ReadSseAsync($"/jobs/{id}/events", lastEventId, onConnected);
 
     public static IEnumerable<string> DurableTypes(this IEnumerable<SseFrame> frames) =>
         // The route shadow comparison is a diagnostic record, not a step of the job.

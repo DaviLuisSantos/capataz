@@ -62,7 +62,7 @@ public sealed class OllamaIntegrationTests
             Task.FromResult(new BudgetStatus("2026-12", 0, null, 0, 0, 40, 0, 150, false, false));
     }
 
-    private static WorkerCatalog Catalog(IBudgetGuard? budget = null) => new(
+    private static WorkerCatalog Catalog(IBudgetGuard? budget = null) => Build.WorkerCatalog(
         new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Options.Create(new CapatazOptions()), null, budget);
 
@@ -89,7 +89,7 @@ public sealed class OllamaIntegrationTests
             };
         });
 
-        var client = new OllamaClient(
+        var client = Build.OllamaClient(
             Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = true, Model = "qwen3:8b" } }),
             new HttpClient(handler));
 
@@ -123,7 +123,7 @@ public sealed class OllamaIntegrationTests
             }));
         var opts = Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = true } });
 
-        var httpFail = await new OllamaClient(opts, new HttpClient(errorHandler))
+        var httpFail = await Build.OllamaClient(opts, new HttpClient(errorHandler))
             .ChatAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
 
         Assert.Null(httpFail.Content);
@@ -134,7 +134,7 @@ public sealed class OllamaIntegrationTests
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
             return new HttpResponseMessage(HttpStatusCode.OK);
         });
-        var timedOut = await new OllamaClient(opts, new HttpClient(slowHandler))
+        var timedOut = await Build.OllamaClient(opts, new HttpClient(slowHandler))
             .ChatAsync("hi", null, TimeSpan.FromMilliseconds(50), CancellationToken.None);
 
         Assert.Null(timedOut.Content);
@@ -155,7 +155,7 @@ public sealed class OllamaIntegrationTests
                 180,
                 null),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "ollama", Executable = "missing-claude" },
             Catalog(budget), budget, ollama: ollama);
 
@@ -183,7 +183,7 @@ public sealed class OllamaIntegrationTests
                 90,
                 null),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "claude", Fallback = "ollama" },
             Catalog(budget), budget, ollama: ollama);
 
@@ -199,7 +199,7 @@ public sealed class OllamaIntegrationTests
     public async Task Router_with_ollama_provider_falls_back_to_rules_when_ollama_fails()
     {
         var ollama = new FakeOllamaClient { Handler = (_, _) => new OllamaResponse(null, null, 10, "connection refused") };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "ollama" },
             Catalog(), ollama: ollama);
 
@@ -230,7 +230,7 @@ public sealed class OllamaIntegrationTests
                 210,
                 null),
         };
-        var critic = new DiffCritic(Options.Create(opts), ollama: ollama);
+        var critic = Build.DiffCritic(Options.Create(opts), ollama: ollama);
         var review = await critic.ReviewAsync(
             new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "dsh"), CancellationToken.None);
 
@@ -256,11 +256,11 @@ public sealed class OllamaIntegrationTests
             [new("c1", "codex", "D1"), new("c2", "claude", "D2"), new("c3", "dsh", "D3")],
             ["codex", "claude", "dsh"]);
 
-        var disabled = new RaceTieJudge(Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = false } }), Runner);
+        var disabled = Build.RaceTieJudge(Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = false } }), Runner);
         Assert.Null(await disabled.PickAsync(request, CancellationToken.None));
         Assert.Empty(seenProviders);
 
-        var enabled = new RaceTieJudge(Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = true } }), Runner);
+        var enabled = Build.RaceTieJudge(Options.Create(new CapatazOptions { Ollama = new OllamaOptions { Enabled = true } }), Runner);
         var verdict = await enabled.PickAsync(request, CancellationToken.None);
 
         Assert.NotNull(verdict);
@@ -280,14 +280,22 @@ public sealed class OllamaIntegrationTests
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
 
         var events = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var memory = new SqliteRepoMemoryStore(factory);
 
+        // Real repositories: a lesson has to cite a file that exists in the commit of the job.
+        using var repo = await TempGitRepo.CreateAsync();
+        using var repo2 = await TempGitRepo.CreateAsync();
+
         await events.AppendAsync("j1", JobEventTypes.JobCreated,
-            new JobCreated("/repo/app", "Fix null check", "dotnet test", null, ["dsh"], "HEAD", "abc", false),
+            new JobCreated(repo.Path, "Fix null check", "dotnet test", null, ["dsh"], "HEAD", repo.InitialCommit, false),
             new EventScope("j1", null));
+        await events.AppendAsync("j1", JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("main", "task-main", "dsh", "br-main", []), new EventScope("j1", "main"));
+        await events.AppendAsync("j1", EventTypes.ChangesCommitted,
+            new ChangesCommitted(repo.InitialCommit, ["README.md"]), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairStarted,
             new RepairStarted("subtask:main", 1, 1, "dsh", "test_failed"), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairFinished,
@@ -298,6 +306,8 @@ public sealed class OllamaIntegrationTests
         await events.AppendAsync("j1", JobEventTypes.RepairFinished,
             new RepairFinished("subtask:main", 2, 1, true, "claude", null, 0.1m, 120, null),
             new EventScope("j1", "main"));
+        await events.AppendAsync("j1", JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(true, 0, false, []), new EventScope("j1", null));
         await events.AppendAsync("j1", JobEventTypes.JobCompleted,
             new JobCompleted(true, ["main"], []), new EventScope("j1", null));
 
@@ -313,31 +323,38 @@ public sealed class OllamaIntegrationTests
                 new TokenUsage(100, 0, 0, 25, 0), 50, null),
         };
 
-        await new RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, ollama)
+        await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, ollama)
             .ConsolidateAsync("j1", CancellationToken.None);
 
-        var items = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app"), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
+        var items = await memory.RelevantAsync(ArmStatistics.RepoKey(repo.Path), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
         Assert.Contains(items, i => i.Polarity == "negative" && i.Text.Contains("Parser lança NullReferenceException"));
         Assert.Contains(items, i => i.Polarity == "positive" && i.Text.Contains("Validar null antes de parsear"));
 
-        // On Ollama failure, deterministic templates are still written.
+        // On Ollama failure, the blocking finding of the critic is still written.
         await events.AppendAsync("j2", JobEventTypes.JobCreated,
-            new JobCreated("/repo/app2", "Fix build", "dotnet test", null, ["dsh"], "HEAD", "abc", false),
+            new JobCreated(repo2.Path, "Fix build", "dotnet test", null, ["dsh"], "HEAD", repo2.InitialCommit, false),
+            new EventScope("j2", null));
+        await events.AppendAsync("j2", JobEventTypes.CriticFinished,
+            new CriticFinished(new CriticReview(false, "resumo",
+                [new CriticFinding("blocking", "README.md", "falta registrar o parser no container")], "claude", 10)),
             new EventScope("j2", null));
         await events.AppendAsync("j2", JobEventTypes.RepairStarted,
             new RepairStarted("subtask:main", 1, 1, "dsh", "build_failed"), new EventScope("j2", "main"));
         await events.AppendAsync("j2", JobEventTypes.RepairFinished,
             new RepairFinished("subtask:main", 1, 1, true, "dsh", null, 0m, 80, null),
             new EventScope("j2", "main"));
+        await events.AppendAsync("j2", JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(true, 0, false, []), new EventScope("j2", null));
         await events.AppendAsync("j2", JobEventTypes.JobCompleted,
             new JobCompleted(true, ["main"], []), new EventScope("j2", null));
 
         var failingOllama = new FakeOllamaClient { Handler = (_, _) => new OllamaResponse(null, null, 10, "down") };
-        await new RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, failingOllama)
+        await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, failingOllama)
             .ConsolidateAsync("j2", CancellationToken.None);
 
-        var fallbackItems = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app2"), "build_failed dsh", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
-        Assert.NotEmpty(fallbackItems);
-        Assert.Contains(fallbackItems, i => i.Text.Contains("corrigido por dsh"));
+        var fallbackItems = await memory.RelevantAsync(ArmStatistics.RepoKey(repo2.Path), "registrar parser", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
+        var fallback = Assert.Single(fallbackItems);
+        Assert.Equal("README.md: falta registrar o parser no container", fallback.Text);
+        Assert.Equal(("negative", "critic"), (fallback.Polarity, fallback.Origin));
     }
 }

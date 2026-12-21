@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capataz, o capataz dos seus agentes de código</title>
+<meta name="description" content="Você pede, seus agentes de código fazem, e o Capataz roda os testes antes de entregar. Local, de código aberto, para Windows e Linux.">
+<link rel="canonical" href="https://capataz.daviluis.dev/">
+<link rel="alternate" hreflang="pt-BR" href="https://capataz.daviluis.dev/">
+<link rel="alternate" hreflang="en" href="https://capataz.daviluis.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://capataz.daviluis.dev/">
+<script>
+// Quem não lê português vai para /en/. O link "Português" traz ?lang=pt, que vale mais que o navegador.
+(() => {
+  const l = new URLSearchParams(location.search).get('lang') ?? (/bot|crawl|spider/i.test(navigator.userAgent) ? 'pt' : navigator.language);
+  if (!l.startsWith('pt')) location.replace('en/' + location.hash);
+})();
+</script>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Capataz">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:url" content="https://capataz.daviluis.dev/">
+<meta property="og:title" content="Capataz, o capataz dos seus agentes de código">
+<meta property="og:description" content="Você pede, seus agentes de código fazem, e o Capataz roda os testes antes de entregar.">
+<meta property="og:image" content="https://capataz.daviluis.dev/img/previa.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="O capataz dos seus agentes de código. Ao lado, um capataz de chapéu de aba larga em âmbar e grafite.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#15181b">
+<link rel="icon" href="img/icone-48.png" sizes="48x48" type="image/png">
+<link rel="icon" href="img/icone.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icone-180.png">
+<link rel="preload" href="fonts/barlow-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Capataz",
+  "url": "https://capataz.daviluis.dev/",
+  "image": "https://capataz.daviluis.dev/img/previa.png",
+  "description": "Orquestrador local de agentes de código: divide o pedido, chama os agentes, roda os testes e entrega uma branch pronta para revisar.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, Linux",
+  "inLanguage": ["pt-BR", "en"],
+  "license": "https://github.com/DaviLuisSantos/capataz/blob/main/LICENSE",
+  "downloadUrl": "https://github.com/DaviLuisSantos/capataz/releases",
+  "sameAs": "https://github.com/DaviLuisSantos/capataz",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "BRL" }
+}
+</script>
+</head>
+<body>
+<a class="pular" href="#pedido" data-t="pular">Pular para o conteúdo</a>
+<header class="topo">
+  <a class="marca" href="#">Capataz</a>
+  <nav>
+    <a class="some folga" href="#problema" data-t="nav.pq">Por quê</a>
+    <a class="some" href="#central" data-t="nav.ver">Ver em ação</a>
+    <a class="some" href="#usar" data-t="nav.usar">Como usar</a>
+    <a class="some" href="#numeros" data-t="nav.numeros">Números</a>
+    <a class="some" href="#instalar" data-t="nav.instalar">Instalar</a>
+    <a href="https://github.com/DaviLuisSantos/capataz">GitHub</a>
+    <a class="idioma" href="en/" lang="en" hreflang="en" aria-label="English: read this page in English">English</a>
+  </nav>
+</header>
+<main>
+<div class="prumada">
+  <section class="abertura">
+    <svg class="figura" viewBox="0 0 627 627" role="img" aria-label="Um capataz de chapéu de aba larga, com um olho à mostra" data-t-label="figura"><path fill-rule="evenodd" d="M 305.5 20 C 263.4 22.9,231.9 30.2,203.4 43.9 C 183.1 53.6,173.8 61.1,168.6 72.3 C 164.3 81.4,150.9 131.4,148.3 147.9 L 147.6 152.3 154.2 146.7 C 175.6 128.6,207 119.5,234 123.8 C 237.8 124.4,239.5 124,245.9 121.2 C 260.9 114.4,268.9 112.6,284.5 112.6 C 295.6 112.6,300 113,306 114.7 L 313.5 116.7 319 114.4 C 337 106.9,355.8 106.5,371.7 113.5 L 376.9 115.8 381.3 113.9 C 398 106.5,415.7 106.8,433.1 114.7 L 440.8 118.2 447.2 116.6 C 460.1 113.3,474 114.9,487 121.2 C 492.9 124,509 126.8,509 124.9 C 508.9 121.9,487.7 65.9,484.5 60.5 C 467.6 31.7,390.6 14.3,305.5 20 M 331.5 118.5 C 320.1 121.6,310.2 127.7,300.1 137.7 C 288.6 149.1,288.4 148.9,308 149.7 C 331.6 150.6,344.6 146,359.9 131.2 C 368.1 123.3,368.4 122.9,366.5 121.4 C 360.9 117.1,342.2 115.6,331.5 118.5 M 394.7 118.4 C 384.5 121,375.4 126.4,366.1 135.4 C 361.3 140,357.7 144,358 144.3 C 359.7 146,378.2 148.1,386.5 147.6 C 402.6 146.7,412.2 142.3,425.2 130 L 431.5 124.1 424.6 120.9 C 416.4 117,404.3 116,394.7 118.4 M 269.4 121.4 C 252.7 125.2,238.3 133.4,227 145.7 C 217.1 156.4,217.1 156.4,233.7 155.6 C 263.2 154.3,277.2 148.7,296 131.2 L 303.5 124.2 298 122.5 C 290.3 120.2,276.8 119.7,269.4 121.4 M 453.5 123.4 C 442.3 125.9,435.7 129.7,426 138.9 C 422.5 142.2,421 144.4,421.6 145 C 423.8 147.2,437.4 149.1,448 148.7 C 462.1 148.1,469.5 144.9,481.8 134.1 L 486.2 130.3 482.6 128.2 C 474 123.1,462.9 121.3,453.5 123.4 M 197 133 C 184.1 136.4,169.9 144,162.1 151.7 C 156.3 157.5,147.9 169,149.5 169 C 152.1 169,191.4 160.5,195.5 159 C 203.3 156.3,211.3 150.6,220.6 141 C 226.3 135.2,228.5 132.3,227.7 131.8 C 225.2 130.2,204.7 131,197 133 M 497 134.6 C 491.6 136.5,485.7 140.5,481.1 145.2 L 477.8 148.7 484.1 150.9 C 494.1 154.3,507.9 155.9,526.3 155.9 L 543.1 156 540.8 151.9 C 532.6 137.3,512 129.1,497 134.6 M 355 155.5 C 261.2 159.3,209.9 164.7,148.8 177 C 86.1 189.7,28.3 219.7,12.2 248.1 C 3.8 263,3.6 281,12.7 293.7 C 21.6 305.6,36.1 313.7,58.2 319.4 C 76.2 324,77.8 323.8,64.9 318.6 C 32.8 305.6,17.3 289.1,23.4 274.5 C 37 242,160.2 210.2,343.5 192 C 445 181.9,556.3 192.4,608.6 216.9 C 613.4 219.1,617.4 221,617.6 221 C 617.8 221,618 215.3,618 208.4 L 618 195.9 611.2 191.6 C 580.7 171.9,537.9 162.6,454.5 157.5 C 429.9 156,371.7 154.9,355 155.5 M 351 203.5 C 344.1 205,325.7 211,326.3 211.6 C 326.5 211.8,331.3 211.2,337 210.4 C 345.6 209.1,352.1 208.9,373.5 209.5 C 400.6 210.2,401.8 209.9,392 206.1 C 380.5 201.7,364.2 200.7,351 203.5 M 354.2 214.6 C 352.4 215,352 215.8,352 218.8 C 352 225.3,347.6 229.9,341.3 229.9 C 336.6 230,332.5 227.3,331.5 223.5 C 331.2 222.1,330.5 221,330 221 C 328.7 221,321.7 228.3,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 M 407 217.7 C 406.1 218,400.7 221.4,395 225.3 C 382.1 233.9,371.1 239.2,350.5 246.5 C 341.7 249.6,328.9 254.6,322 257.7 C 303.4 266,301 265.9,273.1 255.8 C 253.9 248.9,253.2 249,245.9 260 C 243.5 263.5,238.7 270.2,235.3 274.8 C 225.4 287.7,225.9 290,241.1 305.5 L 250 314.5 237.3 320.9 C 227.7 325.7,223.2 328.5,218.7 333 L 212.7 338.8 213.4 347.1 C 213.8 351.7,215.6 362.5,217.5 371.2 C 220.1 382.9,224.9 408.4,224.9 410.6 C 225 412,228.9 414,231.6 414 C 236.9 414,241.8 411.4,248 405.5 C 254.4 399.4,257.4 398.5,272.1 398.5 C 280.5 398.5,280.9 398.6,284.6 401.7 C 291.1 407.3,294.3 408.3,304.5 407.7 C 326.1 406.4,339.4 396.2,340.7 379.7 C 341.5 369.9,339.1 363.2,333 357.7 C 324 349.6,312.7 347.5,281.5 348.2 C 243.7 349.1,232.2 352.7,226.4 365.3 L 224.1 370.2 222.3 367.3 C 220.9 365.2,220.5 362.6,220.5 355.9 C 220.5 342,225.4 335.8,242.3 328.8 C 246.7 327,252.1 323.8,254.3 321.8 C 259.8 317,266.8 315.8,272.6 318.8 C 277.6 321.3,285.3 322.6,300 323.4 C 313.5 324.2,323.2 326,328.8 328.9 C 337.7 333.4,347.1 346.2,351.5 360 C 352.4 363,353.3 365.6,353.5 365.8 C 353.6 365.9,357.7 364.9,362.6 363.5 C 367.5 362.1,378.4 359.4,387 357.4 C 405.1 353.3,411.4 350.5,416.9 344.3 C 424.8 335.3,428.5 317.4,423.7 311.5 L 421.2 308.6 424.5 296 C 426.3 289,428.4 281.1,429.3 278.3 L 430.8 273.1 425.4 275.6 C 419.9 278.1,408.1 281,406.6 280.2 C 406.2 280,406.4 279,407.1 278 C 407.9 277,410.1 274,412.2 271.3 C 416.6 265.5,424.3 250.5,426.4 243.5 L 427.9 238.5 422.4 231.5 C 415.1 222.1,410.4 216.9,409.3 217 C 408.9 217.1,407.8 217.4,407 217.7 M 481 258.5 C 466.6 262.5,460.3 269.6,451.7 291.5 C 443 313.6,440.9 327.3,441.2 360 L 441.5 384.5 438.6 390.5 C 434.1 400.2,430.3 403.5,389 433 C 377.1 441.4,361.3 452.7,353.8 458.1 L 340.2 468 351.4 490.2 C 357.6 502.4,364.1 515.4,365.7 519.1 L 368.7 525.7 363.1 524.4 C 353.2 522,343.4 518.3,332.3 512.6 C 326.4 509.5,321.4 507.2,321.1 507.4 C 320.5 508.1,344.7 583,345.6 583 C 345.9 583,347.3 581.5,348.8 579.7 C 369.4 555,392.2 534.7,451.1 488.7 C 465.6 477.4,478.9 466.8,480.7 465.3 L 484 462.5 481.9 444.5 C 480.8 434.6,479.6 418.8,479.4 409.5 L 478.8 392.5 483.3 397.3 L 487.7 402.1 488.3 398.9 C 488.7 397.1,489 393.6,489 391.1 C 489 388.5,489.9 379.3,490.9 370.5 C 491.9 361.7,492.6 354.4,492.5 354.2 C 492.4 354.1,489.7 356,486.4 358.5 C 474.3 367.6,464.8 370.1,457 366.2 C 452.8 364.1,451.2 361.2,450.3 353.6 C 449.6 347.2,450.3 346.7,455 350.1 C 460.2 354,468.6 353.9,476.7 349.9 C 485 345.8,503.9 327.4,508.3 319.1 C 516.6 303.5,515.7 283.6,506 269.6 C 498.3 258.3,492 255.5,481 258.5 M 487.3 272.4 C 483.2 274.2,477 280.4,472.3 287.5 L 468.6 293.1 471.8 298.9 C 476 306.7,475.9 307.9,469.4 314.1 C 464.8 318.6,463.9 319.9,464.2 322.4 C 464.5 326.3,466.7 326.7,472.3 324 C 474.7 322.9,477.8 322,479.3 322 C 482.9 322,489.4 315.9,491.5 310.5 C 493.5 305.2,492.3 301.8,485.9 294.6 L 481.7 289.8 486.8 284.9 C 492.7 279.3,494.2 279,499.4 282.5 C 504.4 285.8,504.5 285.7,501.3 279.9 C 496.9 271.8,493.2 269.8,487.3 272.4 M 258.2 296.2 C 252.6 298.9,258.9 304.2,266.6 303.3 C 270.1 302.9,273 303.3,277.1 304.8 C 282.1 306.5,283.1 306.6,284.6 305.3 C 286.3 304,286.3 303.8,283.1 301 C 277.4 296.1,263.8 293.5,258.2 296.2 M 279.5 365.6 C 277.3 365.8,270.4 366.4,264.2 367 C 253.8 367.9,248 369.3,248 370.9 C 248 371.3,249.2 372.8,250.8 374.3 L 253.7 377.1 270.1 375.4 C 285.5 373.8,286.7 373.5,290.7 370.6 C 293.1 369,294.6 367.2,294.2 366.8 C 293.2 365.8,284.5 365.1,279.5 365.6 M 534.5 444.1 C 541.3 451.1,547 457.3,547 457.7 C 547 458.2,543.9 459.6,540.2 461 C 508.7 472,467.5 496.4,449 515 C 431.5 532.4,409.4 575.3,401.6 606.6 C 398.5 619,398.4 618,402.7 618 C 406.1 618,407.6 617,416.5 608.8 C 446.2 581.7,474.4 561.6,498.7 550.3 C 515.6 542.3,544 534,554.3 533.9 C 556 533.9,557.8 531.3,563.4 520.2 C 572.3 502.8,582.5 484.9,590.1 473.6 C 593.4 468.7,595.8 464.1,595.6 463.4 C 594.7 461.2,580.9 452,571 447 C 556.3 439.7,539.6 433.9,527.7 432.1 L 522 431.3 534.5 444.1 M 264.5 469.6 C 220 481.7,167.4 511.5,158.1 529.7 L 156 533.8 160.7 536.8 C 163.3 538.4,169.3 541.9,174 544.5 C 198.7 558.3,228.4 581.2,255.6 607.3 C 266.1 617.3,267 618,270.8 618 C 273.7 618,275 617.5,275 616.5 C 275 615.7,270.6 600.1,265.3 581.8 C 251 532.3,252.2 537.5,254.3 533.7 C 255.2 531.9,261.8 522.6,269 513 C 283.4 493.6,282.8 495.3,280.9 479.9 C 279.1 464.8,279.9 465.3,264.5 469.6"/></svg>
+    <div class="fala">
+      <h1><span data-t="h1.a">Você pede.</span> <span data-t="h1.b">A equipe faz.</span> <span data-t="h1.c">O Capataz confere.</span></h1>
+      <p data-t="lede">Ele distribui o serviço entre os agentes de código que você já usa e testa o que volta antes de te entregar uma branch. Use no app, no terminal, ou peça para o seu Claude Code chamar.</p>
+      <div class="acoes">
+        <a class="botao cheio" href="#instalar" data-t="cta.instalar">Instalar o Capataz</a>
+        <a class="botao" href="https://github.com/DaviLuisSantos/capataz" data-t="cta.codigo">Ver o código</a>
+      </div>
+      <p class="nota" data-t="nota">Versão beta para Windows e Linux. Código aberto, licença MIT.</p>
+    </div>
+  </section>
+
+  <section class="problema" id="problema">
+    <h2 data-t="pr.h">Você virou o capataz dos seus agentes</h2>
+    <p data-t="pr.p">Eles escrevem o código. Escolher quem faz, dividir, conferir e mandar refazer sobrou para você. Cada agente novo é mais um para cuidar.</p>
+    <div class="chave" role="group" aria-label="Comparar" data-t-label="pr.comparar" hidden><button type="button" aria-pressed="false" data-t="pr.sem">Sem o Capataz</button><button type="button" aria-pressed="true" data-t="pr.com">Com o Capataz</button></div>
+    <div class="partilha com">
+      <div><h3><span data-t="pr.voce">Sobra para você:</span> <b class="conta">2</b></h3>
+      <ul class="monte suas">
+        <li class="fica"><span data-t="pr.pedir">Dizer o que você quer</span></li>
+        <li><span data-t="pr.t1">Escolher o agente e o modelo</span></li>
+        <li><span data-t="pr.t2">Ver quem ainda tem cota</span></li>
+        <li><span data-t="pr.t3">Dividir o trabalho</span></li>
+        <li><span data-t="pr.t4">Separar as cópias do repositório</span></li>
+        <li><span data-t="pr.t5">Acompanhar cada janela</span></li>
+        <li><span data-t="pr.t6">Juntar as branches</span></li>
+        <li><span data-t="pr.t7">Rodar os testes</span></li>
+        <li><span data-t="pr.t8">Mandar consertar o que falhou</span></li>
+        <li class="fica"><span data-t="pr.decidir">Decidir se entra</span></li>
+      </ul><p class="legenda" data-t="pr.leg">Em âmbar, o que o Capataz cuida.</p></div>
+      <div class="lado-dele"><h3 data-t="pr.dele">O Capataz cuida</h3>
+      <ul class="monte dele">
+        <li><span data-t="pr.t1">Escolher o agente e o modelo</span></li>
+        <li><span data-t="pr.t2">Ver quem ainda tem cota</span></li>
+        <li><span data-t="pr.t3">Dividir o trabalho</span></li>
+        <li><span data-t="pr.t4">Separar as cópias do repositório</span></li>
+        <li><span data-t="pr.t5">Acompanhar cada janela</span></li>
+        <li><span data-t="pr.t6">Juntar as branches</span></li>
+        <li><span data-t="pr.t7">Rodar os testes</span></li>
+        <li><span data-t="pr.t8">Mandar consertar o que falhou</span></li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="pedido" id="pedido">
+    <h2 data-t="ped.h">Acompanhe um pedido até a entrega</h2>
+    <p data-t="ped.p">Um exemplo, com os mesmos passos que você vê no app.</p>
+    <ol class="passos">
+      <li class="passo">
+        <div class="diz"><h3 data-t="p1.h">Você escreve o que quer</h3><p data-t="p1.p">Em linguagem comum, no app, no navegador ou no terminal. Ele decide se é uma pergunta ou uma alteração, e se precisa de plano.</p></div>
+        <div class="prova"><pre data-t="p1.x">capataz run "Paginar a listagem de clientes" --test "npm test"</pre></div>
+      </li>
+      <li class="passo">
+        <div class="diz"><h3 data-t="p2.h">O serviço é dividido</h3><p data-t="p2.p">Um agente lê o repositório e monta o plano: o que cada um faz, em quais arquivos e como saber que ficou pronto.</p></div>
+        <div class="prova"><ul class="linhas"><li><span data-t="p2.a">Paginar a rota de clientes</span><small>Codex</small></li><li><span data-t="p2.b">Controles de página na tela</span><small>Claude</small></li></ul></div>
+      </li>
+      <li class="passo">
+        <div class="diz"><h3 data-t="p3.h">Cada um trabalha no seu canto</h3><p data-t="p3.p">Cada agente recebe uma cópia isolada do repositório, uma worktree do git. A sua pasta não muda enquanto eles trabalham.</p></div>
+        <div class="prova"><ul class="linhas"><li><span>Codex</span><small data-t="p3.a">2 arquivos alterados</small></li><li><span>Claude</span><small data-t="p3.b">3 arquivos alterados</small></li></ul></div>
+      </li>
+      <li class="passo">
+        <div class="diz"><h3 data-t="p4.h">O Capataz roda os testes</h3><p data-t="p4.p">Em outra cópia, limpa, com tempo limite. Não vale a palavra do agente. Se falhar, o erro volta para reparo e o teste roda de novo.</p></div>
+        <div class="prova"><pre data-t="p4.x">npm test
+<span class="ruim">falhou: a última página vem vazia</span>
+reparo: Claude, 1 arquivo
+npm test
+<span class="bom">passou: 48 testes</span></pre></div>
+      </li>
+      <li class="passo fim">
+        <div class="diz"><h3 data-t="p5.h">Volta uma branch pronta para revisar</h3><p data-t="p5.p">Você lê o diff e decide: faz o merge, pede um ajuste ou descarta.</p></div>
+        <div class="prova"><div class="entrega"><b data-t="p5.b">Entregue</b><p data-t="p5.t">Sua branch não foi tocada. O merge junta este pedido a ela.</p><code>capataz/job-c05d665c/integration</code></div></div>
+      </li>
+    </ol>
+  </section>
+  <div class="fio" aria-hidden="true"><div class="corda"><svg class="peso" viewBox="55 362 110 187"><path d="M 81 394 C 81 376,93 364,110 364 C 127 364,140 376,140 394 Z"/><path d="M 84 402.9 C 70.2 404.9,55 416.1,55 424.1 C 55 425.6,66.2 452,80 482.6 C 93.7 513.3,106.1 540.9,107.4 543.8 C 108.7 546.7,110 548.7,110.3 548.2 C 110.6 547.7,114.7 538.5,119.3 527.9 C 130.8 501.5,142.7 474.8,154.8 448.5 C 160.4 436.5,165 425.7,165 424.7 C 165 419.2,156.3 410.4,146.1 405.6 L 139.5 402.5 114.5 402.3 C 100.7 402.2,87 402.5,84 402.9"/></svg></div></div>
+</div>
+
+<section class="central" id="central" hidden>
+  <h2 data-t="ce.h">Você fala com um. Ele chama a equipe.</h2>
+  <p class="intro" data-t="ce.p">Escolha um pedido e acompanhe quem entra em serviço. São exemplos, e dá para pausar e voltar.</p>
+  <div class="palco" id="palco">
+    <div class="escolha" role="group" aria-label="Pedidos de exemplo" data-t-label="ce.ex"></div>
+    <p class="resumo"></p>
+    <div class="cena" aria-hidden="true">
+      <svg class="fios"></svg>
+      <div class="lado">
+        <div class="entrada"><small data-t="ce.voce">Você</small><p><span class="digitado"></span></p></div>
+        <div class="saida"><b></b><p></p><code></code></div>
+      </div>
+      <div class="mestre"><div class="emblema"><img src="img/icone.svg" alt=""></div><p class="mestre-nome">Capataz</p><p class="mestre-fala"></p></div>
+      <ul class="turma"></ul>
+    </div>
+    <div class="controle"><button type="button" class="tocar"></button><div class="linha-tempo"><div class="fases"></div><input class="tempo" type="range" min="0" max="5" step="0.01" value="0"></div></div>
+  </div>
+</section>
+
+<section class="motivos" id="motivos">
+  <h2 data-t="mo.h">Por que mais de um modelo?</h2>
+  <p class="intro" data-t="mo.p">Não é para ter mais janelas abertas. São três motivos, e os três apareceram usando.</p>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.1">Pensar é caro.<br>Digitar é barato.</h3><p data-t="mo.1p">Entender o pedido e planejar exige um modelo forte. Escrever o que já está bem planejado, não. Nesta tarefa grande, o Claude dividiu o serviço em 16 partes e o DeepSeek escreveu todas.</p></div>
+    <div class="painel"><div class="custo">
+      <div><b><span data-t="mo.com">Com o Capataz</span><span data-t="mo.v1">US$ 1,27</span></b><div class="tira"><i style="width:32%"></i><i class="esc" style="width:4%"></i></div><p class="leg"><span data-t="mo.pensa">planejar, Claude: US$ 1,13</span><span class="e" data-t="mo.digita">escrever, DeepSeek: US$ 0,14</span></p></div>
+      <div><b><span data-t="mo.so">Claude Code sozinho</span><span data-t="mo.v2">US$ 3,53</span></b><div class="tira"><i class="so" style="width:100%"></i></div></div>
+    </div><small data-t="mo.1n">Mesmo pedido, uma execução de cada lado. O Capataz levou 14 minutos, e o Claude Code, 10. O custo do Claude é o equivalente em preço de API. <a href="https://github.com/DaviLuisSantos/capataz/blob/main/docs/M5-dsh/relatorio.md">Ver o relatório</a></small></div>
+  </article>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.2">Quem escreveu<br>não é bom juiz.</h3><p data-t="mo.2p">Passar nos testes não garante que o pedido foi atendido. Por isso um segundo modelo compara a alteração com o que você pediu. <a href="https://arxiv.org/abs/2603.04582">Pesquisadores mediram o mesmo problema</a>: um modelo deixa passar mais erros quando avalia o que ele mesmo acabou de fazer.</p></div>
+    <div class="painel"><div class="quinze" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i><i class="m"></i><i class="m"></i><i class="m"></i><i class="x"></i></div>
+      <div class="placar"><span data-t="mo.certas"><b>10</b>certas</span><span data-t="mo.meias"><b>4</b>incompletas</span><span data-t="mo.errada"><b>1</b>errada</span></div>
+      <small data-t="mo.2n">15 entregas do Capataz que passaram nos testes, revisadas à mão. Depois disso, a revisão por um segundo modelo passou a vir ligada. <a href="https://github.com/DaviLuisSantos/capataz/issues/21">Ver a amostra</a></small></div>
+  </article>
+  <article class="motivo">
+    <div class="razao"><h3 data-t="mo.3">Uma cota acaba.<br>O serviço, não.</h3><p data-t="mo.3p">Com um modelo só, quando o limite acaba você espera ele voltar. Com vários, o Capataz vê quem ainda tem cota e passa o serviço adiante. Assinatura perto do limite sai da escolha até renovar.</p></div>
+    <div class="painel"><div class="semana"><strong class="vazio"></strong><span data-t="mo.d1">seg</span><span data-t="mo.d2">ter</span><span data-t="mo.d3">qua</span><span data-t="mo.d4">qui</span><span data-t="mo.d5">sex</span><span data-t="mo.d6">sáb</span><span data-t="mo.d7">dom</span>
+      <strong data-t="mo.um">Um só</strong><i>Claude</i><i>Claude</i><i>Claude</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i><i class="nada" data-t="mo.espera">espera</i>
+      <strong data-t="mo.equipe">A equipe</strong><i class="a">Claude</i><i class="b">Codex</i><i class="b">Gemini</i><i class="a">Claude</i><i class="b">Codex</i><i class="b">DeepSeek</i><i class="a">Claude</i></div>
+      <small data-t="mo.3n">Exemplo de uma semana, não uma medição.</small></div>
+  </article>
+</section>
+
+<section class="camadas" id="camadas">
+  <h2 data-t="ca.h">Modelo, agente, painel, capataz</h2>
+  <p class="intro" data-t="ca.p">Todo mundo fala em orquestrar, e cada um quer dizer uma coisa. São camadas diferentes, e você pode usar mais de uma.</p>
+  <ol class="pilha">
+    <li class="nos"><h3 data-t="ca.c">Capataz</h3><div><p data-t="ca.cp">Recebe o pedido, escolhe quem faz, confere e entrega.</p><small data-t="ca.cq">É aqui que o Capataz fica.</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.cd">o que quer pronto</b></p></li>
+    <li><h3 data-t="ca.w">Painel</h3><div><p data-t="ca.wp">Abre vários agentes lado a lado e organiza as sessões.</p><small data-t="ca.wq">Orca, Alethe</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.wd">quem abre e o que cada um faz</b></p></li>
+    <li><h3 data-t="ca.a">Agente</h3><div><p data-t="ca.ap">Dá mãos ao modelo: lê arquivos, edita e roda comandos. Também chamam de harness.</p><small data-t="ca.aq">Claude Code, Codex, DeepSeek Harness</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.ad">a tarefa, e acompanha</b></p></li>
+    <li><h3 data-t="ca.m">Modelo</h3><div><p data-t="ca.mp">Lê e escreve texto. Sozinho, não mexe em arquivo nenhum.</p><small data-t="ca.mq">Claude, GPT, Gemini, DeepSeek</small></div><p class="diga"><span data-t="ca.diz">Você diz</span> <b data-t="ca.md">uma pergunta por vez</b></p></li>
+  </ol>
+  <p class="justo" data-t="ca.j">Orca e Alethe também têm orquestração: um dos agentes vira o líder e chama os outros. No Capataz isso não é um modo para ligar. Todo pedido passa por ele, e quem roda os testes é o programa, não um agente.</p>
+</section>
+
+<section class="usar" id="usar">
+  <h2 data-t="us.h">Três jeitos de chamar o Capataz</h2>
+  <p class="intro" data-t="us.p">Por trás é o mesmo servidor, na sua máquina. O pedido que você abre no terminal aparece no app, e o que o seu agente abre também.</p>
+
+  <div class="jeito app">
+    <div class="texto">
+      <h3 data-t="app.h">No app desktop</h3>
+      <p data-t="app.p">Para acompanhar vários pedidos, ler o diff e decidir o merge. No Linux, a mesma tela abre no navegador.</p>
+      <ul class="lista">
+        <li data-t="app.1">Abre de qualquer lugar com <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>K</kbd></li>
+        <li data-t="app.2">Fica na bandeja e avisa quando precisa de você</li>
+        <li data-t="app.3">Mostra o andamento na barra de tarefas</li>
+        <li data-t="app.4">Abre um projeto quando você arrasta a pasta</li>
+      </ul>
+    </div>
+    <div class="janela">
+      <div class="abas" role="tablist" aria-label="Telas do app" data-t-label="app.telas">
+        <button type="button" role="tab" id="tela-sessao" aria-controls="tela" aria-selected="true" data-img="sessao" data-t="app.sessao">Sessão</button>
+        <button type="button" role="tab" id="tela-quadro" aria-controls="tela" aria-selected="false" tabindex="-1" data-img="quadro" data-t="app.quadro">Quadro</button>
+        <button type="button" role="tab" id="tela-diff" aria-controls="tela" aria-selected="false" tabindex="-1" data-img="diff" data-t="app.diff">Diff</button>
+      </div>
+      <div class="moldura" id="tela" role="tabpanel" aria-labelledby="tela-sessao" tabindex="0"><img src="img/sessao-pt.png" width="2040" height="1275" alt="Um pedido entregue, com plano, testes e a branch pronta para merge"></div>
+    </div>
+  </div>
+
+  <div class="jeito cli">
+    <div class="texto">
+      <h3 data-t="cli.h">No terminal</h3>
+      <p data-t="cli.p">Um comando faz o pedido e mostra cada etapa até a entrega. Sem argumentos, <code>capataz</code> abre uma conversa no repositório atual, com <code>/diff</code>, <code>/merge</code> e <code>/pergunta</code>.</p>
+      <p data-t="cli.q">Serve também para scripts: há API HTTP e avisos por webhook, Discord e Slack.</p>
+    </div>
+    <pre class="terminal" data-t="cli.x"><b>capataz run "Saudação configurável, com testes" --test "dotnet test"</b>
+Job 01a28ddc criado.
+lead: planejando (tentativa 1)
+plano criado: 2 subtarefa(s)
+  s1 [dsh] Criar a classe Greeter
+  s2 [dsh] Escrever os testes do Greeter
+[s1] pronto: aprovado
+[s2] pronto: aprovado
+integrando 2 branch(es) em capataz/job-c05d665c/integration
+verificando a integração: dotnet test
+<span class="bom">testes da integração passaram</span>
+
+<b>capataz diff 01a28ddc</b>
++public sealed class Greeter(string greeting = "Olá")</pre>
+  </div>
+
+  <div class="jeito agente">
+    <div class="texto">
+      <h3 data-t="ag.h">Pelo agente que você já usa</h3>
+      <p data-t="ag.p">Registre o Capataz uma vez e peça em linguagem comum. Claude Code, Codex, Antigravity ou qualquer cliente MCP abre os pedidos, espera, lê o diff e te devolve a decisão.</p>
+      <div class="abas" role="tablist" aria-label="Agente" data-t-label="ag.qual">
+        <button type="button" role="tab" id="ag-claude" aria-controls="registro" aria-selected="true" data-cmd="claude mcp add capataz -- capataz mcp">Claude Code</button>
+        <button type="button" role="tab" id="ag-codex" aria-controls="registro" aria-selected="false" tabindex="-1" data-cmd="codex mcp add capataz -- capataz mcp">Codex</button>
+        <button type="button" role="tab" id="ag-agy" aria-controls="registro" aria-selected="false" tabindex="-1" data-cmd="agy mcp add capataz capataz mcp">Antigravity</button>
+      </div>
+      <div class="registro" id="registro" role="tabpanel" aria-labelledby="ag-claude"><code>claude mcp add capataz -- capataz mcp</code><button class="copiar" type="button" data-t="copiar">Copiar</button></div>
+    </div>
+    <div class="conversa">
+      <p class="quem"><span id="quem">Claude Code</span> <span data-t="cv.ex">(exemplo)</span></p>
+      <ol>
+        <li class="voce" data-t="cv.1">Usa o Capataz para paginar a listagem de clientes e trocar as datas dos relatórios para ISO, em paralelo. Testa com npm test.</li>
+        <li class="chama"><code>capataz_create_job</code> <span data-t="cv.2">paginar a listagem</span></li>
+        <li class="chama"><code>capataz_create_job</code> <span data-t="cv.3">datas em ISO</span></li>
+        <li class="chama"><code>capataz_wait_job</code> <span data-t="cv.4">os dois, testes passaram</span></li>
+        <li class="chama"><code>capataz_diff_job</code> <span data-t="cv.5">4 arquivos e 2 arquivos</span></li>
+        <li class="agora" data-t="cv.6">Os dois voltaram com os testes passando, cada um na sua branch. Li os diffs e estão dentro do que você pediu. Faço o merge?</li>
+        <li class="voce" data-t="cv.7">Pode.</li>
+        <li class="chama"><code>capataz_merge_job</code> <span data-t="cv.8">2 branches</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<svg class="olhar" viewBox="150 150 468 118" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><clipPath id="palpebra"><path d="M 354.2 214.6 C 345 216,331 220,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 Z"/></clipPath></defs><path fill-rule="evenodd" d="M 355 155.5 C 261.2 159.3,209.9 164.7,148.8 177 C 86.1 189.7,28.3 219.7,12.2 248.1 C 3.8 263,3.6 281,12.7 293.7 C 21.6 305.6,36.1 313.7,58.2 319.4 C 76.2 324,77.8 323.8,64.9 318.6 C 32.8 305.6,17.3 289.1,23.4 274.5 C 37 242,160.2 210.2,343.5 192 C 445 181.9,556.3 192.4,608.6 216.9 C 613.4 219.1,617.4 221,617.6 221 C 617.8 221,618 215.3,618 208.4 L 618 195.9 611.2 191.6 C 580.7 171.9,537.9 162.6,454.5 157.5 C 429.9 156,371.7 154.9,355 155.5 M 351 203.5 C 344.1 205,325.7 211,326.3 211.6 C 326.5 211.8,331.3 211.2,337 210.4 C 345.6 209.1,352.1 208.9,373.5 209.5 C 400.6 210.2,401.8 209.9,392 206.1 C 380.5 201.7,364.2 200.7,351 203.5 M 407 217.7 C 406.1 218,400.7 221.4,395 225.3 C 382.1 233.9,371.1 239.2,350.5 246.5 C 341.7 249.6,328.9 254.6,322 257.7 C 303.4 266,301 265.9,273.1 255.8 C 253.9 248.9,253.2 249,245.9 260 C 243.5 263.5,238.7 270.2,235.3 274.8 C 225.4 287.7,225.9 290,241.1 305.5 L 250 314.5 237.3 320.9 C 227.7 325.7,223.2 328.5,218.7 333 L 212.7 338.8 213.4 347.1 C 213.8 351.7,215.6 362.5,217.5 371.2 C 220.1 382.9,224.9 408.4,224.9 410.6 C 225 412,228.9 414,231.6 414 C 236.9 414,241.8 411.4,248 405.5 C 254.4 399.4,257.4 398.5,272.1 398.5 C 280.5 398.5,280.9 398.6,284.6 401.7 C 291.1 407.3,294.3 408.3,304.5 407.7 C 326.1 406.4,339.4 396.2,340.7 379.7 C 341.5 369.9,339.1 363.2,333 357.7 C 324 349.6,312.7 347.5,281.5 348.2 C 243.7 349.1,232.2 352.7,226.4 365.3 L 224.1 370.2 222.3 367.3 C 220.9 365.2,220.5 362.6,220.5 355.9 C 220.5 342,225.4 335.8,242.3 328.8 C 246.7 327,252.1 323.8,254.3 321.8 C 259.8 317,266.8 315.8,272.6 318.8 C 277.6 321.3,285.3 322.6,300 323.4 C 313.5 324.2,323.2 326,328.8 328.9 C 337.7 333.4,347.1 346.2,351.5 360 C 352.4 363,353.3 365.6,353.5 365.8 C 353.6 365.9,357.7 364.9,362.6 363.5 C 367.5 362.1,378.4 359.4,387 357.4 C 405.1 353.3,411.4 350.5,416.9 344.3 C 424.8 335.3,428.5 317.4,423.7 311.5 L 421.2 308.6 424.5 296 C 426.3 289,428.4 281.1,429.3 278.3 L 430.8 273.1 425.4 275.6 C 419.9 278.1,408.1 281,406.6 280.2 C 406.2 280,406.4 279,407.1 278 C 407.9 277,410.1 274,412.2 271.3 C 416.6 265.5,424.3 250.5,426.4 243.5 L 427.9 238.5 422.4 231.5 C 415.1 222.1,410.4 216.9,409.3 217 C 408.9 217.1,407.8 217.4,407 217.7"/><path d="M 354.2 214.6 C 345 216,331 220,319.7 231.8 L 317.9 234.8 323.7 236.1 C 331.4 237.8,346 237.6,353.7 235.6 C 365.5 232.6,383.3 220.9,379.4 218.7 C 374.8 216.1,359.2 213.6,354.2 214.6 Z"/><g clip-path="url(#palpebra)"><circle class="pupila" cx="341.5" cy="219.5" r="10.4"/></g></svg>
+
+<section class="ambar">
+  <h2 data-t="reg.h">As regras da obra</h2>
+  <ul class="regras">
+    <li><h3 data-t="r1.h">Quem faz não aprova o próprio serviço</h3><p data-t="r1.p">O agente edita. Quem roda os testes e decide se passou é o Capataz.</p></li>
+    <li><h3 data-t="r2.h">Ninguém mexe na sua branch</h3><p data-t="r2.p">O resultado fica numa branch própria. O merge só acontece quando você pede, ou se você ligar o merge automático.</p></li>
+    <li><h3 data-t="r3.h">Sem teste, ele avisa</h3><p data-t="r3.p">Se o pedido não tem comando de teste, termina marcado como “sem verificação”, e não como aprovado.</p></li>
+    <li><h3 data-t="r4.h">O que é seu fica na sua máquina</h3><p data-t="r4.p">Pedidos, registros e configurações são locais, e não há telemetria por padrão. Código só vai para os provedores que você ativar.</p></li>
+  </ul>
+</section>
+
+<section class="imprevistos">
+  <h2 data-t="im.h">Deu problema? A obra continua.</h2>
+  <div class="casos">
+    <article class="caso cota">
+      <h3 data-t="im.1">Acabou a cota</h3>
+      <p data-t="im.1p">Quem fica sem cota ou crédito sai da escala, e outro agente assume a subtarefa.</p>
+      <div class="tanques" aria-hidden="true"><div class="tanque seca"><span><i></i></span><b>Claude</b></div><em></em><div class="tanque cheio"><span><i></i></span><b>Codex</b></div></div>
+    </article>
+    <article class="caso falha">
+      <h3 data-t="im.2">O teste falhou</h3>
+      <p data-t="im.2p">O erro sobe um degrau por vez, e o teste roda de novo a cada reparo.</p>
+      <ol class="degraus"><li data-t="im.2a">Quem fez tenta de novo</li><li data-t="im.2b">O Claude assume o reparo</li><li data-t="im.2c">Volta para você, com o erro</li></ol>
+    </article>
+    <article class="caso ramos">
+      <div><h3 data-t="im.3">Todo mundo mexe ao mesmo tempo</h3>
+      <p data-t="im.3p">Cada agente tem a própria cópia e a própria branch. O Capataz junta tudo numa branch de integração, e a sua segue reta até você fazer o merge.</p></div>
+      <svg viewBox="0 0 900 290" role="img" aria-label="Três branches de agentes saem da sua, juntam-se na de integração e só voltam no merge" data-t-label="im.svg">
+        <path class="sua" d="M20 150 L880 150"/><path class="r r1" pathLength="100" d="M120 150 C 190 150, 190 40, 270 40 L 560 40 C 640 40, 640 210, 710 210"/><path class="r r2" pathLength="100" d="M120 150 C 190 150, 190 95, 270 95 L 560 95 C 640 95, 640 210, 710 210"/><path class="r r3" pathLength="100" d="M120 150 C 190 150, 190 210, 270 210 L 560 210 C 640 210, 640 210, 710 210"/><path class="r r4" pathLength="100" d="M710 210 C 770 210, 770 150, 820 150"/>
+        <circle cx="120" cy="150" r="8"/><circle cx="710" cy="210" r="8"/><circle class="junta" cx="820" cy="150" r="11"/>
+        <text x="20" y="180" data-t="im.sua">sua branch</text><text x="290" y="28">Codex</text><text x="290" y="83">Claude</text><text x="290" y="238">DeepSeek</text><text x="650" y="246" data-t="im.int">integração</text><text x="796" y="128">merge</text>
+      </svg>
+    </article>
+  </div>
+</section>
+
+<section class="numeros" id="numeros">
+  <h2 data-t="nu.h">Metade do custo do Claude Code sozinho. O dobro do tempo.</h2>
+  <p class="intro" data-t="nu.p">É o que deu em quatro tarefas reais, em dois projetos .NET, em novembro de 2026. Os dois receberam o mesmo texto e partiram do mesmo commit. No Capataz, o Claude planejou e o DeepSeek executou.</p>
+  <p class="legenda"><span class="nosso">Capataz</span> <span class="dele" data-t="nu.so">Claude Code sozinho</span></p>
+  <div class="rolagem" tabindex="0" role="region" aria-label="Comparação por tarefa" data-t-label="nu.tab">
+  <table>
+    <thead><tr><th scope="col" data-t="nu.c1">Tarefa</th><th scope="col" data-t="nu.c2">Custo</th><th scope="col" data-t="nu.c3">Tempo</th><th scope="col" data-t="nu.c4">Revisão às cegas</th></tr></thead>
+    <tbody>
+      <tr>
+        <th scope="row" data-t="n1">Três issues num pedido só</th>
+        <td><div class="barra nosso"><i style="width:42.8%"></i><span data-t="n1.c1">US$ 1,54</span></div><div class="barra dele"><i style="width:71.1%"></i><span data-t="n1.c2">US$ 2,56</span></div></td>
+        <td><div class="barra nosso"><i style="width:100.0%"></i><span data-t="n1.t1">33 min 11 s</span></div><div class="barra dele"><i style="width:38.6%"></i><span data-t="n1.t2">12 min 49 s</span></div></td>
+        <td data-t="n1.r">Preferiu o Claude Code. Nenhum dos dois estava pronto para merge.</td>
+      </tr>
+      <tr>
+        <th scope="row" data-t="n2">Rotas por GET e POST</th>
+        <td><div class="barra nosso"><i style="width:13.2%"></i><span data-t="n2.c1">US$ 0,48</span></div><div class="barra dele"><i style="width:32.6%"></i><span data-t="n2.c2">US$ 1,17</span></div></td>
+        <td><div class="barra nosso"><i style="width:21.1%"></i><span data-t="n2.t1">7 min 01 s</span></div><div class="barra dele"><i style="width:8.5%"></i><span data-t="n2.t2">2 min 49 s</span></div></td>
+        <td data-t="n2.r">Preferiu o Capataz</td>
+      </tr>
+      <tr>
+        <th scope="row" data-t="n3">Prazo de conexão</th>
+        <td><div class="barra nosso"><i style="width:14.8%"></i><span data-t="n3.c1">US$ 0,53</span></div><div class="barra dele"><i style="width:30.5%"></i><span data-t="n3.c2">US$ 1,10</span></div></td>
+        <td><div class="barra nosso"><i style="width:15.1%"></i><span data-t="n3.t1">5 min 00 s</span></div><div class="barra dele"><i style="width:8.6%"></i><span data-t="n3.t2">2 min 52 s</span></div></td>
+        <td data-t="n3.r">Preferiu o Capataz</td>
+      </tr>
+      <tr>
+        <th scope="row" data-t="n4">Mudança grande de interface</th>
+        <td><div class="barra nosso"><i style="width:35.3%"></i><span data-t="n4.c1">US$ 1,27</span></div><div class="barra dele"><i style="width:98.1%"></i><span data-t="n4.c2">US$ 3,53</span></div></td>
+        <td><div class="barra nosso"><i style="width:43.2%"></i><span data-t="n4.t1">14 min 21 s</span></div><div class="barra dele"><i style="width:29.1%"></i><span data-t="n4.t2">9 min 40 s</span></div></td>
+        <td data-t="n4.r">Preferiu o Capataz</td>
+      </tr>
+    </tbody>
+    <tfoot><tr><th scope="row" data-t="nu.tot">Soma</th><td data-t="nu.t1">US$ 3,82 contra US$ 8,36</td><td data-t="nu.t2">60 min contra 28 min</td><td data-t="nu.t3">3 de 4 para o Capataz</td></tr></tfoot>
+  </table>
+  </div>
+  <div class="limites">
+    <h3 data-t="li.h">Onde ele ainda perde</h3>
+    <ul>
+      <li data-t="li.1">No pedido com três issues, os testes passaram, mas o revisor achou dado sensível gravado em claro. Teste verde não substitui a sua revisão.</li>
+      <li data-t="li.2">Em dezembro, só com executores gratuitos, dois pedidos grandes não chegaram à entrega.</li>
+      <li data-t="li.3">Foi uma execução por tarefa, com um revisor de IA. É indício, não benchmark. O custo é o equivalente em preço de API. Na mudança de interface, ficou de fora uma revisão final opcional de US$ 1,12, que não achou nada a corrigir.</li>
+    </ul>
+    <p data-t="li.f">Os relatórios completos estão no repositório: <a href="https://github.com/DaviLuisSantos/capataz/blob/main/docs/M5-dsh/relatorio.md">novembro</a> e <a href="https://github.com/DaviLuisSantos/capataz/blob/main/docs/B2-medicao/relatorio.md">dezembro</a>.</p>
+  </div>
+</section>
+
+<section class="recursos">
+  <h2 data-t="re.h">Quando o serviço aperta</h2>
+  <dl>
+    <div><dt data-t="re.1">Põe agentes para disputar</dt><dd><span data-t="re.1d">Até três resolvem o mesmo pedido, e fica o melhor resultado que passou nos testes.</span> <code>--race 3</code></dd></div>
+    <div><dt data-t="re.2">Exige prova do bug</dt><dd><span data-t="re.2d">A correção só vale com um teste que falha antes e passa depois.</span> <code>--repro</code></dd></div>
+    <div><dt data-t="re.3">Corrige no meio do caminho</dt><dd><span data-t="re.3d">Você manda um recado ao agente que está trabalhando, sem cancelar o pedido.</span> <code>capataz steer</code></dd></div>
+    <div><dt data-t="re.4">Pede segunda opinião</dt><dd><span data-t="re.4d">Outro modelo revisa o diff depois que os testes passam.</span> <code>--review</code></dd></div>
+    <div><dt data-t="re.5">Espera a cota sobrar</dt><dd><span data-t="re.5d">O pedido fica na fila até uma assinatura ter cota que ia se perder.</span> <code>--defer</code></dd></div>
+    <div><dt data-t="re.6">Segura o gasto</dt><dd><span data-t="re.6d">Um teto por mês em dólar e limites para as chamadas do Claude.</span> <code>capataz budget</code></dd></div>
+  </dl>
+</section>
+
+<section class="equipe" id="equipe">
+  <h2 data-t="eq.h">A equipe é a que você já tem</h2>
+  <p data-t="eq.p">Use um agente só ou vários juntos. Basta um deles funcionando para começar.</p>
+  <ul class="nomes">
+    <li><b>Claude</b><span>Claude Code</span></li>
+    <li><b>Codex</b><span>Codex CLI</span></li>
+    <li><b>Gemini</b><span data-t="eq.gem">API do Gemini</span></li>
+    <li><b>DeepSeek</b><span data-t="eq.dsh">CLI dsh</span></li>
+    <li><b>Copilot</b><span>GitHub Copilot CLI</span></li>
+    <li><b>OpenCode</b><span data-t="eq.oc">com modelos do OpenRouter</span></li>
+    <li><b>Antigravity</b><span data-t="eq.agy">CLI agy</span></li>
+    <li><b data-t="eq.seu">E o seu</b><span data-t="eq.acp">qualquer agente ACP ou comando</span></li>
+  </ul>
+</section>
+
+<section class="porque" id="porque">
+  <div class="carta"><h2 data-t="pq.h">Por que eu fiz</h2>
+    <p data-t="pq.1">Quando comecei, eu pagava US$ 100 por mês no Claude, e a cota acabava toda semana. Fui atrás dos orquestradores e fiquei confuso. Falavam em usar vários modelos, mas não diziam por quê. E eu não conseguia fazer eles orquestrarem nada.</p>
+    <p data-t="pq.2">Eu não queria mais janelas para cuidar. Queria pedir uma coisa e receber pronta e testada, sem escolher modelo.</p>
+    <p data-t="pq.3">Na obra, quem faz isso é o capataz. Ele não assenta tijolo: distribui o serviço, confere no prumo e responde pelo resultado.</p>
+    <p class="assina" data-t="pq.a">Davi Luis, autor do Capataz</p></div>
+  <div class="naovale"><h3 data-t="pq.n">Quando não vale a pena</h3><ul>
+    <li data-t="pq.n1"><b>Mudança de poucas linhas</b>Peça direto ao seu agente. Escrever o pedido e revisar dá mais trabalho que a mudança.</li>
+    <li data-t="pq.n2"><b>Você está com pressa</b>Nas quatro tarefas que medimos, ele custou metade e levou o dobro do tempo.</li>
+    <li data-t="pq.n3"><b>O projeto não tem testes</b>Ele entrega e avisa que não conferiu. A conferência volta a ser sua.</li></ul></div>
+</section>
+
+<section class="instalar" id="instalar">
+  <div>
+    <h2 data-t="ins.h">Ponha o Capataz para trabalhar</h2>
+    <p data-t="ins.p">Você precisa do git e de um provedor: Claude Code ou Codex com login feito, ou uma chave do Gemini ou do OpenRouter.</p>
+    <p data-t="ins.q">Prefere baixar o pacote? Está na <a href="https://github.com/DaviLuisSantos/capataz/releases">página de versões</a>.</p>
+  </div>
+  <div>
+    <div class="abas" role="tablist" aria-label="Sistema" data-t-label="ins.sis">
+      <button type="button" role="tab" id="aba-win" aria-controls="comandos" aria-selected="true" data-cmd="irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex">Windows</button>
+      <button type="button" role="tab" id="aba-lin" aria-controls="comandos" aria-selected="false" tabindex="-1" data-cmd="curl -fsSL https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.sh | sh">Linux</button>
+    </div>
+    <div id="comandos" role="tabpanel" aria-labelledby="aba-win">
+      <ol class="comandos">
+        <li><span data-t="c1">Instale</span><code id="cmd">irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex</code><button class="copiar" type="button" data-t="copiar">Copiar</button></li>
+        <li><span data-t="c2">Confira os provedores e o git</span><code>capataz doctor</code><button class="copiar" type="button" data-t="copiar">Copiar</button></li>
+        <li><span data-t="c3">Faça o primeiro pedido, dentro do seu repositório</span><code data-t="c3.x">capataz run "adicione a opção --version"</code><button class="copiar" type="button" data-t="copiar">Copiar</button></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="duvidas">
+  <h2 data-t="duv.h">Antes de contratar</h2>
+  <div>
+    <details><summary data-t="d1.q">Quanto custa?</summary><p data-t="d1.a">O Capataz é gratuito. Você paga só pelos agentes que já usa: a assinatura ou a chave de cada um. O app mostra o gasto do mês e aceita um teto em dólar.</p></details>
+    <details><summary data-t="d2.q">Meu código vai para algum servidor do Capataz?</summary><p data-t="d2.a">Não existe servidor do Capataz. Pedidos e trechos de código vão direto para os provedores que você ativar. Fora isso, ele só consulta o GitHub para saber se há versão nova, e dá para desligar.</p></details>
+    <details><summary data-t="d3.q">E se os agentes não conseguirem?</summary><p data-t="d3.a">O pedido termina como falha, com o último erro dos testes, para você continuar ou descartar. A sua branch segue intacta.</p></details>
+    <details><summary data-t="d4.q">O Windows avisou que o editor é desconhecido. É normal?</summary><p data-t="d4.a">Sim, por enquanto. As versões beta ainda não são assinadas. O instalador de uma linha confere o SHA-256 do pacote antes de instalar.</p></details>
+    <details><summary data-t="d5.q">Funciona no macOS?</summary><p data-t="d5.a">Ainda não há pacote para macOS. Hoje são Windows e Linux, só em x64, e o app desktop existe só no Windows.</p></details>
+  </div>
+</section>
+</main>
+<footer>
+  <img src="img/icone.svg" alt="">
+  <p data-t="pe">Capataz, de código aberto sob a licença MIT.</p>
+  <a href="https://github.com/DaviLuisSantos/capataz#documentation" data-t="pe.doc">Documentação</a>
+  <a href="https://github.com/DaviLuisSantos/capataz/blob/main/docs/privacy.md" data-t="pe.priv">Privacidade</a>
+  <a href="https://github.com/DaviLuisSantos/capataz/issues" data-t="pe.prob">Relatar um problema</a>
+</footer>
+<script src="site.js"></script>
+<script src="palco.js"></script>
+<script src="fundo.js"></script>
+</body>
+</html>

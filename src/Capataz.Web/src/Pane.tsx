@@ -4,7 +4,8 @@ import { JobBlock } from './Job';
 import { PlanBar } from './PlanBar';
 import { parseInput, sessionCommands } from './commands';
 import { statusOf } from './derive';
-import { baseName, clip, norm, plural, usd4 } from './fmt';
+import { baseName, clip, norm, usd4 } from './fmt';
+import { t, tn } from './i18n';
 import {
   attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, folderLock, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
@@ -13,6 +14,9 @@ import {
   setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
   attachmentsProblem, getAttachments, setAttachments,
 } from './store';
+import { basicHash } from './settings/route';
+import { PROVIDERS, liveFields, pendingAwareGet, providerInUse, providerStatus } from './settings/providers';
+import { caps, load as loadConfig, pending, readPath, view } from './settings/state';
 import { modeAfterSend, toTurnMode } from './modes';
 import {
   workspaces,
@@ -87,12 +91,12 @@ export function Pane({ k }: { k: string }) {
       : modeChoice;
   const shownPlan: PlanChoice = typedPlan === 'planejar' ? 'plan-only' : typedPlan ? 'direct' : plan;
 
-  const send = async (t: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean, keepDraft = false) => {
+  const send = async (message: string, asMode: ModeChoice, planOverride?: PlanChoice, review?: boolean, keepDraft = false) => {
     setSending(true); setError(''); setNote(''); setPaneError(k, '');
     try {
       // A draft becomes its thread while sending: the preferences are already under the new key.
       // A request sent again (keepDraft) is not the message being written: the attachments stay with the draft.
-      const key = await sendPrompt(k, t, asMode, planOverride, worker, review, undefined, keepDraft, keepDraft ? [] : getAttachments(k));
+      const key = await sendPrompt(k, message, asMode, planOverride, worker, review, undefined, keepDraft, keepDraft ? [] : getAttachments(k));
       movePanel(k, key);
       setPaneMode(key, modeAfterSend(getPaneMode(key)));
     } catch (e) { fail(e); } finally { setSending(false); }
@@ -100,9 +104,9 @@ export function Pane({ k }: { k: string }) {
 
   const mergeNow = (id: string) => {
     dialog.value = {
-      text: 'Juntar a branch de integração na branch atual do seu repositório com git merge --no-ff? É a única ação do Capataz que altera a sua branch.',
-      okLabel: 'Fazer merge',
-      onOk: async () => { const res = await mergeJob(id); const t = mergeText(res); announce(t.text); res.status === 'merged' ? setNote(t.text) : setError(t.text); },
+      text: t('session.shared.mergeConfirmOnly', { branch: t('session.shared.integrationBranch') }),
+      okLabel: t('session.shared.mergeOk'),
+      onOk: async () => { const res = await mergeJob(id); const out = mergeText(res); announce(out.text); res.status === 'merged' ? setNote(out.text) : setError(out.text); },
     };
   };
 
@@ -117,23 +121,23 @@ export function Pane({ k }: { k: string }) {
   };
 
   const run = async (name: string, arg: string) => {
-    if (!cmds.some((c) => c.name === name)) { setError(`Comando desconhecido: /${name}. Digite / para ver a lista.`); return; }
-    const noRun = () => setError('Não há pedido rodando nesta sessão.');
+    if (!cmds.some((c) => c.name === name)) { setError(t('session.pane.unknownCommand', { name })); return; }
+    const noRun = () => setError(t('session.pane.noRunning'));
     const delivered = last && last.status === 'completed' && last.integrationBranch && !isDiscarded(last.id);
     switch (name) {
-      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPaneTurn(k, 'plan-only'); reset(); setNote('Só planejar ligado: o Claude monta o plano e pergunta antes de executar.'); return;
+      case 'planejar': if (arg) { send(arg, mode, 'plan-only'); return; } setPaneTurn(k, 'plan-only'); reset(); setNote(t('session.pane.planOnlyOn')); return;
       case 'executar':
-        if (!last || last.status !== 'planned') { setError('O último pedido desta sessão não tem um plano aguardando aprovação.'); return; }
+        if (!last || last.status !== 'planned') { setError(t('session.pane.noPendingPlan')); return; }
         reset(); executePlan(last.id).catch(fail); return;
-      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPaneTurn(k, 'direct'); reset(); setNote('Sem plano ligado: execução direta.'); return;
-      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneTurn(k, 'talk'); reset(); setNote('Só conversar ligado: nenhum arquivo é alterado até você soltar.'); return;
+      case 'sem-plano': if (arg) { send(arg, mode, 'direct'); return; } setPaneTurn(k, 'direct'); reset(); setNote(t('session.pane.directOn')); return;
+      case 'pergunta': if (arg) { send(arg, 'read'); return; } setPaneTurn(k, 'talk'); reset(); setNote(t('session.pane.talkOn')); return;
       case 'revisar':
-        if (!arg) { setError('Use /revisar seguido do pedido, ex.: /revisar corrigir validação'); return; }
+        if (!arg) { setError(t('session.pane.reviewUsage')); return; }
         if (live) {
           // The review is kept with the message that waits for the running request.
           if (!enqueue({ text: arg, mode: mode === 'read' ? 'change' : mode, review: true, options: getPaneOptions(k),
             planOverride: plan === 'auto' ? undefined : plan, workerOverride: worker === 'auto' ? undefined : worker })) return;
-          reset(); setNote('Mensagem na fila com revisão cross-model: será enviada assim que o pedido atual concluir.');
+          reset(); setNote(t('session.pane.queuedReview'));
           return;
         }
         send(arg, mode === 'read' ? 'change' : mode, undefined, true); return;
@@ -143,14 +147,14 @@ export function Pane({ k }: { k: string }) {
         // "/corrigir @T2 texto" picks the subtask; without it the server takes the running one scheduled last.
         const at = /^@(\S+)\s+([\s\S]+)$/.exec(arg);
         const fix = (at ? at[2] : arg).trim();
-        if (!fix) { setError('Use /corrigir seguido da correção, ex.: /corrigir use a API nova em vez da antiga'); return; }
+        if (!fix) { setError(t('session.pane.steerUsage')); return; }
         reset();
         steerJob(last.id, fix, at ? at[1] : undefined)
           .then((res) => {
-            const how = res.method === 'restart' ? 'o worker recomeça na mesma worktree, mantendo o que já fez'
-              : res.method === 'turn_interrupt' ? 'turno interrompido, seguindo com a correção'
-                : res.method === 'session_cancel' ? 'prompt cancelado, seguindo com a correção' : 'enviada';
-            const msg = `Correção enviada para ${res.subtaskId}: ${how}.`;
+            const how = res.method === 'restart' ? t('session.pane.steerRestart')
+              : res.method === 'turn_interrupt' ? t('session.pane.steerInterrupted')
+                : res.method === 'session_cancel' ? t('session.pane.steerCancelled') : t('session.pane.steerSent');
+            const msg = t('session.pane.steered', { id: res.subtaskId, how });
             announce(msg); setNote(msg);
           })
           .catch(fail);
@@ -158,30 +162,30 @@ export function Pane({ k }: { k: string }) {
       }
       case 'cancelar': if (!live || !last) { noRun(); return; } reset(); cancelJob(last.id).catch(fail); return;
       case 'retomar':
-        if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError('O último pedido desta sessão não foi interrompido pelo servidor.'); return; }
+        if (!last || !/^interrupted/.test(last.reason || '') || last.status !== 'failed') { setError(t('session.pane.notInterrupted')); return; }
         reset(); resumeJob(last.id).catch(fail); return;
-      case 'diff': if (!delivered || !last) { setError('O último pedido desta sessão não tem alterações para mostrar.'); return; } reset(); showDiff(last.id); return;
+      case 'diff': if (!delivered || !last) { setError(t('session.pane.noDiff')); return; } reset(); showDiff(last.id); return;
       case 'sincronizar':
-        if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para sincronizar.'); return; }
+        if (!delivered || !last) { setError(t('session.pane.noSyncBranch')); return; }
         reset();
         syncJobBase(last.id)
           .then((res) => {
             const ok = res.status === 'ok' || res.status === 'already_up_to_date';
-            const msg = res.reason || (ok ? 'Sincronizado com o HEAD atual.' : 'Falha ao sincronizar com a base.');
+            const msg = res.reason || (ok ? t('session.pane.synced') : t('session.pane.syncFailed'));
             announce(msg);
             ok ? setNote(msg) : setError(msg);
           })
           .catch(fail);
         return;
       case 'merge':
-        if (!delivered || !last) { setError('O último pedido desta sessão não tem branch para juntar.'); return; }
-        if (isMerged(last.id)) { setError('O último pedido já foi juntado.'); return; }
+        if (!delivered || !last) { setError(t('session.pane.noMergeBranch')); return; }
+        if (isMerged(last.id)) { setError(t('session.pane.alreadyMerged')); return; }
         reset(); mergeNow(last.id); return;
       case 'descartar':
-        if (!delivered || !last) { setError('O último pedido desta sessão não tem branches para descartar.'); return; }
-        reset(); { const id = last.id; dialog.value = { text: 'Apagar as branches deste pedido? Isso não mexe na sua branch.', okLabel: 'Apagar', danger: true, onOk: () => discardJob(id).catch(fail) }; } return;
+        if (!delivered || !last) { setError(t('session.pane.noDiscardBranches')); return; }
+        reset(); { const id = last.id; dialog.value = { text: t('session.shared.discardConfirm'), okLabel: t('session.shared.delete'), danger: true, onOk: () => discardJob(id).catch(fail) }; } return;
       case 'separar':
-        if (!delivered || !last) { setError('Apenas sessões concluídas podem ser separadas.'); return; }
+        if (!delivered || !last) { setError(t('session.pane.onlyDoneSplit')); return; }
         reset();
         const seed = await splitThread(last.id);
         if (seed) {
@@ -190,24 +194,24 @@ export function Pane({ k }: { k: string }) {
             baseRef: seed.suggestedBaseRef ?? undefined,
             initialPrompt: seed.summaryCheckpoint || undefined,
           });
-          setNote('Nova sessão criada com o resumo do contexto.');
+          setNote(t('session.pane.splitDone'));
         } else {
-          setError('Não foi possível separar a sessão.');
+          setError(t('session.pane.splitFailed'));
         }
         return;
     }
   };
 
   const submit = (textOverride?: string) => {
-    const t = (typeof textOverride === 'string' ? textOverride : text).trim();
-    if (!t || sending) return;
+    const message = (typeof textOverride === 'string' ? textOverride : text).trim();
+    if (!message || sending) return;
     setError(''); setNote(''); setPaneError(k, '');
-    const parsed = parseInput(t, cmds.map((c) => c.name));
+    const parsed = parseInput(message, cmds.map((c) => c.name));
     if (parsed.kind === 'command') { run(parsed.name, parsed.arg); return; }
-    if (parsed.kind === 'unknown') { setError(`Comando desconhecido: /${parsed.name}. Digite / para ver a lista.`); return; }
+    if (parsed.kind === 'unknown') { setError(t('session.pane.unknownCommand', { name: parsed.name })); return; }
     if (live) {
       if (!enqueue({
-        text: t,
+        text: message,
         mode,
         planOverride: plan === 'auto' ? undefined : plan,
         workerOverride: worker === 'auto' ? undefined : worker,
@@ -215,15 +219,15 @@ export function Pane({ k }: { k: string }) {
       })) return;
       setText('');
       setPaneMode(k, modeAfterSend(modeChoice));
-      setNote('Mensagem na fila: será enviada assim que o pedido atual concluir.');
+      setNote(t('session.pane.queued'));
       return;
     }
-    send(t, mode);
+    send(message, mode);
   };
 
   // header
   const st = last ? statusOf(last, !!escalatedFrom.value[last.id]) : null;
-  const title = thread ? clip(threadDisplayTitle(thread), 80) : 'Nova sessão';
+  const title = thread ? clip(threadDisplayTitle(thread), 80) : t('session.pane.newSession');
   const costAll = thread ? thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0) : 0;
   const unreadTone = unread.value[k];
   const att = thread ? attentionMap.value[thread.rootId] : 'idle';
@@ -258,7 +262,7 @@ export function Pane({ k }: { k: string }) {
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
-      aria-label={`Sessão: ${title}`} onMouseDown={() => { markRead(k); if (!isFocus) focused.value = k; }}>
+      aria-label={t('session.pane.label', { title })} onMouseDown={() => { markRead(k); if (!isFocus) focused.value = k; }}>
         <header class="pane-head" onDblClick={(e) => {
         if ((e.target as HTMLElement).closest('button')) return;
         if (isSpotlightSub) promotePane(k);
@@ -267,18 +271,18 @@ export function Pane({ k }: { k: string }) {
         <Dot tone={st?.tone ?? 'muted'} />
         {!single && <h2 title={thread?.jobs[0].prompt}>{title}</h2>}
         <FolderControl k={k} onLocked={(why) => { setNote(''); setError(why); }} />
-        {pendingFolderChange(k) !== undefined && <span class="pane-folder-note">vale na próxima mensagem</span>}
+        {pendingFolderChange(k) !== undefined && <span class="pane-folder-note">{t('session.pane.appliesNext')}</span>}
         {/* Project badge */}
         {workspaceName && (
-          <button type="button" class="pane-proj-badge" title="Abrir projeto" aria-label={`Abrir projeto ${workspaceName}`}
+          <button type="button" class="pane-proj-badge" title={t('session.pane.openProject')} aria-label={t('session.pane.openProjectNamed', { name: workspaceName })}
             onClick={() => { openWorkspaceHub(threadMeta?.workspaceId ?? null); }}>
             <Icon name="folderPlus" size={11} /> {workspaceName}
           </button>
         )}
         {/* Moved-from warning */}
         {movedFromName && (
-          <span class="pane-moved-from" title={`Esta sessão foi movida de ${movedFromName}`}>
-            <Icon name="move" size={11} /> Movida de {movedFromName}
+          <span class="pane-moved-from" title={t('session.pane.movedFromTitle', { name: movedFromName })}>
+            <Icon name="move" size={11} /> {t('session.pane.movedFrom', { name: movedFromName })}
           </span>
         )}
         <span class="grow" />
@@ -287,31 +291,31 @@ export function Pane({ k }: { k: string }) {
         {(paneWorkspaceId || projectPath) && (
           <button type="button" class={`btn btn-sm${panelTab === 'context' ? ' btn-primary' : ''}`}
             aria-pressed={panelTab === 'context'}
-            title={!paneWorkspaceId ? 'Pasta, base e comandos' : ctxAlert ? 'Contexto do projeto (atenção: proposta pendente, item truncado ou em overflow)' : 'Contexto do projeto'}
+            title={!paneWorkspaceId ? t('session.pane.contextNoProject') : ctxAlert ? t('session.pane.contextAlert') : t('session.pane.contextTitle')}
             onClick={() => togglePanel('context')}>
-            <Icon name="folder" size={12} /> Contexto{paneWorkspaceId ? ` (${ctxCount})` : ''}{ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
+            <Icon name="folder" size={12} /> {t('session.pane.context')}{paneWorkspaceId ? ` (${ctxCount})` : ''}{ctxAlert && <span class="ctx-alert-dot" aria-hidden="true" />}
           </button>
         )}
         {thread && (
           <button type="button" class={`btn btn-sm${panelTab === 'decisions' ? ' btn-primary' : ''}`}
             aria-pressed={panelTab === 'decisions'}
-            title="Ver decisões de modelo e roteamento de toda a conversa"
+            title={t('session.pane.decisionsTitle')}
             onClick={() => togglePanel('decisions')}>
-            Decisões
+            {t('session.pane.decisions')}
           </button>
         )}
         {isSpotlightSub && (
-          <button type="button" class="icon-btn" title="Destacar no Spotlight" aria-label="Destacar painel no Spotlight" onClick={() => promotePane(k)}>
+          <button type="button" class="icon-btn" title={t('session.pane.spotlight')} aria-label={t('session.pane.spotlightLabel')} onClick={() => promotePane(k)}>
             <Icon name="star" size={14} />
           </button>
         )}
         {multi && (
-          <button type="button" class="icon-btn" title={isMax ? 'Restaurar painel (Esc)' : 'Maximizar painel'}
-            aria-label={isMax ? 'Restaurar painel' : 'Maximizar painel'} onClick={() => toggleMaximize(k)}>
+          <button type="button" class="icon-btn" title={isMax ? t('session.pane.restoreEsc') : t('session.pane.maximize')}
+            aria-label={isMax ? t('session.pane.restore') : t('session.pane.maximize')} onClick={() => toggleMaximize(k)}>
             <Icon name={isMax ? 'compress' : 'expand'} size={14} />
           </button>
         )}
-        {multi && <button type="button" class="icon-btn" title="Fechar o painel (a aba continua aberta)" aria-label="Fechar o painel" onClick={() => closePane(k)}><Icon name="close" /></button>}
+        {multi && <button type="button" class="icon-btn" title={t('session.pane.closeTitle')} aria-label={t('session.pane.close')} onClick={() => closePane(k)}><Icon name="close" /></button>}
       </header>
 
       <div class="pane-body" style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
@@ -324,7 +328,7 @@ export function Pane({ k }: { k: string }) {
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
                   setPaneTurn(k, 'plan-only');
-                  setNote('Descreva o que deseja ajustar no plano acima e aperte Enter.');
+                  setNote(t('session.pane.adjustPlan'));
                   document.getElementById(`ta-${k}`)?.focus();
                 }}
                 onEditPrompt={(p) => setText(p)} />
@@ -339,7 +343,7 @@ export function Pane({ k }: { k: string }) {
         <p class={`pane-msg ${error || paneErrors.value[k] ? 't-bad' : 't-ok'}`} role={error || paneErrors.value[k] ? 'alert' : 'status'}>
           {error || paneErrors.value[k] || note}
           {(error || paneErrors.value[k]) === NEEDS_FOLDER && (
-            <> <button type="button" class="link-btn" onClick={() => openPicker((p) => { setSessionFolder(k, p); setError(''); setPaneError(k, ''); })}>Escolher pasta</button></>
+            <> <button type="button" class="link-btn" onClick={() => openPicker((p) => { setSessionFolder(k, p); setError(''); setPaneError(k, ''); })}>{t('session.shared.chooseFolder')}</button></>
           )}
         </p>
       )}
@@ -350,7 +354,7 @@ export function Pane({ k }: { k: string }) {
       }} />
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}
-        mode={mode} plan={shownPlan} locked={modeChoice === 'read'} onTurn={(t) => setPaneTurn(k, t)}
+        mode={mode} plan={shownPlan} locked={modeChoice === 'read'} onTurn={(turn) => setPaneTurn(k, turn)}
         worker={worker} onWorker={(w) => setPaneWorker(k, w)}
         options={getPaneOptions(k)} onOptions={(o) => setPaneOptions(k, o)}
         queued={queued}
@@ -375,27 +379,27 @@ function FolderControl({ k, onLocked }: { k: string; onLocked: (why: string) => 
   const folder = sessionFolder(k);
   const change = pendingFolderChange(k);
   const lock = folderLock(k);
-  const name = folder ? projectInfo(folder)?.name ?? baseName(folder) : 'Sem pasta';
+  const name = folder ? projectInfo(folder)?.name ?? baseName(folder) : t('session.shared.noFolder');
   if (lock) {
     return (
       <button type="button" class="pill pane-folder locked" aria-disabled="true" title={lock}
-        aria-label={`Pasta da sessão: ${name}. ${lock}`} onClick={() => onLocked(lock)}>
+        aria-label={t('session.folder.locked', { name, why: lock })} onClick={() => onLocked(lock)}>
         <Icon name="folder" size={12} /> {name}
       </button>
     );
   }
   const others = projectList.value.filter((p) => !folder || norm(p.path) !== norm(folder)).slice(0, 8);
   const title = change !== undefined
-    ? (change ? `A pasta muda para ${change} na próxima mensagem` : 'A pasta sai na próxima mensagem: a sessão vira conversa')
-    : folder ?? 'Esta sessão não usa nenhuma pasta';
+    ? (change ? t('session.folder.changes', { path: change }) : t('session.folder.leaves'))
+    : folder ?? t('session.shared.folderUnused');
   return (
-    <MenuPill<string> label={`Pasta da sessão: ${change !== undefined ? `${name} (vale na próxima mensagem)` : name}`} title={title} value="" placeholder={name}
+    <MenuPill<string> label={t('session.folder.label', { name: change !== undefined ? t('session.folder.nextName', { name }) : name })} title={title} value="" placeholder={name}
       className={`pane-folder${folder ? '' : ' none'}${change !== undefined ? ' changed' : ''}`}
       options={[
         ...others.map((p) => ({ value: `path:${p.path}`, label: p.name, hint: p.path })),
-        { value: '__add', label: folder ? 'Outra pasta…' : 'Escolher pasta…' },
-        ...(folder ? [{ value: '__none', label: 'Tirar a pasta', hint: 'A sessão segue como conversa, sem pasta' }] : []),
-        ...(change !== undefined ? [{ value: '__keep', label: 'Manter a pasta de antes', hint: 'Desfaz a troca ainda não enviada' }] : []),
+        { value: '__add', label: folder ? t('session.folder.other') : t('session.folder.pick') },
+        ...(folder ? [{ value: '__none', label: t('session.folder.remove'), hint: t('session.folder.removeHint') }] : []),
+        ...(change !== undefined ? [{ value: '__keep', label: t('session.folder.keep'), hint: t('session.folder.keepHint') }] : []),
       ]}
       onChange={(v) => {
         if (v === '__add') openPicker((p) => setSessionFolder(k, p));
@@ -407,8 +411,8 @@ function FolderControl({ k, onLocked }: { k: string; onLocked: (why: string) => 
 }
 
 function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: boolean }) {
-  if (loading) return <div class="empty"><p>Carregando…</p></div>;
-  if (missing) return <div class="empty"><h1>Sessão não encontrada</h1><p>Ela pode ter sido apagada. Use + Nova sessão para começar outra.</p></div>;
+  if (loading) return <div class="empty"><p>{t('session.empty.loading')}</p></div>;
+  if (missing) return <div class="empty"><h1>{t('session.empty.notFound')}</h1><p>{t('session.empty.notFoundHint')}</p></div>;
   const draft = drafts.value[k];
   const wsId = draft?.workspaceId ?? null;
   // The folder the first message uses: without one the session is a conversation.
@@ -426,29 +430,29 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
     const recent = Object.entries(threadMetaMap.value)
       .filter(([, meta]) => meta.workspaceId === wsId && !meta.archived)
       .sort((a, b) => Date.parse(b[1].updatedAt) - Date.parse(a[1].updatedAt))
-      .map(([rootId]) => threads.value.find((t) => t.rootId === rootId))
-      .filter((t): t is Thread => !!t)
+      .map(([rootId]) => threads.value.find((x) => x.rootId === rootId))
+      .filter((x): x is Thread => !!x)
       .slice(0, 3);
     return (
       <div class="empty project-welcome" style={{ margin: 'auto' }}>
-        <h1>{workspace?.name ?? 'Projeto'}</h1>
+        <h1>{workspace?.name ?? t('session.empty.project')}</h1>
         {workspace?.description && <p class="muted">{workspace.description}</p>}
         <div class="empty-chips">
           <span class={`chip${workspace?.instructions?.trim() ? '' : ' t-muted'}`}
-            title={workspace?.instructions?.trim() ? 'As instruções do projeto entram em cada resposta' : 'O projeto ainda não tem instruções'}>
-            {workspace?.instructions?.trim() ? 'Instruções ativas' : 'Sem instruções'}
+            title={workspace?.instructions?.trim() ? t('session.empty.instructionsUsed') : t('session.empty.noInstructionsYet')}>
+            {workspace?.instructions?.trim() ? t('session.empty.instructionsOn') : t('session.empty.noInstructions')}
           </span>
           <span class={`chip${contextCount > 0 ? '' : ' t-muted'}`}>
-            {contextCount > 0 ? plural(contextCount, 'item de conhecimento', 'itens de conhecimento') : 'Sem conhecimento'}
+            {contextCount > 0 ? tn('session.empty.knowledge', contextCount) : t('session.empty.noKnowledge')}
           </span>
-          <span class={`chip${mcpServers.length > 0 ? '' : ' t-muted'}`} title={mcpServers.length > 0 ? mcpServers.join(', ') : 'Nenhum servidor MCP configurado'}>
-            {mcpServers.length > 0 ? `MCPs: ${mcpServers.join(', ')}` : 'Sem MCPs'}
+          <span class={`chip${mcpServers.length > 0 ? '' : ' t-muted'}`} title={mcpServers.length > 0 ? mcpServers.join(', ') : t('session.empty.noMcpConfigured')}>
+            {mcpServers.length > 0 ? t('session.empty.mcps', { names: mcpServers.join(', ') }) : t('session.empty.noMcps')}
           </span>
         </div>
-        <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>Abrir contexto do projeto</button></p>
+        <p><button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(wsId)}>{t('session.empty.openContext')}</button></p>
         {!!workspace?.starterPrompts?.length && (
           <div class="project-recent">
-            <p class="muted">Frases prontas</p>
+            <p class="muted">{t('session.empty.starters')}</p>
             <div class="empty-chips" style={{ flexWrap: 'wrap' }}>
               {workspace.starterPrompts.map((s, i) => (
                 <button type="button" key={i} class="btn btn-sm" title={s.prompt}
@@ -476,43 +480,43 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         )}
         {recent.length > 0 && (
           <div class="project-recent">
-            <p class="muted">Sessões recentes</p>
+            <p class="muted">{t('session.empty.recent')}</p>
             <div class="empty-chips">
-              {recent.map((t) => (
-                <button type="button" key={t.rootId} class="btn btn-sm" title={t.jobs[0]?.prompt ?? ''}
-                  onClick={() => openSession(t.rootId)}>
-                  {clip(threadDisplayTitle(t), 40)}
+              {recent.map((x) => (
+                <button type="button" key={x.rootId} class="btn btn-sm" title={x.jobs[0]?.prompt ?? ''}
+                  onClick={() => openSession(x.rootId)}>
+                  {clip(threadDisplayTitle(x), 40)}
                 </button>
               ))}
             </div>
           </div>
         )}
         {path && info?.isRepo && !info.testCommand && !chat && (
-          <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
+          <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></p>
         )}
-        {path && info && !info.isRepo && !chat && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
-        <p class="muted">{chat
-          ? 'Converse com o projeto: as instruções, o conhecimento e os MCPs acima entram em cada resposta. Escolha uma pasta no topo se quiser falar do código.'
-          : 'Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+        {path && info && !info.isRepo && !chat && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+        <p class="muted">{chat ? t('session.empty.chatHint') : t('session.empty.requestHint')} {tn('session.empty.openPanes', panes.value.length)}.</p>
       </div>
     );
   }
 
+  // Nothing was ever asked here: walk through the whole path once.
+  if (jobsLoaded.value && threads.value.length === 0) return <Welcome k={k} />;
+
   if (!path) {
     return (
       <div class="empty" style={{ margin: 'auto' }}>
-        <h1>No que você está pensando?</h1>
-        <p>Esta sessão não usa nenhuma pasta. Escolha uma se quiser falar do código dela ou pedir alterações.</p>
-        <p><button type="button" class="btn btn-sm" onClick={pickFolder}><Icon name="folder" size={12} /> Escolher pasta</button></p>
-        <p class="muted">Digite <code>/</code> para ver os comandos: /novo, /separar, /cancelar, /corrigir. {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+        <h1>{t('session.empty.onYourMind')}</h1>
+        <p><button type="button" class="btn btn-sm" onClick={pickFolder}><Icon name="folder" size={12} /> {t('session.shared.chooseFolder')}</button></p>
+        <p class="muted">{t('session.empty.noFolderChat')} {t('session.empty.typeBefore')} <code>/</code> {t('session.empty.typeAfter')}</p>
       </div>
     );
   }
 
   return (
     <div class="empty" style={{ margin: 'auto' }}>
-      <h1>O que vamos fazer em {info?.name ?? baseName(path)}?</h1>
-      <div class="empty-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 14px' }}>
+      <h1>{t('session.empty.whatIn', { name: info?.name ?? baseName(path) })}</h1>
+      <div class="empty-chips">
         <button type="button" class={`btn btn-sm${turn === 'plan-only' ? ' btn-primary' : ''}`} aria-pressed={turn === 'plan-only'}
           onClick={() => setPaneTurn(k, 'plan-only')}>/planejar</button>
         <button type="button" class={`btn btn-sm${turn === 'talk' ? ' btn-primary' : ''}`} aria-pressed={turn === 'talk'}
@@ -521,18 +525,64 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
           onClick={() => setPaneTurn(k, 'direct')}>/sem-plano</button>
       </div>
       {info?.isRepo && !info.testCommand && (
-        <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>Configurar comando de teste</button></p>
+        <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></p>
       )}
-      {info && !info.isRepo && <p class="t-warn">A pasta {info.name} não é um repositório git.</p>}
-      {(!info || info.isRepo) && (
-        <>
-          <p>Projeto <b>{info?.name ?? baseName(path)}</b>. Escreva o pedido e aperte Enter; os workers fazem o trabalho em branches separadas.</p>
-          <p>Depois de entregue, escreva na mesma sessão para continuar de onde ela parou.</p>
-        </>
-      )}
-      <p>Digite <code>/</code> para ver os comandos: /planejar, /executar, /sem-plano, /pergunta, /diff, /merge, /descartar, /retomar, /cancelar, /novo.</p>
-      <p class="muted">{turn === 'plan-only' ? 'O lead monta um plano e aguarda sua aprovação antes de executar.' : turn === 'plan' ? 'O lead monta um plano e já executa.' : turn === 'direct' ? 'Execução direta, sem plano (mais barato).' : turn === 'talk' ? 'Nada será alterado. Para liberar mudanças, troque o modo quando quiser.' : turn === 'change' ? 'O pedido altera arquivos; o Capataz decide se há plano.' : 'O Capataz decide o modo, o executor e se há plano.'} {plural(panes.value.length, 'painel aberto', 'painéis abertos')}.</p>
+      {info && !info.isRepo && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+      <p class="muted">{turn === 'plan-only' ? t('session.empty.hintPlanOnly') : turn === 'plan' ? t('session.empty.hintPlan')
+        : turn === 'direct' ? t('session.empty.hintDirect') : turn === 'talk' ? t('session.empty.hintTalk') : t('session.empty.requestHint')}</p>
     </div>
   );
 }
 
+const EXAMPLE_REQUEST = t('session.welcome.example');
+
+/** The first opening, before any session exists: the three steps, with a warning first when no provider can answer. */
+function Welcome({ k }: { k: string }) {
+  const path = sessionFolder(k) ?? undefined;
+  const info = projectInfo(path);
+  // The settings screen may not have been opened yet: read what it would, to know whether someone can do the work.
+  useEffect(() => { if (!view.value || !caps.value) void loadConfig(); }, []);
+  const get = pendingAwareGet(readPath, pending.value);
+  const fields = liveFields(view.value?.fields ?? [], pending.value);
+  // Without both reads nothing can be asserted, so no warning.
+  const noProvider = !!view.value && !!caps.value && !PROVIDERS.some((p) =>
+    providerInUse(p.id, get, fields) && providerStatus(p.id, get, caps.value, fields).tone === 'ok');
+  const useExample = () => {
+    // Fills the message, never sends; what was already written stays.
+    const cur = getDraftText(k).replace(/\s+$/, '');
+    setDraftText(k, cur ? `${cur}\n\n${EXAMPLE_REQUEST}` : EXAMPLE_REQUEST);
+    document.getElementById(`ta-${k}`)?.focus();
+  };
+
+  return (
+    <div class="empty welcome">
+      <h1>{t('session.welcome.title')}</h1>
+      {noProvider && (
+        <div class="welcome-warn" role="status">
+          <span>{t('session.welcome.noProvider')}</span>
+          <button type="button" class="btn btn-sm" onClick={() => { location.hash = basicHash('provedores'); }}>{t('session.welcome.setupProviders')}</button>
+        </div>
+      )}
+      <ol class="welcome-steps">
+        <li>
+          <h2>{t('session.welcome.step1')}</h2>
+          <p>{path ? <>{t('session.welcome.chosen')} <b>{info?.name ?? baseName(path)}</b>.</> : t('session.empty.noFolderChat')}</p>
+          {info && !info.isRepo && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+          <p>
+            <button type="button" class="btn btn-sm" onClick={() => openPicker((p) => setSessionFolder(k, p))}><Icon name="folder" size={12} /> {path ? t('session.welcome.changeFolder') : t('session.shared.chooseFolder')}</button>
+            {path && info?.isRepo && !info.testCommand && <> <button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></>}
+          </p>
+        </li>
+        <li>
+          <h2>{t('session.welcome.step2')}</h2>
+          <p>{t('session.welcome.step2Hint')}</p>
+          <button type="button" class="welcome-example" onClick={useExample}>{EXAMPLE_REQUEST}</button>
+        </li>
+        <li>
+          <h2>{t('session.welcome.step3')}</h2>
+          <p>{t('session.welcome.step3Hint')}</p>
+        </li>
+      </ol>
+    </div>
+  );
+}

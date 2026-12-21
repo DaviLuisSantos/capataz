@@ -1,0 +1,232 @@
+# Jobs: lead, subtasks, integration and repair
+
+Milestones M2a and M2b, moved from the README.
+
+## M2a: jobs (lead + subtasks)
+
+A **job** is a request in plain language. A *lead* (the `claude` CLI, planning only, never editing) turns it
+into a plan of **subtasks**; each subtask then runs as an ordinary task (worker edits in its own worktree,
+Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole server. Workers: `dsh`
+(DeepSeek, priced per token), `codex` and `claude`. `/tasks` works exactly as in M1.
+
+1. `plan.requested` / `plan.created`: the lead gets up to **two attempts**; the second one receives the error
+   of the first (unreadable answer or validation errors). Two failures give `plan.rejected` + `job.failed`.
+   When an attempt runs out of turns (`Lead:MaxTurns`), Capataz writes `plan.replan` and asks once more (once per job,
+   adding an attempt when it was the last one, on the escalation model) to answer from what it already read, without
+   exploring. A request identical to an earlier one (same normalized prompt, repository, base commit, plan schema, allowed workers
+   and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
+   id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
+   The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
+   subtasks that declare the same file (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   from the start of the accepted lead attempt until its first subtask could start.
+   With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
+   and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file
+   with an earlier subtask) starts as soon as its JSON object closes (`plan.early_dispatched`), provided the plan
+   already said `atomic: false` and a second subtask has begun. When the final plan arrives, an early subtask it has
+   unchanged and still a root keeps running (`plan.created` lists it in `earlySubtasks`); one it changed, dropped or made
+   wait, or every early one when the attempt gives no valid plan, is cancelled and its branch deleted
+   (`plan.early_discarded` with `changed`, `vanished`, `not_root`, `whole_job` or `plan_invalid`). Questions and
+   `planOnly` jobs never start early. The trade-off: a discarded subtask's worker time is spent for nothing, so it pays off
+   when leads rarely revise subtasks they already wrote.
+2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
+3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
+   `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
+   direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
+4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
+   verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
+   against the integrated result (see below). Without it the job skips the final verification and repair and
+   ends `completed` with `unverified: true` ("concluído sem verificação" in the Web UI).
+5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
+   running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
+   Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/jobs` | `202` + job state. Body: `{ repoPath, prompt, testCommand, buildCommand?, allowedWorkers?, baseRef?, planOnly?, question?, skipPlan?, model?, effort? }` (see "Router"). Omitted choices are made by the router; a planned job gets `["dsh","codex"]` unless `allowedWorkers` says otherwise; **list them from cheapest to most expensive**, the lead prefers the first |
+| `GET` | `/jobs/{id}` | State, folded from the events (404 if unknown) |
+| `GET` | `/jobs/{id}/events` | SSE of the whole job: its own events plus every subtask's task events and live worker output |
+| `GET` | `/jobs/{id}/activity` | The tool calls of the job: `{ truncated, approximate, lastSeq, items: ToolCall[] }`, in order of start, the 1,000 most recent at most (`truncated`). Read from the job's activity file; `approximate: true` when rebuilt from the raw logs of a job that predates it (no durations). `404` unknown job |
+| `POST` | `/jobs/{id}/cancel` | `202` cancelling, `200` cancelled before start, `409` already finished, `404` unknown |
+| `POST` | `/jobs/{id}/subtasks/{sid}/steer` | Body `{ text }`: corrects the running worker without cancelling the job (`/corrigir`). `202 { subtaskId, taskId, method }`, `409` subtask not running, `404` unknown job or subtask. `POST /jobs/{id}/steer` targets the running subtask scheduled last |
+
+**Correcting a running worker (`/corrigir`).** Codex through the app-server gets `turn/interrupt` and then a new
+`turn/start` with the correction on the same thread (`method: "turn_interrupt"`); an ACP worker gets `session/cancel`
+and a new `session/prompt` in the same session (`"session_cancel"`); any other worker is stopped and runs the same
+subtask again in the same worktree, keeping what it already changed, with the original prompt plus a
+"Correction from the user:" section (`"restart"`). Each correction writes `subtask.steered` (text and method).
+Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`); CLI: `capataz steer <jobId>
+[--subtask <sid>] "<text>"`; MCP: `capataz_steer_job`.
+
+The job state has `status` (`planning`, `planned`, `running`, `completed`, `failed`, `cancelled`), `plan`,
+`addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
+`succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
+`durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
+`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `partial` (also on each subtask), `contextCut`
+and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
+the last three too).
+
+**Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
+`plan.early_discarded`, `plan.created`, `plan.rejected`,
+`subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
+Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
+with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
+In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes across all streams. A durable frame is
+`{jobId, taskId, subtaskId, id, seq, type, occurredAt, payload}`; a live one (worker output, no id) is
+`{jobId, taskId, subtaskId, type, occurredAt, data}`. The stream closes after the job's terminal event.
+
+**Configuration.**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run |
+| `Capataz:Dsh:Executable` | `dsh` | Resolved through `PATH`/`PATHEXT` |
+| `Capataz:Dsh:MaxSteps` | `80` | Step limit; the process tree is killed beyond it (see "Step limit" below) |
+| `Capataz:Dsh:CheckBalance` | `true` | Reads the DeepSeek balance (`GET BalanceUrl` with the key in `ApiKeyVariable`, default `DEEPSEEK_API_KEY`) before offering or starting dsh. An empty account (`is_available: false`, every `total_balance` at or below `MinBalance`, or HTTP 402) excludes dsh with `no_balance`, even when named by the request, and a run already assigned fails at once as out of credit. Without a key or on a failed reading nothing changes. Kept for `BalanceCacheSeconds` (120) |
+| `Capataz:Dsh:Price:*` | 0.003 / 0.15 / 0.60 | USD per million tokens: `CachedInputPerMillion`, `InputPerMillion`, `OutputPerMillion` |
+| `Capataz:Dsh:Price:PeakMultiplier` | `2` | Applied inside `PeakWindowsUtc` (`["01:00-04:00","06:00-10:00"]`) on `PeakDays` (Mon-Fri), UTC |
+| `Capataz:Lead:Executable` | `claude` | The planner CLI (uses your Claude login, not an API key) |
+| `Capataz:Lead:Lean` | `true` | Adds `--safe-mode` (smaller context, cheaper); set `false` if your login fails in safe mode |
+| `Capataz:Lead:Model` | `sonnet` | Passed as `--model` on the first planning attempt; an alias (`sonnet`) or a full model id (`claude-sonnet-5-5`) |
+| `Capataz:Lead:Effort` | `low` | Passed as `--effort` when set |
+| `Capataz:Lead:EscalationModel` | `opus` | Model used from the 2nd planning attempt on |
+| `Capataz:Lead:MaxTurns` | `15` | `--max-turns` (0 = no limit); hitting it is a clear error ("lead hit max turns") |
+| `Capataz:Lead:ReplanOnMaxTurns` | `true` | After an attempt hits `MaxTurns`, one more attempt per job is told to answer without exploring (`plan.replan`) |
+| `Capataz:Lead:MaxBudgetUsd` | `2.00` | `--max-budget-usd` of one planning call (null or 0 = no cap). Plans cost US$ 0.05 to 0.50 on Sonnet, so it only stops a runaway call |
+| `Capataz:Lead:ReusePlans` | `true` | Reuses the plan of an earlier job with the same request, repository, base commit, schema version, allowed workers and lead model (`plan.created` with `reusedFrom`) |
+| `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
+| `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. The job that creates the primer pays for it; a lost session falls back to a plain call |
+| `Capataz:Lead:PrimerTtlMinutes` | `50` | How long a primer is reused; keep it under the prompt-cache lifetime |
+| `Capataz:Lead:Provider` | `claude` | `claude`, `codex`, `dsh` or `gemini` |
+| `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call (or when Gemini key is unavailable); unset = no fallback |
+| `Capataz:Lead:EscalationProvider` | unset | Provider used from the 2nd planning attempt onwards (or immediately when `EscalatePriorFailure` is on and a direct job failed), e.g. `claude` when `Provider` is `dsh`, `codex` or `gemini` |
+| `Capataz:Lead:EscalatePriorFailure` | `true` | Starts on `EscalationProvider` when planning a job that already failed a direct run |
+| `Capataz:Lead:CodexModel` | unset | Passed as `-m` to the Codex lead |
+| `Capataz:Lead:GeminiModel` | unset | Model override for the Gemini lead (defaults to `Capataz:Gemini:Model`) |
+| `Capataz:Lead:GeminiGoogleSearch` | `true` | Enables Google Search grounding inside the Gemini lead. Off in `config/base.json`: a free key answers 429 to every request with it |
+| `Capataz:Lead:WebResearch` | `false` | Runs a pre-plan web research step via Gemini Google Search when a prompt mentions external APIs/SDKs/versions |
+| `Capataz:Lead:WebResearchMaxChars` | `4000` | Maximum characters kept from external web research in the lead prompt |
+| `Capataz:Lead:RepoMap` | `true` | Sends a map of the repository files (at the base commit) in the lead prompt, so it explores less |
+| `Capataz:Lead:RepoMapMaxChars` | `12000` | Size limit of the map (cut with `... (+N files)`) |
+| `Capataz:Lead:RepoMapSymbols` | `true` | When the file list fits, adds a "Public symbols" outline (C#, TS/JS, Python, Go, Rust): per file, one line per public declaration with its signature (body cut, one line, at most 160 chars; C# also lists public methods). Files are ranked by how often other files cite them; a file whose signatures do not fit the remaining budget falls back to its symbol names only |
+| `Capataz:Lead:AutoSkipPlan` | `true` | With the router disabled, a local classifier decides whether to skip the plan when the request does not say |
+| `Capataz:Lead:PlanSkipSignals` | `false` | Adds two signals to the plan-skip classifier: a known project (at least `KnownProjectMinJobs` approved jobs in the last `KnownProjectDays` days) and a request that adds no dependency. On: a short change skips the plan only when both also fire, and then even when `Router:PlanForCheapWorkers` would plan it. The signals are recorded either way in `decision.planSignals` |
+| `Capataz:Lead:KnownProjectMinJobs` | `5` | Approved (completed) change jobs a repository needs to count as known |
+| `Capataz:Lead:KnownProjectDays` | `90` | How far back approved jobs count |
+| `Capataz:Lead:Explorer` | unset | Worker (e.g. `codex`) of a read-only exploration before the lead of a planned job; its handoff goes into the lead prompt. Unset = off |
+| `Capataz:Lead:ExplorerTrialRate` | `1` | Share (0 to 1) of the planned jobs that run the explorer, drawn and recorded in `explorerTrial` (1 = always, 0 = never) |
+| `Capataz:Lead:ExplorerTimeoutSeconds` | `240` | Time limit of the explorer run |
+| `Capataz:Lead:ExplorerMaxHandoffChars` | `4000` | Longest explorer handoff put into the lead prompt |
+| `Capataz:Lead:ExplorerSingleShot` | `true` | When `Explorer` produces a handoff, runs the 1st lead attempt without tools (`--tools ""`) using the handoff and file excerpts; falls back to tools on retry |
+| `Capataz:Lead:ExplorerMaxContextChars` | `24000` | Maximum characters of file excerpts attached from the explorer's `files` list for single-shot planning |
+| `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
+| `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
+| `Capataz:Lead:GeminiFreeTimeoutSeconds` | `60` | Limit of one plan on free Gemini models when there is a `Fallback` (overloaded, they stay silent for minutes); `0` = `TimeoutSeconds`. With free models and a `Fallback`, when `Gemini:Model` cannot answer a simple task is planned by `Gemini:RouterModel` and any other goes to the `Fallback` |
+| `Capataz:Lead:StreamPlan` | `false` | Starts root subtasks while the Claude lead is still writing the plan, and reconciles them with the final plan (`plan.early_dispatched`, `plan.early_discarded`; see the job flow) |
+
+**Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
+used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses
+the call (`plan.requested` records which lead ran). With the router disabled, the classifier (`AutoSkipPlan`) skips the
+plan for short, single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
+migrate, "whole project", "and then", at most 2 files cited). With `PlanSkipSignals` on, it also needs a known
+project (enough approved jobs in the repository, counted from the event log and cached for 5 minutes) and a request that
+adds no dependency (`npm i`, `dotnet add package`, `pip install`, "add the X library", "adicionar dependência"...); the
+same three signals then let a change routed to a cheap worker run without the plan the cheap-worker rule would add. Every
+routed change records the signals (`decision.planSignals`: `shortPrompt`, `knownProject`, `approvedJobs`,
+`noNewDependency`), so the lead trial (`Router:PlanTrialRate`) measures them before the option is turned on. A change job skipped this way, run directly by the
+router, or sent with `skipPlan: true` and `escalateOnFailure: true`, that fails is escalated: Capataz creates a new planned job linked to it
+(`escalatedTo` / `escalatedFrom`), passing the failure reason and the last output lines to the lead. When the router
+had chosen the workers, the new job uses the default ones (`dsh`, `codex`) without its model or effort.
+`capataz stats` prints a lead line: plans (Codex plans counted apart and not as Claude calls), average turns, cache
+read/write tokens and plans by model.
+
+**Step limit.** When a DSH worker hits `Capataz:Dsh:MaxSteps` after changing files, the partial work is committed and
+verified as usual. If verification passes, or there is no command to run, the subtask succeeds with the warning
+`step limit reached: partial work delivered` (`warning` on the subtask, the job and the job list; shown by the CLI and
+the Web UI). If verification fails or nothing changed, the subtask fails with `max_steps: ...` and goes through the
+repair and escalation ladder below; partial work stays on the branch.
+
+**Resume.** A job that is running when the server stops is marked `failed` (`interrupted`). `POST /jobs/{id}/resume`
+(`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
+reuses the saved plan (no new lead call) and keeps every subtask whose branch still points at its commit; the rest
+start over, after their leftover branches (and a half-built integration branch) are deleted. A job interrupted before
+its plan was ready is planned again. Only jobs interrupted by the server can be resumed (`409` otherwise).
+
+**Nothing is done twice.** The key of each step that changes git is written into git itself, so a crash between the step
+and its event does not repeat it:
+
+- **Subtask commit:** it carries the `Capataz-Task` and `Capataz-Subtask` trailers, so a commit with those trailers whose
+  task was verified is kept on resume even when its `succeeded` event never landed.
+- **Merge into your branch:** its message carries `(Capataz job <id>)`. A merge of the same job whose merged side has the
+  same files as the branch is not made again: the merge answers `merged` with the earlier commit. This covers the
+  rebuilt integration branch of a resumed job: another commit with the same files.
+- **Push:** it is already idempotent in git, since pushing a commit the remote has changes nothing.
+
+**Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
+but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
+cost is what the CLI reports, a DSH cost comes from the configured price table.
+
+**Acceptance (2026-11-24, details in [docs/M2a-acceptance.md](M2a-acceptance.md)).** Real lead and real
+DSH workers on the M0 test repo: planning only cost US$ 0.41 with the default lead and US$ 0.16 with
+`Lead:Lean=true` (same quality, 27 s versus 29 s). A real job (lean lead, 2 parallel DSH subtasks, `dotnet build`
+as verification) completed in 55 s for US$ 0.147 (lead 0.143, DSH 0.004), left two `capataz/job-*` branches and
+peaked at 121.6 MB for the server and about 800 MB for the whole process tree (sampled). 101 tests pass.
+(The DSH `final` line with `reason` as an object is parsed since M2b.)
+
+## M2b: integration, job verification, repair and escalation
+
+After every subtask succeeds (and the job is not `planOnly`), Capataz does the rest without asking the lead to
+review anything: **the tests are the judge**.
+
+1. **Integrate.** A branch `capataz/job-{8 hex}/integration` is created from the base commit in its own
+   worktree and the subtask branches are merged into it in plan order (`integration.started`,
+   `integration.merged` or `integration.conflict`). Your branch and the repo's main are never modified;
+   the delivery is the integration branch plus its diff.
+2. **Verify.** The job's `testCommand` runs on the integration commit in a clean worktree, with a timeout
+   (`job.verify.started` / `job.verify.finished`).
+3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
+   test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
+   for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
+   shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
+   check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
+4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
+   `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/jobs/{id}/diff` | `text/plain`, `git diff {baseCommit}..{integration branch}`; `404` without an integration branch, `409` while the job runs |
+
+The job state adds `integrationBranch`, `integrationCommit`, `suggestedMergeCommand` (`git merge <branch>`, only
+when completed), `lastTestOutput`, `failureKind` and `costByRole` (`lead`, `workers`, `escalation` = Claude
+worker, `repair` = rungs 1 and 3); `estimatedCostUsd` is their sum. The `ClaudeWorker` is also registered as the `claude`
+worker, but the lead only gets it when you list it in `allowedWorkers`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Capataz:Repair:Rung1Attempts` / `Rung2Attempts` | `1` / `1` | Attempts per rung |
+| `Capataz:Repair:MaxClaudeCalls` | `2` | Claude repair calls per job |
+| `Capataz:Repair:Rung1Worker` | unset | Rung-1 worker; default is the worker being repaired |
+| `Capataz:Repair:JobVerifyTimeoutSeconds` | `900` | Time limit of the job-level test run |
+| `Capataz:Repair:OutputTailLines` | `60` | Failure output lines given to the repairer |
+| `Capataz:Repair:DelayCostUsd` | `0.02` | Cost (US$) of the time a failed rung-1 attempt wastes, in the expected-value rule of rung 1 |
+| `Capataz:Repair:RaceAfterRung2` | `false` | Race two workers of different model families on a subtask the escalation could not repair |
+| `Capataz:Router:Bandit:Pacing` / `PacingEta` / `LambdaMinPerUsd` | `false` / `0.5` / `0.1` | Daily pacing of the bandit's cost weight to the money budget |
+| `Capataz:Router:Bandit:KnnPrior` / `KnnK` / `KnnMaxWeight` / `KnnMinSimilarity` | `false` / `10` / `3` / `0.2` | Contextual prior of the bandit from the most similar past tasks (see "Bandit kNN prior") |
+| `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
+| `Capataz:ClaudeWorker:MaxBudgetUsd` | unset | `--max-budget-usd` for each `claude` worker run; a run stopped by it ends like a step limit (partial work kept, verification decides; `StuckOrMaxSteps`, no health penalty), never as a billing failure |
+| `Capataz:ClaudeWorker:ResumeSessions` | `true` | Keeps the `claude` worker's session so a follow-up message can resume it; `false` starts a new session on every run |
+| `Capataz:ClaudeWorker:LiveSessions` / `LiveIdleSeconds` | `true` / `600` | Chat only: the conversation's `claude` process stays alive (`--input-format stream-json`) and the next message of the thread goes to it, without starting the CLI and its MCP servers again. It is kept under the session id it answered with and found by the next message that resumes that session with the same arguments (MCP servers, model, folder); otherwise the run starts a new one. Closed after `LiveIdleSeconds` without use, on a failed, cancelled or compacted turn, and when the server stops |
+
+**Acceptance (2026-11-24, [docs/M2b-acceptance.md](M2b-acceptance.md)).** 144 tests pass (3 real-CLI tests
+skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH completed in 57 s for US$ 0.245;
+a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
+real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
+
+## Repository memory
+
+The lead and every subtask get the same "Repository memory" block, chosen once per job from what earlier jobs learned
+about the repository. A repair also gets, in "A similar earlier job", what failed and what fixed it in the most similar
+past job. Both are data to check against the code, not instructions.
+
+When the job ends, its episode is recorded (also for a cancelled or discarded job), and a completed or failed job may
+teach lessons and applies the votes of its workers. On start, the server records the episodes that are missing and
+consolidates the jobs that ended in the last 7 days without it. Details in [memory.md](memory.md).

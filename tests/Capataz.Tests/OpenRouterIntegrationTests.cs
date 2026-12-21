@@ -34,7 +34,7 @@ public sealed class OpenRouterIntegrationTests
     private static OpenRouterResponse Answer(string content) =>
         new(content, new TokenUsage(400, 0, 0, 32, 0), 120, "google/gemma-4-31b-it:free", null, false);
 
-    private static WorkerCatalog Catalog() => new(
+    private static WorkerCatalog Catalog() => Build.WorkerCatalog(
         new WorkerRegistry(new[] { "dsh", "codex", "claude" }.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Options.Create(new CapatazOptions()), null, null);
 
@@ -48,7 +48,7 @@ public sealed class OpenRouterIntegrationTests
             Handler = (_, _) => Answer(
                 "{\"question\":false,\"worker\":\"codex\",\"effort\":\"medium\",\"plan\":false,\"confident\":true,\"reason\":\"alteração direta\"}"),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "openrouter", Executable = "missing-claude" },
             Catalog(), openRouterModel: "openrouter/free", openRouter: openRouter);
 
@@ -70,7 +70,7 @@ public sealed class OpenRouterIntegrationTests
             Handler = (_, _) => Answer(
                 "{\"question\":true,\"worker\":\"dsh\",\"plan\":false,\"confident\":true,\"reason\":\"leitura\"}"),
         };
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Provider = "claude", Executable = "missing-claude", Fallback = "openrouter" },
             Catalog(), openRouter: openRouter);
 
@@ -98,7 +98,7 @@ public sealed class OpenRouterIntegrationTests
         {
             Handler = (_, _) => Answer("{\"approved\":true,\"summary\":\"Tudo certo.\",\"findings\":[]}"),
         };
-        var critic = new DiffCritic(Options.Create(opts), openRouter: openRouter);
+        var critic = Build.DiffCritic(Options.Create(opts), openRouter: openRouter);
         var review = await critic.ReviewAsync(
             new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "dsh"), CancellationToken.None);
 
@@ -125,10 +125,10 @@ public sealed class OpenRouterIntegrationTests
             [new("c1", "codex", "D1"), new("c2", "claude", "D2"), new("c3", "dsh", "D3")],
             ["codex", "claude", "dsh"]);
 
-        var disabled = new RaceTieJudge(Options.Create(new CapatazOptions()), Runner);
+        var disabled = Build.RaceTieJudge(Options.Create(new CapatazOptions()), Runner);
         Assert.Null(await disabled.PickAsync(request, CancellationToken.None));
 
-        var enabled = new RaceTieJudge(
+        var enabled = Build.RaceTieJudge(
             Options.Create(new CapatazOptions { OpenRouter = new OpenRouterOptions { Enabled = true } }), Runner);
         var verdict = await enabled.PickAsync(request, CancellationToken.None);
 
@@ -147,19 +147,28 @@ public sealed class OpenRouterIntegrationTests
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
 
         var events = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var memory = new SqliteRepoMemoryStore(factory);
 
+        // A real repository: a lesson has to cite a file that exists in the commit of the job.
+        using var repo = await TempGitRepo.CreateAsync();
+
         await events.AppendAsync("j1", JobEventTypes.JobCreated,
-            new JobCreated("/repo/app", "Fix null check", "dotnet test", null, ["dsh"], "HEAD", "abc", false),
+            new JobCreated(repo.Path, "Fix null check", "dotnet test", null, ["dsh"], "HEAD", repo.InitialCommit, false),
             new EventScope("j1", null));
+        await events.AppendAsync("j1", JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("main", "task-main", "dsh", "br-main", []), new EventScope("j1", "main"));
+        await events.AppendAsync("j1", EventTypes.ChangesCommitted,
+            new ChangesCommitted(repo.InitialCommit, ["README.md"]), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairStarted,
             new RepairStarted("subtask:main", 1, 1, "dsh", "test_failed"), new EventScope("j1", "main"));
         await events.AppendAsync("j1", JobEventTypes.RepairFinished,
             new RepairFinished("subtask:main", 1, 1, true, "dsh", null, 0m, 100, null),
             new EventScope("j1", "main"));
+        await events.AppendAsync("j1", JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(true, 0, false, []), new EventScope("j1", null));
         await events.AppendAsync("j1", JobEventTypes.JobCompleted,
             new JobCompleted(true, ["main"], []), new EventScope("j1", null));
 
@@ -173,10 +182,10 @@ public sealed class OpenRouterIntegrationTests
                 "{\"negative\":\"Parser lança NullReferenceException com entrada vazia\",\"positive\":\"Validar null antes de parsear\"}"),
         };
 
-        await new RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, openRouter: openRouter)
+        await Build.RepoMemoryConsolidator(events, memory, opts, TimeProvider.System, openRouter: openRouter)
             .ConsolidateAsync("j1", CancellationToken.None);
 
-        var items = await memory.RelevantAsync(ArmStatistics.RepoKey("/repo/app"), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
+        var items = await memory.RelevantAsync(ArmStatistics.RepoKey(repo.Path), "Parser null", [], 5, DateTimeOffset.UtcNow, CancellationToken.None);
         Assert.Contains(items, i => i.Polarity == "negative" && i.Text.Contains("Parser lança NullReferenceException"));
         Assert.Contains(items, i => i.Polarity == "positive" && i.Text.Contains("Validar null antes de parsear"));
         Assert.Single(openRouter.Calls);

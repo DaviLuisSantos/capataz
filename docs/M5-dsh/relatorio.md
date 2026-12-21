@@ -227,7 +227,7 @@ com o lead ainda explorando a base.
 
 ## Pesquisa de cota e velocidade: o que foi testado (26/11/2026)
 
-Relatório: `reports/Cota do lead e velocidade do Capataz.md`. Testado aqui, por custo-benefício:
+Testado aqui, por custo-benefício:
 
 - **Cache do lead entre planos** (`CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`, sem `--exclude-dynamic-system-prompt-sections`):
   dois planos seguidos da tarefa A no mesmo clone. Antes: cache write 48,6k → 55,6k; depois: 54,6k → 62,8k. **Sem

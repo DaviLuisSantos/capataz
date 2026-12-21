@@ -161,6 +161,9 @@ public static partial class FailureClassifier
         {
             // "worker_denied: <error>" also wraps a provider error the worker surfaced as a refusal: classify what follows.
             var rest = reason[WorkerFailures.Denied.Length..].TrimStart(':', ' ', '\t', '\r', '\n');
+            // A refusal the worker wrote itself names the tool and command, which are not a provider error.
+            if (Starts(rest, "ACP worker "))
+                return FailureClass.PermissionDenied;
             var inner = rest.Length > 0 ? ClassOf(rest, false) : FailureClass.None;
             // A bare word like "unauthorized command" is a refused command, not a bad key: auth needs an HTTP status.
             var providerAuth = inner == FailureClass.ProviderAuthOrBilling && HttpStatus().IsMatch(rest);

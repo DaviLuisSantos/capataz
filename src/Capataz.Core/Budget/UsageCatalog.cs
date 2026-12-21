@@ -58,12 +58,19 @@ public sealed class UsageCatalog
     private sealed record Reading<T>(T? Value, DateTimeOffset? FetchedAt, string? Error) where T : class;
 
     public UsageCatalog(
-        CapatazOptions options, IWorkerCatalog workers,
-        IUsageSource claude, IUsageSource codex, IUsageSource antigravity,
-        IFreeQuotaTracker freeQuota, IBudgetGuard budget, UsageMeters meters,
+        CapatazOptions options,
+        IWorkerCatalog workers,
+        IUsageSource claude,
+        IUsageSource codex,
+        IUsageSource antigravity,
+        IFreeQuotaTracker freeQuota,
+        IBudgetGuard budget,
+        UsageMeters meters,
         Func<CancellationToken, Task<KeySpendDto?>> openRouterKey,
         Func<CancellationToken, Task<IReadOnlyList<UsageAmount>?>> deepSeekAmounts,
-        TimeProvider time, Func<string, string?>? environment = null, QuotaHistory? history = null)
+        TimeProvider time,
+        QuotaHistory history,
+        Func<string, string?>? environment = null)
     {
         _history = history;
         _options = options;

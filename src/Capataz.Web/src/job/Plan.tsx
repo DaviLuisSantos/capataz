@@ -1,17 +1,18 @@
-import { plural, providerModelLabel, modelEffortLabel, routeFor, unique, usd4, workerShort } from '../fmt';
+import { providerModelLabel, modelEffortLabel, routeFor, unique, usd4, workerShort } from '../fmt';
 import { jobData, planWorkers, setPlanWorker, workers } from '../store';
+import { t, tn } from '../i18n';
 import type { JobState } from '../types';
 import { Dot } from '../ui';
 import { SimpleCard } from './Cards';
 
 export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; onToggle: () => void }) {
-  if (j.skipPlan) return <SimpleCard title="Plano" text="sem plano" line="execução direta pelo worker" tone="muted" />;
+  if (j.skipPlan) return <SimpleCard title={t('job.plan.title')} text={t('job.plan.noPlan')} line={t('job.plan.direct')} tone="muted" />;
   if (!j.plan) {
-    if (j.status === 'failed') return <SimpleCard title="Plano" text="falhou" line={j.reason} tone="bad" />;
-    if (j.status === 'cancelled') return <SimpleCard title="Plano" text="cancelado" tone="muted" />;
+    if (j.status === 'failed') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.failed')} line={j.reason} tone="bad" />;
+    if (j.status === 'cancelled') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.cancelled')} tone="muted" />;
     const rejected = (jobData.value[j.id]?.events ?? []).some((e) => e.type === 'plan.rejected');
-    return <SimpleCard title="Plano" text="planejando" tone="run"
-      line={rejected ? 'plano rejeitado, tentando de novo' : 'o lead está lendo o repositório e montando as subtarefas'} />;
+    return <SimpleCard title={t('job.plan.title')} text={t('job.plan.planning')} tone="run"
+      line={rejected ? t('job.plan.rejected') : t('job.plan.reading')} />;
   }
   const subs = j.plan.subtasks || [];
   const n = subs.length || j.subtasks.length;
@@ -20,16 +21,16 @@ export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; on
   const leadProvider = att?.provider || leadRoute?.worker;
   const leadModel = att?.model || leadRoute?.model;
   const leadLabel = providerModelLabel(leadProvider, leadModel, leadRoute?.effort);
-  const meta = [plural(n, 'subtarefa', 'subtarefas')];
-  if (j.plan.atomic) meta.push('atômico');
-  if (leadLabel) meta.push(`lead ${leadLabel}`);
+  const meta = [tn('job.shared.subtasks', n)];
+  if (j.plan.atomic) meta.push(t('job.plan.atomic'));
+  if (leadLabel) meta.push(t('job.shared.lead', { name: leadLabel }));
   if (j.costByRole.lead > 0) meta.push(usd4(j.costByRole.lead));
   return (
-    <div class="card slim b-ok" role="group" aria-label={`Plano: ${plural(n, 'subtarefa', 'subtarefas')}`}>
-      <div class="card-top"><span class="card-title">Plano</span><span class="state t-ok"><Dot tone="ok" /> pronto</span></div>
+    <div class="card slim b-ok" role="group" aria-label={t('job.plan.groupLabel', { subtasks: tn('job.shared.subtasks', n) })}>
+      <div class="card-top"><span class="card-title">{t('job.plan.title')}</span><span class="state t-ok"><Dot tone="ok" /> {t('job.plan.ready')}</span></div>
       <div class="card-meta">{meta.join(' · ')}</div>
       {subs.length > 0 && j.status !== 'planned' && (
-        <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? 'Esconder subtarefas' : 'Ver subtarefas'}</button>
+        <button type="button" class="link-btn" aria-expanded={open} onClick={onToggle}>{open ? t('job.plan.hideSubtasks') : t('job.plan.showSubtasks')}</button>
       )}
       {open && <PlanDetail j={j} />}
     </div>
@@ -52,11 +53,11 @@ export function PlanDetail({ j }: { j: JobState }) {
               <span class="mono accent">{s.id}</span>
               <strong>{s.title}</strong>
               {canSwap ? (
-                <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={`Executor da subtarefa ${s.id}`}
-                  title="Trocar o executor desta subtarefa antes de executar o plano" value={swaps[s.id] ?? s.worker}
+                <select class={`pill select${swaps[s.id] ? ' on' : ''}`} aria-label={t('job.plan.executorOf', { id: s.id })}
+                  title={t('job.plan.swapTitle')} value={swaps[s.id] ?? s.worker}
                   onChange={(e) => setPlanWorker(j.id, s.id, e.currentTarget.value === s.worker ? null : e.currentTarget.value)}>
                   {unique([s.worker, ...workers.value.map((w) => w.name)]).map((name) => (
-                    <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ' (plano)' : ''}</option>
+                    <option key={name} value={name}>{workerShort(name)}{name === s.worker ? ` (${t('job.plan.planned')})` : ''}</option>
                   ))}
                 </select>
               ) : (
@@ -70,14 +71,14 @@ export function PlanDetail({ j }: { j: JobState }) {
                 </>
               )}
               {s.dependsOn && s.dependsOn.length > 0 && (
-                <span class="plan-item-meta mono">depende de: {s.dependsOn.join(', ')}</span>
+                <span class="plan-item-meta mono">{t('job.plan.dependsOn', { list: s.dependsOn.join(', ') })}</span>
               )}
             </div>
             {s.files && s.files.length > 0 && (
               <div class="plan-item-files mono">{s.files.join(' · ')}</div>
             )}
             {s.description && <div class="plan-item-desc">{s.description}</div>}
-            {s.acceptance && <div class="plan-item-meta"><b>Critério:</b> {s.acceptance}</div>}
+            {s.acceptance && <div class="plan-item-meta"><b>{t('job.plan.acceptance')}</b> {s.acceptance}</div>}
           </li>
         ))}
       </ul>

@@ -138,6 +138,7 @@ public class ClaudeStreamTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait("Category", "Slow")]
     public async Task Lead_uses_stream_json_and_toggles_dynamic_sections(bool exclude)
     {
         using var dir = new TempDir("capataz-stream");
@@ -156,7 +157,7 @@ public class ClaudeStreamTests
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         var telemetry = new RateLimitTelemetry();
-        var lead = new ClaudeLead(
+        var lead = Build.ClaudeLead(
             new LeadOptions { Executable = exe, ExcludeDynamicSections = exclude, FallbackModel = "haiku", TimeoutSeconds = 30 }, telemetry);
 
         await lead.PlanAsync(new LeadRequest(dir.Path, "do it", ["dsh"], "dotnet build", null), CancellationToken.None);

@@ -26,7 +26,7 @@ public static class NotificationGrouping
         if (ordered.Count > MaxLines) lines.Add($"+{ordered.Count - MaxLines}");
 
         var first = ordered[0];
-        return new DesktopNotification(first.Kind, first.JobId, $"Capataz: {n.Count} atualizações", string.Join('\n', lines));
+        return new DesktopNotification(first.Kind, first.JobId, I18n.Texts.T("desktop.notifications.group", ("n", n.Count)), string.Join('\n', lines));
     }
 
     private static int Priority(NotificationKind kind) => kind switch

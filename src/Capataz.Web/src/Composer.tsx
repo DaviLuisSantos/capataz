@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { clip, dur, plural, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
+import { clip, dur, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
+import { locale, t, tn } from './i18n';
 import {
   CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
@@ -46,6 +47,11 @@ interface Props {
   onPickProject: (path: string) => void;
   autoFocus?: boolean;
 }
+
+const EFFORT_OPTIONS: [string, string][] = [
+  ['auto', t('session.composer.effortAuto')], ['low', t('session.composer.effortLow')], ['medium', t('session.composer.effortMedium')],
+  ['high', t('session.composer.effortHigh')], ['xhigh', t('session.composer.effortXhigh')],
+];
 
 /** The slash-command menu opens while the text is "/word" and Enter runs the highlighted command. */
 export function Composer({
@@ -159,7 +165,7 @@ export function Composer({
     const created = await uploadWorkspaceFile(saveTo, a.name, a.text);
     setSaving(null);
     if (created) markAttachmentSaved(k, a);
-    else setRefused([`Não consegui guardar ${a.name} no projeto.`]);
+    else setRefused([t('session.composer.saveFailed', { name: a.name })]);
   };
 
   // Checked when the folder is chosen and when the text gets focus; sending never waits for it.
@@ -179,35 +185,39 @@ export function Composer({
   useEffect(() => askRemote(), [projectPath]);
   // An answer for a folder that is no longer selected is ignored.
   const behind = remote && remote.path === projectPath ? remote.behind : null;
-  const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat ? pending.count : 0;
+  // A request from the folder takes the uncommitted changes along. Not one that builds on an earlier delivery or on
+  // a branch the draft names: only there they are left out.
+  const leavesPendingOut = thread
+    ? pendingFolderChange(k) === undefined && !!liveSummary(thread.last).integrationBranch
+    : !!draft?.baseRef && draft.baseRef !== 'HEAD';
+  const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat && leavesPendingOut ? pending.count : 0;
 
-  let placeholder = 'Diga o que você quer que seja feito. Enter envia, / mostra os comandos';
+  let placeholder = t('session.composer.placeholder');
   if (isChat) {
     placeholder = live
-      ? 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar'
-      : thread
-        ? 'Continue a conversa: escreva a próxima mensagem. Enter envia, / mostra os comandos'
-        : 'Pergunte ou converse com o projeto. Enter envia, / mostra os comandos';
+      ? t('session.composer.placeholderLive')
+      : thread ? t('session.composer.placeholderContinueChat') : t('session.composer.placeholderChat');
   }
-  else if (live) placeholder = 'Pedido rodando: escreva a próxima mensagem para enfileirar ao terminar, ou /cancelar';
-  else if (thread && liveSummary(thread.last).status === 'planned') placeholder = 'Plano pronto: clique em "Executar plano", use /executar ou escreva aqui para ajustar o plano';
-  else if (thread) placeholder = 'Continue esta sessão: peça o próximo ajuste. Enter envia, / mostra os comandos';
+  else if (live) placeholder = t('session.composer.placeholderLive');
+  else if (thread && liveSummary(thread.last).status === 'planned') placeholder = t('session.composer.placeholderPlanned');
+  else if (thread) placeholder = t('session.composer.placeholderContinue');
 
   const workerList = workers.value;
   const workerOpts: [WorkerChoice, string, string?][] = [
-    ['auto', 'executor: auto', 'O Capataz escolhe o executor'],
+    ['auto', t('session.composer.workerAuto'), t('session.composer.workerAutoHint')],
     ...workerList.map((w): [WorkerChoice, string, string?] => [
       w.name,
-      `${workerShort(w.name)}${w.billing === 'money' ? ' ($)' : ''}${w.healthy === false ? ' (indisponível)' : ''}`,
-      `${w.description} (${w.billing === 'money' ? 'pago por uso' : 'assinatura'})`,
+      `${workerShort(w.name)}${w.billing === 'money' ? ' ($)' : ''}${w.healthy === false ? ` ${t('session.composer.unavailable')}` : ''}`,
+      `${w.description} (${w.billing === 'money' ? t('session.composer.paid') : t('session.composer.subscription')})`,
     ]),
   ];
   if (worker !== 'auto' && !workerList.some((w) => w.name === worker)) {
     workerOpts.push([worker, workerShort(worker)]);
   }
   const activeWorkerInfo = worker === 'auto' ? null : workerList.find((w) => w.name === worker);
-  const workerTitle = activeWorkerInfo ? `${activeWorkerInfo.description} (${activeWorkerInfo.billing === 'money' ? 'pago por uso' : 'assinatura'})`
-    : 'O Capataz escolhe o executor';
+  const workerTitle = activeWorkerInfo
+    ? `${activeWorkerInfo.description} (${activeWorkerInfo.billing === 'money' ? t('session.composer.paid') : t('session.composer.subscription')})`
+    : t('session.composer.workerAutoHint');
   const raceBlocked = mode === 'read' || plan === 'plan-only' || plan === 'plan';
   const optionsOn = !!options.race || !!options.reproTest || !!options.model?.trim() || !!options.effort;
   const willQueue = live && !!value.trim() && parseInput(value, cmds.map((c) => c.name)).kind === 'prompt';
@@ -220,9 +230,9 @@ export function Composer({
     ...(options.model?.trim() ? [options.model.trim()] : []),
   ]));
   const modelOptions = [
-    { value: '', label: 'modelo: auto' },
+    { value: '', label: t('session.composer.modelAuto') },
     ...modelSuggestionList.map((name) => ({ value: name, label: name })),
-    { value: '__custom', label: 'outro modelo…' },
+    { value: '__custom', label: t('session.composer.modelOther') },
   ];
   const mcpServers = workspace?.mcpServers ?? [];
   const turn = toTurnMode(mode, plan);
@@ -233,7 +243,7 @@ export function Composer({
   return (
     <div class="composer-wrap">
       {open && (
-        <div class="slash" role="listbox" aria-label="Comandos">
+        <div class="slash" role="listbox" aria-label={t('session.composer.commands')}>
           {items.map((c, i) => (
             <div key={c.name} role="option" aria-selected={i === cur} class={`slash-item${i === cur ? ' sel' : ''}`}
               onMouseDown={(e) => { e.preventDefault(); pick(i, true); }}>
@@ -245,44 +255,44 @@ export function Composer({
       {behind && (
         <div class="warn-band composer-warn" role="status">
           <Icon name="alert" size={13} />
-          <span class="composer-warn-text">O repositório está atrás de {upstreamLabel(behind)}. Atualize com git pull antes de enviar, se o pedido depender disso.</span>
-          <button type="button" class="link-btn" onClick={() => askRemote()}>Conferir de novo</button>
+          <span class="composer-warn-text">{t('session.composer.behind', { upstream: upstreamLabel(behind) })}</span>
+          <button type="button" class="link-btn" onClick={() => askRemote()}>{t('session.composer.checkAgain')}</button>
         </div>
       )}
       {pendingCount > 0 && (
         <div class="warn-band composer-warn" role="status">
           <Icon name="alert" size={13} />
-          <span class="composer-warn-text">{plural(pendingCount, 'alteração', 'alterações')} sem commit não {pendingCount === 1 ? 'será vista' : 'serão vistas'} pelos workers.</span>
-          <button type="button" class="link-btn" onClick={() => askRemote()}>Conferir de novo</button>
+          <span class="composer-warn-text">{tn('session.composer.leftOut', pendingCount, { why: thread ? t('session.composer.fromDelivery') : t('session.composer.fromBranch') })}</span>
+          <button type="button" class="link-btn" onClick={() => askRemote()}>{t('session.composer.checkAgain')}</button>
         </div>
       )}
       {noTests && projectPath && (
         <div class="warn-band composer-warn" role="status">
           <Icon name="alert" size={13} />
-          <span class="composer-warn-text">Sem comando de teste: o pedido termina sem verificação.</span>
-          <button type="button" class="link-btn" onClick={() => openProjectCommands(projectPath)}>Configurar comando de teste</button>
+          <span class="composer-warn-text">{t('session.composer.noTests')}</span>
+          <button type="button" class="link-btn" onClick={() => openProjectCommands(projectPath)}>{t('session.shared.configureTest')}</button>
         </div>
       )}
       {queued.map((q, i) => (
         <div class="queue-band" role="status" key={i}>
           <Icon name="clock" size={13} />
-          <span class="queue-text">Na fila ({i + 1}/{queued.length}) para enviar ao terminar: <b>{clip(q.text, 80)}</b>{q.attachments ? ` · ${plural(q.attachments.length, 'anexo', 'anexos')}` : ''}</span>
-          {onEditQueued && <button type="button" class="link-btn" onClick={() => onEditQueued(i)}>Editar</button>}
-          {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>Cancelar</button>}
+          <span class="queue-text">{t('session.composer.queuedBand', { pos: i + 1, total: queued.length })} <b>{clip(q.text, 80)}</b>{q.attachments ? ` · ${tn('session.composer.attachments', q.attachments.length)}` : ''}</span>
+          {onEditQueued && <button type="button" class="link-btn" onClick={() => onEditQueued(i)}>{t('session.shared.edit')}</button>}
+          {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>{t('session.shared.cancel')}</button>}
         </div>
       ))}
       {locked && (
         <div class="lock-band" role="status">
           <LockIcon />
-          <span class="composer-warn-text"><b>Só conversar.</b> Nenhum arquivo será alterado até você soltar.</span>
-          <button type="button" class="link-btn" title="Voltar ao modo auto" onClick={() => { onTurn('auto'); ta.current?.focus(); }}>Soltar</button>
+          <span class="composer-warn-text"><b>{t('session.composer.chatOnly')}</b> {t('session.composer.lockedHint')}</span>
+          <button type="button" class="link-btn" title={t('session.composer.backToAuto')} onClick={() => { onTurn('auto'); ta.current?.focus(); }}>{t('session.composer.release')}</button>
         </div>
       )}
       {refused.length > 0 && (
         <div class="warn-band composer-warn" role="alert">
           <Icon name="alert" size={13} />
           <span class="composer-warn-text">{refused.map((why) => <div key={why}>{why}</div>)}</span>
-          <button type="button" class="link-btn" onClick={() => setRefused([])}>Fechar</button>
+          <button type="button" class="link-btn" onClick={() => setRefused([])}>{t('session.composer.dismiss')}</button>
         </div>
       )}
       {tooBig && (
@@ -293,24 +303,24 @@ export function Composer({
       )}
       <div class={`composer${dropping ? ' dropping' : ''}`} ref={boxRef}
         onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-        <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label="Redimensionar caixa de texto"
-          title="Arraste para redimensionar a caixa de texto · duplo-clique restaura o tamanho automático"
+        <div class="composer-resizer" role="separator" aria-orientation="horizontal" aria-label={t('session.composer.resize')}
+          title={t('session.composer.resizeTitle')}
           onPointerDown={onComposerResize} />
         {attachments.length > 0 && (
-          <ul class="attach-list" aria-label="Anexos">
+          <ul class="attach-list" aria-label={t('session.composer.attachmentList')}>
             {attachments.map((a, i) => (
               <li class="attach-tag" key={`${i}-${a.name}`}>
                 <FileIcon />
                 <span class="attach-name" title={a.name}>{a.name}</span>
                 <span class="attach-size">{sizeLabel(a.text.length)}</span>
                 {a.saved
-                  ? <span class="attach-saved"><Icon name="check" size={11} /> guardado no projeto</span>
+                  ? <span class="attach-saved"><Icon name="check" size={11} /> {t('session.composer.saved')}</span>
                   : saveTo && (
                     <button type="button" class="link-btn" disabled={!!saving} onClick={() => saveInProject(a)}>
-                      {saving === a ? 'guardando…' : 'guardar no projeto'}
+                      {saving === a ? t('session.composer.saving') : t('session.composer.save')}
                     </button>
                   )}
-                <button type="button" class="attach-remove" title="Remover anexo" aria-label={`Remover ${a.name}`}
+                <button type="button" class="attach-remove" title={t('session.composer.removeAttachment')} aria-label={t('session.composer.removeNamed', { name: a.name })}
                   onClick={() => { removeAttachment(k, a); ta.current?.focus(); }}>
                   <Icon name="close" size={11} />
                 </button>
@@ -318,17 +328,17 @@ export function Composer({
             ))}
           </ul>
         )}
-        <label class="sr-only" for={`ta-${k}`}>Pedido</label>
+        <label class="sr-only" for={`ta-${k}`}>{t('session.composer.request')}</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
           aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)} onPaste={onPaste}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           <div class="composer-controls">
-          <button type="button" class="pill select attach-add" title="Anexar arquivos de texto (ou cole, ou arraste para a caixa)"
-            aria-label="Anexar arquivos" onClick={() => fileInput.current?.click()}>
-            <Icon name="plus" size={14} />
-          </button>
-          <input ref={fileInput} type="file" multiple hidden accept={ATTACH_EXT.join(',')}
+            <button type="button" class="pill select attach-add" title={t('session.composer.attachTitle')}
+              aria-label={t('session.composer.attach')} onClick={() => fileInput.current?.click()}>
+              <Icon name="plus" size={14} />
+            </button>
+            <input ref={fileInput} type="file" multiple hidden accept={ATTACH_EXT.join(',')}
             onChange={(e) => {
               const files = Array.from(e.currentTarget.files ?? []);
               // Cleared so that picking the same file again fires the change.
@@ -339,19 +349,19 @@ export function Composer({
             // The folder is changed at the top of the session; here it only shows which one the next message uses.
             const change = pendingFolderChange(k) !== undefined;
             return (
-              <span class="pill" title={projectPath ? `${projectPath}${change ? ' (vale na próxima mensagem)' : ''}` : 'Esta sessão não usa nenhuma pasta'}>
-                <Icon name="folder" size={13} /> {projectPath ? info?.name ?? projectPath.split(/[\\/]/).pop() : 'Sem pasta'}{change ? ' •' : ''}
+              <span class="pill" title={projectPath ? (change ? t('session.composer.folderNext', { path: projectPath }) : projectPath) : t('session.shared.folderUnused')}>
+                <Icon name="folder" size={13} /> {projectPath ? info?.name ?? projectPath.split(/[\\/]/).pop() : t('session.shared.noFolder')}{change ? ' •' : ''}
               </span>
             );
           })() : (() => {
             const selectedVal = draft?.workspaceId ? `workspace:${draft.workspaceId}` : draft?.noFolder || !projectPath ? '__none' : projectPath;
             return (
-            <MenuPill label="Projeto desta sessão" value={selectedVal} placeholder="Escolher projeto…"
+            <MenuPill label={t('session.composer.project')} value={selectedVal} placeholder={t('session.composer.chooseProject')}
               options={[
-                { value: '__none', label: 'Sem pasta', hint: 'Só conversa: nenhuma pasta é lida ou alterada' },
+                { value: '__none', label: t('session.shared.noFolder'), hint: t('session.composer.noFolderHint') },
                 ...projectList.value.map((p) => ({ value: p.path, label: p.name })),
-                ...workspaces.value.map((ws) => ({ value: `workspace:${ws.workspace.id}`, label: `${ws.workspace.name} (Projeto)` })),
-                { value: '__add', label: '+ Adicionar pasta…' },
+                ...workspaces.value.map((ws) => ({ value: `workspace:${ws.workspace.id}`, label: t('session.composer.projectOption', { name: ws.workspace.name }) })),
+                { value: '__add', label: t('session.composer.addFolder') },
               ]}
               onChange={(v) => {
                 if (v === '__none') {
@@ -396,18 +406,18 @@ export function Composer({
             );
           })()}
           {showTurn && (
-            <Choice<TurnMode> label="Modo do pedido" value={turn} onChange={onTurn}
+            <Choice<TurnMode> label={t('session.composer.mode')} value={turn} onChange={onTurn}
               className={turn === 'talk' ? 'turn-talk' : undefined}
-              title={TURN_MODES.find((t) => t.id === turn)?.hint ?? ''}
-              options={TURN_MODES.map((t) => [t.id, t.id === 'auto' ? 'Modo auto' : t.label, t.hint] as const)} />
+              title={TURN_MODES.find((m) => m.id === turn)?.hint ?? ''}
+              options={TURN_MODES.map((m) => [m.id, m.id === 'auto' ? t('session.composer.modeAuto') : m.label, m.hint] as const)} />
           )}
-          <Choice<WorkerChoice> label="Executor" value={worker} onChange={onWorker}
+          <Choice<WorkerChoice> label={t('session.composer.worker')} value={worker} onChange={onWorker}
             title={workerTitle}
             options={workerOpts} />
           {isChat && onOptions && (
-            <MenuPill label="Modelo" value={options.model?.trim() ?? ''}
+            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
               className={options.model?.trim() ? 'on' : undefined}
-              title="Modelo do worker (vazio: o Capataz escolhe)"
+              title={t('session.composer.chatModelTitle')}
               options={modelOptions}
               onChange={(v) => {
                 if (v === '__custom') { setCustomModel(true); return; }
@@ -416,63 +426,76 @@ export function Composer({
               }} />
           )}
           {isChat && onOptions && customModel && (
-            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label="Modelo personalizado"
-              placeholder="modelo…" spellcheck={false} size={14} value={options.model ?? ''}
-              title="Escreva o nome do modelo" onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label={t('session.composer.customModel')}
+              placeholder={t('session.composer.customModelPlaceholder')} spellcheck={false} size={14} value={options.model ?? ''}
+              title={t('session.composer.customModelTitle')} onInput={(e) => onOptions({ model: e.currentTarget.value })} />
           )}
           {isChat && onOptions && (
-            <Choice<string> label="Esforço" value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
-              title="Esforço de raciocínio do modelo"
-              options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
+            <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
+              title={t('session.composer.effortTitle')}
+              options={EFFORT_OPTIONS} />
           )}
           {mcpServers.map((name) => (
             <button type="button" key={name} class="pill select"
-              title={`Servidores MCP do projeto: ${mcpServers.join(', ')}`}
+              title={t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
               onClick={() => wsId && openWorkspaceHub(wsId)}>
               <Icon name="wrench" size={12} /> {name}
             </button>
           ))}
-          {!isChat && info && !info.isRepo && <span class="pill bad">não é um repositório git</span>}
+          {!isChat && info && !info.isRepo && <span class="pill bad">{t('session.composer.notRepo')}</span>}
           {!isChat && onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
-              title="Corrida entre famílias de modelo, teste de reprodução, modelo e esforço"
-              onClick={() => setMoreOpen(!moreOpen)}>
-              Opções{optionsOn ? ' •' : ''}
+              title={t('session.composer.advancedTitle')}
+              onClick={() => setMoreOpen((open) => !open)}>
+              {t('session.composer.advanced')}
             </button>
           )}
           </div>
           <button type="button" class={`send${willQueue ? ' queue' : ''}`}
-            title={willQueue ? 'Enfileirar mensagem para enviar ao terminar' : 'Enviar'}
-            aria-label={willQueue ? 'Enfileirar mensagem' : 'Enviar'}
+            title={willQueue ? t('session.composer.queueTitle') : t('session.composer.send')}
+            aria-label={willQueue ? t('session.composer.queueLabel') : t('session.composer.send')}
             disabled={sending || !value.trim()} onClick={() => onSubmit()}>
             {willQueue && <Icon name="clock" size={14} />}
-            {willQueue ? 'Enfileirar' : 'Enviar'}
+            {willQueue ? t('session.composer.queue') : t('session.composer.send')}
           </button>
         </div>
         {!isChat && onOptions && moreOpen && (
-          <div class="composer-row" role="group" aria-label="Opções do pedido">
-            <MenuPill label="Corrida entre modelos" disabled={raceBlocked || !!options.model?.trim()}
+          <div class="composer-row" role="group" aria-label={t('session.composer.options')}>
+            <MenuPill label={t('session.composer.race')} disabled={raceBlocked || !!options.model?.trim()}
               className={options.race ? 'on' : undefined}
-              title={raceBlocked ? 'A corrida não planeja: use plano automático ou sem plano, e um pedido que altera arquivos'
-                : options.model?.trim() ? 'A corrida escolhe os modelos: tire o modelo fixo' : 'Roda o pedido em 2 ou 3 famílias de modelo ao mesmo tempo e fica com a melhor'}
+              title={raceBlocked ? t('session.composer.raceNoPlan')
+                : options.model?.trim() ? t('session.composer.raceFixedModel') : t('session.composer.raceTitle')}
               value={String(options.race ?? 0)}
               options={[
-                { value: '0', label: 'corrida: não' },
-                { value: '2', label: 'corrida de 2', hint: 'Duas famílias de modelo em paralelo; fica a melhor' },
-                { value: '3', label: 'corrida de 3', hint: 'Três famílias de modelo em paralelo; fica a melhor' },
+                { value: '0', label: t('session.composer.raceOff') },
+                { value: '2', label: t('session.composer.race2'), hint: t('session.composer.race2Hint') },
+                { value: '3', label: t('session.composer.race3'), hint: t('session.composer.race3Hint') },
               ]}
               onChange={(v) => onOptions({ race: Number(v) })} />
-            <button type="button" class={`pill select${options.reproTest ? ' on' : ''}`} aria-pressed={!!options.reproTest} disabled={mode === 'read'}
-              title="Primeiro escreve um teste que reproduz o problema e confere que ele falha antes da correção"
-              onClick={() => onOptions({ reproTest: !options.reproTest })}>
-              teste de reprodução{options.reproTest ? ' ✓' : ''}
-            </button>
-            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label="Modelo" placeholder="modelo: auto" spellcheck={false}
-              size={14} value={options.model ?? ''} title="Força um modelo (vazio: o Capataz escolhe)"
-              onInput={(e) => onOptions({ model: e.currentTarget.value })} />
-            <Choice<string> label="Esforço" value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
-              title="Esforço de raciocínio do modelo"
-              options={[['auto', 'esforço: auto'], ['low', 'baixo'], ['medium', 'médio'], ['high', 'alto'], ['xhigh', 'muito alto']]} />
+            <MenuPill label={t('session.composer.repro')} disabled={mode === 'read'}
+              className={options.reproTest ? 'on' : undefined}
+              title={t('session.composer.reproTitle')}
+              value={String(options.reproTest)}
+              options={[
+                { value: 'false', label: t('session.composer.reproOff') },
+                { value: 'true', label: t('session.composer.reproOn'), hint: t('session.composer.reproHint') },
+              ]}
+              onChange={(v) => onOptions({ reproTest: v === 'true' })} />
+            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
+              className={options.model?.trim() ? 'on' : undefined}
+              title={t('session.composer.forceModel')}
+              options={modelOptions}
+              onChange={(v) => {
+                if (v === '__custom') {
+                  // For advanced options, just set empty to indicate custom
+                  onOptions({ model: '' });
+                  return;
+                }
+                onOptions({ model: v || undefined });
+              }} />
+            <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
+              title={t('session.composer.effortTitle')}
+              options={EFFORT_OPTIONS} />
           </div>
         )}
       </div>
@@ -495,8 +518,8 @@ function droppedFiles(data: DataTransfer): { files: File[]; folder: boolean } {
 }
 
 const sizeLabel = (chars: number) => chars < 1000
-  ? plural(chars, 'caractere', 'caracteres')
-  : `${(chars / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil caracteres`;
+  ? tn('session.composer.chars', chars)
+  : t('session.composer.thousandChars', { n: (chars / 1000).toLocaleString(locale(), { maximumFractionDigits: 1 }) });
 
 /** A pill-shaped selector; highlighted when the choice is not "auto". */
 function Choice<T extends string>({ label, title, value, options, onChange, className }: {
@@ -529,13 +552,13 @@ function LockIcon() {
 }
 
 function Metrics({ thread }: { thread: Thread | null }) {
-  if (!thread) return <div class="metrics mono">Enter envia · Shift+Enter quebra a linha · / comandos · Ctrl+K busca · Alt+N nova</div>;
+  if (!thread) return <div class="metrics mono">{t('session.composer.keys')}</div>;
   const j: JobState | null = jobData.value[liveSummary(thread.last).id]?.j ?? null;
   if (!j) return null;
   const all = thread.jobs.map((s) => jobData.value[s.id]?.j).filter((x): x is JobState => !!x);
   const cost = all.reduce((a, x) => a + x.estimatedCostUsd, 0);
   const tokens = all.reduce((a, x) => a + (x.tokens?.totalTokens || 0), 0);
-  const parts = [plural(thread.jobs.length, 'pedido', 'pedidos'), usd4(cost)];
+  const parts = [tn('session.composer.requests', thread.jobs.length), usd4(cost)];
   if (tokens > 0) parts.push(tokensLabel(tokens));
   parts.push(dur(all.reduce((a, x) => a + x.durationMs, 0)));
   return <div class="metrics mono">{parts.join(' · ')}</div>;

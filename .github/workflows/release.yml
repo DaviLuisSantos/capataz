@@ -1,0 +1,217 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # Segredo não pode ser usado em `if`; a assinatura liga só com a variável do repositório.
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Verificar tag contra Directory.Build.props
+        id: ver
+        shell: pwsh
+        run: |
+          [xml]$p = Get-Content Directory.Build.props -Raw
+          $v = ($p.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$v") { throw "A tag $env:GITHUB_REF_NAME nao bate com a versao $v do Directory.Build.props." }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      # Os testes criam repositórios e fazem commit; o runner não traz identidade.
+      - name: Identidade do git
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+
+      - name: Testes
+        run: dotnet test tests/Capataz.Tests -c Release --nologo -p:AllTests=true
+
+      - name: Inno Setup (ISCC)
+        shell: pwsh
+        run: |
+          $found = (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -or
+            (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or
+            (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar o Inno Setup." }
+          }
+          foreach ($d in "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6") {
+            if (Test-Path "$d\ISCC.exe") { $d >> $env:GITHUB_PATH; break }
+          }
+
+      - name: Publicar binários
+        shell: pwsh
+        run: ./scripts/Pack-Capataz.ps1 -Stage Publish -Tag $env:GITHUB_REF_NAME
+
+      - name: Assinatura desligada
+        if: env.SIGN != 'true'
+        shell: pwsh
+        run: Write-Host "::warning::SignPath nao configurado (SIGNPATH_ORGANIZATION_ID vazia), a release sai sem assinatura."
+
+      # --- Assinatura dos executáveis ---
+      - name: Separar executáveis para assinar
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/sign/executables | Out-Null
+          Copy-Item artifacts/stage/win-x64/capataz.exe, artifacts/stage/win-x64/capataz-desktop.exe artifacts/sign/executables/
+
+      - name: Enviar executáveis
+        id: up-exe
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: executables-unsigned
+          path: artifacts/sign/executables/*
+          if-no-files-found: error
+
+      - name: Assinar executáveis (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: executables
+          github-artifact-id: ${{ steps.up-exe.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.ver.outputs.version }}"
+          # 2 h por aprovação: as duas esperas cabem no limite de 6 h do job.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: artifacts/stage/win-x64
+
+      - name: Conferir assinatura dos executáveis
+        if: env.SIGN == 'true'
+        shell: pwsh
+        env:
+          POLICY: ${{ vars.SIGNPATH_POLICY_SLUG }}
+        run: |
+          foreach ($f in 'capataz.exe', 'capataz-desktop.exe') {
+            $s = Get-AuthenticodeSignature "artifacts/stage/win-x64/$f"
+            Write-Host "$f : $($s.Status)"
+            if ($s.Status -eq 'NotSigned' -or -not $s.SignerCertificate) { throw "$f nao foi assinado." }
+            if ($env:POLICY -eq 'release-signing' -and $s.Status -ne 'Valid') { throw "$f com assinatura $($s.Status); a policy release-signing exige Valid." }
+          }
+
+      - name: Gerar setup.exe
+        shell: pwsh
+        run: ./scripts/Pack-Capataz.ps1 -Stage Setup -Tag $env:GITHUB_REF_NAME
+
+      # --- Assinatura do instalador ---
+      - name: Separar setup para assinar
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/sign/setup | Out-Null
+          Copy-Item "artifacts/package/capataz-${{ steps.ver.outputs.version }}-win-x64-setup.exe" artifacts/sign/setup/
+
+      - name: Enviar setup
+        id: up-setup
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-unsigned
+          path: artifacts/sign/setup/*
+          if-no-files-found: error
+
+      - name: Assinar setup (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.up-setup.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.ver.outputs.version }}"
+          # 2 h por aprovação: as duas esperas cabem no limite de 6 h do job.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: artifacts/package
+
+      - name: Conferir assinatura do setup
+        if: env.SIGN == 'true'
+        shell: pwsh
+        env:
+          POLICY: ${{ vars.SIGNPATH_POLICY_SLUG }}
+        run: |
+          $f = "artifacts/package/capataz-${{ steps.ver.outputs.version }}-win-x64-setup.exe"
+          $s = Get-AuthenticodeSignature $f
+          Write-Host "$f : $($s.Status)"
+          if ($s.Status -eq 'NotSigned' -or -not $s.SignerCertificate) { throw "O setup nao foi assinado." }
+          if ($env:POLICY -eq 'release-signing' -and $s.Status -ne 'Valid') { throw "Setup com assinatura $($s.Status); a policy release-signing exige Valid." }
+
+      # Hashes por último, sobre arquivos já assinados.
+      - name: Empacotar
+        shell: pwsh
+        run: ./scripts/Pack-Capataz.ps1 -Stage Package -Tag $env:GITHUB_REF_NAME
+
+      - name: Manifesto do winget
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          ./scripts/New-WingetManifest.ps1 -Version $v -SetupPath "artifacts/package/capataz-$v-win-x64-setup.exe" -OutDir artifacts/winget
+          $dir = "artifacts/winget/DaviLuisSantos.Capataz/$v"
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest $dir
+            if ($LASTEXITCODE -ne 0) { throw "winget validate falhou." }
+          } else {
+            Write-Host "::warning::winget indisponivel no runner: manifesto nao validado."
+          }
+
+      - name: Guardar manifesto
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifest
+          path: artifacts/winget
+          if-no-files-found: error
+
+      - name: Publicar release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $flags = @()
+          if ($env:GITHUB_REF_NAME.Contains('-')) { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem artifacts/package -File).FullName @flags --title $env:GITHUB_REF_NAME --generate-notes
+
+  winget:
+    needs: release
+    if: vars.WINGET_SUBMIT == 'true' && !contains(github.ref_name, '-')
+    runs-on: windows-latest
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifest
+          path: artifacts/winget
+
+      - name: Enviar ao winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:WINGET_TOKEN) { throw "Segredo WINGET_TOKEN ausente." }
+          $v = "${env:GITHUB_REF_NAME}".TrimStart('v')
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          $sig = Get-AuthenticodeSignature ./wingetcreate.exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "wingetcreate sem assinatura valida da Microsoft." }
+          ./wingetcreate.exe submit --token $env:WINGET_TOKEN "artifacts/winget/DaviLuisSantos.Capataz/$v"
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit falhou." }

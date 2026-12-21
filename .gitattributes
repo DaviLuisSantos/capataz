@@ -1,0 +1,5 @@
+# A saída do build web é versionada e o CI a compara byte a byte: LF em qualquer máquina.
+src/Capataz.Web/index.html text eol=lf
+src/Capataz.Server/wwwroot/*.html text eol=lf
+src/Capataz.Server/wwwroot/*.js text eol=lf
+src/Capataz.Server/wwwroot/*.css text eol=lf

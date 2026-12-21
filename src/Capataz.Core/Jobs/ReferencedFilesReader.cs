@@ -78,17 +78,22 @@ public static partial class ReferencedFilesReader
     /// Reads existing non-binary referenced files under <paramref name="repoRoot"/> within the given character budgets.
     /// Returns null when no cited file exists or fits.
     /// </summary>
+    /// <param name="sourceRoot">
+    /// Repository the request was written against, when <paramref name="repoRoot"/> is a checkout of it: an absolute
+    /// path cited inside it is read as the same relative path.
+    /// </param>
     public static async Task<string?> ReadAsync(
         string repoRoot,
         string? prompt,
         int maxTotalChars = DefaultMaxTotalChars,
         int maxFileChars = DefaultMaxFileChars,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? sourceRoot = null)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(prompt) || maxTotalChars <= 0 || maxFileChars <= 0)
             return null;
 
-        var paths = ExtractPaths(prompt);
+        var paths = ExtractPaths(StripRoot(prompt, sourceRoot));
         if (paths.Count == 0)
             return null;
 
@@ -169,6 +174,37 @@ public static partial class ReferencedFilesReader
         }
 
         return includedAny ? sb.ToString().TrimEnd() : null;
+    }
+
+    // Done on the whole prompt, before tokenizing, because the root itself may contain spaces.
+    private static string StripRoot(string prompt, string? root)
+    {
+        var segments = root?.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments is not { Length: > 0 })
+            return prompt;
+
+        var lead = root![0] is '/' or '\\' ? @"[\\/]+" : "";
+        var pattern = @"(?<![\w.\\/-])" + lead + string.Join(@"[\\/]+", segments.Select(Regex.Escape)) + @"[\\/]+";
+        return Regex.Replace(prompt, pattern, "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    public static bool Exists(string repoRoot, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(relativePath))
+            return false;
+
+        string repoRootFull;
+        try
+        {
+            repoRootFull = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return false;
+        }
+
+        var resolved = TryResolveInsideRepo(repoRootFull, relativePath);
+        return resolved is not null;
     }
 
     private static string? TryResolveInsideRepo(string repoRootFull, string relativePath)

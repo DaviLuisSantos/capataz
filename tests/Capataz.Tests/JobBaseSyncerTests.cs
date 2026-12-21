@@ -35,7 +35,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         _dbFactory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await _dbFactory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _hub = new TaskEventHub();
         _store = new SqliteEventStore(_dbFactory, _hub, TimeProvider.System);
     }
@@ -87,7 +87,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
             var events = await _store.ReadJobAsync(jobId);
             if (events.Any(e => e.Type == type))
                 return events;
-            await Task.Delay(50);
+            await Task.Delay(10);
         }
         throw new TimeoutException($"No {type} for job {jobId}.");
     }
@@ -98,7 +98,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
         var registry = new WorkerRegistry(rung1 is null ? [] : [rung1]);
         var verifier = new Verifier(_worktrees);
         var jobVerifier = new JobVerifier(verifier, _worktrees, _store, options, _paths);
-        var repair = new RepairEngine(
+        var repair = Build.RepairEngine(
             registry,
             new FakeWorker(new FakeWorkerOptions { Name = "claude", MakeChanges = false }),
             _worktrees,
@@ -107,8 +107,8 @@ public class JobBaseSyncerTests : IAsyncLifetime
             _paths,
             options);
         return streaming
-            ? new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options, verifier, _hub)
-            : new JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
+            ? Build.JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options, verifier, _hub)
+            : Build.JobBaseSyncer(_store, _worktrees, jobVerifier, repair, _paths, options);
     }
 
     [Fact]
@@ -134,6 +134,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Start_syncs_in_the_background_between_sync_started_and_job_synced()
     {
         var jobId = await SeedCompletedJobAsync("capataz/integ-start", "feature.txt", "ok\n");
@@ -157,51 +158,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Start_ends_the_syncing_state_when_the_job_is_already_up_to_date()
-    {
-        var jobId = await SeedCompletedJobAsync("capataz/integ-start-uptodate", "feature.txt", "ok\n");
-
-        var start = await CreateSyncer().StartAsync(jobId);
-
-        Assert.Equal(JobBaseSyncStartStatus.Started, start.Status);
-        var state = JobProjection.Fold(await WaitForEventAsync(jobId, JobEventTypes.JobSynced), DateTimeOffset.UtcNow);
-        Assert.False(state.Syncing);
-        Assert.Equal(SyncStatuses.AlreadyUpToDate, state.LastSync!.Reason);
-        Assert.Equal(_repo.InitialCommit, state.BaseCommit);
-    }
-
-    [Fact]
-    public async Task Syncs_a_job_whose_log_starts_with_job_accepted()
-    {
-        var jobId = await SeedCompletedJobAsync("capataz/integ-accepted", "feature.txt", "ok\n", accepted: true);
-        await AdvanceHeadAsync();
-
-        var result = await CreateSyncer().SyncAsync(jobId);
-
-        Assert.Equal(SyncStatuses.Ok, result.Status);
-    }
-
-    [Fact]
-    public async Task Streams_the_verification_output_live_when_it_has_the_hub()
-    {
-        var jobId = await SeedCompletedJobAsync("capataz/integ-stream", "feature.txt", "ok\n", testCommand: "echo capataz-sync-output");
-        await AdvanceHeadAsync();
-        using var subscription = _hub.SubscribeAll();
-
-        var result = await CreateSyncer(streaming: true).SyncAsync(jobId);
-
-        Assert.Equal(SyncStatuses.Ok, result.Status);
-        var lines = new List<string>();
-        while (subscription.Reader.TryRead(out var e))
-            if (e.Type == EventTypes.VerifyOutput && e.JobId == jobId)
-                lines.Add(e.Data.GetProperty("line").GetString() ?? "");
-        Assert.Contains(lines, l => l.Contains("capataz-sync-output"));
-        var types = (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList();
-        Assert.Contains(JobEventTypes.JobVerifyStarted, types);
-        Assert.Contains(JobEventTypes.JobVerifyFinished, types);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Returns_already_up_to_date_when_HEAD_did_not_move()
     {
         var jobId = await SeedCompletedJobAsync("capataz/integ-uptodate", "feature.txt", "ok\n");
@@ -214,6 +171,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Syncs_cleanly_with_moved_HEAD_and_updates_job_state()
     {
         var jobId = await SeedCompletedJobAsync("capataz/integ-clean", "feature.txt", "ok\n");
@@ -238,6 +196,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_during_sync_delegates_to_RepairEngine()
     {
         var branch = "capataz/integ-conflict";

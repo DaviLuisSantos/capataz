@@ -1,4 +1,5 @@
 // Usage against the user's normal (`normalPercent` of GET /usage). Pure logic: without the field, everything is null.
+import { locale, t, tn } from './i18n';
 import type { UsageWindow } from './types';
 
 const clamp = (n: number) => Math.min(100, Math.max(0, n));
@@ -17,9 +18,8 @@ export function normalMark(w: Pick<UsageWindow, 'normalPercent'>): number | null
 
 /** E.g. "12 pontos acima do normal". */
 export function deltaText(delta: number): string {
-  if (delta === 0) return 'igual ao normal';
-  const n = Math.abs(delta);
-  return `${n} ${n === 1 ? 'ponto' : 'pontos'} ${delta > 0 ? 'acima' : 'abaixo'} do normal`;
+  if (delta === 0) return t('boards.history.normal');
+  return tn(delta > 0 ? 'boards.history.above' : 'boards.history.below', Math.abs(delta));
 }
 
 /** Under a ring, which shows the free share: using above the normal points down. */
@@ -30,7 +30,7 @@ export function deltaShort(delta: number): string {
 /** Tab title of a `YYYY-MM` month: "Dezembro", with the year when it is not the current one. */
 export function monthTitle(month: string, current: string): string {
   const [y, m] = month.split('-').map(Number);
-  const name = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, 1));
-  const title = name.charAt(0).toLocaleUpperCase('pt-BR') + name.slice(1);
-  return month.slice(0, 4) === current.slice(0, 4) ? title : `${title} de ${y}`;
+  const name = new Intl.DateTimeFormat(locale(), { month: 'long', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, 1));
+  const title = name.charAt(0).toLocaleUpperCase(locale()) + name.slice(1);
+  return month.slice(0, 4) === current.slice(0, 4) ? title : t('boards.history.monthYear', { month: title, year: y });
 }

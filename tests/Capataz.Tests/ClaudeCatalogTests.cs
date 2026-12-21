@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
@@ -18,7 +19,7 @@ public class ClaudeCatalogTests
     }
 
     private static WorkerCatalog Catalog() =>
-        new(new WorkerRegistry([new Fake("claude"), new Fake("codex")]), Options.Create(new CapatazOptions()), null, null);
+        Build.WorkerCatalog(new WorkerRegistry([new Fake("claude"), new Fake("codex")]), Options.Create(new CapatazOptions()), null, null);
 
     [Fact]
     public void ClaudeHasHaikuSonnetAndOpus() =>

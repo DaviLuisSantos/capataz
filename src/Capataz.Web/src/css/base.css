@@ -3,11 +3,15 @@
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
+  --r-xs: 4px;
+  --r-pill: 999px;
   --side-w: 276px;
   --sidebar-width: 276px;
   --diff-w: 268px;
   --insp-w: 340px;
 }
+
+@keyframes spin { to { transform: rotate(360deg); } }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

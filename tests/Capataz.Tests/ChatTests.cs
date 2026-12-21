@@ -74,6 +74,9 @@ public class ChatTests : IClassFixture<ChatTests.Host>
             _root.Settings["Capataz:McpServers:greet:Type"] = "http";
             _root.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
             _root.Settings["Capataz:McpServers:greet:Headers:X-Api-Key"] = "k";
+            // A test worker cannot ask the user, so it only receives trusted servers.
+            _root.Settings["Capataz:McpServers:greet:Trusted"] = "true";
+            _root.Settings["Capataz:McpServers:echo:Trusted"] = "true";
             _root.Settings["Capataz:McpServers:echo:Type"] = "stdio";
             _root.Settings["Capataz:McpServers:echo:Command"] = "node";
             _root.Settings["Capataz:McpServers:echo:Args:0"] = "server.js";

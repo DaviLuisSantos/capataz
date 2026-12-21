@@ -14,6 +14,7 @@ namespace Capataz.Tests;
 public sealed class FakeCapatazHandler : HttpMessageHandler
 {
     public List<(HttpMethod Method, string Path, string Body)> Requests { get; } = [];
+    public List<(HttpMethod Method, string Path, string Body)> RequestsWithQuery { get; } = [];
     public Dictionary<string, Func<string, HttpResponseMessage>> Routes { get; } = [];
 
     public string? BodyOf(string method, string path) =>
@@ -21,12 +22,20 @@ public sealed class FakeCapatazHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+        var uri = request.RequestUri!;
+        var pathOnly = uri.AbsolutePath.TrimStart('/');
+        var pathAndQuery = pathOnly + (string.IsNullOrEmpty(uri.Query) ? "" : uri.Query);
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-        Requests.Add((request.Method, path, body));
-        return Routes.TryGetValue($"{request.Method.Method} {path}", out var route)
-            ? route(body)
-            : new HttpResponseMessage(HttpStatusCode.NotFound);
+        Requests.Add((request.Method, pathOnly, body));
+        RequestsWithQuery.Add((request.Method, pathAndQuery, body));
+        // Match exact path+query first, then path prefix (for routes registered without query)
+        var key = $"{request.Method.Method} {pathAndQuery}";
+        if (Routes.TryGetValue(key, out var route))
+            return route(body);
+        var prefixKey = $"{request.Method.Method} {pathOnly}";
+        if (Routes.TryGetValue(prefixKey, out var prefixRoute))
+            return prefixRoute(body);
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
     public static HttpResponseMessage Json(object value, HttpStatusCode status = HttpStatusCode.OK) =>
@@ -198,7 +207,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
         var code = await runner.RunAsync(["run", "do it"], CancellationToken.None);
 
         Assert.Equal(0, code);
-        Assert.Contains("alteração · claude sonnet low · direto", stdout.ToString());
+        Assert.Contains("change · claude sonnet low · direct", stdout.ToString());
         Assert.Contains("nothing to change", stdout.ToString());
     }
 
@@ -263,7 +272,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
             });
 
         Assert.Equal(0, await runner.RunAsync(["status", "job-1"], CancellationToken.None));
-        Assert.Contains("leitura · dsh · direto · regras", stdout.ToString());
+        Assert.Contains("read · dsh · direct · rules", stdout.ToString());
     }
 
     [Fact]
@@ -281,6 +290,7 @@ public class CliRunExitCodeTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Include_uncommitted_sends_the_snapshot_commit_as_base_ref()
     {
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "wip.txt"), "wip");

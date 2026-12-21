@@ -35,6 +35,24 @@ public class DesktopClientTests
     }
 
     [Fact]
+    public void Waiting_approval_needs_you_and_notifies_once_per_wait()
+    {
+        var running = Job("a", "running", false);
+        var waiting = running with { WaitingApproval = true };
+        Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(waiting));
+        var note = DesktopMonitor.NotificationFor(waiting);
+        Assert.Equal(NotificationKind.NeedsYou, note!.Kind);
+        Assert.Null(DesktopMonitor.NotificationFor(running));
+
+        var monitor = new DesktopMonitor();
+        monitor.Update([running]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+        Assert.Empty(monitor.Update([waiting]).Notifications);
+        monitor.Update([running]);
+        Assert.Single(monitor.Update([waiting]).Notifications);
+    }
+
+    [Fact]
     public void Aggregate_prefers_needs_you_over_running_and_counts_only_thread_leaves()
     {
         var jobs = new[]
@@ -50,7 +68,7 @@ public class DesktopClientTests
         Assert.Equal(1, state.Running);
         Assert.Equal(1, state.NeedsYou);
         Assert.Equal("0", state.FocusJobId);
-        Assert.Equal("Capataz: 1 precisa de você · 1 rodando", state.Tooltip);
+        Assert.Equal("Capataz: 1 needs you · 1 running", state.Tooltip);
     }
 
     [Fact]
@@ -59,7 +77,7 @@ public class DesktopClientTests
         var state = DesktopMonitor.Aggregate([], []);
         Assert.Equal(TrayStatus.Idle, state.Status);
         Assert.Null(state.FocusJobId);
-        Assert.Equal("Capataz: nada rodando", state.Tooltip);
+        Assert.Equal("Capataz: nothing running", state.Tooltip);
         Assert.True(state.Tooltip.Length <= DesktopMonitor.MaxTooltip);
     }
 
@@ -84,7 +102,7 @@ public class DesktopClientTests
         var n = Assert.Single(finished.Notifications);
         Assert.Equal(NotificationKind.Finished, n.Kind);
         Assert.Equal("1", n.JobId);
-        Assert.Equal("Job concluído", n.Title);
+        Assert.Equal("Job finished", n.Title);
         Assert.Equal("add the login page", n.Text);
         Assert.Equal(TrayStatus.Done, finished.Tray.Status);
         Assert.Equal("1", finished.Tray.FocusJobId);
@@ -111,7 +129,7 @@ public class DesktopClientTests
 
         Assert.Equal(3, update.Notifications.Count);
         Assert.Equal(NotificationKind.NeedsYou, update.Notifications[0].Kind);
-        Assert.Equal("Plano pronto: precisa de você", update.Notifications[0].Title);
+        Assert.Equal("Plan ready: needs you", update.Notifications[0].Title);
         Assert.Equal(NotificationKind.NeedsYou, update.Notifications[1].Kind);
         Assert.Equal(NotificationKind.Failed, update.Notifications[2].Kind);
         Assert.Equal("fix the bug — tests failed", update.Notifications[2].Text);
@@ -148,7 +166,7 @@ public class DesktopClientTests
         var monitor = new DesktopMonitor();
         monitor.Update([]);
         var update = monitor.Update([Job("9", "completed", true) with { Question = true }]);
-        Assert.Equal("Respondido", Assert.Single(update.Notifications).Title);
+        Assert.Equal("Answered", Assert.Single(update.Notifications).Title);
     }
 
     [Fact]
@@ -158,14 +176,14 @@ public class DesktopClientTests
         monitor.Update([Job("1", "running", false)]);
         var n = Assert.Single(monitor.Update([Job("1", "completed", true) with { Partial = "1 of 2" }]).Notifications);
         Assert.Equal(NotificationKind.NeedsYou, n.Kind);
-        Assert.Equal("Entregue parcialmente", n.Title);
+        Assert.Equal("Partially delivered", n.Title);
     }
 
     [Fact]
     public void Title_uses_the_first_line_and_clips()
     {
         Assert.Equal("first", DesktopMonitor.Title("  first\nsecond"));
-        Assert.Equal("(sem descrição)", DesktopMonitor.Title("  "));
+        Assert.Equal("(no description)", DesktopMonitor.Title("  "));
         Assert.Equal(120, DesktopMonitor.Title(new string('x', 300)).Length);
     }
 
@@ -397,6 +415,22 @@ public class DesktopClientTests
         using var client = new StatusClient(new Uri("http://127.0.0.1:5317/"), handler);
         Assert.Equal(expected, await client.IsConfigRestartPendingAsync(CancellationToken.None));
         Assert.Equal("/health", handler.LastPathAndQuery);
+    }
+
+    [Fact]
+    public async Task Status_client_reads_the_server_version_and_the_available_update()
+    {
+        using var handler = new StubHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(req.RequestUri!.AbsolutePath == "/health"
+                ? """{"status":"ok","version":"0.1.0-beta.1"}"""
+                : """{"current":"0.1.0-beta.1","latest":"0.1.0-beta.2","channel":"beta","available":true,"checkedAt":null}"""),
+        });
+        using var client = new StatusClient(new Uri("http://127.0.0.1:5317/"), handler);
+
+        Assert.Equal("0.1.0-beta.1", await client.TryGetHealthVersionAsync(CancellationToken.None));
+        Assert.Equal("0.1.0-beta.2", await client.TryGetUpdateAvailableAsync(CancellationToken.None));
+        Assert.Equal("/admin/update/available", handler.LastPathAndQuery);
     }
 
     [Fact]

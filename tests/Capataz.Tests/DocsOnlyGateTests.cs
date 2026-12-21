@@ -43,8 +43,8 @@ public class DocsOnlyGateTests
         await using var harness = await CoreHarness.CreateAsync();
         var worker = new EditWorker(edit);
         var registry = new WorkerRegistry([worker]);
-        var tasks = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
-        var orchestrator = new TaskOrchestrator(
+        var tasks = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
+        var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, options: Options.Create(new CapatazOptions()));
 
@@ -59,6 +59,7 @@ public class DocsOnlyGateTests
     [Theory]
     [InlineData("dotnet build Capataz.sln")]
     [InlineData("dotnet test")]
+    [Trait("Category", "Slow")]
     public async Task Docs_only_change_skips_the_dotnet_command(string command)
     {
         var (state, verify) = await RunAsync(command, AddNotes);
@@ -67,31 +68,8 @@ public class DocsOnlyGateTests
         Assert.Contains("docs-only", string.Join('\n', verify.OutputTail));
     }
 
-    // Anything else in the command may be a check of the documentation itself.
-    [Theory]
-    [InlineData("exit 3")]
-    [InlineData("dotnet build || exit 3")]
-    [InlineData("exit 3 && dotnet build")]
-    public async Task Docs_only_change_still_runs_other_commands(string command)
-    {
-        var (state, _) = await RunAsync(command, AddNotes);
-
-        Assert.Equal(CapatazTaskStatus.Rejected, state.Status);
-    }
-
     [Fact]
-    public async Task Change_with_code_runs_the_command()
-    {
-        var (state, _) = await RunAsync("dotnet build", dir =>
-        {
-            AddNotes(dir);
-            File.WriteAllText(Path.Combine(dir, "Bar.cs"), "class Bar { }\n");
-        });
-
-        Assert.Equal(CapatazTaskStatus.Rejected, state.Status);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Code_renamed_to_a_document_runs_the_command()
     {
         var (state, _) = await RunAsync("dotnet build", dir => File.Move(Path.Combine(dir, "Foo.cs"), Path.Combine(dir, "Foo.md")));

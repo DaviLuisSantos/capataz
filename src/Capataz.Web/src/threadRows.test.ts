@@ -55,7 +55,7 @@ describe('threadRows: every final', () => {
 describe('threadRows: what the cards show', () => {
   it('plan: count and lead', () => {
     expect(row('approved', 'plan')).toMatchObject({ kind: 'plan', tone: 'ok', title: 'Planejou 2 subtarefas', worker: 'claude', detail: 'opus' });
-    expect(row('escalated', 'plan')).toMatchObject({ title: 'Sem plano', detail: 'execução direta pelo worker' });
+    expect(row('escalated', 'plan')).toMatchObject({ title: 'Sem plano', detail: 'execução direta pelo executor' });
     expect(row('failedPlan', 'plan')).toMatchObject({ tone: 'bad', detail: 'o lead não produziu um plano válido' });
   });
 
@@ -143,8 +143,8 @@ describe('threadRows: swaps and repairs', () => {
     ]);
     expect(rows.slice(0, 5).map((r) => r.id)).toEqual(['decision', 'plan', 'subtask:T1', 'swap:subtask:T2', 'subtask:T2']);
     expect(rows[0].detail).toBe('Pipeline · troca/failover');
-    expect(rows[3].detail).toBe('failover de worker · sonnet');
-    expect(rows[4].detail).toBe('sonnet · failover de worker · Planejado: DeepSeek · chat');
+    expect(rows[3].detail).toBe('failover de executor · sonnet');
+    expect(rows[4].detail).toBe('sonnet · failover de executor · Planejado: DeepSeek · chat');
   });
 
   it('repair and escalation appear at their events and feed the subtask note', () => {

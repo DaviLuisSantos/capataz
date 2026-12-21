@@ -25,15 +25,17 @@ internal sealed class UsageEnv : IDisposable
 {
     private readonly TempDir _dir;
 
-    private UsageEnv(TempDir dir, MutableTime time, SqliteEventStore store)
+    private UsageEnv(TempDir dir, MutableTime time, SqliteEventStore store, DataPaths paths)
     {
         _dir = dir;
         Time = time;
         Store = store;
+        Paths = paths;
     }
 
     public MutableTime Time { get; }
     public SqliteEventStore Store { get; }
+    public DataPaths Paths { get; }
 
     public static async Task<UsageEnv> CreateAsync(DateTimeOffset now)
     {
@@ -42,9 +44,9 @@ internal sealed class UsageEnv : IDisposable
         var factory = new PooledDbContextFactory<CapatazDbContext>(
             new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         var time = new MutableTime(now);
-        return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time));
+        return new UsageEnv(dir, time, new SqliteEventStore(factory, new TaskEventHub(), time), paths);
     }
 
     public static DateTimeOffset Utc(int y, int mo, int d, int h = 12) => new(y, mo, d, h, 0, 0, TimeSpan.Zero);
@@ -214,7 +216,7 @@ public class StatsTests
         var stats = new StatsService(env.Store, Options.Create(new CapatazOptions()));
         var r = await stats.GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
         env.Time.Now = d;
-        var guard = new BudgetGuard(env.Store, Options.Create(new CapatazOptions()), env.Time);
+        var guard = Build.BudgetGuard(env.Store, Options.Create(new CapatazOptions()), env.Time);
         var status = await guard.GetStatusAsync(null, default);
 
         Assert.Null(r.Lead);

@@ -25,8 +25,6 @@ public static class UsageEndpoints
     {
         if (!ConfigEndpoints.IsLocal(context))
             return Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Testar um medidor só é permitido a partir da própria máquina.");
-        if (ConfigEndpoints.IsCrossSite(context))
-            return Results.Problem(statusCode: 403, title: "Forbidden.", detail: "Esta ação não pode ser pedida a partir de outro site.");
         if (request?.Meter is not { } meter)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["meter"] = ["O medidor é obrigatório."] });
 

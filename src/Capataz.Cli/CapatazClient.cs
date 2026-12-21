@@ -2,11 +2,14 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Memory;
 using Capataz.Core.Stats;
 using Capataz.Core.Workspaces;
 
@@ -20,6 +23,15 @@ public sealed class ApiException(HttpStatusCode status, string message) : Except
 
 /// <summary>One server-sent event frame.</summary>
 public sealed record SseFrame(string? Id, string Event, JsonElement Data);
+
+/// <summary>GET /stats/errors: the failures of a period, grouped by category.</summary>
+public sealed record ErrorStats(int Days, int Total, IReadOnlyList<ErrorCategory> Categories);
+
+/// <summary>One failure category with its count and a few examples.</summary>
+public sealed record ErrorCategory(string Category, int Count, IReadOnlyList<ErrorExample> Examples);
+
+/// <summary>One example failure of a category.</summary>
+public sealed record ErrorExample(string JobId, DateTimeOffset At, string Reason);
 
 /// <summary>Minimal typed HTTP client for the Capataz API.</summary>
 public sealed class CapatazClient : IDisposable
@@ -138,6 +150,55 @@ public sealed class CapatazClient : IDisposable
 
     public Task<WorkspaceDetail?> RevertWorkspaceInstructionsAsync(string id, CancellationToken ct) =>
         SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/instructions/revert", null, ct);
+
+    public Task<IReadOnlyList<RepoMemoryItem>> ListMemoriesAsync(
+        string? repoPath, string? workspaceId, string? status, int? max, CancellationToken ct)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(repoPath)) query.Add("repoPath=" + Uri.EscapeDataString(repoPath));
+        if (!string.IsNullOrWhiteSpace(workspaceId)) query.Add("workspaceId=" + Uri.EscapeDataString(workspaceId));
+        if (!string.IsNullOrWhiteSpace(status)) query.Add("status=" + Uri.EscapeDataString(status));
+        if (max is { } n) query.Add($"max={n}");
+        return SendAsync<IReadOnlyList<RepoMemoryItem>>(
+            HttpMethod.Get, query.Count == 0 ? "memory" : "memory?" + string.Join('&', query), null, ct);
+    }
+
+    public Task<RepoMemoryItem> UpdateMemoryAsync(long id, string? text, string? reason, string? kind, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Put, $"memory/{id}", new { text, reason, kind }, ct);
+
+    public Task<RepoMemoryItem> ApproveMemoryAsync(long id, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Post, $"memory/{id}/approve", null, ct);
+
+    public Task<RepoMemoryItem> RejectMemoryAsync(long id, CancellationToken ct) =>
+        SendAsync<RepoMemoryItem>(HttpMethod.Post, $"memory/{id}/reject", null, ct);
+
+    /// <summary>DELETE /memory/{id}; an unknown id is an <see cref="ApiException"/> (404).</summary>
+    public async Task<bool> DeleteMemoryAsync(long id, CancellationToken ct)
+    {
+        var result = await SendAsync<JsonElement>(HttpMethod.Delete, $"memory/{id}", null, ct).ConfigureAwait(false);
+        return result.TryGetProperty("deleted", out var deleted) && deleted.GetBoolean();
+    }
+
+    public Task<IReadOnlyList<RetrievalResult>> RecallMemoryAsync(
+        string repoPath, string query, string? workspaceId, IReadOnlyList<string>? sources, int? max, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<RetrievalResult>>(
+            HttpMethod.Post, "memory/recall", new { repoPath, query, workspaceId, sources, max }, ct);
+
+    public Task<MemoryEvalInitResult> InitMemoryEvalAsync(bool force, CancellationToken ct) =>
+        SendAsync<MemoryEvalInitResult>(HttpMethod.Post, $"memory/eval/init?force={(force ? "true" : "false")}", null, ct);
+
+    /// <summary>GET /memory/eval/report; null when there is no evaluation file yet.</summary>
+    public async Task<MemoryEvalReport?> GetMemoryEvalReportAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<MemoryEvalReport>(HttpMethod.Get, "memory/eval/report", null, ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(int limit, CancellationToken ct) =>
         SendAsync<IReadOnlyList<JobSummary>>(HttpMethod.Get, $"jobs?limit={limit}", null, ct);
@@ -310,6 +371,23 @@ public sealed class CapatazClient : IDisposable
     public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
         SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
 
+    /// <summary>Raw JSON of GET /stats/errors?days=N: failed jobs of the last days grouped by cause.</summary>
+    public Task<JsonElement> GetErrorsJsonAsync(int days, string? worker = null, string? origin = null, CancellationToken ct = default) =>
+        SendAsync<JsonElement>(HttpMethod.Get, BuildErrorsUrl(days, worker, origin), null, ct);
+
+    public Task<ErrorStats> GetErrorsAsync(int days, string? worker = null, string? origin = null, CancellationToken ct = default) =>
+        SendAsync<ErrorStats>(HttpMethod.Get, BuildErrorsUrl(days, worker, origin), null, ct);
+
+    private static string BuildErrorsUrl(int days, string? worker, string? origin)
+    {
+        var query = new List<string> { $"days={days}" };
+        if (!string.IsNullOrWhiteSpace(worker))
+            query.Add("worker=" + Uri.EscapeDataString(worker));
+        if (!string.IsNullOrWhiteSpace(origin))
+            query.Add("origin=" + Uri.EscapeDataString(origin));
+        return "stats/errors?" + string.Join('&', query);
+    }
+
     public Task<PairedSet> GetPairedCandidatesAsync(string name, CancellationToken ct) =>
         SendAsync<PairedSet>(HttpMethod.Get, $"paired/candidates?name={Uri.EscapeDataString(name)}", null, ct);
 
@@ -380,12 +458,31 @@ public sealed class CapatazClient : IDisposable
     /// POST /admin/update: starts the detached updater. With <paramref name="whenIdle"/> it starts only when no job is
     /// running (otherwise the server answers "waiting" and starts it later). Returns status and runningJobs.
     /// </summary>
-    public Task<JsonElement> TriggerUpdateAsync(bool whenIdle, string? repo, string? installDir, CancellationToken ct)
+    public Task<JsonElement> TriggerUpdateAsync(
+        bool whenIdle, string? repo, string? installDir, CancellationToken ct,
+        string? channel = null, string? version = null, bool rollback = false, bool force = false)
     {
         var query = new List<string> { $"whenIdle={(whenIdle ? "true" : "false")}" };
         if (!string.IsNullOrWhiteSpace(repo)) query.Add("repo=" + Uri.EscapeDataString(repo));
         if (!string.IsNullOrWhiteSpace(installDir)) query.Add("installDir=" + Uri.EscapeDataString(installDir));
+        if (!string.IsNullOrWhiteSpace(channel)) query.Add("channel=" + Uri.EscapeDataString(channel));
+        if (!string.IsNullOrWhiteSpace(version)) query.Add("version=" + Uri.EscapeDataString(version));
+        if (rollback) query.Add("rollback=true");
+        if (force) query.Add("force=true");
         return SendAsync<JsonElement>(HttpMethod.Post, "admin/update?" + string.Join('&', query), null, ct);
+    }
+
+    /// <summary>GET /admin/update/available: the running version against the newest release of the channel; null when the server lacks it.</summary>
+    public async Task<UpdateAvailability?> TryUpdateAvailableAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync<UpdateAvailability>(HttpMethod.Get, "admin/update/available", null, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ApiException or HttpRequestException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Follows an SSE endpoint until the server ends the stream. Frames without a name are skipped.</summary>
@@ -452,7 +549,7 @@ public sealed class CapatazClient : IDisposable
         using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cts.Token).ConfigureAwait(false);
         return await response.Content.ReadFromJsonAsync<T>(CapatazJson.Options, cts.Token).ConfigureAwait(false)
-            ?? throw new ApiException(response.StatusCode, "The server returned an empty response.");
+            ?? throw new ApiException(response.StatusCode, Texts.T("cli-run.client.emptyResponse"));
     }
 
     private async Task<string> SendTextAsync(HttpMethod method, string url, object? body, CancellationToken ct)

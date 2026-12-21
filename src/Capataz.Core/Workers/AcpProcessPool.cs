@@ -11,7 +11,8 @@ namespace Capataz.Core.Workers;
 /// killed after <see cref="AcpWorkerOptions.IdleSeconds"/> without use. A concurrent run of the same worker starts
 /// another process instead of waiting; a failed run discards its process, so the next lease starts a fresh one.
 /// </summary>
-public sealed class AcpProcessPool(TimeProvider? time = null) : IAsyncDisposable
+public sealed class AcpProcessPool(
+    TimeProvider time) : IAsyncDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();

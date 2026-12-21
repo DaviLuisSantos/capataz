@@ -140,9 +140,9 @@ public class JobSchedulerRaceContextTests
         configure?.Invoke(h.Options);
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
-        var catalog = new WorkerCatalog(registry, options);
+        var catalog = Build.WorkerCatalog(registry, options);
         var runner = new StubRunner(failureOf);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, options: options);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, options: options, paths: h.Paths);
 
         var plan = raceSize is { } n
             ? new Plan(Enumerable.Range(1, n)

@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { highlightCode } from './highlight';
+import { t } from './i18n';
 
 const LANG_CLASS_RE = /^language-([a-z0-9_+#.-]+)$/i;
 
@@ -55,26 +56,26 @@ export function enhanceMarkdown(root: HTMLElement, onCopy?: () => void): void {
 
     const label = document.createElement('span');
     label.className = 'md-code-lang';
-    label.textContent = lang || 'código';
+    label.textContent = lang || t('common.markdown.code');
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'md-code-copy';
-    btn.textContent = 'Copiar';
+    btn.textContent = t('common.markdown.copy');
     let timer: ReturnType<typeof setTimeout> | undefined;
     btn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(raw);
-        btn.textContent = 'Copiado';
+        btn.textContent = t('common.markdown.copied');
         btn.classList.add('copied');
         onCopy?.();
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
-          btn.textContent = 'Copiar';
+          btn.textContent = t('common.markdown.copy');
           btn.classList.remove('copied');
         }, 1600);
       } catch {
-        btn.textContent = 'Erro';
+        btn.textContent = t('common.markdown.copyError');
       }
     });
 

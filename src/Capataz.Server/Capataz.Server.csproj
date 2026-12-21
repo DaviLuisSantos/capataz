@@ -11,7 +11,7 @@
     <EmbeddedResource Include="..\..\config\base.json" LogicalName="Capataz.base.json" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(CapatazPackage)' != 'true'">
     <!-- The repo this binary was built from: the server reads <repo>/config/base.json at runtime (BaseConfig). -->
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>CapatazRepoRoot</_Parameter1>
@@ -29,11 +29,19 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>capataz</AssemblyName>
+    <AssemblyTitle>Capataz</AssemblyTitle>
+    <Description>Capataz</Description>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <PublishTrimmed>false</PublishTrimmed>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationIcon>..\Capataz.Desktop\capataz.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Types shared by the Core layers (docs/architecture.md). -->
+    <Using Include="Capataz.Core.Contracts" />
+  </ItemGroup>
 
 </Project>

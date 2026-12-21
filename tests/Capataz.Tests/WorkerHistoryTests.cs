@@ -100,6 +100,7 @@ public class WorkerHistoryTests
     [InlineData("stuck_loop: the same command repeated", false)]
     [InlineData("worker_denied: permission denied", false)]
     [InlineData("Worker finished without changing any file: Nothing to do.", false)]
+    [Trait("Category", "Slow")]
     public async Task Worker_failures_are_counted(string reason, bool question)
     {
         using var env = await UsageEnv.CreateAsync(Now);
@@ -209,6 +210,7 @@ public class WorkerHistoryTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Groups_by_worker_and_by_question_with_the_median_duration()
     {
         using var env = await UsageEnv.CreateAsync(Now);

@@ -6,7 +6,9 @@ import {
 } from '../SettingsControls';
 import { ApiError, postJson } from '../api';
 import { amountText } from '../Quotas';
+import { locale, t } from '../i18n';
 import type { UsageEntry } from '../types';
+import { usageEntry } from '../serverText';
 import { newUsageMeter, newUsageMeterName } from './newEntries';
 import './UsageMetersEditor.css';
 
@@ -14,16 +16,16 @@ const PREFIX = 'Usage.Meters';
 const DEFAULT_COLOR = '#8a8f98';
 
 const FIELD_PATHS: Array<{ prop: string; label: string; example: string }> = [
-  { prop: 'UsedPercentPath', label: 'Uso em % (0 a 100)', example: 'data.used_percent' },
-  { prop: 'UsedPath', label: 'Usado', example: 'data.usage' },
-  { prop: 'LimitPath', label: 'Limite', example: 'data.limit' },
-  { prop: 'RemainingPath', label: 'Restante', example: 'data.remaining' },
-  { prop: 'ResetsAtPath', label: 'Quando renova', example: 'data.reset_at' },
+  { prop: 'UsedPercentPath', label: t('settings.meters.percentPath'), example: 'data.used_percent' },
+  { prop: 'UsedPath', label: t('settings.meters.usedPath'), example: 'data.usage' },
+  { prop: 'LimitPath', label: t('settings.meters.limitPath'), example: 'data.limit' },
+  { prop: 'RemainingPath', label: t('settings.meters.remainingPath'), example: 'data.remaining' },
+  { prop: 'ResetsAtPath', label: t('settings.meters.resetsPath'), example: 'data.reset_at' },
 ];
 
 const COMMAND_EXAMPLE = `{
   "windows": [
-    { "label": "Semana", "usedPercent": 42, "resetsAt": "2026-12-20T00:00:00Z" }
+    { "label": "${t('settings.meters.exampleWindow')}", "usedPercent": 42, "resetsAt": "2026-12-20T00:00:00Z" }
   ],
   "balance": { "amount": 3.5, "currency": "USD" },
   "error": null
@@ -35,31 +37,31 @@ type TestState =
   | { phase: 'done'; entry: UsageEntry }
   | { phase: 'failed'; text: string };
 
-const percent = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
-const when = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const percent = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
+const when = new Intl.DateTimeFormat(locale(), { dateStyle: 'short', timeStyle: 'short' });
 
 function formatReset(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : `, renova em ${when.format(d)}`;
+  return Number.isNaN(d.getTime()) ? '' : t('settings.meters.resets', { when: when.format(d) });
 }
 
 function TestResult({ state }: { state: TestState }) {
   if (state.phase === 'idle') return null;
-  if (state.phase === 'reading') return <span class="muted">Lendo…</span>;
+  if (state.phase === 'reading') return <span class="muted">{t('settings.meters.reading')}</span>;
   if (state.phase === 'failed') return <span class="um-error">{state.text}</span>;
   const { windows, balance, error } = state.entry;
   const empty = windows.length === 0 && !balance && !error;
   return (
     <>
       {error && <span class="um-error">{error}</span>}
-      {empty && <span class="muted">A leitura não trouxe uso nem saldo.</span>}
+      {empty && <span class="muted">{t('settings.meters.emptyReading')}</span>}
       {(windows.length > 0 || balance) && (
         <dl class="um-reading">
           {windows.map((w, i) => (
             <div key={`${w.label}:${i}`}>
               <dt>{w.label}</dt>
-              <dd>{percent.format(w.usedPercent)}% usado{w.detail ? `, ${w.detail}` : ''}{formatReset(w.resetsAt)}</dd>
+              <dd>{t('settings.meters.used', { percent: percent.format(w.usedPercent) })}{w.detail ? `, ${w.detail}` : ''}{formatReset(w.resetsAt)}</dd>
             </div>
           ))}
           {balance && (
@@ -145,13 +147,13 @@ function MeterCard({ ctx, name, onRemoved }: { ctx: EditorContext; name: string;
     };
     let next: TestState;
     try {
-      next = { phase: 'done', entry: await postJson<UsageEntry>('/usage/meters/test', { name, meter }) };
+      next = { phase: 'done', entry: usageEntry(await postJson<UsageEntry>('/usage/meters/test', { name, meter })) };
     } catch (e) {
       next = {
         phase: 'failed',
         text: e instanceof ApiError && e.status === 403
-          ? 'O teste só funciona nesta máquina.'
-          : `O teste não rodou: ${(e as Error).message}`,
+          ? t('settings.meters.localOnly')
+          : t('settings.meters.testFailed', { error: (e as Error).message }),
       };
     }
     if (id === run.current) setTest(next);
@@ -175,62 +177,59 @@ function MeterCard({ ctx, name, onRemoved }: { ctx: EditorContext; name: string;
 
   return (
     <fieldset class="cfg-crud-card um-card">
-      <legend class="um-legend">Medidor {name}</legend>
+      <legend class="um-legend">{t('settings.meters.legend', { name })}</legend>
       <div class="cfg-crud-head">
         <strong class="mono" aria-hidden="true">{name}</strong>
-        <SwitchControl id={`um-on-${name}`} label={`Ligar ${name}`} value={enabled} disabled={ctx.readOnly}
+        <SwitchControl id={`um-on-${name}`} label={t('settings.meters.switch', { name })} value={enabled} disabled={ctx.readOnly}
           onChange={(v) => setProp('Enabled', v)} />
         {!ctx.readOnly && (
-          <button type="button" class="btn btn-sm" aria-label={`Remover ${name}`} onClick={remove}>Remover</button>
+          <button type="button" class="btn btn-sm" aria-label={t('settings.common.removeItem', { item: name })} onClick={remove}>{t('settings.common.remove')}</button>
         )}
       </div>
 
       <div class="cfg-crud-grid">
-        <label>Nome{input('Name', name, false)}</label>
-        <label>Sigla (até 8 letras){input('Short', (text('Name') || name).slice(0, 8), false, 8)}</label>
-        <label>Cor
+        <label>{t('settings.meters.name')}{input('Name', name, false)}</label>
+        <label>{t('settings.meters.short')}{input('Short', (text('Name') || name).slice(0, 8), false, 8)}</label>
+        <label>{t('settings.meters.color')}
           <input class="field um-color" type="color" disabled={ctx.readOnly} value={color}
             onInput={(e) => setProp('Color', e.currentTarget.value)} />
         </label>
       </div>
 
       <div class="cfg-crud-sub">
-        <span class="muted" aria-hidden="true">Origem</span>
-        <SegmentedControl id={`um-source-${name}`} label={`Origem de ${name}`} choices={['http', 'command']}
-          choiceLabels={{ http: 'API', command: 'Comando' }} value={source} disabled={ctx.readOnly}
+        <span class="muted" aria-hidden="true">{t('settings.meters.source')}</span>
+        <SegmentedControl id={`um-source-${name}`} label={t('settings.meters.sourceOf', { name })} choices={['http', 'command']}
+          choiceLabels={{ http: t('settings.meters.sourceApi'), command: t('settings.common.command') }} value={source} disabled={ctx.readOnly}
           onChange={(v) => setProp('Source', v)} />
       </div>
 
       {source === 'http' ? (
         <>
-          <label class="cfg-crud-full">Endereço
-            {input('Url', 'https://api.exemplo.com/v1/usage')}
+          <label class="cfg-crud-full">{t('settings.meters.url')}
+            {input('Url', t('settings.meters.urlPlaceholder'))}
           </label>
-          <label class="cfg-crud-full">Nome da variável da chave
-            {input('ApiKeyVariable', 'EXEMPLO_API_KEY')}
-            <span class="um-hint">A chave fica na variável de ambiente. Aqui entra só o nome dela.</span>
+          <label class="cfg-crud-full">{t('settings.meters.keyVariable')}
+            {input('ApiKeyVariable', t('settings.meters.keyPlaceholder'))}
+            <span class="um-hint">{t('settings.meters.keyHint')}</span>
           </label>
           <fieldset class="um-group">
-            <legend>Campos da resposta</legend>
-            <p class="um-hint">
-              Onde cada valor está no JSON, com pontos entre os níveis; um número é a posição na lista.
-              Preencha só o que a API informa.
-            </p>
+            <legend>{t('settings.meters.fields')}</legend>
+            <p class="um-hint">{t('settings.meters.fieldsHint')}</p>
             <div class="cfg-crud-grid">
               {FIELD_PATHS.map((f) => (
                 <label key={f.prop}>{f.label}{input(f.prop, f.example)}</label>
               ))}
-              <label>Nome da janela{input('WindowLabel', 'Uso', false)}</label>
-              <label>Limite fixo
+              <label>{t('settings.meters.windowLabel')}{input('WindowLabel', t('settings.meters.windowPlaceholder'), false)}</label>
+              <label>{t('settings.meters.fixedLimit')}
                 <input class="field" type="number" min={0} step="any" disabled={ctx.readOnly} value={limit ?? ''}
-                  placeholder="se a API não informa"
+                  placeholder={t('settings.meters.fixedLimitPlaceholder')}
                   onInput={(e) => {
                     const n = e.currentTarget.valueAsNumber;
                     if (Number.isFinite(n)) setProp('Limit', n);
                     else if (!e.currentTarget.validity.badInput) setProp('Limit', null);
                   }} />
               </label>
-              <label>Moeda
+              <label>{t('settings.meters.currency')}
                 <input class="field mono" disabled={ctx.readOnly} value={text('Currency')} spellcheck={false}
                   placeholder="USD" maxLength={3}
                   onInput={(e) => setProp('Currency', e.currentTarget.value.toUpperCase())} />
@@ -240,48 +239,49 @@ function MeterCard({ ctx, name, onRemoved }: { ctx: EditorContext; name: string;
         </>
       ) : (
         <>
-          <label class="cfg-crud-full">Executável
+          <label class="cfg-crud-full">{t('settings.common.executable')}
             {input('Executable', 'node')}
           </label>
           <div class="cfg-crud-sub">
-            <span class="muted">Argumentos, na ordem</span>
-            <OrderedListControl id={`um-args-${name}`} label={`Argumentos de ${name}`} allowRepeats
+            <span class="muted">{t('settings.meters.argumentsInOrder')}</span>
+            <OrderedListControl id={`um-args-${name}`} label={t('settings.common.argumentsOf', { name })} allowRepeats
               value={argList} disabled={ctx.readOnly} onChange={(next) => setProp('Arguments', next)} />
           </div>
           <div class="cfg-crud-sub">
-            <span class="um-hint">O comando escreve um objeto JSON na saída. Todos os campos são opcionais, mas é preciso ao menos um de <code>windows</code>, <code>balance</code> ou <code>error</code>.</span>
-            <pre class="um-example mono" tabIndex={0} aria-label="Exemplo da saída esperada">{COMMAND_EXAMPLE}</pre>
+            <span class="um-hint">{t('settings.meters.commandHint')} <code>windows</code>, <code>balance</code> {t('settings.meters.or')} <code>error</code>.</span>
+            <pre class="um-example mono" tabIndex={0} aria-label={t('settings.meters.exampleLabel')}>{COMMAND_EXAMPLE}</pre>
           </div>
         </>
       )}
 
       <details class="um-more">
-        <summary>Mais opções</summary>
+        <summary>{t('settings.meters.more')}</summary>
         <div class="cfg-crud-grid">
           {source === 'http' && (
             <>
-              <label>Cabeçalho da chave
+              <label>{t('settings.meters.keyHeader')}
                 <input class="field mono" disabled={ctx.readOnly} value={text('KeyHeader', 'Authorization')} spellcheck={false}
                   placeholder="Authorization"
                   onInput={(e) => setProp('KeyHeader', e.currentTarget.value)}
                   onBlur={(e) => { if (!e.currentTarget.value.trim()) setProp('KeyHeader', 'Authorization'); }} />
               </label>
-              <label>Prefixo antes da chave
+              <label>{t('settings.meters.keyPrefix')}
                 <input class="field mono" disabled={ctx.readOnly} value={text('KeyPrefix', 'Bearer ')} spellcheck={false}
-                  placeholder="sem prefixo"
+                  placeholder={t('settings.meters.noPrefix')}
                   onInput={(e) => setProp('KeyPrefix', e.currentTarget.value)} />
               </label>
             </>
           )}
-          <label>Ler a cada (segundos, mínimo 60){seconds('RefreshSeconds', refresh)}</label>
-          <label>Tempo limite (segundos, até 120){seconds('TimeoutSeconds', timeout)}</label>
+          <label>{t('settings.meters.refresh')}{seconds('RefreshSeconds', refresh)}</label>
+          <label>{t('settings.meters.timeout')}{seconds('TimeoutSeconds', timeout)}</label>
         </div>
       </details>
 
       <div class="um-test">
         {/* aria-disabled, not disabled: a disabled button drops keyboard focus while the read runs. */}
         <button type="button" class="btn btn-sm" aria-disabled={test.phase === 'reading'}
-          aria-label={`Testar ${name}`} onClick={() => { if (test.phase !== 'reading') void runTest(); }}>Testar</button>
+          aria-label={t('settings.meters.testOf', { name })}
+          onClick={() => { if (test.phase !== 'reading') void runTest(); }}>{t('settings.meters.test')}</button>
         <div class="um-result" role="status">
           <TestResult state={test} />
         </div>
@@ -301,8 +301,8 @@ export function UsageMetersEditor({ ctx }: { ctx: EditorContext }): JSX.Element 
     const clean = newUsageMeterName(newName, names);
     if (!clean) {
       setProblem(newUsageMeterName(newName, [])
-        ? 'Já existe um medidor com esse nome.'
-        : 'Use ao menos uma letra ou um número no nome.');
+        ? t('settings.meters.duplicate')
+        : t('settings.meters.badName'));
       return;
     }
     ctx.onSet(`${PREFIX}.${clean}`, newUsageMeter());
@@ -312,17 +312,17 @@ export function UsageMetersEditor({ ctx }: { ctx: EditorContext }): JSX.Element 
 
   return (
     <div class="cfg-crud-stack">
-      {names.length === 0 && <p class="muted">Nenhum medidor ainda. Dê um nome abaixo para criar o primeiro.</p>}
+      {names.length === 0 && <p class="muted">{t('settings.meters.empty')}</p>}
       {names.map((name) => (
         <MeterCard key={name} ctx={ctx} name={name} onRemoved={() => addInput.current?.focus()} />
       ))}
       {!ctx.readOnly && (
         <div class="cfg-add">
-          <input ref={addInput} class="field mono" placeholder="Nome do medidor (ex: groq)" aria-label="Nome do novo medidor"
+          <input ref={addInput} class="field mono" placeholder={t('settings.meters.newPlaceholder')} aria-label={t('settings.meters.newLabel')}
             value={newName} spellcheck={false}
             onInput={(e) => { setNewName(e.currentTarget.value); setProblem(''); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } }} />
-          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={add}>Adicionar medidor</button>
+          <button type="button" class="btn btn-sm" disabled={!newName.trim()} onClick={add}>{t('settings.meters.add')}</button>
         </div>
       )}
       <p class="um-error um-add-error" role="status">{problem}</p>

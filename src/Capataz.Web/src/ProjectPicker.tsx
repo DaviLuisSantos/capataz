@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, getJson } from './api';
 import { baseName } from './fmt';
+import { t } from './i18n';
 import { addFolder, folders, picker, pickFolder } from './store';
 import type { FolderEntry, FolderListing } from './types';
 import { Icon } from './ui';
@@ -67,15 +68,15 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
     const recent = folders.value.recent.map((path) => ({ name: baseName(path), path, isRepo: true }));
     const found = (repos ?? []).filter((r) => !recent.some((x) => same(x.path, r.path)));
     items = [
-      ...recent.filter(matches).map((e) => ({ ...e, group: 'Recentes' })),
-      ...found.filter(matches).map((e) => ({ ...e, group: 'Repositórios encontrados' })),
+      ...recent.filter(matches).map((e) => ({ ...e, group: t('shell.picker.recent') })),
+      ...found.filter(matches).map((e) => ({ ...e, group: t('shell.picker.found') })),
     ];
   } else if (current?.data) {
     const { data } = current;
     const f = filter.toLowerCase();
     items = data.entries.filter((e) => e.name.toLowerCase().includes(f))
       .sort((a, b) => Number(b.name.toLowerCase().startsWith(f)) - Number(a.name.toLowerCase().startsWith(f)));
-    if (!f && data.path && data.isRepo) items.unshift({ name: `Usar ${baseName(data.path)}`, path: data.path, isRepo: true });
+    if (!f && data.path && data.isRepo) items.unshift({ name: t('shell.picker.use', { name: baseName(data.path) }), path: data.path, isRepo: true });
     if (!f && data.parent != null) items.push({ name: '..', path: data.parent!, isRepo: false, up: true });
   }
   const cur = Math.min(index, Math.max(0, items.length - 1));
@@ -88,7 +89,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const choose = async (path: string) => {
     try {
       const info = await addFolder(path);
-      if (!info.isRepo) { setError('Esta pasta não é um repositório git.'); return; }
+      if (!info.isRepo) { setError(t('shell.shared.notRepo')); return; }
       close();
       onPick(info.path);
     } catch (e) { setError((e as Error).message); }
@@ -102,7 +103,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
     try {
       const info = await pickFolder();
       if (!info) return;
-      if (!info.isRepo) { setError('Esta pasta não é um repositório git.'); return; }
+      if (!info.isRepo) { setError(t('shell.shared.notRepo')); return; }
       close();
       onPick(info.path);
     } catch (e) { setError(e instanceof ApiError ? e.message : (e as Error).message); }
@@ -122,23 +123,23 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   };
 
   const loading = browsing ? !current : repos === null;
-  const empty = loading ? 'Procurando…'
-    : browsing ? current?.error || 'Nenhuma pasta com esse nome.'
-      : query ? 'Nada encontrado. Digite um caminho para navegar pelas pastas.' : 'Nenhum repositório encontrado. Navegue pelas pastas.';
+  const empty = loading ? t('shell.picker.searching')
+    : browsing ? current?.error || t('shell.picker.noFolderNamed')
+      : query ? t('shell.picker.notFound') : t('shell.picker.noRepos');
 
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="modal picker" role="dialog" aria-modal="true" aria-label="Escolher projeto">
+      <div class="modal picker" role="dialog" aria-modal="true" aria-label={t('shell.picker.label')}>
         <input ref={input} class="field mono" value={query} spellcheck={false} autocomplete="off"
-          placeholder="Busque um repositório ou cole um caminho" aria-label="Busque um repositório ou cole um caminho"
+          placeholder={t('shell.picker.placeholder')} aria-label={t('shell.picker.placeholder')}
           role="combobox" aria-expanded="true" aria-controls="picker-list" aria-activedescendant={items.length ? `picker-${cur}` : undefined}
           onInput={(e) => type(e.currentTarget.value.replace(/^\s*"|"\s*$/g, ''))} onKeyDown={onKey} />
         <div class="picker-where">
           <span class="mono">{browsing ? current?.data?.path ?? dir : ''}</span>
-          {!browsing && <button type="button" class="link-btn" onClick={() => enter({ name: '', path: '', isRepo: false })}>Navegar pelas pastas</button>}
-          {browsing && <button type="button" class="link-btn" onClick={() => { type(''); input.current?.focus(); }}>Voltar à busca</button>}
+          {!browsing && <button type="button" class="link-btn" onClick={() => enter({ name: '', path: '', isRepo: false })}>{t('shell.picker.browse')}</button>}
+          {browsing && <button type="button" class="link-btn" onClick={() => { type(''); input.current?.focus(); }}>{t('shell.picker.back')}</button>}
         </div>
-        <div class="picker-list" id="picker-list" role="listbox" aria-label="Pastas" ref={list}>
+        <div class="picker-list" id="picker-list" role="listbox" aria-label={t('shell.picker.folders')} ref={list}>
           {items.length === 0 && <p class="picker-empty">{empty}</p>}
           {items.map((item, i) => (
             <div key={`${item.group ?? ''}:${item.name}:${item.path}`}>
@@ -155,8 +156,8 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
         </div>
         {error && <p class="field-err" role="alert">{error}</p>}
         <div class="picker-foot">
-          <span>↑↓ escolhe · Enter abre{browsing ? ' · Tab entra na pasta' : ''} · Esc fecha</span>
-          <button type="button" class="btn btn-sm" onClick={native}>Janela do sistema…</button>
+          <span>{browsing ? t('shell.picker.footBrowsing') : t('shell.picker.foot')}</span>
+          <button type="button" class="btn btn-sm" onClick={native}>{t('shell.picker.systemDialog')}</button>
         </div>
       </div>
     </div>

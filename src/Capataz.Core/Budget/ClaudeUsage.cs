@@ -137,7 +137,9 @@ internal sealed class UsageCache(
 /// cached; a failure keeps the last windows read (<see cref="ClaudeUsageStatus.FetchedAt"/> tells their age).
 /// </summary>
 public sealed partial class ClaudeUsageReader(
-    Func<CancellationToken, Task<string>> fetch, TimeProvider time, RateLimitTelemetry? telemetry = null) : IUsageSource
+    Func<CancellationToken, Task<string>> fetch,
+    TimeProvider time,
+    RateLimitTelemetry telemetry) : IUsageSource
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
 

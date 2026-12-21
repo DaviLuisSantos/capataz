@@ -1,0 +1,9 @@
+Privacidade
+
+O Capataz nao envia telemetria por padrao.
+
+- Verificacao de versao: a cada 12 horas o Capataz consulta o GitHub (api.github.com) para saber se ha uma versao nova. Isso e automatico; para desligar, defina Update:Check=false na configuracao.
+- Prompts e codigo: so vao aos providers de modelo (e as CLIs claude/codex) que voce mesmo configurar.
+- Telemetria OTLP: so existe se voce definir Telemetry:Otlp:Endpoint.
+
+Detalhes: docs/privacy.md no repositorio do projeto.

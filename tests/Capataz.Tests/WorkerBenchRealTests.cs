@@ -100,8 +100,8 @@ public class WorkerBenchRealTests(ITestOutputHelper output)
         var settings = Env("CAPATAZ_BENCH_CODEX_MODEL") is { } m ? new WorkerSettings { Model = m } : null;
 
         await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(10));
-        var exec = new CodexWorker(new CodexWorkerOptions { Executable = exe });
-        var appServer = new CodexWorker(new CodexWorkerOptions { Executable = exe, UseAppServer = true }, appServer: client);
+        var exec = Build.CodexWorker(new CodexWorkerOptions { Executable = exe });
+        var appServer = Build.CodexWorker(new CodexWorkerOptions { Executable = exe, UseAppServer = true }, appServer: client);
 
         await RunArmsAsync("codex-exec", exec, "codex-appserver", appServer, settings);
     }
@@ -113,7 +113,7 @@ public class WorkerBenchRealTests(ITestOutputHelper output)
         Assert.True(ExecutableResolver.Resolve(exe) is not null, $"'{exe}' not found on PATH.");
         var model = Env("CAPATAZ_BENCH_AGY_MODEL");
 
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var unpooled = new AcpWorker("agy", new AcpWorkerOptions { Executable = exe, Arguments = ["acp"], Model = model });
         var pooled = new AcpWorker("agy", new AcpWorkerOptions { Executable = exe, Arguments = ["acp"], Model = model, Pooled = true },
             pool: pool);

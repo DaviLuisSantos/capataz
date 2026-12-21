@@ -20,16 +20,4 @@ public static class LeadPlanParser
             return new LeadResult(null, $"Lead plan could not be parsed: {e.Message}", usage);
         }
     }
-
-    internal static string StripFences(string text)
-    {
-        var t = text.Trim();
-        if (!t.StartsWith("```", StringComparison.Ordinal)) return t;
-        var nl = t.IndexOf('\n');
-        if (nl < 0) return t;
-        t = t[(nl + 1)..];
-        var end = t.LastIndexOf("```", StringComparison.Ordinal);
-        if (end >= 0) t = t[..end];
-        return t.Trim();
-    }
 }

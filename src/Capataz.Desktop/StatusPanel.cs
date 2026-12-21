@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using Capataz.Client.I18n;
 
 namespace Capataz.Desktop;
 
@@ -35,10 +36,10 @@ internal sealed class StatusPanel : Panel
         Visible = false,
     };
 
-    private readonly Button _retry = NewButton("Tentar agora");
-    private readonly Button _openLog = NewButton("Abrir server.log");
-    private readonly Button _chooseExe = NewButton("Escolher capataz.exe…");
-    private readonly Button _openBrowser = NewButton("Abrir no navegador");
+    private readonly Button _retry = NewButton(Texts.T("desktop.status.retry"));
+    private readonly Button _openLog = NewButton(Texts.T("desktop.status.openLog"));
+    private readonly Button _chooseExe = NewButton(Texts.T("desktop.status.chooseExe"));
+    private readonly Button _openBrowser = NewButton(Texts.T("desktop.status.openBrowser"));
 
     public event EventHandler? RetryClicked;
     public event EventHandler? OpenLogClicked;
@@ -94,7 +95,7 @@ internal sealed class StatusPanel : Panel
     {
         BackColor = t.Background;
         ForeColor = t.Foreground;
-        _logo.SetColors(t.Accent, t.Background);
+        _logo.SetColors(t.IconGround, t.IconFigure);
         foreach (var button in new[] { _retry, _openLog, _chooseExe, _openBrowser })
         {
             var primary = button == _retry;
@@ -126,30 +127,22 @@ internal sealed class StatusPanel : Panel
         UseVisualStyleBackColor = false,
     };
 
-    /// <summary>A "C" on a filled disc.</summary>
+    /// <summary>The full brand icon in the theme's icon colors.</summary>
     private sealed class Logo : Control
     {
-        private Color _disc;
-        private Color _letter;
+        private Color _ground = BrandMark.BrandGround;
+        private Color _figure = BrandMark.BrandFigure;
 
         public Logo() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
-        public void SetColors(Color disc, Color letter)
+        public void SetColors(Color ground, Color figure)
         {
-            _disc = disc;
-            _letter = letter;
+            _ground = ground;
+            _figure = figure;
             Invalidate();
         }
 
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var brush = new SolidBrush(_disc);
-            g.FillEllipse(brush, 0, 0, Width - 1, Height - 1);
-            using var font = new Font("Segoe UI", Math.Max(1f, Height * 0.55f), FontStyle.Bold, GraphicsUnit.Pixel);
-            TextRenderer.DrawText(g, "C", font, ClientRectangle, _letter, _disc,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
+        protected override void OnPaint(PaintEventArgs e) =>
+            BrandMark.Draw(e.Graphics, new RectangleF(0, 0, Width, Height), small: false, _ground, _figure);
     }
 }

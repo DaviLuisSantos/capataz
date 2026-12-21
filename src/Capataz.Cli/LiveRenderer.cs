@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Capataz.Client.I18n;
 using Capataz.Core.Events;
 
 namespace Capataz.Cli;
@@ -26,6 +27,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
         JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
         JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.AdvisorAnswered, JobEventTypes.SubtaskSteered,
+        JobEventTypes.ApprovalRequested, JobEventTypes.ApprovalDecided, JobEventTypes.McpSkipped,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
         JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted,
@@ -45,11 +47,14 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
         JobEventTypes.RepairStarted, JobEventTypes.CriticStarted,
+        JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskFailed,
+        // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.
+        JobEventTypes.MemoryInjected, JobEventTypes.MemoryFeedback, JobEventTypes.MemoryConsolidated,
     };
 
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private string _status = "aguardando";
+    private string _status = Text("waiting");
     private decimal _cost;
     private decimal _leadCost;
     private int _frame;
@@ -140,7 +145,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             Erase();
             EndAnswerLine();
             if (_answerShown)
-                output.WriteLine("[nova tentativa]");
+                output.WriteLine(Text("newAttempt"));
             return;
         }
 
@@ -168,7 +173,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.JobCreated:
                 return EventRenderer.Decision(p);
             case JobEventTypes.JobEscalated:
-                return $"replanejado: segue o job {Str(p, "newJobId")} ({Str(p, "reason")})";
+                return Text("replanned", ("id", Str(p, "newJobId")), ("reason", Str(p, "reason")));
             case var type when Milestones.Contains(type):
                 var buffer = new StringWriter();
                 new EventRenderer(buffer).Render(frame);
@@ -186,63 +191,63 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         switch (frame.Event)
         {
             case JobEventTypes.PlanRequested:
-                _status = "lead planejando";
+                _status = Text("leadPlanning");
                 break;
             case JobEventTypes.PlanCreated:
-                _status = "plano pronto";
+                _status = Text("planReady");
                 AddAttemptsCost(p);
                 break;
             case JobEventTypes.PlanRejected:
-                _status = "plano rejeitado, replanejando";
+                _status = Text("planRejected");
                 AddAttemptsCost(p);
                 break;
             case JobEventTypes.SubtaskScheduled:
-                _status = $"{Str(p, "subtaskId")} na fila ({Str(p, "worker")})";
+                _status = Text("queued", ("id", Str(p, "subtaskId")), ("worker", Str(p, "worker")));
                 break;
             case EventTypes.WorkerStarted:
-                _status = $"{sub}{Str(p, "worker")} trabalhando";
+                _status = sub + Text("working", ("worker", Str(p, "worker")));
                 break;
             case EventTypes.WorkerFinished:
                 _cost += Dec(p, "estimatedCostUsd");
                 break;
             case EventTypes.VerifyStarted:
-                _status = $"{sub}verificando";
+                _status = sub + Text("verifying");
                 break;
             case JobEventTypes.IntegrationStarted:
-                _status = "integrando";
+                _status = Text("integrating");
                 break;
             case JobEventTypes.JobVerifyStarted:
-                _status = "testando a integracao";
+                _status = Text("testingIntegration");
                 break;
             case JobEventTypes.RepairStarted:
-                _status = $"reparando {Str(p, "target")}";
+                _status = Text("repairing", ("target", Str(p, "target")));
                 break;
             case JobEventTypes.RepairFinished:
                 _cost += Dec(p, "costUsd");
                 break;
             case JobEventTypes.JobAccepted:
-                _status = "preparando o job";
+                _status = Text("preparing");
                 break;
             case JobEventTypes.JobSyncStarted:
-                _status = "sincronizando com a base";
+                _status = Text("syncing");
                 break;
             case JobEventTypes.JobDeferred:
-                _status = "aguardando cota ociosa";
+                _status = Text("waitingQuota");
                 break;
             case JobEventTypes.JobAdmitted:
-                _status = "job liberado";
+                _status = Text("admitted");
                 break;
             case JobEventTypes.RaceStarted:
-                _status = "corrida entre workers";
+                _status = Text("race");
                 break;
             case JobEventTypes.EscalationStarted:
-                _status = $"escalando {Str(p, "target")} ({Str(p, "worker")})";
+                _status = Text("escalating", ("target", Str(p, "target")), ("worker", Str(p, "worker")));
                 break;
             case JobEventTypes.ScoutFinished:
                 _cost += Dec(p, "costUsd");
                 break;
             case JobEventTypes.CriticStarted:
-                _status = "critico revisando o diff";
+                _status = Text("criticReviewing");
                 break;
             case JobEventTypes.CriticFinished:
                 if (p.TryGetProperty("review", out var review))
@@ -254,7 +259,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private static string SubtaskPrefix(SseFrame frame) =>
         Str(frame.Data, "subtaskId") is { Length: > 0 } id ? id + " " : "";
 
-    /// <summary>One line describing a worker's tool call, e.g. "passo 3 - lendo src/a.cs".</summary>
+    /// <summary>One line describing a worker's tool call, e.g. "step 3 - reading src/a.cs".</summary>
     private static string ActivityText(JsonElement a)
     {
         var tool = Str(a, "tool");
@@ -263,14 +268,14 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         var description = Str(a, "description");
         var text = tool switch
         {
-            "read" => $"lendo {target}",
-            "grep" => scope.Length == 0 ? $"buscando \"{target}\"" : $"buscando \"{target}\" em {scope}",
-            "glob" => $"listando {target}",
-            "pwsh" or "bash" or "shell" => description.Length == 0 ? "executando comando" : description,
+            "read" => Text("reading", ("target", target)),
+            "grep" => scope.Length == 0 ? Text("searching", ("target", target)) : Text("searchingIn", ("target", target), ("scope", scope)),
+            "glob" => Text("listing", ("target", target)),
+            "pwsh" or "bash" or "shell" => description.Length == 0 ? Text("runningCommand") : description,
             _ => tool,
         };
         if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("step", out var step) && step.ValueKind == JsonValueKind.Number)
-            text = $"passo {step.GetRawText()} - {text}";
+            text = Text("step", ("step", step.GetRawText()), ("activity", text));
         // A line break or a wrapped line would defeat the in-place rewrite.
         text = text.ReplaceLineEndings(" ");
         return text.Length <= MaxActivity ? text : text[..(MaxActivity - 3)] + "...";
@@ -305,6 +310,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         output.Write("\r" + new string(' ', _shown) + "\r");
         _shown = 0;
     }
+
+    private static string Text(string name, params (string Name, object? Value)[] args) =>
+        Texts.T("cli-events.live." + name, args);
 
     private static string Str(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String

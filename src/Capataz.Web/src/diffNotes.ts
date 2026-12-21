@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { t } from './i18n';
 import type { DiffLine } from './types';
 
 // Line comments on a diff, kept per request (job id) until they become an adjustment request.
@@ -50,8 +51,9 @@ export function followUpText(notes: readonly DiffNote[]): string {
   if (!notes.length) return '';
   const items = [...notes]
     .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || Number(!!b.removed) - Number(!!a.removed))
-    .map((n) => `- ${n.file}, linha ${n.line}${n.removed ? ' (removida)' : ''}: ${n.text.trim().replace(/\r?\n/g, '\n  ')}`);
-  return `Ajuste estes pontos do diff:\n\n${items.join('\n')}`;
+    .map((n) => t(n.removed ? 'session.diffNotes.removedLine' : 'session.diffNotes.line',
+      { file: n.file, line: n.line, text: n.text.trim().replace(/\r?\n/g, '\n  ') }));
+  return t('session.diffNotes.request', { items: items.join('\n') });
 }
 
 /** Puts the request after whatever is already typed, never over it. */

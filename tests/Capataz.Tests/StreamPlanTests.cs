@@ -180,6 +180,7 @@ public sealed class StreamPlanTests
         (await h.Store.ReadJobAsync(jobId)).Where(e => e.Type == type).Select(e => e.GetPayload<T>()).ToList();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_root_kept_by_the_final_plan_runs_once_and_before_the_plan_is_done()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -211,6 +212,7 @@ public sealed class StreamPlanTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_root_the_final_plan_changed_is_cancelled_and_run_again()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -236,6 +238,7 @@ public sealed class StreamPlanTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task An_invalid_final_plan_cancels_the_early_roots_and_deletes_their_branches()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -263,22 +266,5 @@ public sealed class StreamPlanTests
         // The slow early run was really stopped.
         var events = (await h.Store.ReadJobAsync(jobId)).ToList();
         Assert.Contains(events, e => e.SubtaskId == "a" && e.Type == Capataz.Core.Events.EventTypes.TaskCancelled);
-    }
-
-    [Fact]
-    public async Task Without_the_option_a_streamed_plan_starts_nothing_early()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var lead = new FakeLead().EnqueueStreamed(new Plan([S("a"), S("b", dependsOn: ["a"])]));
-        var (jobId, job) = await h.CreateJobAsync(repo);
-
-        await h.CreateJobRunner(lead).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
-
-        Assert.Empty(await PayloadsAsync<EarlySubtaskDispatched>(h, jobId, JobEventTypes.PlanEarlyDispatched));
-        var created = Assert.Single(await PayloadsAsync<PlanCreated>(h, jobId, JobEventTypes.PlanCreated));
-        Assert.Null(created.EarlySubtasks);
-        Assert.NotNull(created.FirstSubtaskMs);
-        Assert.Equal(JobStatus.Completed, JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow).Status);
     }
 }

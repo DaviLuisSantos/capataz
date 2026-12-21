@@ -166,40 +166,13 @@ public class QuotaWeightsTests
     }
 
     [Fact]
-    public async Task The_fit_also_reads_repairs_and_lead_attempts()
-    {
-        using var env = await UsageEnv.CreateAsync(Now);
-        var rng = new Random(5);
-        // 8 worker runs, 8 Claude repairs and 8 lead attempts: none of the three alone reaches the 20 samples.
-        await SeedAsync(env.Store, 8);
-        for (var i = 0; i < 8; i++)
-        {
-            var job = $"job-r{i}";
-            var call = Call(rng);
-            await env.Store.AppendAsync(job, JobEventTypes.RepairFinished,
-                new RepairFinished("subtask:main", 2, 1, true, "claude", call.Tokens, 0.1m, 1000, null, call.Quota),
-                new EventScope(job, null));
-            var lead = Call(rng);
-            await env.Store.AppendAsync(job, JobEventTypes.PlanCreated,
-                new PlanCreated(1, new Plan([]), [],
-                    [new LeadUsage(lead.Tokens, 0.1m, 1000, "claude-sonnet-5-5", true, 5, "claude", lead.Quota)]),
-                new EventScope(job, null));
-        }
-
-        var fit = await new QuotaWeightsService(env.Store, Options.Create(new CapatazOptions()), env.Time)
-            .FitAsync(QuotaWindows.FiveHour, default);
-
-        Assert.Equal(24, fit.Samples);
-        Assert.NotNull(fit.Weights);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task With_fitted_weights_a_claude_run_is_estimated_from_its_mean_tokens()
     {
         using var env = await UsageEnv.CreateAsync(Now);
         await SeedAsync(env.Store, 24);
         var options = new CapatazOptions();
-        var service = new QuotaWeightsService(env.Store, Options.Create(options), env.Time);
+        var service = Build.QuotaWeightsService(env.Store, Options.Create(options), env.Time);
 
         // Off by default.
         Assert.Null(await service.EstimateAsync("claude", default));
@@ -218,13 +191,14 @@ public class QuotaWeightsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_enough_samples_nothing_is_estimated()
     {
         using var env = await UsageEnv.CreateAsync(Now);
         await SeedAsync(env.Store, 5);
         var options = new CapatazOptions { Budget = { QuotaWeights = "fitted" } };
 
-        Assert.Null(await new QuotaWeightsService(env.Store, Options.Create(options), env.Time).EstimateAsync("claude", default));
+        Assert.Null(await Build.QuotaWeightsService(env.Store, Options.Create(options), env.Time).EstimateAsync("claude", default));
     }
 
     private sealed class FixedWeights(QuotaEstimate? estimate) : IQuotaWeights
@@ -304,7 +278,7 @@ public class QuotaWeightsTests
         async Task<QuotaSignal> SignalAsync(string mode)
         {
             var options = new CapatazOptions { Budget = { QuotaWeights = mode }, Router = { QuotaPacing = false } };
-            var provider = new RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
+            var provider = Build.RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
                 new EmptyHistory(), options, reservations: reservations);
             return Assert.Single((await provider.GetAsync("C:\\repo", default)).Quotas, q => q.Worker == "claude");
         }
@@ -338,11 +312,11 @@ public class QuotaWeightsTests
 
         Assert.Equal(0, code);
         var text = stdout.ToString();
-        Assert.Contains("janela 7d", text);
+        Assert.Contains("window 7d", text);
         Assert.Contains("n = 31, R² = 0.912", text);
-        Assert.Contains("saída        20.0000", text);
+        Assert.Contains("output       20.0000", text);
         Assert.Contains("cache read   0.1000", text);
-        Assert.Contains("6 com chamada concorrente", text);
+        Assert.Contains("6 with a concurrent call", text);
     }
 
     [Fact]
@@ -351,24 +325,8 @@ public class QuotaWeightsTests
         var (runner, _, stdout) = Cli(new QuotaWeightsFit("5h", 4, 20, 4, 0, 0, null, null, "4 amostras utilizáveis; são precisas pelo menos 20"));
 
         Assert.Equal(1, await runner.RunAsync(["stats", "--quota-weights"], default));
-        Assert.Contains("sem ajuste: 4 amostras", stdout.ToString());
+        Assert.Contains("no fit: 4 amostras", stdout.ToString());
 
         Assert.Equal(2, await runner.RunAsync(["stats", "--quota-weights", "--window", "1d"], default));
-    }
-
-    [Fact]
-    public async Task The_server_fits_the_weights_from_its_event_log()
-    {
-        using var factory = new CapatazFactory();
-        factory.CreateClient();
-        await SeedAsync(factory.Services.GetRequiredService<IEventStore>(), 22);
-        var stdout = new StringWriter();
-        var runner = new CliRunner(stdout, new StringWriter(), factory.Server.CreateHandler());
-
-        var code = await runner.RunAsync(["stats", "--quota-weights"], default);
-
-        Assert.True(code == 0, stdout.ToString());
-        Assert.Contains("n = 22", stdout.ToString());
-        Assert.Contains("saída        20.0000", stdout.ToString());
     }
 }

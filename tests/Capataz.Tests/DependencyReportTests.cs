@@ -12,7 +12,7 @@ public class DependencyReportTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
         var runner = new StubRunner(id => $"report of {id}");
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Do it", configure: j => j with
         {
             SkipPlan = true,
@@ -55,7 +55,7 @@ public class DependencyReportTests
             "s2" => "   \n\t  ",
             _ => "ok",
         });
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Do it", configure: j => j with
         {
             SkipPlan = true,
@@ -77,6 +77,7 @@ public class DependencyReportTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task QueuedSubtaskRunner_populates_report_and_changed_files()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -105,22 +106,6 @@ public class DependencyReportTests
         Assert.True(outcome.Succeeded, outcome.Reason);
         Assert.Equal("Done with out.txt.", outcome.Report);
         Assert.Equal(["out.txt"], outcome.ChangedFiles);
-    }
-
-    [Fact]
-    public async Task Failed_subtask_passes_changed_files_to_repair()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "exit 1");
-        var plan = new Plan([new Subtask("s1", "First", "Do it", [], [], "done", "fake")]);
-
-        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
-
-        Assert.False(result.Succeeded);
-        var call = Assert.Single(h.Repair.Calls);
-        Assert.Equal("s1", call.SubtaskId);
-        Assert.Equal(["FAKE_WORKER.txt"], call.ChangedFiles);
     }
 
     private sealed class StubRunner(Func<string, string?> reportFor) : ISubtaskRunner

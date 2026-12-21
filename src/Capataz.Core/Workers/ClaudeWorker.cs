@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using Capataz.Core.Budget;
+using Capataz.Core.Approvals;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -11,15 +11,21 @@ public sealed record ClaudeWorkerOutput(
     string? Message,
     TokenUsage? Tokens,
     decimal? CostUsd,
-    bool BudgetHit = false);
+    bool BudgetHit = false,
+    string? SessionId = null);
 
 /// <summary>
 /// Worker that runs `claude -p` inside the worktree, editing only (or just reading, for a question). It is the escalation
 /// rung of the repair ladder and is also in the <see cref="WorkerRegistry"/>, where the router can pick it; the default
 /// worker lists leave it out, so the lead only gets it when a request names it.
 /// </summary>
-public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry? telemetry = null) : IWorker, IExecutableWorker, IWorkerDefaults
+public sealed class ClaudeWorker(
+    ClaudeWorkerOptions options,
+    RateLimitTelemetry telemetry,
+    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker
 {
+    public bool ResumesSessions => options.ResumeSessions;
+
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
 
@@ -45,6 +51,8 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             "--output-format", "stream-json",
             "--verbose",
         };
+        // The answer is shown while it is written: the text also comes in chunks (stream_event lines).
+        if (settings?.StreamText == true) args.Add("--include-partial-messages");
         if (settings?.ChatMode == true) readOnly = true;
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(
@@ -53,20 +61,28 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             "--tools", readOnly ? ReadOnlyTools : AllowedTools,
             "--disallowedTools", DeniedTools,
             "--add-dir", workingDirectory,
-            "--no-session-persistence",
         ]);
-        if (options.Lean) args.Add("--safe-mode");
+        if (!options.ResumeSessions || settings?.KeepSession != true)
+            args.Add("--no-session-persistence");
+        else if (!string.IsNullOrWhiteSpace(settings.ResumeSession))
+            args.AddRange(["--resume", settings.ResumeSession, "--fork-session"]);
+        var hasMcp = !string.IsNullOrWhiteSpace(mcpConfigPath);
+        // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
+        if (options.Lean && !hasMcp) args.Add("--safe-mode");
+        // Without --safe-mode the user's settings would load, with their hooks: each one runs at every start of the
+        // CLI and costs seconds per message. Only the project's settings stay.
+        else if (options.Lean) args.AddRange(["--setting-sources", "project"]);
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
-        if (!string.IsNullOrWhiteSpace(mcpConfigPath))
+        if (hasMcp)
         {
-            args.AddRange(["--mcp-config", mcpConfigPath]);
+            args.AddRange(["--mcp-config", mcpConfigPath!]);
             if (!options.StablePrefix) args.Add("--strict-mcp-config");
-            var servers = settings?.McpServers;
-            if (servers is { Count: > 0 })
-            {
-                var allowed = string.Join(",", servers.Select(s => $"mcp__{s.Name}__*"));
-                args.AddRange(["--allowedTools", allowed]);
-            }
+            var allowed = McpAccess.PreApproved(settings?.McpServers ?? []);
+            if (allowed.Count > 0)
+                args.AddRange(["--allowedTools", string.Join(",", allowed)]);
+            // Without it, a tool that is not in --allowedTools is refused by the CLI.
+            if (settings?.McpApproval is not null)
+                args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
         }
         var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
@@ -82,7 +98,7 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
     }
 
     /// <summary>Serializes resolved MCP servers in the <c>--mcp-config</c> file format (<c>{"mcpServers":{...}}</c>).</summary>
-    public static string BuildMcpConfigJson(IReadOnlyList<ResolvedMcpServer> servers)
+    public static string BuildMcpConfigJson(IReadOnlyList<ResolvedMcpServer> servers, McpApprovalEndpoint? approval = null)
     {
         var mcpServers = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var server in servers)
@@ -109,6 +125,17 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
                 mcpServers[server.Name] = entry;
             }
         }
+        if (approval is not null)
+        {
+            mcpServers[McpAccess.ApprovalServer] = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["type"] = "http",
+                ["url"] = approval.Url,
+                // Milliseconds. The default is 60 s, too short for a person; one minute more than Capataz itself waits.
+                ["timeout"] = (long)(McpApprovalBroker.WaitLimit + TimeSpan.FromMinutes(1)).TotalMilliseconds,
+                ["headers"] = new Dictionary<string, string>(StringComparer.Ordinal) { ["Authorization"] = $"Bearer {approval.Token}" },
+            };
+        }
         return JsonSerializer.Serialize(new Dictionary<string, object> { ["mcpServers"] = mcpServers });
     }
 
@@ -124,13 +151,16 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             ?? throw new InvalidOperationException($"Claude executable '{options.Executable}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
 
+        if (UsesLiveSession(exe, settings))
+            return await RunLiveAsync(exe, workingDirectory, prompt, timeLimit, onProgress, settings!, cancellationToken).ConfigureAwait(false);
+
         string? mcpConfigPath = null;
         try
         {
             if (settings?.McpServers is { Count: > 0 } mcpServers)
             {
                 mcpConfigPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
-                await File.WriteAllTextAsync(mcpConfigPath, BuildMcpConfigJson(mcpServers), cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(mcpConfigPath, BuildMcpConfigJson(mcpServers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
             }
 
             var chatMode = settings?.ChatMode == true;
@@ -164,9 +194,14 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             var parsed = Parse(stdout.ToString(), stderr.ToString());
             var exitCode = result.ExitCode;
             if (parsed.IsError && exitCode == 0) exitCode = 1;
+            var keep = options.ResumeSessions && settings?.KeepSession == true;
+            var resumed = keep && !string.IsNullOrWhiteSpace(settings?.ResumeSession);
             // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
             return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
-                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta);
+                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                SessionId: keep ? parsed.SessionId : null,
+                SessionCompacted: IsSessionCompacted(stdout.ToString()),
+                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(stdout.ToString(), stderr.ToString()));
         }
         finally
         {
@@ -174,6 +209,152 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             {
                 try { File.Delete(mcpConfigPath); } catch (IOException) { /* best effort */ } catch (UnauthorizedAccessException) { /* best effort */ }
             }
+        }
+    }
+
+    /// <summary>
+    /// A chat message that keeps its session goes to a live process (see <see cref="ClaudeLiveSessions"/>). Not when
+    /// approvals cannot follow the process from one run to the next, nor for a script wrapper the pool cannot start.
+    /// </summary>
+    private bool UsesLiveSession(string exe, WorkerSettings? settings) =>
+        options.LiveSessions && options.ResumeSessions
+        && settings is { ChatMode: true, KeepSession: true }
+        && (settings.McpApproval is null || settings.McpApproval.Adopt is not null)
+        && !exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+        && !exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What a live process was started with, apart from what changes on every run (the temporary MCP file, the
+    /// approval secret, the session to resume): two runs with the same fingerprint can share the process.
+    /// </summary>
+    public static string LiveFingerprint(string exe, string workingDirectory, IReadOnlyList<string> args, WorkerSettings settings)
+    {
+        var kept = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is "--mcp-config" or "--resume") { i++; continue; }
+            if (args[i] == "--fork-session") continue;
+            kept.Add(args[i]);
+        }
+        var mcp = settings.McpServers is { Count: > 0 } servers
+            ? BuildMcpConfigJson(servers, settings.McpApproval is { } a ? a with { Token = "", Adopt = null } : null)
+            : "";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new object[] { exe, workingDirectory, kept, mcp });
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    private async Task<WorkerResult> RunLiveAsync(
+        string exe, string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+        WorkerSettings settings, CancellationToken cancellationToken)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        // The arguments it would have without the session to resume: a reused process already holds that session.
+        var baseArgs = BuildArguments(options, workingDirectory, settings with { ResumeSession = null }, readOnly: true,
+            settings.McpServers is { Count: > 0 } ? "mcp" : null);
+        var fingerprint = LiveFingerprint(exe, workingDirectory, baseArgs, settings);
+        var process = live.Take(settings.ResumeSession, fingerprint);
+        var reused = process is not null;
+        if (process is null)
+        {
+            string? configPath = null;
+            if (settings.McpServers is { Count: > 0 } servers)
+            {
+                configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
+                await File.WriteAllTextAsync(configPath, BuildMcpConfigJson(servers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
+            }
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = workingDirectory };
+            foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly: true, configPath))
+                psi.ArgumentList.Add(arg);
+            psi.ArgumentList.Add("--input-format");
+            psi.ArgumentList.Add("stream-json");
+            foreach (var (key, value) in ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix))
+            {
+                if (value is null) psi.Environment.Remove(key);
+                else psi.Environment[key] = value;
+            }
+            try
+            {
+                process = live.Start(psi, fingerprint, configPath, settings.McpApproval?.Token);
+            }
+            catch
+            {
+                if (configPath is not null) { try { File.Delete(configPath); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+                throw;
+            }
+        }
+
+        // A reused process carries the secret of the run that started it: this run answers its requests.
+        using var adopted = reused && settings.McpApproval?.Adopt is { } adopt && process.ApprovalToken is { } token
+            ? adopt(token)
+            : null;
+        var stdout = new System.Text.StringBuilder();
+        var stderr = new System.Text.StringBuilder();
+        using var call = telemetry?.BeginCall(Source);
+        process.BeginRun(line =>
+        {
+            lock (stderr) stderr.AppendLine(line.Text);
+            return onProgress(line);
+        });
+        var healthy = false;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(timeLimit);
+            var message = JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "user",
+                ["message"] = new Dictionary<string, object> { ["role"] = "user", ["content"] = prompt },
+            });
+            var ended = false;
+            try
+            {
+                if (!await process.WriteLineAsync(message, limit.Token).ConfigureAwait(false))
+                    ended = true;
+                while (!ended)
+                {
+                    var line = await process.ReadLineAsync(limit.Token).ConfigureAwait(false);
+                    if (line is null) { ended = true; break; }
+                    stdout.AppendLine(line);
+                    ReportRateLimit(call, line);
+                    await onProgress(new OutputLine(OutputStream.StdOut, line)).ConfigureAwait(false);
+                    // The keys of the line come in no fixed order: "type" is not always first.
+                    if (line.Contains("\"type\":\"result\"", StringComparison.Ordinal) && IsLine(line, "result"))
+                        break;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                var cancelled = cancellationToken.IsCancellationRequested;
+                return new WorkerResult(-1, null, null, TimedOut: !cancelled, Cancelled: cancelled, stopwatch.Elapsed, Quota: call?.Delta);
+            }
+
+            string errText;
+            lock (stderr) errText = stderr.ToString();
+            var output = stdout.ToString();
+            var parsed = Parse(output, ended ? errText + "\n" + process.ErrorTail() : errText);
+            var exitCode = parsed.IsError || ended ? 1 : 0;
+            // The CLI adds up the cost of the whole life of the process.
+            decimal? cost = parsed.CostUsd is { } total ? Math.Max(0, total - process.LastTotalCost) : null;
+            if (parsed.CostUsd is { } t) process.LastTotalCost = t;
+            var compacted = IsSessionCompacted(output);
+            var resumed = !reused && !string.IsNullOrWhiteSpace(settings.ResumeSession);
+            healthy = exitCode == 0 && !compacted && process.IsAlive;
+            if (healthy)
+            {
+                // Detached before it is parked: the next run may take it at once.
+                process.EndRun();
+                live.Park(parsed.SessionId, process, TimeSpan.FromSeconds(options.LiveIdleSeconds));
+            }
+            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, stopwatch.Elapsed, cost,
+                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                SessionId: parsed.SessionId,
+                SessionCompacted: compacted,
+                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(output, errText));
+        }
+        finally
+        {
+            if (!healthy)
+                process.Dispose();
         }
     }
 
@@ -228,7 +409,48 @@ public sealed class ClaudeWorker(ClaudeWorkerOptions options, RateLimitTelemetry
             if (root.TryGetProperty("total_cost_usd", out var c) && c.ValueKind == JsonValueKind.Number)
                 cost = c.GetDecimal();
 
-            return new ClaudeWorkerOutput(isError, message, tokens, cost, budgetHit);
+            var sessionId = root.TryGetProperty("session_id", out var sid) && sid.ValueKind == JsonValueKind.String
+                ? WorkerValues.Clean(sid.GetString())
+                : null;
+
+            return new ClaudeWorkerOutput(isError, message, tokens, cost, budgetHit, sessionId);
+        }
+    }
+
+    /// <summary>Whether the CLI compacted the session during the run (a <c>system/compact_boundary</c> line).</summary>
+    public static bool IsSessionCompacted(string stdout) =>
+        stdout.Split('\n').Any(line => line.Contains("compact_boundary", StringComparison.Ordinal)
+            && IsLine(line, "system", "compact_boundary"));
+
+    /// <summary>
+    /// Whether a failed resumed run says the session cannot be used (gone, or from another account). A run with a tool
+    /// result had already started, so the same words there come from what the agent read.
+    /// </summary>
+    public static bool IsSessionUnusable(string stdout, string? stderr = null)
+    {
+        if (stdout.Split('\n').Any(line => line.Contains("tool_result", StringComparison.Ordinal) && IsLine(line, "user")))
+            return false;
+        var output = stdout + "\n" + stderr;
+        return UnusableSessionMarkers.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly string[] UnusableSessionMarkers =
+        ["No conversation found", "session not found", "No session found", "This session was started with"];
+
+    private static bool IsLine(string line, string type, string? subtype = null)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == type
+                && (subtype is null || root.TryGetProperty("subtype", out var s) && s.ValueKind == JsonValueKind.String
+                    && s.GetString() == subtype);
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Client.I18n;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -87,6 +88,11 @@ internal sealed class MainForm : Form
     private string? _pendingJob;
     private bool _pendingNewTask;
     private bool _pendingFocusNeeds;
+    private const string UpdateBalloon = "\0update";
+    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromMinutes(10);
+    private bool _versionMismatch;
+    private DateTime _lastUpdateCheck = DateTime.MinValue;
+    private string? _announcedUpdate;
     private string? _balloonJobId;
     private RegisteredWaitHandle? _showWait;
 
@@ -108,7 +114,7 @@ internal sealed class MainForm : Form
         _allowVisible = !options.StartInTray;
 
         Text = "Capataz";
-        Icon = TrayIcons.Window(TrayStatus.Idle);
+        Icon = TrayIcons.Window(_theme);
         Size = new Size(1280, 860);
         MinimumSize = new Size(WindowPlacement.MinWidth, WindowPlacement.MinHeight);
         StartPosition = FormStartPosition.CenterScreen;
@@ -121,12 +127,16 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         Controls.SetChildIndex(_banner, Controls.Count - 1);
         _status.BringToFront();
-        _status.ShowProgress("Conectando ao servidor do Capataz…");
+        _status.ShowProgress(Texts.T("desktop.mainform.connecting"));
         _status.RetryClicked += async (_, _) => await RetryAsync();
         _status.OpenLogClicked += (_, _) => OpenLog();
         _status.ChooseExeClicked += async (_, _) => await ChooseExeAsync();
         _status.OpenBrowserClicked += (_, _) => OpenExternal(_options.BaseUri.ToString());
-        _banner.RestartClicked += async (_, _) => await RestartServerAsync();
+        _banner.RestartClicked += async (_, _) =>
+        {
+            if (_versionMismatch) await RequestConfigRestartAsync();
+            else await RestartServerAsync();
+        };
         ApplyTheme(_theme);
 
         BuildMenu();
@@ -136,14 +146,18 @@ internal sealed class MainForm : Form
             e.Cancel = false; // an empty menu starts cancelled
         };
         _tray.ContextMenuStrip = _menu;
-        _tray.Icon = TrayIcons.For(TrayStatus.Offline);
+        _tray.Icon = TrayIcons.For(TrayStatus.Offline, 0, _theme);
         _tray.Text = "Capataz";
         _tray.Visible = true;
         _tray.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left) ShowWindow(_monitor.Current().FocusJobId);
         };
-        _tray.BalloonTipClicked += (_, _) => ShowWindow(_balloonJobId);
+        _tray.BalloonTipClicked += async (_, _) =>
+        {
+            if (_balloonJobId == UpdateBalloon) await RequestUpdateAsync();
+            else ShowWindow(_balloonJobId);
+        };
 
         _poll.Tick += async (_, _) => await PollAsync();
         Activated += (_, _) =>
@@ -212,9 +226,9 @@ internal sealed class MainForm : Form
     private string? StartFailure(ServerStartResult result, string? exe) => result switch
     {
         ServerStartResult.LaunchFailed when exe is null =>
-            $"O servidor não responde em {_options.BaseUri} e capataz.exe não foi encontrado.\nEscolha o capataz.exe ou rode 'capataz serve'.",
-        ServerStartResult.LaunchFailed => $"Não foi possível iniciar {exe}.\nEscolha outro capataz.exe ou rode 'capataz serve'.",
-        ServerStartResult.TimedOut => "O servidor não ficou pronto a tempo. Veja o server.log.",
+            Texts.T("desktop.mainform.noExe", ("url", _options.BaseUri)),
+        ServerStartResult.LaunchFailed => Texts.T("desktop.mainform.launchFailed", ("exe", exe)),
+        ServerStartResult.TimedOut => Texts.T("desktop.mainform.startTimedOut"),
         _ => null,
     };
 
@@ -226,10 +240,10 @@ internal sealed class MainForm : Form
         try
         {
             var exe = FindExe();
-            _status.ShowProgress(exe is null ? "Conectando ao servidor do Capataz…" : "Conectando ao servidor do Capataz (iniciando se preciso)…");
+            _status.ShowProgress(exe is null ? Texts.T("desktop.mainform.connecting") : Texts.T("desktop.mainform.connectingStarting"));
             var result = await EnsureServerAsync(exe);
             if (!_disposed && StartFailure(result, exe) is { } failure)
-                _status.ShowError(failure + "\nTentando de novo a cada 3 s…");
+                _status.ShowError(failure + "\n" + Texts.T("desktop.mainform.retrying"));
         }
         finally
         {
@@ -237,7 +251,7 @@ internal sealed class MainForm : Form
         }
     }
 
-    /// <summary>"Tentar agora": starts the server if needed, rebuilds a broken WebView and loads the UI.</summary>
+    /// <summary>The retry button: starts the server if needed, rebuilds a broken WebView and loads the UI.</summary>
     private async Task RetryAsync()
     {
         if (_connecting || _initializingWeb || _exiting) return;
@@ -263,7 +277,7 @@ internal sealed class MainForm : Form
         if (_lastTray.Status == TrayStatus.Offline)
         {
             _balloonJobId = null;
-            _tray.ShowBalloonTip(5_000, "Capataz", "O servidor está fora do ar. Inicie-o (Abrir Capataz) e tente de novo.", ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(5_000, "Capataz", Texts.T("desktop.mainform.updateOffline"), ToolTipIcon.Warning);
             return;
         }
 
@@ -272,10 +286,10 @@ internal sealed class MainForm : Form
         _balloonJobId = null;
         if (error is not null)
         {
-            _tray.ShowBalloonTip(8_000, "Capataz", $"Não foi possível atualizar: {error}", ToolTipIcon.Error);
+            _tray.ShowBalloonTip(8_000, "Capataz", Texts.T("desktop.mainform.updateFailed", ("error", error)), ToolTipIcon.Error);
             return;
         }
-        _tray.ShowBalloonTip(6_000, "Capataz", "Atualização pedida. Se houver jobs, começa quando terminarem; depois o app reabre na bandeja.", ToolTipIcon.Info);
+        _tray.ShowBalloonTip(6_000, "Capataz", Texts.T("desktop.mainform.updateRequested"), ToolTipIcon.Info);
     }
 
     /// <summary>The tray menu action shown while a config edit waits: the server restarts once no job runs.</summary>
@@ -286,9 +300,9 @@ internal sealed class MainForm : Form
         if (_disposed) return;
         _balloonJobId = null;
         if (error is not null)
-            _tray.ShowBalloonTip(8_000, "Capataz", $"Não foi possível reiniciar: {error}", ToolTipIcon.Error);
+            _tray.ShowBalloonTip(8_000, "Capataz", Texts.T("desktop.mainform.restartFailed", ("error", error)), ToolTipIcon.Error);
         else
-            _tray.ShowBalloonTip(6_000, "Capataz", "Reinício pedido. Se houver jobs, acontece quando terminarem.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(6_000, "Capataz", Texts.T("desktop.mainform.restartRequested"), ToolTipIcon.Info);
     }
 
     private async Task RestartServerAsync()
@@ -318,8 +332,8 @@ internal sealed class MainForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Escolher capataz.exe",
-            Filter = "capataz.exe|capataz.exe|Executáveis (*.exe)|*.exe",
+            Title = Texts.T("desktop.mainform.chooseExeTitle"),
+            Filter = $"capataz.exe|capataz.exe|{Texts.T("desktop.mainform.executables")} (*.exe)|*.exe",
             CheckFileExists = true,
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -331,7 +345,7 @@ internal sealed class MainForm : Form
     {
         if (!File.Exists(ServerLog))
         {
-            MessageBox.Show(this, $"O log ainda não existe:\n{ServerLog}", "Capataz", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, Texts.T("desktop.mainform.noLog", ("path", ServerLog)), "Capataz", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         try
@@ -419,13 +433,13 @@ internal sealed class MainForm : Form
         catch (WebView2RuntimeNotFoundException)
         {
             _webBroken = true;
-            _status.ShowError($"O WebView2 Runtime não está instalado.\nInstale em {WebView2DownloadUrl} e clique em Tentar agora, ou abra o Capataz no navegador.");
+            _status.ShowError(Texts.T("desktop.mainform.webviewMissing", ("url", WebView2DownloadUrl)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !_disposed)
         {
             _webBroken = true;
             _webReady = false;
-            _status.ShowError($"Não foi possível iniciar o WebView2: {ex.Message}");
+            _status.ShowError(Texts.T("desktop.mainform.webviewFailed", ("error", ex.Message)));
         }
         finally
         {
@@ -444,7 +458,7 @@ internal sealed class MainForm : Form
             if (!ours) return;
             _uiLoaded = false;
             _banner.Visible = false;
-            _status.ShowError("Não foi possível carregar a interface. Tentando de novo a cada 3 s…");
+            _status.ShowError(Texts.T("desktop.mainform.loadFailed"));
             _status.Visible = true;
             return;
         }
@@ -467,7 +481,7 @@ internal sealed class MainForm : Form
         _uiLoaded = false;
         _navigating = false;
         _banner.Visible = false;
-        _status.ShowError("A interface parou de funcionar. Clique em Tentar agora para recriá-la.");
+        _status.ShowError(Texts.T("desktop.mainform.uiStopped"));
         _status.Visible = true;
         _status.BringToFront();
     }
@@ -516,6 +530,10 @@ internal sealed class MainForm : Form
         _banner.ApplyTheme(theme);
         if (!_webBroken) _web.DefaultBackgroundColor = theme.Background;
         if (IsHandleCreated) DesktopTheme.ApplyTitleBar(Handle, theme);
+
+        // The icons follow the theme's icon colors.
+        Icon = TrayIcons.Window(theme);
+        _tray.Icon = TrayIcons.For(_lastTray.Status, _lastTray.NeedsYou, theme);
     }
 
     private bool IsOwnOrigin(string uri) =>
@@ -618,12 +636,15 @@ internal sealed class MainForm : Form
             if (jobs is null)
             {
                 _configPending = false;
+                _versionMismatch = false;
+                _banner.SetMessage(null);
                 ApplyTray(DesktopMonitor.Offline());
                 // Before the UI loads, the status panel already says what is wrong.
                 _banner.Visible = _uiLoaded;
                 return;
             }
-            _banner.Visible = false;
+            await CheckVersionsAsync();
+            if (_disposed) return;
 
             // The server came up after us (or came back): load the UI now.
             if (_webReady && !_uiLoaded && !_navigating)
@@ -649,10 +670,43 @@ internal sealed class MainForm : Form
         }
     }
 
+    private static string AppVersion()
+    {
+        var v = typeof(MainForm).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion
+            ?? typeof(MainForm).Assembly.GetName().Version?.ToString() ?? "";
+        var plus = v.IndexOf('+');
+        return plus >= 0 ? v[..plus] : v;
+    }
+
+    /// <summary>
+    /// Server up: shows the strip when the server runs another version than this app, and announces (once per
+    /// version) that a newer release exists. Hides the strip otherwise.
+    /// </summary>
+    private async Task CheckVersionsAsync()
+    {
+        var server = await _client.TryGetHealthVersionAsync(_cts.Token);
+        if (_disposed) return;
+        var app = AppVersion();
+        var mismatch = server is not null && app.Length > 0 && !string.Equals(server, app, StringComparison.OrdinalIgnoreCase);
+        _banner.SetMessage(mismatch ? Texts.T("desktop.mainform.versionMismatch", ("server", server), ("app", app)) : null);
+        _banner.Visible = mismatch && _uiLoaded;
+        _versionMismatch = mismatch;
+
+        if (DateTime.UtcNow - _lastUpdateCheck < UpdateCheckInterval) return;
+        _lastUpdateCheck = DateTime.UtcNow;
+        var latest = await _client.TryGetUpdateAvailableAsync(_cts.Token);
+        if (_disposed || latest is null || latest == _announcedUpdate) return;
+        _announcedUpdate = latest;
+        _balloonJobId = UpdateBalloon;
+        _tray.ShowBalloonTip(10_000, "Capataz", Texts.T("desktop.mainform.updateAvailable", ("version", latest)), ToolTipIcon.Info);
+    }
+
     private void ApplyTray(TrayState state)
     {
         _lastTray = state;
-        _tray.Icon = TrayIcons.For(state.Status, state.NeedsYou);
+        _tray.Icon = TrayIcons.For(state.Status, state.NeedsYou, _theme);
         _tray.Text = state.Tooltip;
         if (IsHandleCreated) TaskbarProgress.Apply(Handle, state.Status);
     }
@@ -666,21 +720,21 @@ internal sealed class MainForm : Form
         var state = _lastTray;
         if (state.NeedsYou > 0)
         {
-            AddHeader(state.NeedsYou == 1 ? "● 1 precisa de você" : $"● {state.NeedsYou} precisam de você");
+            AddHeader("● " + Texts.Plural("desktop.tray.needs", state.NeedsYou));
             foreach (var job in state.Items.Where(i => i.Attention == JobAttention.NeedsYou))
             {
                 var id = job.JobId;
                 _menu.Items.Add("    " + MenuText(job.Label), null, (_, _) => ShowWindow(id));
             }
         }
-        if (state.Running > 0) AddHeader($"● {state.Running} rodando");
-        if (state.Status == TrayStatus.Offline) AddHeader("Servidor fora do ar");
-        if (_configPending) AddHeader("Config editada em disco, reinício pendente");
+        if (state.Running > 0) AddHeader("● " + Texts.Plural("desktop.tray.running", state.Running));
+        if (state.Status == TrayStatus.Offline) AddHeader(Texts.T("desktop.tray.serverDown"));
+        if (_configPending) AddHeader(Texts.T("desktop.menu.configPending"));
         if (_menu.Items.Count > 0) _menu.Items.Add(new ToolStripSeparator());
 
-        _menu.Items.Add("Abrir Capataz", null, (_, _) => ShowWindow(null));
-        _menu.Items.Add(_options.Hotkey is { } h ? $"Paleta de comandos ({h.Display})" : "Paleta de comandos", null, (_, _) => ShowPalette());
-        _menu.Items.Add("Nova tarefa…", null, (_, _) =>
+        _menu.Items.Add(Texts.T("desktop.menu.open"), null, (_, _) => ShowWindow(null));
+        _menu.Items.Add(_options.Hotkey is { } h ? Texts.T("desktop.menu.paletteHotkey", ("hotkey", h.Display)) : Texts.T("desktop.menu.palette"), null, (_, _) => ShowPalette());
+        _menu.Items.Add(Texts.T("desktop.menu.newTask"), null, (_, _) =>
         {
             ShowWindow(null);
             NewTask();
@@ -688,23 +742,23 @@ internal sealed class MainForm : Form
         _menu.Items.Add(new ToolStripSeparator());
 
         var until = _pause.Until?.ToLocalTime();
-        var pause = new ToolStripMenuItem(until is { } u ? $"Pausar notificações (pausadas até {u:HH:mm})" : "Pausar notificações");
-        pause.DropDownItems.Add("Por 1 h", null, (_, _) => _pause.PauseFor(TimeSpan.FromHours(1)));
-        pause.DropDownItems.Add("Até amanhã", null, (_, _) => _pause.PauseUntilTomorrow());
-        var resume = pause.DropDownItems.Add("Retomar", null, (_, _) => _pause.Resume());
+        var pause = new ToolStripMenuItem(until is { } u ? Texts.T("desktop.menu.pausedUntil", ("time", u.ToString("HH:mm"))) : Texts.T("desktop.menu.pause"));
+        pause.DropDownItems.Add(Texts.T("desktop.menu.pauseHour"), null, (_, _) => _pause.PauseFor(TimeSpan.FromHours(1)));
+        pause.DropDownItems.Add(Texts.T("desktop.menu.pauseTomorrow"), null, (_, _) => _pause.PauseUntilTomorrow());
+        var resume = pause.DropDownItems.Add(Texts.T("desktop.menu.resume"), null, (_, _) => _pause.Resume());
         resume.Enabled = until is not null;
         _menu.Items.Add(pause);
 
-        var startup = new ToolStripMenuItem("Iniciar com o Windows") { Checked = StartupRegistration.IsEnabled() };
+        var startup = new ToolStripMenuItem(Texts.T("desktop.menu.startWithWindows")) { Checked = StartupRegistration.IsEnabled() };
         startup.Click += (_, _) => StartupRegistration.Set(!StartupRegistration.IsEnabled());
         _menu.Items.Add(startup);
         _menu.Items.Add(new ToolStripSeparator());
         if (_configPending)
-            _menu.Items.Add("Reiniciar e aplicar a config", null, async (_, _) => await RequestConfigRestartAsync());
-        var update = new ToolStripMenuItem("Atualizar e reiniciar") { Enabled = state.Status != TrayStatus.Offline };
+            _menu.Items.Add(Texts.T("desktop.menu.restartApply"), null, async (_, _) => await RequestConfigRestartAsync());
+        var update = new ToolStripMenuItem(Texts.T("desktop.menu.update")) { Enabled = state.Status != TrayStatus.Offline };
         update.Click += async (_, _) => await RequestUpdateAsync();
         _menu.Items.Add(update);
-        _menu.Items.Add("Sair", null, (_, _) => ExitApp());
+        _menu.Items.Add(Texts.T("desktop.menu.quit"), null, (_, _) => ExitApp());
 
         void AddHeader(string text) => _menu.Items.Add(new ToolStripMenuItem(text) { Enabled = false });
     }
@@ -785,7 +839,7 @@ internal sealed class MainForm : Form
         if (_toldAboutTray) return;
         _toldAboutTray = true;
         _balloonJobId = null;
-        _tray.ShowBalloonTip(4_000, "Capataz", "Continua na bandeja. Clique no ícone para abrir; Sair fica no menu.", ToolTipIcon.Info);
+        _tray.ShowBalloonTip(4_000, "Capataz", Texts.T("desktop.mainform.hiddenToTray"), ToolTipIcon.Info);
     }
 
     /// <summary>The host's shortcuts, from the WebView or from the form. True when the key was used.</summary>
@@ -904,7 +958,7 @@ internal sealed class MainForm : Form
         if (!_hotkeyRegistered)
         {
             _balloonJobId = null;
-            _tray.ShowBalloonTip(5_000, "Capataz", $"O atalho {h.Display} já está em uso por outro programa. Use --hotkey para escolher outro.", ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(5_000, "Capataz", Texts.T("desktop.mainform.hotkeyTaken", ("hotkey", h.Display)), ToolTipIcon.Warning);
         }
     }
 
@@ -920,7 +974,7 @@ internal sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // The close button sends the window to the tray; "Sair" in the tray menu quits.
+        // The close button sends the window to the tray; Quit in the tray menu quits.
         if (!_exiting && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;

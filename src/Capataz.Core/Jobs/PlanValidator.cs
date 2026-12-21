@@ -10,6 +10,10 @@ public static partial class PlanValidator
         "explore", "inspect", "analyze", "analyse", "understand", "review-plan"
     };
 
+    // Leads often number their subtask ids ("1-explore-files"); the number says nothing about what the subtask does.
+    [GeneratedRegex(@"^\d+[-_.]+")]
+    private static partial Regex StepNumberPrefix();
+
     [GeneratedRegex(
         @"^(?:read|inspect|explore|analy[sz]e|review|understand|study|ler|inspecionar|explorar|analisar|revisar|entender)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -35,7 +39,7 @@ public static partial class PlanValidator
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DocEditVerb();
 
-    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null)
+    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -63,7 +67,7 @@ public static partial class PlanValidator
         if (errors.Count > 0)
             return new(false, plan, errors, []);
 
-        if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt) is { } docOnlyError)
+        if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt, fileExists) is { } docOnlyError)
         {
             errors.Add(docOnlyError);
             return new(false, plan, errors, []);
@@ -141,7 +145,7 @@ public static partial class PlanValidator
 
     private static bool IsReadOnlyExplorationSubtask(Subtask s)
     {
-        var id = (s.Id ?? "").Trim().ToLowerInvariant();
+        var id = StepNumberPrefix().Replace((s.Id ?? "").Trim().ToLowerInvariant(), "");
         if (id.Length > 0)
         {
             foreach (var prefix in ReadOnlySubtaskIdPrefixes)
@@ -162,10 +166,11 @@ public static partial class PlanValidator
         return false;
     }
 
-    private static string? ReferencedDocOnlyPlanError(IReadOnlyList<Subtask> subtasks, string jobPrompt)
+    private static string? ReferencedDocOnlyPlanError(IReadOnlyList<Subtask> subtasks, string jobPrompt, Func<string, bool>? fileExists)
     {
         var referencedDocs = ReferencedFilesReader.ExtractPaths(jobPrompt)
             .Where(p => p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+            .Where(p => fileExists is null || fileExists(p))
             .Select(NormalizePath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (referencedDocs.Count == 0)

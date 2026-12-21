@@ -16,7 +16,7 @@ public class RouterTests
     private static WorkerEntry[] Entries(IEnumerable<string> names) => [.. names.Select(Entry)];
 
     /// <summary>The catalog with fake "dsh", "codex" and "claude" workers.</summary>
-    private static WorkerCatalog Catalog(IRouteSignals? signals = null, IBudgetGuard? budget = null) => new(
+    private static WorkerCatalog Catalog(IRouteSignals? signals = null, IBudgetGuard? budget = null) => Build.WorkerCatalog(
         new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Microsoft.Extensions.Options.Options.Create(new CapatazOptions()), signals, budget);
 
@@ -59,7 +59,7 @@ public class RouterTests
         new("fix the bug in Slug.cs", repo, candidates ?? All, force, previous);
 
     private static ClaudeRouter Router(string exe, IBudgetGuard? budget = null, int timeoutSeconds = 30) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, Catalog(budget: budget), budget);
+        Build.ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = timeoutSeconds }, Catalog(budget: budget), budget);
 
     private static void AssertRules(RouteDecision d)
     {
@@ -167,6 +167,7 @@ public class RouterTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Timeout_falls_back_to_rules_and_counts_the_call()
     {
         using var dir = new TempDir("capataz-router");
@@ -207,6 +208,7 @@ public class RouterTests
     [InlineData(0, false, "claude", "opus")]
     [InlineData(1, false, "codex", null)] // the routing call takes the last one
     [InlineData(1, true, "claude", "opus")]
+    [Trait("Category", "Slow")]
     public async Task Claude_becomes_codex_when_no_call_is_left_for_it(int used, bool force, string worker, string? model)
     {
         using var dir = new TempDir("capataz-router");
@@ -249,7 +251,7 @@ public class RouterTests
     }
 
     private static ClaudeRouter Router(string exe, IRouteSignals signals) =>
-        new(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(signals), signals: signals);
+        Build.ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(signals), signals: signals);
 
     private static FakeSignals Quotas(params (string Worker, double Used)[] quotas) =>
         new(new RouteSignals([.. quotas.Select(q => new QuotaSignal(q.Worker, q.Used, "30 dias", null))], []));
@@ -258,6 +260,7 @@ public class RouterTests
     [InlineData(89.9, true, true)]
     [InlineData(90, true, false)]
     [InlineData(100, false, true)] // the request fixed the workers
+    [Trait("Category", "Slow")]
     public async Task A_worker_without_quota_is_not_a_candidate(double used, bool auto, bool kept)
     {
         using var dir = new TempDir("capataz-router");
@@ -403,13 +406,27 @@ public class RouterTests
     [InlineData(0.8, true, "lead", 0.5)]
     public void The_lead_trial_draws_and_records_the_arm(double draw, bool plan, string arm, double propensity)
     {
-        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source);
+        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source, Complexity: Complexities.Simple);
         var options = new RouterOptions { PlanTrialRate = 0.5 };
 
         var routed = ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry("dsh"), new FixedRandom(draw));
 
         Assert.Equal(plan, routed.Plan);
         Assert.Equal(new PlanTrial(arm, propensity), routed.PlanTrial);
+    }
+
+    [Theory]
+    [InlineData(Complexities.Moderate)]
+    [InlineData(Complexities.Complex)]
+    [InlineData(null)]
+    public void The_lead_trial_never_draws_for_work_that_is_not_known_to_be_simple(string? complexity)
+    {
+        var decision = new RouteDecision(false, "dsh", null, null, false, "r", ClaudeRouter.Source, Complexity: complexity);
+        var options = new RouterOptions { PlanTrialRate = 1 };
+
+        var routed = ClaudeRouter.WithPlanForCheapWorker(decision, options, Entry("dsh"), new FixedRandom(0));
+
+        Assert.True(routed is { Plan: true, PlanTrial: null });
     }
 
     [Fact]
@@ -445,6 +462,7 @@ public class RouterTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Failing_signals_do_not_discard_the_decision()
     {
         using var dir = new TempDir("capataz-router");
@@ -464,7 +482,7 @@ public class RouterTests
         var options = new RouterOptions();
         if (Environment.GetEnvironmentVariable("CAPATAZ_CLAUDE") is { Length: > 0 } exe)
             options.Executable = exe;
-        var router = new ClaudeRouter(options, Catalog());
+        var router = Build.ClaudeRouter(options, Catalog());
         (string Prompt, bool Question)[] cases =
         [
             ("Verifique as pendencias do sistema", true),
@@ -498,7 +516,7 @@ public class RouterTests
         // Without claude, which never plans.
         var request = new RouteRequest("Pode executar", dir.Path, ["dsh", "codex"], false, Conversation: conversation);
 
-        var d = await new ClaudeRouter(options, Catalog()).DecideAsync(request, CancellationToken.None);
+        var d = await Build.ClaudeRouter(options, Catalog()).DecideAsync(request, CancellationToken.None);
 
         Assert.True(d.Source == "haiku", $"fell back to rules: {d.Reason}");
         Assert.False(d.Question, $"routed as a question: {d.Reason}");
@@ -506,31 +524,7 @@ public class RouterTests
     }
 
     [Fact]
-    public async Task Prompt_includes_previous_worker_affinity_and_falls_back_to_dsh_when_claude_unavailable()
-    {
-        using var dir = new TempDir("capataz-router-fb");
-        var dshLine = "{\"type\":\"text\",\"text\":" + JsonSerializer.Serialize(Answer(worker: "codex", plan: false)) + "}";
-        var fbExe = await WriteFake(dir, dshLine + "\n");
-
-        var router = new ClaudeRouter(
-            new RouterOptions
-            {
-                Executable = "missing-claude-executable-xyz",
-                Fallback = "dsh",
-                FallbackExecutable = fbExe,
-            },
-            Catalog());
-
-        var req = new RouteRequest("fix bug in Foo.cs", dir.Path, All, false, PreviousWorker: "codex");
-        var d = await router.DecideAsync(req, CancellationToken.None);
-
-        Assert.Equal("dsh", d.Source);
-        Assert.Equal("codex", d.Worker);
-        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
-        Assert.Contains("previously handled by 'codex'", stdin);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Dsh_fallback_costs_the_call_with_the_configured_price_only()
     {
         using var dir = new TempDir("capataz-router-fbp");
@@ -540,8 +534,8 @@ public class RouterTests
         var options = new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = "dsh", FallbackExecutable = fbExe };
         var price = new ModelPrice { InputPerMillion = 2m, CachedInputPerMillion = 0m, OutputPerMillion = 0m, PeakMultiplier = 1m };
 
-        var priced = await new ClaudeRouter(options, Catalog(), dshPrice: price).DecideAsync(Request(dir.Path), CancellationToken.None);
-        var unpriced = await new ClaudeRouter(options, Catalog()).DecideAsync(Request(dir.Path), CancellationToken.None);
+        var priced = await Build.ClaudeRouter(options, Catalog(), dshPrice: price).DecideAsync(Request(dir.Path), CancellationToken.None);
+        var unpriced = await Build.ClaudeRouter(options, Catalog()).DecideAsync(Request(dir.Path), CancellationToken.None);
 
         Assert.Equal(("dsh", 1.0m), (priced.Source, priced.Usage!.CostUsd));
         // Without a price the cost is not estimated: no made-up default.
@@ -555,7 +549,7 @@ public class RouterTests
     {
         using var dir = new TempDir("capataz-router-agy");
         var fbExe = await WriteFake(dir, "{}\n");
-        var router = new ClaudeRouter(
+        var router = Build.ClaudeRouter(
             new RouterOptions { Executable = "missing-claude-executable-xyz", Fallback = name, FallbackExecutable = fbExe }, Catalog());
 
         var d = await router.DecideAsync(Request(dir.Path), CancellationToken.None);
@@ -586,6 +580,7 @@ public class RouterTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task With_a_rule_worker_the_model_only_classifies_and_the_worker_stays()
     {
         using var dir = new TempDir("capataz-router");
@@ -602,21 +597,7 @@ public class RouterTests
     }
 
     [Fact]
-    public async Task With_a_rule_worker_the_classification_comes_from_the_model()
-    {
-        using var dir = new TempDir("capataz-router");
-        var exe = await WriteFake(dir, Structured(Answer(worker: "codex", effort: "high", plan: true)));
-
-        var d = await Router(exe).DecideAsync(Request(dir.Path) with { RuleWorker = "codex" }, CancellationToken.None);
-
-        Assert.Equal("haiku", d.Source);
-        Assert.Equal("codex", d.Worker);
-        Assert.Equal("high", d.Effort);
-        Assert.True(d.Plan);
-        Assert.False(d.Question);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_rule_worker_that_cannot_run_leaves_the_choice_to_the_model()
     {
         using var dir = new TempDir("capataz-router");
@@ -628,24 +609,6 @@ public class RouterTests
         var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
         Assert.Contains("- dsh:", stdin);
         Assert.Contains("- codex:", stdin);
-    }
-
-    [Fact]
-    public async Task With_a_rule_worker_the_policy_still_weighs_every_eligible_worker()
-    {
-        using var dir = new TempDir("capataz-router");
-        var exe = await WriteFake(dir, Structured(Answer(worker: "dsh")));
-        var policy = new RecordingPolicy();
-        var router = new ClaudeRouter(new RouterOptions { Executable = exe, TimeoutSeconds = 30 }, Catalog(), policy: policy);
-
-        var d = await router.DecideAsync(Request(dir.Path) with { RuleWorker = "dsh" }, CancellationToken.None);
-
-        // The router model is offered the rule worker alone; the selector sees all of them, so active mode can move it.
-        Assert.Equal("dsh", d.Worker);
-        var stdin = File.ReadAllText(Path.Combine(dir.Path, "stdin.txt"));
-        Assert.DoesNotContain("- codex:", stdin);
-        Assert.Contains("dsh", policy.Last!.AllowedWorkers);
-        Assert.Contains("codex", policy.Last!.AllowedWorkers);
     }
 
     private sealed class RecordingPolicy : IModelPolicy

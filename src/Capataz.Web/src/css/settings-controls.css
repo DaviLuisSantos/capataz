@@ -7,12 +7,12 @@
 .set-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .set-empty p { margin: 0; font-size: calc(var(--k, 1) * 13px); color: var(--i3); overflow-wrap: anywhere; }
 .cfg-check { display: inline-flex; align-items: center; gap: 6px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); cursor: pointer; }
-.origin-badge { font: calc(var(--k, 1) * 10px) var(--fm); padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.origin-badge { font: calc(var(--k, 1) * 10px) var(--fm); padding: 1px 7px; border-radius: var(--r-pill); border: 1px solid currentColor; white-space: nowrap; }
 .cfg-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .cfg-unit-input .cfg-num { max-width: 140px; }
 .cfg-preview { font-size: calc(var(--k, 1) * 11px); }
 .cfg-switch-wrap { display: inline-flex; align-items: center; gap: 8px; }
-.cfg-switch { width: 38px; height: 22px; border-radius: 999px; border: 1px solid var(--fio); background: var(--g0); padding: 0; position: relative; cursor: pointer; }
+.cfg-switch { width: 38px; height: 22px; border-radius: var(--r-pill); border: 1px solid var(--fio); background: var(--g0); padding: 0; position: relative; cursor: pointer; }
 .cfg-switch .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--i3); transition: transform .12s; }
 .cfg-switch.on { background: var(--run); border-color: var(--run); }
 .cfg-switch.on .knob { transform: translateX(16px); background: var(--on-accent); }

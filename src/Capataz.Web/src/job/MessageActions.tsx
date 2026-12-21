@@ -2,7 +2,8 @@
 // Every new request branches from the previous turn (or starts a new session on the first one): the original stays.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { postJson } from '../api';
-import { dur, plural, routeFor, unique, usd4, workerShort } from '../fmt';
+import { dur, routeFor, unique, usd4, workerShort } from '../fmt';
+import { t, tn } from '../i18n';
 import { suggestTitle } from '../messageDocs';
 import {
   announce, canContinue, dialog, ensureJob, ensureProject, jobData, liveSummary, loadExtra, openSession, refreshJob,
@@ -12,8 +13,8 @@ import type { JobState, JobSummary } from '../types';
 import { addWorkspaceContext, threadMetaMap, uploadWorkspaceFile } from '../workspaces';
 import { CopyButton, MarkdownBody } from './Answer';
 
-const BUSY_THREAD = 'Há um pedido rodando nesta sessão';
-const CONFIRM_ALTERS = 'Este pedido altera arquivos: refazer cria outra entrega, separada da original. Continuar?';
+const BUSY_THREAD = t('job.messageActions.busy');
+const CONFIRM_ALTERS = t('job.messageActions.confirmAlters');
 
 const summaryById = (id: string) => threadOfJob.value.get(id)?.jobs.find((j) => j.id === id);
 
@@ -38,7 +39,7 @@ function previousTurn(sum: JobSummary): string | null {
 async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: string) {
   const repo = job.repoPath || '';
   const chat = !!job.chat || !repo;
-  const body: Record<string, unknown> = { prompt, chat };
+  const body: Record<string, unknown> = { prompt, chat, origin: { channel: 'ui' } };
   // The new request keeps the kind of the original one.
   if (!chat) {
     if (job.question) body.question = true;
@@ -80,32 +81,32 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
 }
 
 const fileName = (title: string) => `${title.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'documento'}.md`;
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || t('job.messageActions.documentFile')}.md`;
 
 function Side({ label, job, onDiff }: { label: string; job: JobState | null; onDiff: (id: string) => void }) {
-  if (!job) return <div class="cmp-col"><span class="card-meta">carregando…</span></div>;
+  if (!job) return <div class="cmp-col"><span class="card-meta">{t('job.messageActions.loading')}</span></div>;
   const worker = routeFor(job.routes, 'answer')?.worker
     || job.subtasks.find((s) => s.status === 'succeeded')?.worker
     || job.subtasks[0]?.worker
     || job.decision?.worker;
   const text = job.answer || (job.isTerminal ? '' : jobData.value[job.id]?.draft ?? '');
   const files = unique(job.subtasks.flatMap((s) => s.files)).length;
-  const fallback = !job.isTerminal ? 'Pensando…'
-    : job.status === 'failed' ? `Falhou. ${job.reason ?? ''}`
-      : job.status === 'cancelled' ? 'Cancelado.'
-        : job.status === 'planned' ? job.plan?.summary || 'Plano pronto para revisão.'
-          : job.integrationBranch ? plural(files, 'arquivo alterado', 'arquivos alterados')
-            : 'Sem resposta final.';
+  const fallback = !job.isTerminal ? t('job.messageActions.thinking')
+    : job.status === 'failed' ? t('job.messageActions.failed', { reason: job.reason ?? '' })
+      : job.status === 'cancelled' ? t('job.messageActions.cancelled')
+        : job.status === 'planned' ? job.plan?.summary || t('job.messageActions.planReady')
+          : job.integrationBranch ? tn('job.messageActions.changedFiles', files)
+            : t('job.messageActions.noAnswer');
   return (
     <div class="cmp-col" role="group" aria-label={label}>
       <div class="cmp-head">
         <strong>{label}</strong>
         <span>{worker ? workerShort(worker) : 'Capataz'}</span>
-        <span class="assistant-meta mono">{job.isTerminal ? `${dur(job.durationMs)} · ${usd4(job.estimatedCostUsd)}` : 'rodando…'}</span>
+        <span class="assistant-meta mono">{job.isTerminal ? `${dur(job.durationMs)} · ${usd4(job.estimatedCostUsd)}` : t('job.messageActions.running')}</span>
       </div>
       {text ? <MarkdownBody text={text} /> : <p class="fbox-text">{fallback}</p>}
       {job.status === 'completed' && job.integrationBranch && (
-        <button type="button" class="btn btn-sm" onClick={() => onDiff(job.id)}>Ver diff</button>
+        <button type="button" class="btn btn-sm" onClick={() => onDiff(job.id)}>{t('job.shared.viewDiff')}</button>
       )}
     </div>
   );
@@ -127,8 +128,8 @@ function Comparison({ job, otherId, onDiff }: { job: JobState; otherId: string; 
 
   return (
     <div class="cmp" ref={ref}>
-      <Side label="Original" job={job} onDiff={onDiff} />
-      <Side label="Nova versão" job={other} onDiff={onDiff} />
+      <Side label={t('job.messageActions.original')} job={job} onDiff={onDiff} />
+      <Side label={t('job.messageActions.newVersion')} job={other} onDiff={onDiff} />
     </div>
   );
 }
@@ -180,15 +181,15 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
           if (!res.branch) openSession(res.id);
         }
         announce(res.branch
-          ? 'Novo pedido no fim da conversa; o original continua aqui.'
-          : 'Novo pedido em uma sessão nova; o original continua lá.');
+          ? t('job.messageActions.sentHere')
+          : t('job.messageActions.sentNew'));
       } catch (e) {
         onError((e as Error).message);
       } finally {
         setBusy(false);
       }
     };
-    if (alters) dialog.value = { text: CONFIRM_ALTERS, okLabel: 'Refazer', onOk: () => { void go(); } };
+    if (alters) dialog.value = { text: CONFIRM_ALTERS, okLabel: t('job.messageActions.redo'), onOk: () => { void go(); } };
     else void go();
   };
 
@@ -200,19 +201,19 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
       ? await addWorkspaceContext(workspaceId, { kind: 'note', label: name, value: answer })
       : await uploadWorkspaceFile(workspaceId, fileName(name), answer);
     setBusy(false);
-    if (!done) { onError('Não consegui guardar no projeto.'); return; }
-    const msg = as === 'note' ? 'Guardado como nota no projeto.' : `Guardado no projeto como ${fileName(name)}.`;
+    if (!done) { onError(t('job.messageActions.saveFailed')); return; }
+    const msg = as === 'note' ? t('job.messageActions.savedNote') : t('job.messageActions.savedFile', { name: fileName(name) });
     setSaved(msg);
     announce(msg);
   };
 
   const picker = (
     <label class="msg-field">
-      <span>Executor</span>
+      <span>{t('job.messageActions.executor')}</span>
       <select value={worker} onChange={(e) => setPicked(e.currentTarget.value)}>
         {workers.value.map((w) => (
           <option key={w.name} value={w.name}>
-            {workerShort(w.name)}{w.billing === 'money' ? ' ($)' : ''}{w.healthy === false ? ' (indisponível)' : ''}
+            {workerShort(w.name)}{w.billing === 'money' ? ' ($)' : ''}{w.healthy === false ? ` (${t('job.messageActions.unavailable')})` : ''}
           </option>
         ))}
       </select>
@@ -222,25 +223,25 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
   return (
     <>
       {copy && (
-        <CopyButton text={answer || sum.prompt} label={answer ? 'Copiar' : 'Copiar pergunta'}
-          spoken={answer ? 'Resposta copiada' : 'Pergunta copiada'} />
+        <CopyButton text={answer || sum.prompt} label={answer ? t('job.answer.copy') : t('job.messageActions.copyQuestion')}
+          spoken={answer ? t('job.answer.copiedSpoken') : t('job.messageActions.questionCopied')} />
       )}
-      <button type="button" class="act-btn" disabled={blocked} title={title} onClick={() => start('redo', sum.prompt)}>Refazer</button>
+      <button type="button" class="act-btn" disabled={blocked} title={title} onClick={() => start('redo', sum.prompt)}>{t('job.messageActions.redo')}</button>
       <button type="button" class="act-btn" aria-expanded={open === 'redo'} disabled={blocked} title={title}
-        onClick={() => toggle('redo')}>Refazer com…</button>
-      <button type="button" class="act-btn" aria-expanded={open === 'compare'} onClick={() => toggle('compare')}>Comparar lado a lado</button>
+        onClick={() => toggle('redo')}>{t('job.messageActions.redoWith')}</button>
+      <button type="button" class="act-btn" aria-expanded={open === 'compare'} onClick={() => toggle('compare')}>{t('job.messageActions.compare')}</button>
       {answer && (
-        <button type="button" class="act-btn" aria-expanded={open === 'save'} onClick={() => toggle('save')}>Guardar</button>
+        <button type="button" class="act-btn" aria-expanded={open === 'save'} onClick={() => toggle('save')}>{t('job.messageActions.save')}</button>
       )}
       <button type="button" class="act-btn" aria-expanded={open === 'edit'} disabled={blocked} title={title}
-        onClick={() => { setText(sum.prompt); toggle('edit'); }}>Editar pergunta</button>
+        onClick={() => { setText(sum.prompt); toggle('edit'); }}>{t('job.messageActions.editQuestion')}</button>
 
       {open === 'redo' && (
         <div class="msg-panel">
           <div class="msg-panel-row">
             {picker}
             <button type="button" class="btn btn-sm" disabled={blocked || !worker}
-              onClick={() => start('redo', sum.prompt, worker)}>Refazer com este</button>
+              onClick={() => start('redo', sum.prompt, worker)}>{t('job.messageActions.redoWithThis')}</button>
           </div>
         </div>
       )}
@@ -250,12 +251,12 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
           <div class="msg-panel-row">
             {picker}
             <button type="button" class="btn btn-sm" disabled={blocked || !worker} title={title}
-              onClick={() => start('compare', sum.prompt, worker)}>{busy ? 'Enviando…' : 'Gerar versão'}</button>
+              onClick={() => start('compare', sum.prompt, worker)}>{busy ? t('job.messageActions.sending') : t('job.messageActions.generate')}</button>
             {sibling && sibling.id !== compareId && (
-              <button type="button" class="btn btn-sm btn-quiet" onClick={() => setCompareId(sibling.id)}>Ver a versão já feita</button>
+              <button type="button" class="btn btn-sm btn-quiet" onClick={() => setCompareId(sibling.id)}>{t('job.messageActions.seeExisting')}</button>
             )}
             {compareId && (
-              <button type="button" class="btn btn-sm btn-quiet" onClick={() => openSession(compareId, true)}>Abrir a nova versão</button>
+              <button type="button" class="btn btn-sm btn-quiet" onClick={() => openSession(compareId, true)}>{t('job.messageActions.openNew')}</button>
             )}
           </div>
           {compareId && <Comparison job={job} otherId={compareId} onDiff={onDiff} />}
@@ -266,23 +267,23 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
         <div class="msg-panel">
           {workspaceId ? (
             <div class="msg-panel-row">
-              <button type="button" class="btn btn-sm" disabled={busy} onClick={() => save('note')}>Como nota</button>
-              <button type="button" class="btn btn-sm" disabled={busy} onClick={() => save('file')}>Como arquivo .md</button>
+              <button type="button" class="btn btn-sm" disabled={busy} onClick={() => save('note')}>{t('job.messageActions.asNote')}</button>
+              <button type="button" class="btn btn-sm" disabled={busy} onClick={() => save('file')}>{t('job.messageActions.asFile')}</button>
               {saved && <span class="msg-res t-ok" role="status">{saved}</span>}
             </div>
           ) : (
-            <p class="fbox-text">Esta sessão não está em um projeto. Mova a sessão para um projeto para guardar a resposta.</p>
+            <p class="fbox-text">{t('job.messageActions.noProject')}</p>
           )}
         </div>
       )}
 
       {open === 'edit' && (
         <div class="msg-panel">
-          <textarea class="msg-edit" aria-label="Pergunta editada" rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} />
+          <textarea class="msg-edit" aria-label={t('job.messageActions.editedQuestion')} rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} />
           <div class="msg-panel-row">
             <button type="button" class="btn btn-sm" disabled={blocked || !text.trim()} title={title}
-              onClick={() => start('edit', text.trim())}>{busy ? 'Enviando…' : 'Enviar em ramificação'}</button>
-            <button type="button" class="btn btn-sm btn-quiet" onClick={() => setOpen(null)}>Cancelar</button>
+              onClick={() => start('edit', text.trim())}>{busy ? t('job.messageActions.sending') : t('job.messageActions.sendBranch')}</button>
+            <button type="button" class="btn btn-sm btn-quiet" onClick={() => setOpen(null)}>{t('job.shared.cancel')}</button>
           </div>
         </div>
       )}

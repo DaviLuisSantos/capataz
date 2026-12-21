@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
@@ -8,7 +9,9 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Plans with `claude -p` in plan mode. It never edits the repository.</summary>
-public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetry = null) : ILead
+public sealed class ClaudeLead(
+    LeadOptions options,
+    RateLimitTelemetry telemetry) : ILead
 {
     public string Name => "claude";
 
@@ -185,7 +188,7 @@ public sealed class ClaudeLead(LeadOptions options, RateLimitTelemetry? telemetr
                 return LeadPlanParser.FromJson(so.GetRawText(), usage);
 
             if (resultText is not null)
-                return LeadPlanParser.FromJson(LeadPlanParser.StripFences(resultText), usage);
+                return LeadPlanParser.FromJson(JsonText.StripFences(resultText), usage);
 
             return new LeadResult(null, "Lead answer had neither structured_output nor result.", usage);
         }

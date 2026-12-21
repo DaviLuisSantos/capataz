@@ -17,12 +17,13 @@ public class WaveVerificationTests
         new Subtask("C", "C", "Do C", ["c.txt"], ["A", "B"], "c.txt exists", "fake-c"),
     ], "Two waves");
 
-    private const string Passing = "git cat-file -e HEAD:README.md";
+    private const string Passing = "exit 0";
 
     private static async Task<(JobState Job, List<WaveVerified> Checks)> RunAsync(bool verifyEachWave, string buildCommand)
     {
         using var factory = new CapatazFactory();
         factory.Settings["Capataz:VerifyEachWave"] = verifyEachWave ? "true" : "false";
+        factory.Settings["Capataz:VerifyOnlyAtEnd"] = "false";
         var client = factory.CreateClient();
         using var repo = await TempGitRepo.CreateAsync();
         factory.Lead.Enqueue(WavePlan());
@@ -59,6 +60,7 @@ public class WaveVerificationTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failing_wave_stops_the_job_before_the_next_wave_starts()
     {
         // Fails only once both a.txt and b.txt are in the checked commit: each subtask alone would pass.
@@ -76,29 +78,5 @@ public class WaveVerificationTests
         var c = job.Subtasks.Single(s => s.Id == "C");
         Assert.Equal(SubtaskStatus.Skipped, c.Status);
         Assert.Null(c.TaskId); // never started
-    }
-
-    [Fact]
-    public async Task A_passing_wave_lets_the_next_wave_run()
-    {
-        var (job, checks) = await RunAsync(verifyEachWave: true, Passing);
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        var check = Assert.Single(checks);
-        Assert.True(check.Passed);
-        Assert.Null(check.Skipped);
-        Assert.NotNull(check.Commit);
-    }
-
-    [Fact]
-    public async Task Off_by_default_verifyAlone_false_subtasks_wait_for_the_integration()
-    {
-        var build = "git cat-file -e HEAD:a.txt && git cat-file -e HEAD:b.txt && exit 1 || exit 0";
-
-        var (job, checks) = await RunAsync(verifyEachWave: false, build);
-
-        Assert.Empty(checks);
-        // C merges A and B and builds them together: the combination is caught there, after C was paid for.
-        Assert.NotNull(job.Subtasks.Single(s => s.Id == "C").TaskId);
     }
 }

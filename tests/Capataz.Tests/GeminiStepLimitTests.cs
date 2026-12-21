@@ -21,6 +21,7 @@ public sealed class GeminiStepLimitTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Work_done_before_the_turn_limit_is_committed_and_delivered_with_a_warning()
     {
         await using var h = await CoreHarness.CreateAsync();
@@ -42,7 +43,7 @@ public sealed class GeminiStepLimitTests
         var worker = new GeminiWorker(
             Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
             http, environment: _ => "key");
-        var orchestrator = new TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+        var orchestrator = Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
             new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
         var id = Guid.NewGuid().ToString("N");
         await h.Store.AppendAsync(id, EventTypes.TaskCreated,

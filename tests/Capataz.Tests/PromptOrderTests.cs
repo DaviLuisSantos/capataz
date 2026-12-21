@@ -100,7 +100,12 @@ public sealed class PromptOrderTests
         Assert.True(question.IndexOf(Map, StringComparison.Ordinal) < question.IndexOf("## Repository memory", StringComparison.Ordinal));
         Assert.True(question.IndexOf("## Repository memory", StringComparison.Ordinal) < question.IndexOf("## Question", StringComparison.Ordinal));
 
-        Assert.DoesNotContain("## Repository memory", SubtaskPrompt.Build(Request(false, null)));
+        var without = SubtaskPrompt.Build(Request(false, null));
+        Assert.DoesNotContain("## Repository memory", without);
+        Assert.DoesNotContain("MEMORY:", without);
+        Assert.Contains("MEMORY:", change);
+        Assert.Contains("MEMORY:", question);
+        Assert.DoesNotContain("MEMORY:", LeadPrompt.Build(Lead(null) with { Memory = MemoryLines }));
         Assert.Equal(
             StablePrefix(SubtaskPrompt.Build(Request(true, null))),
             StablePrefix(question));

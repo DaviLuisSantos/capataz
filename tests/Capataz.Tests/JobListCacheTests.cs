@@ -57,7 +57,7 @@ public class JobListCacheTests : IAsyncLifetime
             .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
         var dbFactory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await dbFactory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _hub = new TaskEventHub();
         _store = new CountingStore(new SqliteEventStore(dbFactory, _hub, TimeProvider.System));
     }
@@ -86,7 +86,7 @@ public class JobListCacheTests : IAsyncLifetime
         var first = await SeedJobAsync("C:/work/a", "first");
         var other = await SeedJobAsync("C:/work/b", "other");
         var third = await SeedJobAsync("C:/work/a", "third");
-        using var cache = new JobSummaryCache(_store, _hub);
+        using var cache = Build.JobSummaryCache(_store, _hub);
 
         var all = await cache.ListAsync(10, null);
         Assert.Equal([third, other, first], all.Select(j => j.Id));
@@ -101,7 +101,7 @@ public class JobListCacheTests : IAsyncLifetime
     public async Task Does_not_read_the_streams_again_once_warm()
     {
         var old = await SeedJobAsync("C:/work/a", "old");
-        using var cache = new JobSummaryCache(_store, _hub);
+        using var cache = Build.JobSummaryCache(_store, _hub);
         await cache.ListAsync(10, null);
         var reads = _store.Reads;
         var lists = _store.Lists;
@@ -127,7 +127,7 @@ public class JobListCacheTests : IAsyncLifetime
     public async Task A_finished_job_releases_its_events_and_a_later_event_reloads_and_updates_the_summary()
     {
         var id = await SeedJobAsync("C:/work/a", "merge me");
-        using var cache = new JobSummaryCache(_store, _hub);
+        using var cache = Build.JobSummaryCache(_store, _hub);
 
         Assert.False(Assert.Single(await cache.ListAsync(10, null)).Merged);
         var afterWarmUp = _store.Reads;
@@ -149,7 +149,7 @@ public class JobListCacheTests : IAsyncLifetime
     [Fact]
     public async Task Shows_a_job_while_it_is_preparing_and_follows_it_to_the_end()
     {
-        using var cache = new JobSummaryCache(_store, _hub);
+        using var cache = Build.JobSummaryCache(_store, _hub);
         await cache.ListAsync(10, null);
 
         var id = Guid.CreateVersion7().ToString("N");
@@ -173,7 +173,7 @@ public class JobListCacheTests : IAsyncLifetime
     public async Task Merge_and_a_subtask_event_of_the_job_update_the_summary()
     {
         var id = await SeedJobAsync("C:/work/a", "merge me");
-        using var cache = new JobSummaryCache(_store, _hub);
+        using var cache = Build.JobSummaryCache(_store, _hub);
         Assert.False(Assert.Single(await cache.ListAsync(10, null)).Merged);
 
         await _store.AppendAsync(id, JobEventTypes.JobMerged, new JobMerged("abc123", "ui"), new EventScope(id, null));

@@ -25,6 +25,7 @@ public class SteerTests
     private static RouteDecision Route(string worker) => new(false, worker, null, null, false, "reason", "haiku");
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Steering_an_unknown_job_or_subtask_is_404_and_a_finished_one_is_409()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -51,6 +52,7 @@ public class SteerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_without_in_session_steering_restarts_with_the_correction_and_keeps_its_changes()
     {
         using var repo = await TempGitRepo.CreateAsync();

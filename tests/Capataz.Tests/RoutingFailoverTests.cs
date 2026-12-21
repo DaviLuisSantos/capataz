@@ -105,7 +105,7 @@ public class RoutingFailoverTests
         h.Options.Router.Multidimensional.Mode = mode;
         var options = Options.Create(h.Options);
         var registry = new WorkerRegistry([(IWorker)new FakeWorker(new FakeWorkerOptions { Name = "codex" })]);
-        var catalog = new WorkerCatalog(registry, options);
+        var catalog = Build.WorkerCatalog(registry, options);
         var reservations = new QuotaReservations();
         QuotaEstimate? seen = null;
         var runner = new DelegateRunner(request =>
@@ -113,8 +113,8 @@ public class RoutingFailoverTests
             seen = reservations.OutstandingQuota(QuotaScopes.For(h.Options, "codex"));
             return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", true, null, null));
         });
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, new EffortPolicy(effort), catalog,
-            options: options, reservations: reservations);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, new EffortPolicy(effort), catalog,
+            options: options, reservations: reservations, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = true,
@@ -139,11 +139,11 @@ public class RoutingFailoverTests
         var options = Options.Create(h.Options);
         var health = new StubHealth(open);
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
-        var catalog = new WorkerCatalog(registry, options, health: health);
-        var selector = new UnifiedRouteSelector(catalog, options, health: health);
+        var catalog = Build.WorkerCatalog(registry, options, health: health);
+        var selector = Build.UnifiedRouteSelector(catalog, options, health: health);
         var runner = new StubRunner(failureOf);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health,
-            options: options, selector: selector, shadowSink: sink);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog, health,
+            options: options, selector: selector, shadowSink: sink, paths: h.Paths);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Corrija o bug", configure: j => j with
         {
             SkipPlan = true,

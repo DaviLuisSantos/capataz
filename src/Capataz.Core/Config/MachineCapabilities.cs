@@ -3,14 +3,20 @@ using Capataz.Core.Processes;
 
 namespace Capataz.Core.Config;
 
-/// <summary>What this machine has: the detected layer only turns off what is missing, never turns anything on.</summary>
+/// <summary>
+/// What this machine has: the detected layer turns off what is missing and, for a role (lead, critic, router) whose
+/// provider is missing, picks one the machine has; it never turns anything on.
+/// </summary>
 public sealed record MachineCapabilities(
     bool OllamaUp,
     bool OpenCodeFound,
     bool OpenRouterKey,
     string? AgyPath,
     string? DshPath,
-    IReadOnlyDictionary<string, string> Notes);
+    IReadOnlyDictionary<string, string> Notes,
+    bool ClaudeFound = false,
+    bool CodexFound = false,
+    bool GeminiKey = false);
 
 public static class CapabilityProbe
 {
@@ -49,12 +55,27 @@ public static class CapabilityProbe
         if (agyPath is null)
             notes["Antigravity"] = $"executável '{agyExe}' não encontrado";
 
+        var claudeExe = Text(baseAndMachine, "ClaudeWorker", "Executable") ?? new ClaudeWorkerOptions().Executable;
+        var claudeFound = resolveExe(claudeExe) is not null;
+        if (!claudeFound)
+            notes["Claude"] = $"executável '{claudeExe}' não encontrado";
+
+        var codexExe = Text(baseAndMachine, "CodexExecutable") ?? new CapatazOptions().CodexExecutable;
+        var codexFound = resolveExe(codexExe) is not null;
+        if (!codexFound)
+            notes["Codex"] = $"executável '{codexExe}' não encontrado";
+
+        var geminiVariable = Text(baseAndMachine, "Gemini", "ApiKeyVariable") is { Length: > 0 } g ? g : new GeminiOptions().ApiKeyVariable;
+        var geminiKey = !string.IsNullOrWhiteSpace(env(geminiVariable));
+        if (!geminiKey)
+            notes["Gemini"] = $"variável {geminiVariable} vazia";
+
         var dshExe = Text(baseAndMachine, "Dsh", "Executable") is { Length: > 0 } configured ? configured : new DshOptions().Executable;
         var dshPath = resolveExe(dshExe);
         if (dshPath is null)
             notes["Dsh"] = $"executável '{dshExe}' não encontrado";
 
-        return new MachineCapabilities(ollamaUp, opencodeFound, openRouterKey, agyPath, dshPath, notes);
+        return new MachineCapabilities(ollamaUp, opencodeFound, openRouterKey, agyPath, dshPath, notes, claudeFound, codexFound, geminiKey);
     }
 
     /// <summary>The real probe: PATH lookup, real environment and a short-lived HTTP client.</summary>
@@ -189,8 +210,45 @@ public static class DetectedLayer
             DisableProviderInCatalog("dsh", @base, machine, detected);
         }
 
+        SwitchRoleProvider(["Lead", "Provider"], LeadProviders);
+        SwitchRoleProvider(["Critic", "Provider"], CriticProviders);
+        // A router with its own list keeps it (the lists above were already trimmed); only the single provider is swapped.
+        if (Find(withCode, [CapatazOptions.Section, "Router", "Providers"]) is not JsonArray { Count: > 0 })
+            SwitchRoleProvider(["Router", "Provider"], RouterProviders);
+
         return detected;
+
+        // A role whose provider the machine does not have takes the first one it has, unless the machine layer chose it.
+        void SwitchRoleProvider(string[] path, string[] supported)
+        {
+            if (Find(machine, [CapatazOptions.Section, .. path]) is not null)
+                return;
+            if (Find(lowest, [CapatazOptions.Section, .. path]) is not JsonValue v || !v.TryGetValue<string>(out var current)
+                || string.IsNullOrWhiteSpace(current) || IsAvailable(current, caps))
+                return;
+            var pick = ProviderOrder.FirstOrDefault(p => supported.Contains(p) && IsAvailable(p, caps));
+            if (pick is not null)
+                Set(pick, path);
+        }
     }
+
+    /// <summary>Order in which a role takes a provider the machine has.</summary>
+    private static readonly string[] ProviderOrder = ["claude", "codex", "gemini", "openrouter", "ollama"];
+    private static readonly string[] LeadProviders = ["claude", "codex", "gemini", "openrouter"];
+    private static readonly string[] CriticProviders = ["claude", "codex", "gemini", "openrouter", "ollama"];
+    private static readonly string[] RouterProviders = ["claude", "codex", "gemini", "openrouter", "ollama"];
+
+    /// <summary>Whether the machine has what the provider needs; a name this does not know (an ACP worker, a profile) counts as available.</summary>
+    private static bool IsAvailable(string provider, MachineCapabilities caps) => provider.Trim().ToLowerInvariant() switch
+    {
+        "claude" => caps.ClaudeFound,
+        "codex" => caps.CodexFound,
+        "gemini" => caps.GeminiKey,
+        "openrouter" => caps.OpenRouterKey,
+        "ollama" => caps.OllamaUp,
+        "dsh" => caps.DshPath is not null,
+        _ => true,
+    };
 
     /// <summary>Disables providers of a specific type in the new unified Providers catalog when the capability is missing.</summary>
     private static void DisableProviderInCatalog(string providerType, JsonObject @base, JsonObject machine, JsonObject detected)

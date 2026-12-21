@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -215,7 +216,7 @@ public static class ExplorerHandoffFormat
             return null;
         try
         {
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(output));
+            using var doc = JsonDocument.Parse(JsonText.Extract(output));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return null;
@@ -301,7 +302,7 @@ public static class ScoutHandoffFormat
             return null;
         try
         {
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(output));
+            using var doc = JsonDocument.Parse(JsonText.Extract(output));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return null;
@@ -348,9 +349,9 @@ public sealed class Scout(
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<Scout> logger,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    ProcessSlots? slots = null) : IScout, ILeadExplorer
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    ProcessSlots slots) : IScout, ILeadExplorer
 {
     public const string RepoChangedReason = "o repositório mudou durante o scout";
     public const string NoWorkerReason = "nenhum worker disponível para o scout";
@@ -605,7 +606,11 @@ public sealed class Scout(
         if (result.StepLimitHit)
             return $"{WorkerFailures.MaxSteps}: step limit reached";
         if (result.FailureReason is not null)
-            return $"{WorkerFailures.Denied}: {result.FailureReason}";
+        {
+            return WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+        }
         if (result.ExitCode != 0)
             return $"Worker exited with code {result.ExitCode}.";
         return string.IsNullOrWhiteSpace(result.FinalMessage) ? "Worker finished without an answer." : null;

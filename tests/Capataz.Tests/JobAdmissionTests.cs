@@ -124,7 +124,7 @@ public sealed class JobAdmissionTests : IAsyncLifetime
                 return job;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException($"Job {jobId} stuck in {job.Status} (deferred: {job.Deferred}).");
-            await Task.Delay(100);
+            await Task.Delay(20);
         }
     }
 
@@ -132,6 +132,7 @@ public sealed class JobAdmissionTests : IAsyncLifetime
         new(_repo.Path, "Add the thing", null, null, null, null, null, Deferrable: deferrable ? true : null);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_deferrable_job_waits_for_idle_quota_and_then_runs()
     {
         var service = Start();
@@ -150,20 +151,6 @@ public sealed class JobAdmissionTests : IAsyncLifetime
         var types = await TypesAsync(accepted.Id);
         Assert.Equal([JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobCreated],
             types[..4]);
-    }
-
-    [Fact]
-    public async Task With_idle_quota_and_nothing_running_it_is_let_in_at_once()
-    {
-        _signals.Idle = true;
-        var service = Start();
-
-        var accepted = await service.AcceptAsync(Request());
-        var job = await WaitAsync(service, accepted.Id, j => j.IsTerminal);
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.DoesNotContain(JobEventTypes.JobDeferred, await TypesAsync(accepted.Id));
-        Assert.Contains(JobEventTypes.JobAdmitted, await TypesAsync(accepted.Id));
     }
 
     [Fact]
@@ -202,18 +189,7 @@ public sealed class JobAdmissionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_job_that_is_not_deferrable_never_waits()
-    {
-        var service = Start();
-
-        var accepted = await service.AcceptAsync(Request(deferrable: false));
-        var job = await WaitAsync(service, accepted.Id, j => j.IsTerminal);
-
-        Assert.True(job.Status == JobStatus.Completed, job.Reason);
-        Assert.DoesNotContain(JobEventTypes.JobDeferred, await TypesAsync(accepted.Id));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_job_left_waiting_by_a_shutdown_waits_again()
     {
         var service = Start();

@@ -68,5 +68,17 @@ public sealed class DesktopThemeTests
         var t = Read("""{"value":"dracula","background":"red","foreground":12,"accent":"#070809","caption":null,"dark":"no"}""");
         Assert.Equal(DesktopTheme.For("dracula") with { Accent = DesktopTheme.ParseColor("#070809")!.Value }, t);
     }
+
+    [Fact]
+    public void ReadsTheIconColorsAndFallsBackToTheBrandOnes()
+    {
+        var t = Read("""{"value":"cal","iconGround":"#010203","iconFigure":"#040506"}""");
+        Assert.Equal(DesktopTheme.ParseColor("#010203"), t.IconGround);
+        Assert.Equal(DesktopTheme.ParseColor("#040506"), t.IconFigure);
+
+        var old = Read("""{"value":"cal","iconGround":"nope"}""");
+        Assert.Equal(DesktopTheme.ParseColor("#15181b"), old.IconGround);
+        Assert.Equal(DesktopTheme.ParseColor("#f5b83d"), old.IconFigure);
+    }
 }
 #endif

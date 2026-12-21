@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Sem lock file, a chave vem dos arquivos que declaram pacotes; uma chave antiga ainda serve de base.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.*.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # Os testes criam repositórios e fazem commit; o runner não traz identidade.
+      - name: Identidade do git
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+
+      - name: Build
+        run: dotnet build Capataz.sln --nologo
+
+      # Sem os testes Category=Slow; o release roda todos (-p:AllTests=true).
+      - name: Testes rápidos
+        run: dotnet test tests/Capataz.Tests --no-build --nologo
+
+  # O pacote do Linux é publicado no Windows; aqui o binário roda de verdade.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publicar
+        run: dotnet publish src/Capataz.Server -c Release -r linux-x64 -o out --nologo
+
+      - name: Servidor sobe e responde
+        run: |
+          ./out/capataz version
+          ./out/capataz serve > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:5317/health > health.json && break; sleep 1; done
+          cat health.json || { cat server.log; exit 1; }
+          curl -sf http://127.0.0.1:5317/ | grep -q '<title>Capataz</title>'
+          ./out/capataz list
+          ./out/capataz stop
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: src/Capataz.Web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/Capataz.Web/package-lock.json
+
+      - run: npm ci
+
+      - run: npm test
+
+      # "build" já roda o typecheck.
+      - run: npm run build
+
+      - name: wwwroot versionado igual ao código
+        run: |
+          if [ -n "$(git status --porcelain -- ../Capataz.Server/wwwroot)" ]; then
+            git status --short -- ../Capataz.Server/wwwroot
+            echo "::error::wwwroot desatualizado: rode 'npm run build' em src/Capataz.Web e versione o resultado."
+            exit 1
+          fi

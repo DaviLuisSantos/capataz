@@ -104,7 +104,7 @@ public sealed class CodexWorkerOptions
 /// </summary>
 public sealed class CodexWorker(
     CodexWorkerOptions options,
-    TimeProvider? timeProvider = null,
+    TimeProvider timeProvider,
     CodexAppServerClient? appServer = null) : IWorker, IExecutableWorker
 {
     private const int ErrorTailLines = 5;

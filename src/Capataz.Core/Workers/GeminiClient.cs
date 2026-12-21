@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Capataz.Core.Budget;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -47,10 +46,10 @@ public interface IGeminiClient
 
 public sealed class GeminiClient(
     IOptions<CapatazOptions> options,
+    TimeProvider time,
+    IFreeQuotaTracker freeQuota,
     HttpClient? http = null,
-    TimeProvider? time = null,
-    Func<string, string?>? environment = null,
-    IFreeQuotaTracker? freeQuota = null) : IGeminiClient
+    Func<string, string?>? environment = null) : IGeminiClient
 {
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;

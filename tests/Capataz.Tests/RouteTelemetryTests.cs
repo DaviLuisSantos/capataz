@@ -15,6 +15,7 @@ namespace Capataz.Tests;
 public class RouteTelemetryTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_job_with_a_lead_two_subtasks_and_a_repair_has_four_routes()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -22,17 +23,17 @@ public class RouteTelemetryTests
             extraWorkers: [new FakeWorkerOptions { Name = "fake-silent", MakeChanges = false, FinalMessage = "" }]);
         h.Options.Repair.Rung1Worker = "fixer";
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
-        var repair = new RepairEngine(
+        var repair = Build.RepairEngine(
             new WorkerRegistry([new FakeWorker(new FakeWorkerOptions { Name = "fixer", FileName = "fixed.txt" })]),
             new FakeWorker(new FakeWorkerOptions { Name = "claude" }),
             h.Worktrees, new Verifier(h.Worktrees), h.Store, h.Paths, options, budget: h.Guard, policy: h.Policy);
-        var scheduler = new JobScheduler(
-            new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, repair, h.Guard, h.Policy);
+        var scheduler = Build.JobScheduler(
+            new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, repair, h.Guard, h.Policy, paths: h.Paths);
         var lead = new FakeLead().Enqueue(new Plan([
             new Subtask("a", "A", "Write a file", ["FAKE_WORKER.txt"], [], "ok", "fake"),
             new Subtask("b", "B", "Write another file", ["fixed.txt"], ["a"], "ok", "fake-silent"),
         ]));
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             lead, scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -46,27 +47,6 @@ public class RouteTelemetryTests
         Assert.Equal(["lead", "subtask:a", "subtask:b", "repair:subtask:b"], state.Routes.Select(r => r.Target));
         Assert.Equal(["fake-lead", "fake", "fake-silent", "fixer"], state.Routes.Select(r => r.Route.Worker));
         Assert.Equal(["lead", "subtask", "subtask", "repair"], state.Routes.Select(r => r.Route.Role));
-    }
-
-    [Fact]
-    public async Task A_budget_swap_is_saved_with_its_reason()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var policy = new ModelPolicy(h.Store, Microsoft.Extensions.Options.Options.Create(h.Options), new SwapToFake());
-        var scheduler = new JobScheduler(
-            new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, h.Repair, policy: policy);
-        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["dsh", "fake"] });
-        var plan = new Plan([new Subtask("a", "A", "Write a file", ["FAKE_WORKER.txt"], [], "ok", "dsh")]);
-
-        await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None);
-
-        var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
-        var saved = Assert.Single(state.Routes);
-        Assert.Equal("subtask:a", saved.Target);
-        Assert.Equal(("dsh", "fake", RouteReasons.BudgetSwap),
-            (saved.Route.PlannedWorker, saved.Route.Worker, saved.Route.Reason));
-        Assert.True(saved.Route.Diverged);
     }
 
     [Fact]

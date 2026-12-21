@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workspaces;
 using Microsoft.Data.Sqlite;
@@ -22,8 +23,8 @@ public sealed class WorkspaceStarterPromptTests : IDisposable
     private async Task<SqliteWorkspaceStore> OpenStoreAsync()
     {
         await using var db = new CapatazDbContext(Options);
-        await db.Database.MigrateAsync();
-        return new SqliteWorkspaceStore(new InMemoryDbContextFactory(Options));
+        await TestDb.MigrateAsync(db);
+        return Build.SqliteWorkspaceStore(new InMemoryDbContextFactory(Options));
     }
 
     [Fact]
@@ -48,6 +49,7 @@ public sealed class WorkspaceStarterPromptTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Absent_field_keeps_prompts_and_empty_list_clears_them()
     {
         await using var store = await OpenStoreAsync();

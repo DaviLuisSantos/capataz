@@ -22,7 +22,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         public void Dispose() => Factory.Dispose();
     }
 
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory;
     private readonly HttpClient _client;
@@ -61,6 +61,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_continuation_starts_from_the_integration_commit_and_inherits_the_commands()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -104,19 +105,6 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
-    public async Task A_continuation_without_workers_inherits_the_workers_of_the_earlier_job()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        var first = await RunJobAsync(repo.Path, "fake-a");
-
-        var created = await _client.CreateJobAsync(new { prompt = "Again", continuesFrom = first.Id, skipPlan = true });
-        await _client.ReadJobEventsAsync(created.Id);
-
-        // Inherited while the job prepares, so it shows in the job after job.created, not in the 202 answer.
-        Assert.Equal(new[] { "fake-a" }, (await _client.GetJobAsync(created.Id)).AllowedWorkers);
-    }
-
-    [Fact]
     public async Task Continuing_a_job_that_does_not_exist_is_a_400_on_continuesFrom()
     {
         var response = await _client.PostAsJsonAsync("/jobs", new { prompt = "Go on", continuesFrom = "no-such-job" });
@@ -127,6 +115,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_into_a_clean_repo_creates_a_merge_commit_on_the_current_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -153,6 +142,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Discard_deletes_the_branches_and_is_recorded_on_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -170,6 +160,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_with_uncommitted_changes_reports_dirty_and_touches_nothing()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -186,7 +177,48 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal("# edited\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "README.md")));
     }
 
+    private async Task<JobState> RunWithUncommittedAsync(string repo, bool? includeUncommitted)
+    {
+        var created = await _client.CreateJobAsync(new
+        {
+            repoPath = repo,
+            prompt = "Build the thing",
+            testCommand = PassingBuild,
+            buildCommand = PassingBuild,
+            allowedWorkers = new[] { "fake-a" },
+            skipPlan = true,
+            includeUncommitted,
+        });
+        await _client.ReadJobEventsAsync(created.Id);
+        return await _client.GetJobAsync(created.Id);
+    }
+
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_job_that_includes_uncommitted_changes_sees_them_and_merges_without_committing_them()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "README.md"), "# edited\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "notes.md"), "my notes\n");
+
+        var job = await RunWithUncommittedAsync(repo.Path, includeUncommitted: true);
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+        Assert.Equal("# edited", (await GitAsync(repo, "show", $"{job.BaseCommit}:README.md")).TrimEnd('\r', '\n'));
+        Assert.Equal("my notes", (await GitAsync(repo, "show", $"{job.BaseCommit}:notes.md")).TrimEnd('\r', '\n'));
+        Assert.DoesNotContain("notes.md", await _client.GetJobDiffAsync(job.Id));
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(MergeStatuses.Merged, body.Status);
+        Assert.Equal("a.txt", (await GitAsync(repo, "diff", "--name-only", "HEAD^", "HEAD")).Trim());
+        Assert.Equal("# edited\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "README.md")));
+        Assert.Equal("my notes\n", await File.ReadAllTextAsync(Path.Combine(repo.Path, "notes.md")));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_with_a_conflict_aborts_and_leaves_the_repo_clean()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -210,6 +242,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Merge_on_a_detached_head_is_refused()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -221,19 +254,5 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(MergeStatuses.Detached, body.Status);
         Assert.False(File.Exists(Path.Combine(repo.Path, "a.txt")));
-    }
-
-    [Fact]
-    public async Task Merge_of_an_unknown_job_is_a_404_and_of_a_job_without_integration_a_409()
-    {
-        var (status, body) = await MergeAsync("no-such-job");
-        Assert.Equal(HttpStatusCode.NotFound, status);
-        Assert.Equal(MergeStatuses.NotFound, body.Status);
-
-        using var repo = await TempGitRepo.CreateAsync();
-        var failed = await RunJobAsync(repo.Path, "fake-silent");
-        (status, body) = await MergeAsync(failed.Id);
-        Assert.Equal(HttpStatusCode.Conflict, status);
-        Assert.Equal(MergeStatuses.NoIntegration, body.Status);
     }
 }

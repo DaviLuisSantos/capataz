@@ -1,8 +1,10 @@
 // The rows of a request in the thread: what happened, in the order it happened. Pure: state and durable events in,
 // rows out. What a row does not carry (file lists, findings, plan text, test output, live activity) stays in its detail.
 import { integrationInfo, lastOf, mergeText, testInfo } from './derive';
+import { t, tn } from './i18n';
+import { SUB_STATE_LABEL } from './labels';
 import {
-  clip, decisionLine, dur, modelEffortLabel, plural, providerModelLabel, routeFor, routeReasonLabel, routeSourceLabel, secs,
+  clip, decisionLine, dur, modelEffortLabel, providerModelLabel, routeFor, routeReasonLabel, routeSourceLabel, secs,
   stepLimited, tokensLabel, upstreamLabel, usd4, workerChain, workerShort,
 } from './fmt';
 import type { JobEvent, JobState, RouteResolution, SubtaskState, Tone } from './types';
@@ -22,20 +24,20 @@ export interface ThreadRow {
   open: boolean;
 }
 
-const SUB_STATE: Record<string, [string, Tone]> = {
-  succeeded: ['aprovada', 'ok'], running: ['rodando', 'run'], verifying: ['verificando', 'run'], failed: ['falhou', 'bad'],
-  skipped: ['ignorada', 'muted'], cancelled: ['cancelada', 'muted'], pending: ['aguardando', 'muted'], queued: ['na fila', 'muted'],
+const SUB_TONE: Record<string, Tone> = {
+  succeeded: 'ok', running: 'run', verifying: 'run', failed: 'bad', skipped: 'muted', cancelled: 'muted', pending: 'muted', queued: 'muted',
 };
 
 const RACE_STATUS: Record<string, [string, Tone]> = {
-  passed: ['passou', 'ok'], failed_build: ['não compilou', 'bad'], failed_tests: ['testes falharam', 'bad'],
-  no_changes: ['sem alterações', 'muted'], not_run: ['não rodou', 'muted'], race_no_winner: ['sem vencedor', 'bad'],
+  passed: [t('session.thread.racePassed'), 'ok'], failed_build: [t('session.thread.raceBuildFailed'), 'bad'],
+  failed_tests: [t('session.thread.raceTestsFailed'), 'bad'], no_changes: [t('session.thread.raceNoChanges'), 'muted'],
+  not_run: [t('session.thread.raceNotRun'), 'muted'], race_no_winner: [t('session.thread.raceNoWinnerShort'), 'bad'],
 };
 
 const REPRO: Record<string, [string, Tone]> = {
-  reproduced: ['Erro reproduzido', 'ok'], not_reproduced: ['Erro não reproduzido', 'warn'],
-  compile_error: ['Teste de reprodução não compilou', 'warn'], no_tests: ['Sem teste de reprodução', 'warn'],
-  error: ['Erro no teste de reprodução', 'bad'],
+  reproduced: [t('session.thread.reproduced'), 'ok'], not_reproduced: [t('session.thread.notReproduced'), 'warn'],
+  compile_error: [t('session.thread.reproCompileError'), 'warn'], no_tests: [t('session.thread.noReproTest'), 'warn'],
+  error: [t('session.thread.reproError'), 'bad'],
 };
 
 const SWAP_REASONS = ['worker_fallback', 'budget_swap', 'quota_swap', 'cross_model_repair', 'escalation_model'];
@@ -63,13 +65,14 @@ function repairNote(events: JobEvent[], id: string): string | undefined {
     if (e.type === 'escalation.started') esc = String(e.payload.worker || '');
   }
   return join(
-    n > 0 && plural(n, 'reparo', 'reparos') + (last ? ` · último com ${workerShort(last)}` : ''),
-    esc && `escalonado para ${workerShort(esc)}`,
+    n > 0 && tn('session.thread.repairs', n) + (last ? ` · ${t('session.thread.lastRepairWith', { worker: workerShort(last) })}` : ''),
+    esc && t('session.thread.escalatedTo', { worker: workerShort(esc) }),
   );
 }
 
 function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow {
-  const [label, tone] = SUB_STATE[s.status] ?? [s.status, 'muted' as Tone];
+  const label = SUB_STATE_LABEL[s.status] ?? s.status;
+  const tone = SUB_TONE[s.status] ?? 'muted';
   const route = routeFor(j.routes, `subtask:${s.id}`);
   const tk = s.tokens ? s.tokens.totalTokens || s.tokens.inputTokens + s.tokens.outputTokens : 0;
   return {
@@ -80,12 +83,12 @@ function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow
       modelEffortLabel(route?.model, route?.effort),
       s.status !== 'succeeded' && label,
       s.status !== 'succeeded' && s.reason,
-      route?.diverged && (routeReasonLabel(route.reason) || 'troca'),
-      route?.diverged && `Planejado: ${providerModelLabel(route.plannedWorker, route.plannedModel, route.plannedEffort)}`,
+      route?.diverged && (routeReasonLabel(route.reason) || t('session.thread.swap')),
+      route?.diverged && t('session.thread.plannedRoute', { what: providerModelLabel(route.plannedWorker, route.plannedModel, route.plannedEffort) }),
       repairNote(events, s.id),
     ),
     meta: join(
-      s.files.length > 0 && plural(s.files.length, 'arquivo', 'arquivos'),
+      s.files.length > 0 && tn('session.thread.files', s.files.length),
       s.durationMs != null && secs(s.durationMs),
       tk > 0 && tokensLabel(tk),
     ),
@@ -95,26 +98,26 @@ function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow
 function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
   if (j.question || j.chat) return null;
   const base = { id: 'plan', kind: 'plan' as const, open: j.status === 'planned' };
-  if (j.skipPlan) return { ...base, tone: 'muted', title: 'Sem plano', detail: 'execução direta pelo worker' };
+  if (j.skipPlan) return { ...base, tone: 'muted', title: t('session.thread.noPlan'), detail: t('session.thread.noPlanDetail') };
   if (j.plan) {
     const n = j.plan.subtasks?.length || j.subtasks.length;
     const att = j.planAttempts.slice(-1)[0];
     const lead = routeFor(j.routes, 'lead');
     return {
-      ...base, tone: 'ok', title: `Planejou ${plural(n, 'subtarefa', 'subtarefas')}`,
+      ...base, tone: 'ok', title: tn('session.thread.planMade', n),
       worker: att?.provider || lead?.worker || undefined,
-      detail: join(modelEffortLabel(att?.model || lead?.model, lead?.effort), j.plan.atomic && 'atômico'),
+      detail: join(modelEffortLabel(att?.model || lead?.model, lead?.effort), j.plan.atomic && t('session.thread.atomic')),
       meta: j.costByRole.lead > 0 ? usd4(j.costByRole.lead) : undefined,
     };
   }
-  if (j.status === 'failed') return { ...base, tone: 'bad', title: 'O plano falhou', detail: j.reason || undefined };
-  if (j.status === 'cancelled') return { ...base, tone: 'muted', title: 'Plano cancelado' };
+  if (j.status === 'failed') return { ...base, tone: 'bad', title: t('session.thread.planFailed'), detail: j.reason || undefined };
+  if (j.status === 'cancelled') return { ...base, tone: 'muted', title: t('session.thread.planCancelled') };
   if (j.isTerminal) return null;
   return {
-    ...base, tone: 'run', title: 'Planejando',
+    ...base, tone: 'run', title: t('session.thread.planning'),
     detail: events.some((e) => e.type === 'plan.rejected')
-      ? 'plano rejeitado, tentando de novo'
-      : 'o lead está lendo o repositório e montando as subtarefas',
+      ? t('session.thread.planRejected')
+      : t('session.thread.planReading'),
   };
 }
 
@@ -133,17 +136,17 @@ function raceRows(j: JobState, events: JobEvent[], fallbackPos: number): Placed[
       push({
         id: `race:${e.subtaskId}`, kind: 'race', open: false, subtaskId: e.subtaskId, worker: e.worker,
         tone: won ? 'ok' : tone,
-        title: won ? `${workerShort(e.worker)} venceu a corrida` : `${workerShort(e.worker)}: ${label}`,
+        title: won ? t('session.thread.raceWon', { worker: workerShort(e.worker) }) : `${workerShort(e.worker)}: ${label}`,
         detail: join(
           modelEffortLabel(route?.model, route?.effort),
           won && label,
-          won && 'escolhido',
+          won && t('session.thread.chosen'),
           won && r.reason,
           e.detail && clip(e.detail, 160),
         ),
       });
     }
-    if (!r.winner) push({ id: 'race', kind: 'race', open: false, tone: 'bad', title: 'Corrida sem vencedor', detail: r.reason || undefined });
+    if (!r.winner) push({ id: 'race', kind: 'race', open: false, tone: 'bad', title: t('session.thread.raceNoWinner'), detail: r.reason || undefined });
     return out;
   }
   const idle: Tone = j.isTerminal ? 'muted' : 'run';
@@ -158,20 +161,22 @@ function raceRows(j: JobState, events: JobEvent[], fallbackPos: number): Placed[
   const contestants: { worker: string }[] = started?.payload.contestants ?? [];
   contestants.forEach((c, i) => push({
     id: `race:${i}`, kind: 'race', open: false, worker: c.worker, tone: idle,
-    title: `${workerShort(c.worker)}: ${j.isTerminal ? 'interrompido' : 'correndo'}`,
+    title: `${workerShort(c.worker)}: ${j.isTerminal ? t('session.thread.racerStopped') : t('session.thread.racing')}`,
   }));
   if (!contestants.length) push({
-    id: 'race', kind: 'race', open: false, tone: idle, title: 'Corrida entre modelos',
-    detail: j.raceSize ? `${j.raceSize} concorrentes` : undefined,
+    id: 'race', kind: 'race', open: false, tone: idle, title: t('session.thread.race'),
+    detail: j.raceSize ? t('session.thread.contestants', { n: j.raceSize }) : undefined,
   });
   return out;
 }
 
 function swapRow(id: string, target: string, from: string, to: string, detail?: string, subtaskId?: string): ThreadRow {
-  const what = subtaskId ?? (target === 'answer' ? 'a resposta' : target);
+  const what = subtaskId ?? (target === 'answer' ? t('session.thread.theAnswer') : target);
   return {
     id, kind: 'swap', tone: 'warn', open: false, subtaskId, worker: to, detail,
-    title: from.toLowerCase() === to.toLowerCase() ? `Troca de modelo em ${what}` : `${workerShort(from)} passou ${what} para ${workerShort(to)}`,
+    title: from.toLowerCase() === to.toLowerCase()
+      ? t('session.thread.modelSwap', { what })
+      : t('session.thread.handOver', { from: workerShort(from), what, to: workerShort(to) }),
   };
 }
 
@@ -186,12 +191,12 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
       explained.add(id);
       const end = events.slice(i + 1).find((x) => x.type === 'repair.finished' && (x.payload.target == null || targetId(x) === id));
       const [tone, result]: [Tone, string] = end
-        ? end.payload.succeeded ? ['ok', 'reparado'] : ['bad', 'não resolveu']
-        : j.isTerminal ? ['muted', 'interrompido'] : ['run', 'em andamento'];
+        ? end.payload.succeeded ? ['ok', t('session.thread.repaired')] : ['bad', t('session.thread.notFixed')]
+        : j.isTerminal ? ['muted', t('session.thread.repairStopped')] : ['run', t('session.thread.inProgress')];
       out.push({
         pos: i,
         row: {
-          id: `repair:${e.id}`, kind: 'notice', tone, open: false, title: id ? `Reparo de ${id}` : 'Reparo',
+          id: `repair:${e.id}`, kind: 'notice', tone, open: false, title: id ? t('session.thread.repairOf', { id }) : t('session.thread.repair'),
           worker: e.payload.worker || undefined, detail: result,
           subtaskId: j.subtasks.some((s) => s.id === id) ? id : undefined,
         },
@@ -203,7 +208,7 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
         pos: i,
         row: {
           id: `escalation:${e.id}`, kind: 'swap', tone: 'warn', open: false,
-          title: `${id || 'Pedido'} escalonado para ${workerShort(String(e.payload.worker || ''))}`,
+          title: t('session.thread.escalation', { what: id || t('session.thread.request'), worker: workerShort(String(e.payload.worker || '')) }),
           worker: e.payload.worker || undefined,
           subtaskId: j.subtasks.some((s) => s.id === id) ? id : undefined,
         },
@@ -243,9 +248,9 @@ function decisionRow(j: JobState): ThreadRow | null {
   const swapped = hadSwap || (j.routes ?? []).some((r) => r.route.diverged || [...SWAP_REASONS, 'lead_fallback'].includes(r.route.reason));
   return {
     id: 'decision', kind: 'decision', tone: 'info', open: false,
-    title: (j.decision ? decisionLine(j.decision, j.routes) : workers.map(workerShort).join(' → ')) || 'Decisão',
+    title: (j.decision ? decisionLine(j.decision, j.routes) : workers.map(workerShort).join(' → ')) || t('session.thread.decision'),
     worker: j.decision?.worker || workers[0],
-    detail: join(j.decision ? routeSourceLabel(j.decision.source) : 'Pipeline', swapped && 'troca/failover'),
+    detail: join(j.decision ? routeSourceLabel(j.decision.source) : t('session.thread.pipeline'), swapped && t('session.thread.swapFailover')),
   };
 }
 
@@ -257,8 +262,8 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   const END = events.length + 10;
 
   add(decisionRow(j), -2);
-  if (j.behind) add(notice('behind', 'warn', `Quando este pedido foi criado, o repositório estava atrás de ${upstreamLabel(j.behind)}.`), -1);
-  if (j.contextCut) add(notice('contextCut', 'warn', 'A conversa anterior era grande demais: o trecho mais antigo foi cortado.'), -1);
+  if (j.behind) add(notice('behind', 'warn', t('session.shared.behind', { upstream: upstreamLabel(j.behind) })), -1);
+  if (j.contextCut) add(notice('contextCut', 'warn', t('session.thread.contextCut')), -1);
 
   const planAt = lastIndex(events, (e) => e.type.startsWith('plan.'));
   const planPos = planAt >= 0 ? planAt : 0;
@@ -304,7 +309,8 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
       const conflict = ig.tone === 'bad' ? (lastOf(events, ['integration.conflict'])?.payload.conflictFiles ?? []).join(', ') : '';
       add({
         id: 'integration', kind: 'integration', tone: ig.tone, open: false,
-        title: ig.tone === 'ok' ? 'Integrou as branches' : ig.tone === 'bad' ? 'Conflito na integração' : ig.tone === 'run' ? 'Integrando' : 'Integração interrompida',
+        title: ig.tone === 'ok' ? t('session.thread.integrated') : ig.tone === 'bad' ? t('session.thread.conflict')
+          : ig.tone === 'run' ? t('session.thread.integrating') : t('session.thread.integrationStopped'),
         detail: join(ig.line, ig.text, conflict),
       }, pos);
     }
@@ -314,11 +320,12 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
       // A run that failed and was followed by another one (usually after a repair) keeps its place.
       events.forEach((e, i) => {
         if (i < at && e.type === 'job.verify.finished' && !e.payload.passed)
-          add({ id: `tests:${e.id}`, kind: 'tests', tone: 'bad', open: false, title: 'Testes falharam', detail: j.testCommand || undefined }, i);
+          add({ id: `tests:${e.id}`, kind: 'tests', tone: 'bad', open: false, title: t('session.thread.testsFailed'), detail: j.testCommand || undefined }, i);
       });
       add({
         id: 'tests', kind: 'tests', tone: ts.tone, open: false,
-        title: ts.tone === 'ok' ? 'Testes passaram' : ts.tone === 'bad' ? 'Testes falharam' : ts.tone === 'run' ? 'Rodando os testes' : 'Testes interrompidos',
+        title: ts.tone === 'ok' ? t('session.thread.testsPassed') : ts.tone === 'bad' ? t('session.thread.testsFailed')
+          : ts.tone === 'run' ? t('session.thread.testsRunning') : t('session.thread.testsStopped'),
         detail: ts.line || undefined,
       }, at >= 0 ? at : after + 0.3);
     }
@@ -327,41 +334,41 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   const criticAt = lastIndex(events, (e) => e.type === 'critic.started' || e.type === 'critic.finished');
   const criticPos = criticAt >= 0 ? criticAt : END - 5;
   if (j.reviewSkipped) {
-    add({ id: 'review', kind: 'review', tone: 'muted', open: false, title: 'Revisão ignorada', detail: j.reviewSkipped }, criticPos);
+    add({ id: 'review', kind: 'review', tone: 'muted', open: false, title: t('session.thread.reviewSkipped'), detail: j.reviewSkipped }, criticPos);
   } else if (j.reviewResult) {
     const rv = j.reviewResult;
     add({
       id: 'review', kind: 'review', tone: rv.approved ? 'ok' : 'warn', open: false, worker: rv.provider,
-      title: rv.approved ? 'Revisão aprovou' : `Revisão achou ${plural(rv.findings.length, 'achado', 'achados')}`,
+      title: rv.approved ? t('session.thread.reviewApproved') : tn('session.thread.reviewFound', rv.findings.length),
       detail: rv.summary || undefined,
-      meta: join(rv.approved && rv.findings.length > 0 && plural(rv.findings.length, 'achado', 'achados'), dur(rv.durationMs)),
+      meta: join(rv.approved && rv.findings.length > 0 && tn('session.thread.findings', rv.findings.length), dur(rv.durationMs)),
     }, criticPos);
   } else if (!j.isTerminal && criticAt >= 0 && events[criticAt].type === 'critic.started') {
-    add({ id: 'review', kind: 'review', tone: 'run', open: false, title: 'Revisando', worker: events[criticAt].payload.provider || undefined }, criticPos);
+    add({ id: 'review', kind: 'review', tone: 'run', open: false, title: t('session.thread.reviewing'), worker: events[criticAt].payload.provider || undefined }, criticPos);
   }
 
-  if (j.partial) add(notice('partial', 'warn', 'O worker informou que não terminou.', `Falta: ${j.partial}`), END);
-  if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', 'O worker atingiu o limite de passos.',
-    j.question || j.noChanges ? 'A resposta pode estar incompleta.' : 'O trabalho feito foi entregue. Revise o diff.'), END);
-  if (j.noChanges && !j.question) add(notice('noChanges', 'muted', 'Nenhum arquivo foi alterado.'), END);
-  if (j.status === 'completed' && j.unverified) add(notice('unverified', 'warn', 'Concluído sem verificação',
-    j.testCommand ? undefined : 'Nada foi testado: este projeto não tem comando de teste.'), END);
+  if (j.partial) add(notice('partial', 'warn', t('session.thread.unfinished'), t('session.thread.missing', { what: j.partial })), END);
+  if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', t('session.thread.stepLimit'),
+    j.question || j.noChanges ? t('session.thread.answerIncomplete') : t('session.thread.reviewTheDiff')), END);
+  if (j.noChanges && !j.question) add(notice('noChanges', 'muted', t('session.thread.noFilesChanged')), END);
+  if (j.status === 'completed' && j.unverified) add(notice('unverified', 'warn', t('session.thread.unverified'),
+    j.testCommand ? undefined : t('session.thread.noTestCommand')), END);
 
   const mergedAt = lastIndex(events, (e) => e.type === 'job.merged');
   if (j.merged || mergedAt >= 0) {
     add(notice('merged', 'ok', mergeText({ status: 'merged', commit: events[mergedAt]?.payload.commit }).text), mergedAt >= 0 ? mergedAt : END);
   } else if (j.autoMerge) {
-    add(notice('autoMerge', 'warn', 'Merge automático não feito.', j.autoMerge.message), END);
+    add(notice('autoMerge', 'warn', t('session.thread.autoMergeSkipped'), j.autoMerge.message), END);
   }
   const discardedAt = lastIndex(events, (e) => e.type === 'job.discarded');
   if (j.discarded || discardedAt >= 0) {
-    add(notice('discarded', 'muted', 'Branches descartadas', 'As alterações deste pedido foram apagadas; sua branch não foi tocada.'),
+    add(notice('discarded', 'muted', t('session.thread.discarded'), t('session.thread.discardedDetail')),
       discardedAt >= 0 ? discardedAt : END);
   }
-  if (j.status === 'cancelled') add(notice('cancelled', 'muted', 'Cancelado', j.reason), END);
+  if (j.status === 'cancelled') add(notice('cancelled', 'muted', t('session.thread.cancelled'), j.reason), END);
   if (j.escalatedTo) {
     const at = lastIndex(events, (e) => e.type === 'job.escalated');
-    add(notice('escalated', 'info', 'Replanejado', j.reason), at >= 0 ? at : END);
+    add(notice('escalated', 'info', t('session.thread.replanned'), j.reason), at >= 0 ? at : END);
   }
 
   if (j.status === 'failed' && !j.escalatedTo) {
@@ -380,9 +387,9 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
     } else {
       const kept = j.completedSubtasks.length, total = j.subtasks.length;
       add({
-        ...notice('failure', interrupted ? 'warn' : 'bad', interrupted ? 'Interrompido' : 'Falhou', join(
+        ...notice('failure', interrupted ? 'warn' : 'bad', interrupted ? t('session.thread.interrupted') : t('session.thread.failed'), join(
           j.reason,
-          interrupted && (total ? `${kept} de ${plural(total, 'subtarefa', 'subtarefas')} será mantida` : 'O servidor parou antes do plano ficar pronto.'),
+          interrupted && (total ? tn('session.thread.kept', total, { kept }) : t('session.thread.stoppedBeforePlan')),
         )),
         open: true,
       }, END);

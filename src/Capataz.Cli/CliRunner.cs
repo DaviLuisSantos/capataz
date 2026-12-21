@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Client;
+using Capataz.Client.I18n;
+using Capataz.Core;
+using Capataz.Cli.Install;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
@@ -95,6 +98,9 @@ public sealed class CliRunner(
         if (parsed.Command == "desktop")
             return LaunchDesktop(parsed);
 
+        if (parsed.Command == "update" && parsed.Has("apply-detached"))
+            return await ApplyDetachedAsync(parsed, ct).ConfigureAwait(false);
+
         using var client = new CapatazClient(CapatazClient.ResolveBaseUri(), handler, CapatazClient.ResolveToken());
         try
         {
@@ -105,6 +111,7 @@ public sealed class CliRunner(
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
                 "restart" => await RestartAsync(parsed, client, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(parsed, client, ct).ConfigureAwait(false),
+                "uninstall" => await UninstallAsync(parsed, client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
@@ -115,48 +122,50 @@ public sealed class CliRunner(
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
                 "mcp" => await McpAsync(client, ct).ConfigureAwait(false),
                 "stats" => await StatsAsync(parsed, client, ct).ConfigureAwait(false),
+                "errors" => await ErrorsAsync(parsed, client, ct).ConfigureAwait(false),
                 "paired" => await PairedAsync(parsed, client, ct).ConfigureAwait(false),
                 "golden" => await GoldenAsync(parsed, client, ct).ConfigureAwait(false),
                 "config" => await ConfigAsync(parsed, client, ct).ConfigureAwait(false),
                 "budget" => await BudgetAsync(client, ct).ConfigureAwait(false),
                 "workspaces" => await WorkspacesAsync(parsed, client, ct).ConfigureAwait(false),
-                _ => Usage($"Unknown command '{parsed.Command}'."),
+                "memory" => await MemoryAsync(parsed, client, ct).ConfigureAwait(false),
+                _ => Usage(Texts.T("cli-run.args.unknownCommand", ("command", parsed.Command))),
             };
         }
         catch (ApiException ex)
         {
-            stderr.WriteLine($"Error: {ex.Message}");
+            stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
             return ex.Status == System.Net.HttpStatusCode.BadRequest || (int)ex.Status == 422 ? 2 : 1;
         }
         catch (HttpRequestException ex)
         {
-            stderr.WriteLine($"Cannot reach the server at {client.BaseUri}: {ex.Message}");
-            stderr.WriteLine("Start it with 'capataz serve'.");
+            stderr.WriteLine(Texts.T("cli-run.unreachable", ("url", client.BaseUri), ("message", ex.Message)));
+            stderr.WriteLine(Texts.T("cli-run.startIt"));
             return 2;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            stderr.WriteLine("Interrupted. A job already created keeps running on the server ('capataz cancel <id>' stops it).");
+            stderr.WriteLine(Texts.T("cli-run.interrupted"));
             return 1;
         }
         catch (OperationCanceledException)
         {
-            stderr.WriteLine($"The server at {client.BaseUri} did not answer in time.");
+            stderr.WriteLine(Texts.T("cli-run.timeout", ("url", client.BaseUri)));
             return 2;
         }
         catch (JsonException ex)
         {
-            stderr.WriteLine($"Unexpected response from the server: {ex.Message}");
+            stderr.WriteLine(Texts.T("cli-run.badResponse", ("message", ex.Message)));
             return 2;
         }
         catch (InvalidDataException ex)
         {
-            stderr.WriteLine($"Error: {ex.Message}");
+            stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
             return 2;
         }
         catch (InvalidOperationException ex)
         {
-            stderr.WriteLine($"Error: {ex.Message}");
+            stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
             return 2;
         }
     }
@@ -168,7 +177,7 @@ public sealed class CliRunner(
     private int RemoteTokenCommand(CliArgs parsed)
     {
         if (parsed.Positionals is not ["token"])
-            return Usage("Usage: capataz remote token [--rotate]");
+            return Usage(Texts.T("cli-run.remote.usage"));
         var directory = DataDirectory
                         ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
                         ?? Capataz.Core.DataPaths.DefaultRoot();
@@ -204,7 +213,7 @@ public sealed class CliRunner(
                 else
                     value = arg["--continue=".Length..];
                 if (string.IsNullOrWhiteSpace(value))
-                    return (args, null, "Option '--continue' needs a job id.");
+                    return (args, null, Texts.T("cli-run.args.continueNeedsId"));
                 jobId = value.Trim();
                 continue;
             }
@@ -218,17 +227,22 @@ public sealed class CliRunner(
     {
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
             return 2;
-        return await new McpServer(client, Input ?? Console.In, stdout).RunAsync(ct).ConfigureAwait(false);
+        return await new McpServer(client, Input ?? ConsoleStreams.Input(), stdout, token => IsInsideWorkerAsync(client, token)).RunAsync(ct).ConfigureAwait(false);
     }
+
+    /// <summary>Asked on every use, not once: the server's pid changes when it restarts.</summary>
+    private static async Task<bool> IsInsideWorkerAsync(CapatazClient client, CancellationToken ct) =>
+        await client.TryHealthAsync(ct).ConfigureAwait(false) is { } health
+        && ProcessAncestry.DescendsFrom(Environment.ProcessId, health.Pid);
 
     // ---------------------------------------------------------------- chat
 
     private async Task<int> ChatAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count > 0)
-            return Usage("chat takes no arguments; type the request at the prompt (or use 'capataz run \"<request>\"').");
+            return Usage(Texts.T("cli-run.chat.noArgs"));
         if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
-            return Usage("--workers needs at least one worker name.");
+            return Usage(Texts.T("cli-run.workersNeedName"));
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
@@ -237,7 +251,7 @@ public sealed class CliRunner(
 
         var live = Input is null && !Console.IsInputRedirected && !Console.IsOutputRedirected;
         var session = new InteractiveSession(
-            client, Input ?? Console.In, stdout, stderr,
+            client, Input ?? ConsoleStreams.Input(), stdout, stderr,
             new SessionSettings(
                 WorkingDirectory, settings.TestCommand, settings.BuildCommand, settings.Workers,
                 settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay));
@@ -250,47 +264,47 @@ public sealed class CliRunner(
     {
         var prompt = args.PositionalText;
         if (string.IsNullOrWhiteSpace(prompt))
-            return Usage("run needs a request, e.g. capataz run \"add a --version flag\".");
+            return Usage(Texts.T("cli-run.run.needsRequest"));
         if (continuesFrom is not null)
         {
             if (args.Get("worker") is not null)
-                return Usage("--continue builds on a job and cannot be combined with --worker.");
+                return Usage(Texts.T("cli-run.run.continueWorker"));
             if (args.Get("base") is not null || args.Has("include-uncommitted"))
-                return Usage("--continue builds on the job's integration branch and cannot be combined with --base or --include-uncommitted.");
+                return Usage(Texts.T("cli-run.run.continueBase"));
         }
         var question = args.Has("question");
         if (question && args.Has("plan-only"))
-            return Usage("--question answers without a plan and cannot be combined with --plan-only.");
+            return Usage(Texts.T("cli-run.run.questionPlanOnly"));
         if (question && args.Get("worker") is not null)
-            return Usage("Use either --question or --worker, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--question"), ("second", "--worker")));
         var change = args.Has("change");
         if (question && change)
-            return Usage("Use either --question or --change, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--question"), ("second", "--change")));
 
         int? race = null;
         if (args.Get("race") is { } rawRace)
         {
             if (!int.TryParse(rawRace, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n is not (2 or 3))
-                return Usage("--race needs 2 or 3.");
+                return Usage(Texts.T("cli-run.run.raceNumber"));
             race = n;
             if (args.Has("plan-only"))
-                return Usage("--race runs workers in parallel and cannot be combined with --plan-only.");
+                return Usage(Texts.T("cli-run.run.racePlanOnly"));
             if (args.Has("plan"))
-                return Usage("--race skips the plan and cannot be combined with --plan.");
+                return Usage(Texts.T("cli-run.run.racePlan"));
             if (question)
-                return Usage("--race changes code and cannot be combined with --question.");
+                return Usage(Texts.T("cli-run.run.raceQuestion"));
             if (args.Get("worker") is not null)
-                return Usage("Use either --race or --worker, not both.");
+                return Usage(Texts.T("cli-run.useEither", ("first", "--race"), ("second", "--worker")));
             if (args.Get("model") is not null)
-                return Usage("--race picks each worker's model and cannot be combined with --model.");
+                return Usage(Texts.T("cli-run.run.raceModel"));
         }
         if (args.Has("repro") && args.Has("no-repro"))
-            return Usage("Use either --repro or --no-repro, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--repro"), ("second", "--no-repro")));
         if (args.Has("repro") && question)
-            return Usage("--repro needs a change and cannot be combined with --question.");
+            return Usage(Texts.T("cli-run.run.reproQuestion"));
         bool? repro = args.Has("repro") ? true : args.Has("no-repro") ? false : null;
         if (args.Has("scout") && args.Has("no-scout"))
-            return Usage("Use either --scout or --no-scout, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--scout"), ("second", "--no-scout")));
         bool? scout = args.Has("scout") ? true : args.Has("no-scout") ? false : null;
 
         var repo = RepoConfig.Load(WorkingDirectory); // InvalidDataException -> exit 2
@@ -305,7 +319,7 @@ public sealed class CliRunner(
             var workspace = await client.GetWorkspaceAsync(workspaceId, ct);
             if (workspace is null)
             {
-                stderr.WriteLine($"Workspace '{workspaceId}' not found.");
+                stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", workspaceId)));
                 return 2;
             }
             
@@ -326,18 +340,18 @@ public sealed class CliRunner(
                 Workers = repo.Workers?.Count > 0 ? repo.Workers : (ws.DefaultWorker is not null ? [ws.DefaultWorker] : repo.Workers),
             };
             
-            stdout.WriteLine($"Using workspace '{ws.Name}' ({ws.Id})");
+            stdout.WriteLine(Texts.T("cli-run.run.usingWorkspace", ("name", ws.Name), ("id", ws.Id)));
             if (ws.RepoPath is not null)
-                stdout.WriteLine($"  Repo path: {ws.RepoPath}");
+                stdout.WriteLine(Texts.T("cli-run.run.repoPath", ("path", ws.RepoPath)));
         }
         
         var settings = RunSettings.Resolve(args, repo, WorkingDirectory);
         if (settings.SkipPlan && settings.ForcePlan)
-            return Usage("Use either --plan or --skip-plan, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--plan"), ("second", "--skip-plan")));
         if (settings.SkipPlan && settings.PlanOnly)
-            return Usage("--skip-plan runs without a plan and cannot be combined with --plan-only.");
+            return Usage(Texts.T("cli-run.run.skipPlanPlanOnly"));
         if (settings.SkipPlan && settings.SingleWorker is not null)
-            return Usage("Use either --skip-plan or --worker, not both.");
+            return Usage(Texts.T("cli-run.useEither", ("first", "--skip-plan"), ("second", "--worker")));
         if (continuesFrom is not null)
         {
             // The server inherits repo, commands and workers from the job it continues.
@@ -346,21 +360,21 @@ public sealed class CliRunner(
             return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout).ConfigureAwait(false);
         }
         if (settings.DetectedKind is not null)
-            stdout.WriteLine($"Detected {settings.DetectedKind} project: build `{settings.BuildCommand ?? "-"}`, test `{settings.TestCommand ?? "-"}`.");
+            stdout.WriteLine(Texts.T("cli-run.run.detected", ("kind", settings.DetectedKind), ("build", settings.BuildCommand ?? "-"), ("test", settings.TestCommand ?? "-")));
         if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly && !question)
-            stderr.WriteLine("Warning: no test command (pass --test or set testCommand in .capataz.json); the job will end without verification.");
+            stderr.WriteLine(Texts.T("cli-run.run.noTest"));
 
         if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)
-            return Usage("--workers needs at least one worker name.");
+            return Usage(Texts.T("cli-run.workersNeedName"));
         if (settings.SingleWorker is not null)
         {
-            if (settings.PlanOnly) return Usage("--worker runs a single task and cannot be combined with --plan-only.");
-            if (args.Get("workers") is not null) return Usage("Use either --worker or --workers, not both.");
+            if (settings.PlanOnly) return Usage(Texts.T("cli-run.run.workerPlanOnly"));
+            if (args.Get("workers") is not null) return Usage(Texts.T("cli-run.useEither", ("first", "--worker"), ("second", "--workers")));
             if (settings.TestCommand is null)
-                return Usage("--worker needs a test command: pass --test or set testCommand in .capataz.json.");
+                return Usage(Texts.T("cli-run.run.workerNeedsTest"));
         }
         if (settings.IncludeUncommitted && settings.BaseRef is not null)
-            return Usage("--include-uncommitted builds on HEAD and cannot be combined with --base.");
+            return Usage(Texts.T("cli-run.run.uncommittedBase"));
 
         // Uncommitted work is invisible to the worktrees: warn, or capture it in a throwaway commit.
         var baseRef = settings.BaseRef;
@@ -370,15 +384,15 @@ public sealed class CliRunner(
             if (settings.IncludeUncommitted)
             {
                 baseRef = await UncommittedSnapshot.CreateAsync(WorkingDirectory, ct).ConfigureAwait(false);
-                stderr.WriteLine($"Including {pending.Count} uncommitted change(s) via temporary commit {baseRef[..Math.Min(10, baseRef.Length)]}.");
+                stderr.WriteLine(Texts.T("cli-run.run.including", ("n", pending.Count), ("commit", baseRef[..Math.Min(10, baseRef.Length)])));
             }
             else
             {
-                stderr.WriteLine($"Warning: {pending.Count} uncommitted change(s) are NOT visible to the workers (use --include-uncommitted to include them):");
+                stderr.WriteLine(Texts.T("cli-run.run.notVisible", ("n", pending.Count)));
                 foreach (var p in pending.Take(5))
                     stderr.WriteLine($"  {p}");
                 if (pending.Count > 5)
-                    stderr.WriteLine($"  ... and {pending.Count - 5} more");
+                    stderr.WriteLine(Texts.T("cli-run.run.andMore", ("n", pending.Count - 5)));
             }
         }
 
@@ -386,7 +400,7 @@ public sealed class CliRunner(
             return 2;
 
         if (await client.TryRemoteBehindAsync(WorkingDirectory, ct).ConfigureAwait(false) is { } behind)
-            stderr.WriteLine($"Warning: {Reports.BehindMessage(behind)}.");
+            stderr.WriteLine(Texts.T("cli-run.warning", ("message", $"{Reports.BehindMessage(behind)}.")));
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
@@ -401,19 +415,23 @@ public sealed class CliRunner(
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null)
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null))
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null);
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Origin: new JobOrigin("cli", null, null));
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
-        stdout.WriteLine(continuesFrom is not null ? $"Job {created.Id} created (continues {continuesFrom})." : $"Job {created.Id} created.");
+        stdout.WriteLine(continuesFrom is not null
+            ? Texts.T("cli-run.job.continues", ("id", created.Id), ("from", continuesFrom))
+            : Texts.T("cli-run.job.created", ("id", created.Id)));
         if (defer)
         {
             // It may wait for hours: the job is followed later with `capataz job`.
-            stdout.WriteLine("Adiável: roda quando não houver outro job e alguma assinatura estiver com cota ociosa.");
+            stdout.WriteLine(Texts.T("cli-run.job.deferred"));
             return 0;
         }
         return await FollowJobAsync(client, created.Id, ct).ConfigureAwait(false);
@@ -427,7 +445,7 @@ public sealed class CliRunner(
             ct, afterEventId).ConfigureAwait(false);
         if (!finished)
         {
-            stderr.WriteLine($"Lost the event stream; check with 'capataz status {jobId}'.");
+            stderr.WriteLine(Texts.T("cli-run.job.lostStream", ("id", jobId)));
             return 1;
         }
 
@@ -435,16 +453,16 @@ public sealed class CliRunner(
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
-            stderr.WriteLine("Warning: completed WITHOUT verification: there was no test command, so nothing was tested.");
+            stderr.WriteLine(Texts.T("cli-run.job.unverified"));
         if (final.Warning is not null)
-            stderr.WriteLine($"Warning: {final.Warning}");
+            stderr.WriteLine(Texts.T("cli-run.warning", ("message", final.Warning)));
         foreach (var warning in Reports.DeliveryWarnings(final))
-            stderr.WriteLine($"Warning: {warning}");
+            stderr.WriteLine(Texts.T("cli-run.warning", ("message", warning)));
         if (final.Reason is not null)
-            stdout.WriteLine($"  reason: {final.Reason}{(final.FailureKind is not null ? $" [{final.FailureKind}]" : "")}");
+            stdout.WriteLine(Texts.T("cli-run.job.reason", ("reason", final.Reason), ("kind", final.FailureKind is not null ? $" [{final.FailureKind}]" : "")));
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
         {
-            stdout.WriteLine("  last test output:");
+            stdout.WriteLine(Texts.T("cli-run.job.lastTestOutput"));
             foreach (var l in final.LastTestOutput.TakeLast(15))
                 stdout.WriteLine($"    {l}");
         }
@@ -452,7 +470,7 @@ public sealed class CliRunner(
         if (final.EscalatedTo is { Length: > 0 } next)
         {
             stdout.WriteLine();
-            stdout.WriteLine($"Escalated to planned job {next}");
+            stdout.WriteLine(Texts.T("cli-run.job.escalated", ("id", next)));
             return await FollowJobAsync(client, next, ct).ConfigureAwait(false);
         }
         return final.Status is JobStatus.Completed or JobStatus.Planned ? 0 : 1;
@@ -471,7 +489,7 @@ public sealed class CliRunner(
             effort = s.Effort,
         }, ct).ConfigureAwait(false);
         var id = created.GetProperty("id").GetString()!;
-        stdout.WriteLine($"Task {id} created ({s.SingleWorker}).");
+        stdout.WriteLine(Texts.T("cli-run.task.created", ("id", id), ("worker", s.SingleWorker)));
 
         var finished = await FollowAsync(
             client, $"tasks/{id}/events",
@@ -479,21 +497,21 @@ public sealed class CliRunner(
             ct).ConfigureAwait(false);
         if (!finished)
         {
-            stderr.WriteLine($"Lost the event stream for task {id}.");
+            stderr.WriteLine(Texts.T("cli-run.task.lostStream", ("id", id)));
             return 1;
         }
 
         var task = await client.GetTaskAsync(id, ct).ConfigureAwait(false);
         var status = Prop(task, "status");
         stdout.WriteLine();
-        stdout.WriteLine($"Task {id}: {status} - {Prop(task, "summary")}");
+        stdout.WriteLine(Texts.T("cli-run.task.status", ("id", id), ("status", status), ("summary", Prop(task, "summary"))));
         if (Prop(task, "branch") is { Length: > 0 } branch)
-            stdout.WriteLine($"  branch: {branch}");
+            stdout.WriteLine(Texts.T("cli-run.task.branch", ("branch", branch)));
         if (task.TryGetProperty("workerResult", out var wr) && wr.ValueKind == JsonValueKind.Object)
         {
-            var cost = wr.TryGetProperty("estimatedCostUsd", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetDecimal(out var d) ? EventRenderer.Usd(d) : "n/a";
-            var ms = wr.TryGetProperty("durationMs", out var du) && du.TryGetInt64(out var n) ? EventRenderer.Duration(n) : "n/a";
-            stdout.WriteLine($"  cost: {cost}; duration: {ms}");
+            var cost = wr.TryGetProperty("estimatedCostUsd", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetDecimal(out var d) ? EventRenderer.Usd(d) : Texts.T("cli-run.na");
+            var ms = wr.TryGetProperty("durationMs", out var du) && du.TryGetInt64(out var n) ? EventRenderer.Duration(n) : Texts.T("cli-run.na");
+            stdout.WriteLine(Texts.T("cli-run.task.cost", ("cost", cost), ("duration", ms)));
         }
         return status == "approved" ? 0 : 1;
     }
@@ -542,7 +560,7 @@ public sealed class CliRunner(
             async c => await client.TryHealthAsync(c).ConfigureAwait(false) is not null,
             c =>
             {
-                stderr.WriteLine($"Server not running at {client.BaseUri}; starting it in the background...");
+                stderr.WriteLine(Texts.T("cli-run.server.starting", ("url", client.BaseUri)));
                 return launcher(c);
             },
             ServerStartTimeout,
@@ -554,11 +572,11 @@ public sealed class CliRunner(
             case ServerStartResult.AlreadyRunning or ServerStartResult.Started:
                 return true;
             case ServerStartResult.LaunchFailed:
-                stderr.WriteLine("Could not start the server. Run 'capataz serve' in another terminal.");
+                stderr.WriteLine(Texts.T("cli-run.server.launchFailed"));
                 return false;
             default:
                 var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
-                stderr.WriteLine($"The server did not become ready in time. See {serverLog} or run 'capataz serve' to see its output.");
+                stderr.WriteLine(Texts.T("cli-run.server.notReady", ("log", serverLog)));
                 return false;
         }
     }
@@ -579,14 +597,14 @@ public sealed class CliRunner(
     {
         if (!OperatingSystem.IsWindows())
         {
-            stderr.WriteLine("The desktop app is Windows only (WebView2). Open the Web UI in a browser instead.");
+            stderr.WriteLine(Texts.T("cli-run.desktop.windowsOnly"));
             return 2;
         }
         var exe = DesktopLauncher.Find(
             [Path.GetDirectoryName(Environment.ProcessPath), AppContext.BaseDirectory], File.Exists);
         if (exe is null)
         {
-            stderr.WriteLine($"{DesktopLauncher.ExeName} was not found next to capataz. Publish src/Capataz.Desktop and put it beside capataz.exe.");
+            stderr.WriteLine(Texts.T("cli-run.desktop.notFound", ("exe", DesktopLauncher.ExeName)));
             return 2;
         }
         // Shell execute: the desktop must not inherit this console's handles, or "capataz desktop | x" would wait for it.
@@ -602,16 +620,16 @@ public sealed class CliRunner(
             using var process = Process.Start(psi);
             if (process is null)
             {
-                stderr.WriteLine($"Could not start {exe}.");
+                stderr.WriteLine(Texts.T("cli-run.desktop.couldNotStart", ("exe", exe)));
                 return 2;
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            stderr.WriteLine($"Could not start {exe}: {ex.Message}");
+            stderr.WriteLine(Texts.T("cli-run.desktop.couldNotStartReason", ("exe", exe), ("message", ex.Message)));
             return 2;
         }
-        stdout.WriteLine($"Desktop app started ({exe}).");
+        stdout.WriteLine(Texts.T("cli-run.desktop.started", ("exe", exe)));
         return 0;
     }
 
@@ -619,11 +637,11 @@ public sealed class CliRunner(
     {
         if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
         {
-            stdout.WriteLine("Server is not running.");
+            stdout.WriteLine(Texts.T("cli-run.server.notRunning"));
             return 0;
         }
         await client.StopAsync(ct).ConfigureAwait(false);
-        stdout.WriteLine("Server stopping.");
+        stdout.WriteLine(Texts.T("cli-run.server.stopping"));
         return 0;
     }
 
@@ -643,14 +661,14 @@ public sealed class CliRunner(
     private async Task<int> RestartAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Has("now") && args.Has("wait"))
-            return Usage("Use either --now or --wait.");
+            return Usage(Texts.T("cli-run.restart.nowOrWait"));
 
         if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not { } old)
         {
             if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
                 return 2;
             if (await client.TryHealthAsync(ct).ConfigureAwait(false) is { } started)
-                stdout.WriteLine($"Server running: pid {started.Pid} at {client.BaseUri}.");
+                stdout.WriteLine(Texts.T("cli-run.restart.running", ("pid", started.Pid), ("url", client.BaseUri)));
             return 0;
         }
 
@@ -661,7 +679,7 @@ public sealed class CliRunner(
         }
         catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.InternalServerError)
         {
-            stderr.WriteLine($"The server could not start its replacement ({ex.Message}); the current one (pid {old.Pid}) keeps running with the old config.");
+            stderr.WriteLine(Texts.T("cli-run.restart.replacementFailed", ("message", ex.Message), ("pid", old.Pid)));
             return 1;
         }
 
@@ -669,15 +687,15 @@ public sealed class CliRunner(
         switch (Prop(result, "status"))
         {
             case "restarting":
-                stdout.WriteLine($"Restarting the server (pid {old.Pid}).");
+                stdout.WriteLine(Texts.T("cli-run.restart.restarting", ("pid", old.Pid)));
                 if (running > 0)
-                    stdout.WriteLine($"  {running} running job(s) get up to about 30 s to stop; resume an interrupted one with 'capataz resume <id>'.");
+                    stdout.WriteLine(Texts.T("cli-run.restart.jobsStopping", ("n", running)));
                 break;
             case "waiting":
-                stdout.WriteLine($"Waiting for the running jobs to finish ({running} running). Ctrl+C stops following; the restart stays scheduled.");
+                stdout.WriteLine(Texts.T("cli-run.restart.waiting", ("n", running)));
                 break;
             default:
-                stderr.WriteLine("The server did not accept the restart.");
+                stderr.WriteLine(Texts.T("cli-run.restart.notAccepted"));
                 return 1;
         }
         return await WaitForRestartAsync(client, old.Pid, Prop(result, "status") == "waiting" ? running : 0, ct).ConfigureAwait(false);
@@ -695,14 +713,14 @@ public sealed class CliRunner(
             var health = await client.TryHealthAsync(ct).ConfigureAwait(false);
             if (health is not null && health.Pid != oldPid)
             {
-                stdout.WriteLine($"Server restarted: pid {health.Pid} at {client.BaseUri}.");
+                stdout.WriteLine(Texts.T("cli-run.restart.restarted", ("pid", health.Pid), ("url", client.BaseUri)));
                 return 0;
             }
             if (waitingFor > 0)
             {
                 var running = health is null ? 0 : health.RunningJobs ?? waitingFor;
                 if (running != waitingFor && running > 0)
-                    stdout.WriteLine($"  {running} running");
+                    stdout.WriteLine(Texts.T("cli-run.restart.stillRunning", ("n", running)));
                 waitingFor = running;
                 deadline = DateTime.UtcNow + RestartTimeout;
             }
@@ -710,8 +728,8 @@ public sealed class CliRunner(
             {
                 var serverLog = Path.Combine(Path.GetDirectoryName(Doctor.ConfigPath(DataDirectory))!, "logs", "server.log");
                 stderr.WriteLine(health is null
-                    ? $"The new server did not answer in time. See {serverLog}."
-                    : $"The old server (pid {oldPid}) is still running with the old config. See {serverLog}.");
+                    ? Texts.T("cli-run.restart.newNoAnswer", ("log", serverLog))
+                    : Texts.T("cli-run.restart.oldRunning", ("pid", oldPid), ("log", serverLog)));
                 return 1;
             }
             await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
@@ -719,8 +737,9 @@ public sealed class CliRunner(
     }
 
     /// <summary>
-    /// <c>capataz update</c>: asks the running server to publish this checkout and restart itself (the updater is a
-    /// child of the server, so it survives the restart), or runs the updater directly when no server answers.
+    /// <c>capataz update</c>: asks the running server to publish this checkout (or, without one, install the latest
+    /// release package) and restart itself (the updater is detached from the server, so it survives the restart), or runs
+    /// the updater directly when no server answers.
     /// </summary>
     private async Task<int> UpdateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
@@ -732,60 +751,186 @@ public sealed class CliRunner(
         {
             if (Updater.ReadProgress(dataDirectory) is not { } recorded)
             {
-                stdout.WriteLine("No update has run yet.");
+                stdout.WriteLine(Texts.T("cli-run.update.none"));
                 return 0;
             }
-            stdout.WriteLine($"Update {recorded.Phase}: {recorded.Message}");
-            stdout.WriteLine($"  log: {recorded.Log ?? Updater.LogPath(dataDirectory)}");
+            stdout.WriteLine(Texts.T("cli-run.update.status", ("phase", recorded.Phase), ("message", recorded.Message)));
+            stdout.WriteLine(Texts.T("cli-run.log", ("path", recorded.Log ?? Updater.LogPath(dataDirectory))));
             return recorded.Phase == "failed" ? 1 : 0;
         }
 
-        if (!OperatingSystem.IsWindows())
-        {
-            stderr.WriteLine("The updater publishes win-x64 with a PowerShell script; it is Windows only.");
-            return 2;
-        }
+        var channel = args.Get("channel")?.Trim().ToLowerInvariant();
+        if (channel is not null && channel is not (UpdateChannel.Stable or UpdateChannel.Beta))
+            return Usage(Texts.T("cli-run.update.channel"));
+        if (args.Has("rollback") && (args.Get("version") is not null || args.Has("check")))
+            return Usage(Texts.T("cli-run.update.rollback"));
+
+        if (args.Has("check"))
+            return await CheckUpdateAsync(args, client, channel, ct).ConfigureAwait(false);
 
         // A status file left by an earlier run must not count as this update finishing.
         var requestedAt = DateTime.UtcNow;
 
-        var repo = args.Get("repo") ?? Updater.FindCheckout(WorkingDirectory);
+        // Off Windows only the installed package updates: a clone in the current folder is not the target.
+        var repo = args.Get("repo") ?? (OperatingSystem.IsWindows() ? Updater.FindCheckout(WorkingDirectory) : null);
 
         if (await client.TryHealthAsync(ct).ConfigureAwait(false) is null)
         {
             if (!Updater.TryResolve(
-                    repo, args.Get("install-dir"), BaseConfig.BuildRepoRoot(), dataDirectory, out var target, out var error))
+                    repo, args.Get("install-dir"), BaseConfig.BuildRepoRoot(), dataDirectory, out var target, out var error,
+                    binaryDirectory: Path.GetDirectoryName(Environment.ProcessPath)))
             {
-                stderr.WriteLine($"Error: {error}");
+                stderr.WriteLine(Texts.T("cli-run.error", ("message", error)));
                 return 2;
             }
-            if (!Updater.Launch(target, dataDirectory, out var launchError))
+            if (!Updater.Launch(
+                    target, dataDirectory, out var launchError, client.BaseUri.ToString().TrimEnd('/'), channel ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get()),
+                    args.Get("version"), args.Has("rollback"), args.Has("force")))
             {
-                stderr.WriteLine($"Error: {launchError}");
+                stderr.WriteLine(Texts.T("cli-run.error", ("message", launchError)));
                 return 2;
             }
-            stdout.WriteLine($"Server is not running at {client.BaseUri}; the update runs in the background.");
-            stdout.WriteLine($"  log: {Updater.LogPath(dataDirectory)}");
+            stdout.WriteLine(Texts.T("cli-run.update.background", ("url", client.BaseUri)));
+            stdout.WriteLine(Texts.T("cli-run.log", ("path", Updater.LogPath(dataDirectory))));
             return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
         }
 
-        var result = await client.TriggerUpdateAsync(!args.Has("now"), repo, args.Get("install-dir"), ct).ConfigureAwait(false);
+        var result = await client.TriggerUpdateAsync(
+            !args.Has("now"), repo, args.Get("install-dir"), ct, channel, args.Get("version"), args.Has("rollback"), args.Has("force")).ConfigureAwait(false);
         var status = Prop(result, "status");
         var running = result.TryGetProperty("runningJobs", out var count) && count.TryGetInt32(out var n) ? n : 0;
         switch (status)
         {
             case "updating":
-                stdout.WriteLine("Update started: the server publishes its checkout, then restarts.");
+                stdout.WriteLine(Texts.T("cli-run.update.started"));
                 break;
             case "waiting":
-                stdout.WriteLine($"Update scheduled: it starts when the running jobs finish ({running} running).");
+                stdout.WriteLine(Texts.T("cli-run.update.scheduled", ("n", running)));
                 break;
             default:
-                stderr.WriteLine("The server did not start the update.");
+                stderr.WriteLine(Texts.T("cli-run.update.notStarted"));
                 return 1;
         }
-        stdout.WriteLine($"  log: {Updater.LogPath(dataDirectory)}");
+        stdout.WriteLine(Texts.T("cli-run.log", ("path", Updater.LogPath(dataDirectory))));
         return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>Internal <c>update --apply-detached</c>: the copied executable applies the package update.</summary>
+    private async Task<int> ApplyDetachedAsync(CliArgs args, CancellationToken ct)
+    {
+        var installDir = args.Get("install-dir");
+        var dataDir = args.Get("data-dir");
+        if (string.IsNullOrWhiteSpace(installDir) || string.IsNullOrWhiteSpace(dataDir))
+            return Usage(Texts.T("cli-run.update.applyNeeds"));
+        var request = new UpdateRequest(
+            installDir, dataDir, args.Get("url") ?? Updater.DefaultServerUrl, args.Get("channel") ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get()),
+            args.Get("version"), args.Has("rollback"), args.Has("force"), args.Get("package-file"));
+        return await UpdateApplier.RunAsync(request, ct).ConfigureAwait(false);
+    }
+
+    /// <summary><c>capataz update --check</c>: prints the installed version and the newest release of the channel.</summary>
+    private async Task<int> CheckUpdateAsync(CliArgs args, CapatazClient client, string? channel, CancellationToken ct)
+    {
+        var current = CurrentVersion.Get();
+        channel ??= (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false))?.Channel ?? UpdateOptions.DefaultChannelFor(CurrentVersion.Get());
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Capataz-Update");
+        var latest = args.Get("version") is { } fixedVersion
+            ? await new ReleaseFeed(http).ByVersionAsync(fixedVersion, ct).ConfigureAwait(false)
+            : await new ReleaseFeed(http).LatestAsync(channel, ct).ConfigureAwait(false);
+        stdout.WriteLine(Texts.T("cli-run.update.installed", ("version", current)));
+        if (latest is null)
+        {
+            stdout.WriteLine(Texts.T("cli-run.update.latestNone", ("channel", channel)));
+            return 0;
+        }
+        stdout.WriteLine(Texts.T("cli-run.update.latest", ("channel", channel), ("version", latest.Version)));
+        stdout.WriteLine(SemVersion.Compare(latest.Version, current) > 0
+            ? Texts.T("cli-run.update.newer")
+            : Texts.T("cli-run.update.upToDate"));
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>capataz uninstall [--keep-data] [--yes]</c>: confirms, stops the server and the desktop, then removes the
+    /// installation (<see cref="Uninstaller"/>).
+    /// </summary>
+    private async Task<int> UninstallAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var processPath = Environment.ProcessPath;
+        var installDir = processPath is null ? null : Path.GetDirectoryName(processPath);
+        if (string.IsNullOrEmpty(installDir) || string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            stderr.WriteLine(Texts.T("cli-run.uninstall.onlyInstalled"));
+            return 2;
+        }
+        var dataDirectory = DataDirectory
+                            ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
+                            ?? Capataz.Core.DataPaths.DefaultRoot();
+        var keepData = args.Has("keep-data");
+
+        if (!args.Has("yes"))
+        {
+            stdout.WriteLine(Texts.T(keepData ? "cli-run.uninstall.keepData" : "cli-run.uninstall.withData", ("dir", installDir), ("data", dataDirectory)));
+            stdout.Write(Texts.T("cli-run.uninstall.confirm"));
+            var answer = (Input ?? Console.In).ReadLine()?.Trim().ToLowerInvariant();
+            if (answer is not ("s" or "sim" or "y" or "yes"))
+            {
+                stdout.WriteLine(Texts.T("cli-run.uninstall.cancelled"));
+                return 1;
+            }
+        }
+
+        if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+        {
+            stdout.WriteLine(Texts.T("cli-run.uninstall.stopping"));
+            try { await client.StopAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is ApiException or HttpRequestException) { }
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (await client.TryHealthAsync(ct).ConfigureAwait(false) is not null)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    stderr.WriteLine(Texts.T("cli-run.uninstall.didNotStop"));
+                    return 1;
+                }
+                await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
+            }
+        }
+        StopDesktop(installDir);
+
+        var plan = new Uninstaller(new Capataz.Cli.Install.UserEnvironment()).Run(installDir, dataDirectory, keepData);
+        stdout.WriteLine(plan.Removed.Count > 0
+            ? Texts.T("cli-run.uninstall.removed", ("items", string.Join(", ", plan.Removed)))
+            : Texts.T("cli-run.uninstall.nothing"));
+        if (plan.InstallDirScheduled)
+            stdout.WriteLine(Texts.T(plan.DataRemoved ? "cli-run.uninstall.folderWithData" : "cli-run.uninstall.folder", ("dir", installDir)));
+        if (plan.Note is not null)
+            stdout.WriteLine(plan.Note);
+        return 0;
+    }
+
+    private static void StopDesktop(string installDir)
+    {
+        var name = OperatingSystem.IsWindows() ? "capataz-desktop.exe" : "capataz-desktop";
+        var exe = Path.Combine(installDir, name);
+        // Only the desktop of this installation: another copy (a checkout build, say) stays open.
+        var running = UpdateApplier.DesktopProcesses(installDir);
+        try
+        {
+            if (running.Count == 0 || !File.Exists(exe))
+                return;
+            ServerBootstrap.StartDetached(exe, ["--quit"], installDir);
+            foreach (var p in running)
+            {
+                try { p.WaitForExit(10_000); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            }
+        }
+        finally
+        {
+            foreach (var p in running) p.Dispose();
+        }
     }
 
     /// <summary>Follows the status file and the new <c>/health</c> until the server that comes back answers.</summary>
@@ -800,7 +945,9 @@ public sealed class CliRunner(
             UpdateProgress? progress = null;
             try
             {
-                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt)
+                // File times are coarser than DateTime.UtcNow: a status written just after the request can carry an
+                // earlier time, so allow 2 s.
+                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt.AddSeconds(-2))
                     progress = Updater.ReadProgress(dataDirectory);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -814,21 +961,29 @@ public sealed class CliRunner(
             }
             if (progress?.Phase == "failed")
             {
-                stderr.WriteLine($"Update failed. See {progress.Log ?? Updater.LogPath(dataDirectory)}.");
+                stderr.WriteLine(Texts.T("cli-run.update.failed", ("log", progress.Log ?? Updater.LogPath(dataDirectory))));
+                return 1;
+            }
+            if (progress?.Phase == "cancelled")
+            {
+                stderr.WriteLine(Texts.T("cli-run.update.cancelled"));
                 return 1;
             }
 
             var health = await client.TryHealthAsync(ct).ConfigureAwait(false);
+            // "done" without a server answering: the version was already the newest and nothing was started.
+            if (health is null && progress?.Phase == "done")
+                return 0;
             if (health is not null && (downSeen || progress?.Phase == "done"))
             {
-                stdout.WriteLine($"Server updated and running: {health.Version} (pid {health.Pid}) at {client.BaseUri}.");
+                stdout.WriteLine(Texts.T("cli-run.update.done", ("version", health.Version), ("pid", health.Pid), ("url", client.BaseUri)));
                 return 0;
             }
             if (health is null)
                 downSeen = true;
             await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
         }
-        stderr.WriteLine($"The update did not finish in time. See {last?.Log ?? Updater.LogPath(dataDirectory)}.");
+        stderr.WriteLine(Texts.T("cli-run.update.timeout", ("log", last?.Log ?? Updater.LogPath(dataDirectory))));
         return 1;
     }
 
@@ -846,10 +1001,12 @@ public sealed class CliRunner(
         {
             if (await client.TryHealthAsync(ct).ConfigureAwait(false) is not { } health)
             {
-                stderr.WriteLine($"Server is not running at {client.BaseUri}.");
+                stderr.WriteLine(Texts.T("cli-run.server.notRunningAt", ("url", client.BaseUri)));
                 return 2;
             }
             Reports.WriteHealth(stdout, health);
+            if (await client.TryUpdateAvailableAsync(ct).ConfigureAwait(false) is { Available: true, Latest: { } latest })
+                stdout.WriteLine(Texts.T("cli-run.status.versionAvailable", ("version", latest)));
             return 0;
         }
         Reports.WriteJobDetail(stdout, await client.GetJobAsync(args.Positionals[0], ct).ConfigureAwait(false));
@@ -858,38 +1015,39 @@ public sealed class CliRunner(
 
     private async Task<int> DiffAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 1) return Usage("diff needs a job id.");
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "diff")));
         stdout.Write(await client.GetJobDiffAsync(args.Positionals[0], ct).ConfigureAwait(false));
         return 0;
     }
 
     private async Task<int> ResumeAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 1) return Usage("resume needs a job id.");
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "resume")));
         var state = await client.ResumeJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
-        stdout.WriteLine($"Job {state.Id}: resumed ({state.CompletedSubtasks.Count} of {state.Subtasks.Count} subtasks kept).");
+        stdout.WriteLine(Texts.T("cli-run.resume.resumed", ("id", state.Id), ("done", state.CompletedSubtasks.Count), ("total", state.Subtasks.Count)));
         return await FollowJobAsync(client, state.Id, ct, state.LastEventId).ConfigureAwait(false);
     }
 
     private async Task<int> SyncAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 1) return Usage("sync needs a job id.");
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "sync")));
         var result = await client.SyncBaseAsync(args.Positionals[0], ct).ConfigureAwait(false);
-        stdout.WriteLine($"Sync ({result.Status}){(result.Repaired ? " [repaired]" : "")}: {result.Reason ?? ""}".TrimEnd());
+        stdout.WriteLine(Texts.T("cli-run.sync.result", ("status", result.Status),
+            ("repaired", result.Repaired ? Texts.T("cli-run.sync.repaired") : ""), ("reason", result.Reason ?? "")).TrimEnd());
         return result.Status is SyncStatuses.Ok or SyncStatuses.AlreadyUpToDate ? 0 : 1;
     }
 
     private async Task<int> CancelAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 1) return Usage("cancel needs a job id.");
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "cancel")));
         await client.CancelJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
-        stdout.WriteLine($"Job {args.Positionals[0]}: cancel requested.");
+        stdout.WriteLine(Texts.T("cli-run.cancel.requested", ("id", args.Positionals[0])));
         return 0;
     }
 
     private async Task<int> SteerAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count < 2) return Usage("steer needs a job id and the correction text.");
+        if (args.Positionals.Count < 2) return Usage(Texts.T("cli-run.steer.needs"));
         var text = string.Join(' ', args.Positionals.Skip(1));
         var result = await client.SteerAsync(args.Positionals[0], args.Get("subtask"), text, ct).ConfigureAwait(false);
         stdout.WriteLine($"Job {args.Positionals[0]}: {DescribeSteer(result)}");
@@ -904,40 +1062,45 @@ public sealed class CliRunner(
             && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
         var how = Str(result, "method") switch
         {
-            "turn_interrupt" => "the turn was interrupted and continues with the correction",
-            "session_cancel" => "the prompt was cancelled and continues with the correction",
-            "restart" => "the worker restarts in the same worktree with the correction",
-            var other => other ?? "sent",
+            "turn_interrupt" => Texts.T("cli-run.steer.turnInterrupt"),
+            "session_cancel" => Texts.T("cli-run.steer.sessionCancel"),
+            "restart" => Texts.T("cli-run.steer.restart"),
+            var other => other ?? Texts.T("cli-run.steer.other"),
         };
-        return $"correction sent to subtask {Str(result, "subtaskId")}: {how}.";
+        return Texts.T("cli-run.steer.sent", ("subtask", Str(result, "subtaskId")), ("how", how));
     }
 
     private async Task<int> ReviewAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 2) return Usage("review needs a job id and a verdict (correct, wrong or partial).");
+        if (args.Positionals.Count != 2) return Usage(Texts.T("cli-run.review.needs"));
         if (ReviewVerdicts.Parse(args.Positionals[1]) is not { } verdict)
-            return Usage($"Unknown verdict '{args.Positionals[1]}': use correct, wrong or partial (certo, errado, parcial).");
+            return Usage(Texts.T("cli-run.review.unknownVerdict", ("verdict", args.Positionals[1])));
         await client.ReviewJobAsync(args.Positionals[0], verdict, args.Get("note"), ct).ConfigureAwait(false);
-        stdout.WriteLine($"Job {args.Positionals[0]}: reviewed as {verdict}.");
+        stdout.WriteLine(Texts.T("cli-run.review.done", ("id", args.Positionals[0]), ("verdict", verdict)));
         return 0;
     }
 
     private async Task<int> StatsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (!TryParseDate(args.Get("from"), out var from)) return Usage($"Invalid --from date '{args.Get("from")}' (use yyyy-MM-dd).");
-        if (!TryParseDate(args.Get("to"), out var to)) return Usage($"Invalid --to date '{args.Get("to")}' (use yyyy-MM-dd).");
+        if (!TryParseDate(args.Get("from"), out var from)) return Usage(Texts.T("cli-run.stats.invalidDate", ("option", "--from"), ("value", args.Get("from"))));
+        if (!TryParseDate(args.Get("to"), out var to)) return Usage(Texts.T("cli-run.stats.invalidDate", ("option", "--to"), ("value", args.Get("to"))));
         // A bare date for --to means "through that day".
         if (to is { } end && args.Get("to") is { Length: <= 10 })
             to = end.AddDays(1);
         if (args.Has("repairs"))
         {
             var arms = await client.GetRepairStatsAsync(ct).ConfigureAwait(false);
-            stdout.WriteLine("Reparos recentes por worker e gatilho (sucesso, intervalo de Wilson, custo médio, custo por reparo que funcionou):");
+            stdout.WriteLine(Texts.T("cli-run.repairs.header"));
             foreach (var a in arms)
-                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"  {a.Worker} / {a.Trigger} (degrau {a.Rung}): {a.Successes}/{a.Attempts}, {Percent(a.Rate)} [{Percent(a.WilsonLow)}-{Percent(a.WilsonHigh)}], US$ {a.MeanCostUsd:0.0000}, {(a.CostPerSuccessUsd is { } c ? $"US$ {c:0.0000}" : "nenhum funcionou")}"));
+                stdout.WriteLine(Texts.T("cli-run.repairs.row",
+                    ("worker", a.Worker), ("trigger", a.Trigger), ("rung", a.Rung), ("successes", a.Successes), ("attempts", a.Attempts),
+                    ("rate", Percent(a.Rate)), ("low", Percent(a.WilsonLow)), ("high", Percent(a.WilsonHigh)),
+                    ("cost", Num(a.MeanCostUsd, "0.0000")),
+                    ("perSuccess", a.CostPerSuccessUsd is { } c
+                        ? Texts.T("cli-run.repairs.cost", ("cost", Num(c, "0.0000")))
+                        : Texts.T("cli-run.repairs.noneWorked"))));
             if (arms.Count == 0)
-                stdout.WriteLine("  nenhum reparo no período");
+                stdout.WriteLine(Texts.T("cli-run.repairs.none"));
         }
         else if (args.Has("trajectory"))
             WriteTrajectory(await client.GetTrajectoryReportAsync(
@@ -947,7 +1110,7 @@ public sealed class CliRunner(
         else if (args.Has("quota-weights"))
         {
             if (!QuotaWindows.TryParse(args.Get("window"), out var window))
-                return Usage($"Invalid --window '{args.Get("window")}' (use 5h or 7d).");
+                return Usage(Texts.T("cli-run.stats.invalidWindow", ("value", args.Get("window"))));
             return WriteQuotaWeights(await client.GetQuotaWeightsAsync(window, ct).ConfigureAwait(false));
         }
         else if (args.Has("advisor"))
@@ -957,132 +1120,184 @@ public sealed class CliRunner(
         return 0;
     }
 
+    /// <summary>
+    /// <c>capataz errors [--since &lt;N&gt;d] [--worker &lt;name>] [--origin &lt;source>]</c>: failures of the last N days (default 7), grouped by category,
+    /// with their examples. Optional filters by worker name and origin source.
+    /// </summary>
+    private async Task<int> ErrorsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var days = 7;
+        if (args.Get("since") is { } since && !TryParseDays(since, out days))
+            return Usage(Texts.T("cli-run.errors.invalidSince", ("value", since)));
+
+        var worker = args.Get("worker");
+        var origin = args.Get("origin");
+
+        var report = await client.GetErrorsAsync(days, worker, origin, ct).ConfigureAwait(false);
+        if (report.Total == 0)
+        {
+            stdout.WriteLine(Texts.T("cli-run.errors.none", ("days", report.Days)));
+            return 0;
+        }
+
+        stdout.WriteLine(Texts.Plural("cli-run.errors.header", report.Total, ("days", report.Days)));
+        foreach (var category in report.Categories)
+        {
+            stdout.WriteLine($"{category.Category}  {category.Count}");
+            foreach (var example in category.Examples)
+                stdout.WriteLine($"  {example.JobId}  {example.Reason}");
+        }
+        return 0;
+    }
+
+    private static bool TryParseDays(string raw, out int days)
+    {
+        days = 0;
+        var text = raw.Trim();
+        return text.Length >= 2 && text.EndsWith('d')
+            && int.TryParse(text[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out days)
+            && days > 0;
+    }
+
     private void WriteTrajectory(TrajectoryReport r)
     {
         var rules = new List<string>();
-        if (r.MaxCallsWithoutFileChange > 0) rules.Add($"{r.MaxCallsWithoutFileChange} chamadas sem mudar arquivo");
-        if (r.MaxRepeatedCall > 0) rules.Add($"mesma chamada {r.MaxRepeatedCall}x");
-        if (r.MaxRepeatedError > 0) rules.Add($"mesmo erro {r.MaxRepeatedError}x");
-        stdout.WriteLine($"Trajetória ({(r.EarlyEscalate ? "ligada" : "modo sombra")}; regra: {(rules.Count == 0 ? "nenhuma" : string.Join(" ou ", rules))}):");
-        stdout.WriteLine($"  {r.Runs} execuções com trajetória: {r.Failed} falharam, {r.Succeeded} deram certo"
-            + (r.WithoutTrajectory > 0 ? $" ({r.WithoutTrajectory} sem chamadas de ferramenta no log, fora da conta)" : ""));
-        stdout.WriteLine($"  dispararia em {r.FlaggedFailed}/{r.Failed} que falharam (acertos; {r.CallsSaved} chamadas poupadas)"
-            + $" e em {r.FlaggedSucceeded}/{r.Succeeded} que deram certo (falsos positivos)");
+        if (r.MaxCallsWithoutFileChange > 0) rules.Add(Texts.T("cli-run.trajectory.ruleNoChange", ("n", r.MaxCallsWithoutFileChange)));
+        if (r.MaxRepeatedCall > 0) rules.Add(Texts.T("cli-run.trajectory.ruleCall", ("n", r.MaxRepeatedCall)));
+        if (r.MaxRepeatedError > 0) rules.Add(Texts.T("cli-run.trajectory.ruleError", ("n", r.MaxRepeatedError)));
+        stdout.WriteLine(Texts.T("cli-run.trajectory.header",
+            ("mode", Texts.T(r.EarlyEscalate ? "cli-run.trajectory.on" : "cli-run.trajectory.shadow")),
+            ("rules", rules.Count == 0 ? Texts.T("cli-run.trajectory.noRule") : string.Join(Texts.T("cli-run.trajectory.or"), rules))));
+        stdout.WriteLine(Texts.T("cli-run.trajectory.runs", ("runs", r.Runs), ("failed", r.Failed), ("succeeded", r.Succeeded))
+            + (r.WithoutTrajectory > 0 ? Texts.T("cli-run.trajectory.without", ("n", r.WithoutTrajectory)) : ""));
+        stdout.WriteLine(Texts.T("cli-run.trajectory.wouldFire",
+            ("flaggedFailed", r.FlaggedFailed), ("failed", r.Failed), ("saved", r.CallsSaved),
+            ("flaggedSucceeded", r.FlaggedSucceeded), ("succeeded", r.Succeeded)));
         if (r.Escalated > 0)
-            stdout.WriteLine($"  {r.Escalated} execução(ões) já escaladas pela regra (fora da conta)");
+            stdout.WriteLine(Texts.T("cli-run.trajectory.escalated", ("n", r.Escalated)));
         foreach (var f in r.Flags)
-            stdout.WriteLine($"  {(f.Succeeded ? "FP" : "ok")} {f.TaskId} ({f.Worker}): na chamada {f.RuleAt} de {f.ToolCalls}: {f.Rule}");
+            stdout.WriteLine(Texts.T("cli-run.trajectory.flag",
+                ("mark", f.Succeeded ? "FP" : "ok"), ("task", f.TaskId), ("worker", f.Worker),
+                ("at", f.RuleAt), ("calls", f.ToolCalls), ("rule", f.Rule)));
     }
 
     private void WriteDuels(DuelReport r)
     {
-        stdout.WriteLine($"Duelos: {r.Duels} registrados");
+        stdout.WriteLine(Texts.T("cli-run.duels.header", ("n", r.Duels)));
         foreach (var s in r.Global)
-            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"  {s.Worker}: escore {s.Score:0.000} (chance de vencer um worker médio {Percent(s.Score / (s.Score + 1))}), {s.Wins}/{s.Duels} vitórias"));
+            stdout.WriteLine(Texts.T("cli-run.duels.row",
+                ("worker", s.Worker), ("score", Num(s.Score, "0.000")), ("chance", Percent(s.Score / (s.Score + 1))),
+                ("wins", s.Wins), ("duels", s.Duels)));
         foreach (var (kind, scores) in r.ByKind.OrderBy(k => k.Key, StringComparer.Ordinal))
         {
             if (scores.Count == 0) continue;
-            stdout.WriteLine($"  por tipo de tarefa ({kind}): " + string.Join(", ", scores.Select(s =>
-                string.Create(CultureInfo.InvariantCulture, $"{s.Worker} {s.Score:0.000}"))));
+            stdout.WriteLine(Texts.T("cli-run.duels.byKind", ("kind", kind),
+                ("scores", string.Join(", ", scores.Select(s => $"{s.Worker} {Num(s.Score, "0.000")}")))));
         }
         if (r.Duels == 0)
-            stdout.WriteLine("  nenhum duelo (ligue Capataz:Duel:Enabled; só roda com cota ociosa)");
+            stdout.WriteLine(Texts.T("cli-run.duels.none"));
     }
 
     private void WriteAdvisor(AdvisorReport r)
     {
-        stdout.WriteLine($"Assessor: {r.Decisions} decisões, concordância {r.Agreed}/{r.Decisions} ({Percent(r.Rate)})");
-        stdout.WriteLine($"  claude sugerido sobre worker mais barato: {r.ClaudeOverCheap}");
+        stdout.WriteLine(Texts.T("cli-run.advisor.header", ("decisions", r.Decisions), ("agreed", r.Agreed), ("rate", Percent(r.Rate))));
+        stdout.WriteLine(Texts.T("cli-run.advisor.claudeOverCheap", ("n", r.ClaudeOverCheap)));
         if (r.ByRule.Count > 0)
         {
-            stdout.WriteLine("  por regra:");
+            stdout.WriteLine(Texts.T("cli-run.advisor.byRule"));
             foreach (var rule in r.ByRule)
                 stdout.WriteLine($"    {rule.Rule}: {rule.Agreed}/{rule.Decisions}");
         }
         if (r.Divergences.Count > 0)
         {
-            stdout.WriteLine("  divergências (sugerido -> escolhido):");
+            stdout.WriteLine(Texts.T("cli-run.advisor.divergences"));
             foreach (var d in r.Divergences)
                 stdout.WriteLine($"    {d.At.UtcDateTime:yyyy-MM-dd} {d.JobId}: {d.Suggested} -> {d.Chosen} [{d.Rule}]");
         }
-        stdout.WriteLine($"pronto para ligar: {(r.ReadyToEnable ? "sim" : "não")} " +
-            $"(critério: {AdvisorReportService.MinDecisions}+ decisões, concordância de {Percent(AdvisorReportService.MinRate)} ou mais " +
-            "e nenhum claude sobre worker mais barato)");
+        stdout.WriteLine(Texts.T("cli-run.advisor.ready",
+            ("answer", Texts.T(r.ReadyToEnable ? "cli-run.advisor.yes" : "cli-run.advisor.no")),
+            ("decisions", AdvisorReportService.MinDecisions), ("rate", Percent(AdvisorReportService.MinRate))));
         if (r.OffPolicy is { } offPolicy)
             WriteOffPolicy(offPolicy);
         if (r.KnnPrior is { } knn)
             WriteKnnPrior(knn);
         if (r.PlanTrial is { Count: > 0 } trial)
         {
-            stdout.WriteLine("Teste do lead em job pequeno (sucesso, intervalo de Wilson, custo médio, tempo mediano, reescalados):");
+            stdout.WriteLine(Texts.T("cli-run.trial.plan"));
             foreach (var arm in trial)
-                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"  {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
+                stdout.WriteLine("  " + PlanTrialRow(arm));
             if (trial.Sum(a => a.N) < 60)
-                stdout.WriteLine("  aviso: menos de 60 jobs sorteados; diferenças abaixo de uns 20 pontos ainda não se distinguem do acaso");
+                stdout.WriteLine(Texts.T("cli-run.trial.planSmall"));
         }
         if (r.PlanTrialBySignals is { Count: > 0 } bySignals)
         {
-            stdout.WriteLine("  por sinais de pular plano (+signals = pedido curto, projeto conhecido e sem dependência nova):");
+            stdout.WriteLine(Texts.T("cli-run.trial.bySignals"));
             foreach (var arm in bySignals)
-                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"    {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s, {arm.Escalated} reescalados"));
+                stdout.WriteLine("    " + PlanTrialRow(arm));
         }
         if (r.ExplorerTrial is { Count: > 0 } explorer)
         {
-            stdout.WriteLine("Teste do explorador antes do lead (aprovação, intervalo de Wilson, custo e turnos médios do lead, tokens de entrada, custo do explorador):");
+            stdout.WriteLine(Texts.T("cli-run.trial.explorer"));
             foreach (var arm in explorer)
-                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"  {arm.Arm}: n={arm.N}, {Percent(arm.ApprovedRate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], lead US$ {arm.MeanLeadCostUsd:0.0000}, {arm.MeanLeadTurns:0.0} turnos, {arm.MeanLeadInputTokens:0} tokens, explorador US$ {arm.MeanExplorerCostUsd:0.0000} (propensão média {arm.MeanPropensity:0.00})"));
+                stdout.WriteLine(Texts.T("cli-run.trial.explorerRow",
+                    ("arm", arm.Arm), ("n", arm.N), ("rate", Percent(arm.ApprovedRate)),
+                    ("low", Percent(arm.WilsonLow)), ("high", Percent(arm.WilsonHigh)),
+                    ("leadCost", Num(arm.MeanLeadCostUsd, "0.0000")), ("turns", Num(arm.MeanLeadTurns, "0.0")),
+                    ("tokens", Num(arm.MeanLeadInputTokens, "0")), ("explorerCost", Num(arm.MeanExplorerCostUsd, "0.0000")),
+                    ("propensity", Num(arm.MeanPropensity, "0.00"))));
             if (explorer.Sum(a => a.N) < 20)
-                stdout.WriteLine("  aviso: menos de 20 jobs planejados no teste; ainda é cedo para comparar os braços");
+                stdout.WriteLine(Texts.T("cli-run.trial.explorerSmall"));
         }
     }
 
+    private static string PlanTrialRow(PlanTrialArm arm) =>
+        Texts.T("cli-run.trial.planRow",
+            ("arm", arm.Arm), ("n", arm.N), ("rate", Percent(arm.Rate)), ("low", Percent(arm.WilsonLow)), ("high", Percent(arm.WilsonHigh)),
+            ("cost", Num(arm.MeanCostUsd, "0.0000")), ("seconds", Num(arm.MedianSeconds, "0")), ("escalated", arm.Escalated));
+
     private void WriteOffPolicy(OffPolicyReport r)
     {
-        stdout.WriteLine($"Off-policy: {r.Logged} decisões aplicadas pelo bandit");
-        stdout.WriteLine("  por braço (sucesso, intervalo de Wilson, custo médio):");
+        stdout.WriteLine(Texts.T("cli-run.offPolicy.header", ("n", r.Logged)));
+        stdout.WriteLine(Texts.T("cli-run.offPolicy.byArm"));
         foreach (var arm in r.Arms)
-            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"    {arm.Arm}: n={arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}"));
-        stdout.WriteLine("  estimativas por política (SNIPS, DR, ESS):");
+            stdout.WriteLine(Texts.T("cli-run.offPolicy.armRow",
+                ("arm", arm.Arm), ("n", arm.N), ("rate", Percent(arm.Rate)), ("low", Percent(arm.WilsonLow)), ("high", Percent(arm.WilsonHigh)),
+                ("cost", Num(arm.MeanCostUsd, "0.0000"))));
+        stdout.WriteLine(Texts.T("cli-run.offPolicy.estimates"));
         foreach (var e in r.Estimates)
             stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"    {e.Policy}: SNIPS {e.Snips:0.00}, DR {e.DoublyRobust:0.00}, ESS {e.Ess:0.0}{(e.Ess < OffPolicy.MinEss ? " (!)" : "")}"));
         if (r.Estimates.Any(e => e.Ess < OffPolicy.MinEss))
-            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"  aviso: (!) ESS < {OffPolicy.MinEss:0}, amostra pequena demais para confiar na estimativa"));
+            stdout.WriteLine(Texts.T("cli-run.offPolicy.smallEss", ("min", Num(OffPolicy.MinEss, "0"))));
     }
 
     private void WriteKnnPrior(KnnPriorReport r)
     {
         var s = r.Settings;
-        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Prior kNN do bandit (Router:Bandit:KnnPrior; k={s.K}, peso máximo {s.MaxWeight:0.##}, similaridade mínima {s.MinSimilarity:0.##}): {r.LabelledRuns} execuções rotuladas no histórico"));
+        stdout.WriteLine(Texts.T("cli-run.knn.header",
+            ("k", s.K), ("weight", Num(s.MaxWeight, "0.##")), ("similarity", Num(s.MinSimilarity, "0.##")), ("n", r.LabelledRuns)));
         if (r.BelowGate)
-            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"  aviso: n={r.LabelledRuns} < {r.Gate}, abaixo do mínimo da issue #23; não ligue o prior por estes números"));
+            stdout.WriteLine(Texts.T("cli-run.knn.belowGate", ("n", r.LabelledRuns), ("gate", r.Gate)));
         if (r.Without is { } without && r.With is { } with)
         {
-            stdout.WriteLine($"  off-policy sobre {r.Logged} decisões aplicadas pelo bandit (SNIPS, DR, ESS):");
+            stdout.WriteLine(Texts.T("cli-run.knn.offPolicy", ("n", r.Logged)));
             foreach (var e in new[] { without, with })
                 stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
                     $"    {e.Policy}: SNIPS {e.Snips:0.000}, DR {e.DoublyRobust:0.000}, ESS {e.Ess:0.0}{(e.Ess < OffPolicy.MinEss ? " (!)" : "")}"));
             if (r.Logged < r.Gate)
-                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"    aviso: n={r.Logged} decisões < {r.Gate}; a diferença ainda não se distingue do acaso"));
+                stdout.WriteLine(Texts.T("cli-run.knn.fewDecisions", ("n", r.Logged), ("gate", r.Gate)));
         }
         else
-            stdout.WriteLine("  off-policy: nenhuma decisão aplicada pelo bandit com fim conhecido (sem propensões registradas, SNIPS indisponível)");
-        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"  replay preditivo sobre {r.Replayed} execuções do período (só as anteriores como evidência; menor é melhor):"));
-        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"    Brier: sem kNN {r.BrierWithout:0.0000}, com kNN {r.BrierWith:0.0000}; log-loss: sem {r.LogLossWithout:0.0000}, com {r.LogLossWith:0.0000}"));
-        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"    {r.WithNeighbours} com vizinhos: Brier sem kNN {r.BrierTouchedWithout:0.0000}, com kNN {r.BrierTouchedWith:0.0000}"));
+            stdout.WriteLine(Texts.T("cli-run.knn.noOffPolicy"));
+        stdout.WriteLine(Texts.T("cli-run.knn.replay", ("n", r.Replayed)));
+        stdout.WriteLine(Texts.T("cli-run.knn.scores",
+            ("brierWithout", Num(r.BrierWithout, "0.0000")), ("brierWith", Num(r.BrierWith, "0.0000")),
+            ("lossWithout", Num(r.LogLossWithout, "0.0000")), ("lossWith", Num(r.LogLossWith, "0.0000"))));
+        stdout.WriteLine(Texts.T("cli-run.knn.neighbours",
+            ("n", r.WithNeighbours), ("without", Num(r.BrierTouchedWithout, "0.0000")), ("with", Num(r.BrierTouchedWith, "0.0000"))));
     }
+
+    private static string Num(IFormattable value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
 
     /// <summary>Rounded down, so a rate below the criterion never shows as having reached it.</summary>
     private static string Percent(double rate) =>
@@ -1091,7 +1306,7 @@ public sealed class CliRunner(
     private async Task<int> PairedAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count != 2 || args.Positionals[0] is not ("init" or "run" or "report"))
-            return Usage("Use: paired init <file> | paired run <file> | paired report <set|file>.");
+            return Usage(Texts.T("cli-run.paired.usage"));
         var target = args.Positionals[1];
         var path = Path.GetFullPath(target, WorkingDirectory);
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
@@ -1100,21 +1315,21 @@ public sealed class CliRunner(
         if (args.Positionals[0] == "init")
         {
             if (File.Exists(path))
-                return Usage($"'{target}' already exists.");
+                return Usage(Texts.T("cli-run.paired.exists", ("target", target)));
             var name = args.Get("name") ?? Path.GetFileNameWithoutExtension(path);
             var candidates = await client.GetPairedCandidatesAsync(name, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(path,
                 JsonSerializer.Serialize(candidates, new JsonSerializerOptions(Capataz.Core.CapatazJson.Options) { WriteIndented = true }), ct)
                 .ConfigureAwait(false);
-            stdout.WriteLine($"{candidates.Tasks.Count} tarefas e {candidates.Arms.Count} braços em {path}.");
-            stdout.WriteLine("Revise o arquivo (tarefas, braços, modelos e esforços) antes de 'capataz paired run'.");
+            stdout.WriteLine(Texts.T("cli-run.paired.written", ("tasks", candidates.Tasks.Count), ("arms", candidates.Arms.Count), ("path", path)));
+            stdout.WriteLine(Texts.T("cli-run.paired.review"));
             return 0;
         }
 
         PairedSet? set = null;
         if (File.Exists(path))
             set = JsonSerializer.Deserialize<PairedSet>(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false), Capataz.Core.CapatazJson.Options)
-                ?? throw new InvalidDataException($"'{target}' is not a paired set.");
+                ?? throw new InvalidDataException(Texts.T("cli-run.paired.notSet", ("target", target)));
         if (args.Positionals[0] == "report")
         {
             WritePaired(await client.GetPairedReportAsync(set?.Name ?? target, ct).ConfigureAwait(false));
@@ -1122,12 +1337,12 @@ public sealed class CliRunner(
         }
 
         if (set is null)
-            return Usage($"'{target}' was not found.");
+            return Usage(Texts.T("cli-run.paired.notFound", ("target", target)));
         if (string.IsNullOrWhiteSpace(set.Name) || set.Arms is not { Count: > 0 } || set.Tasks is not { Count: > 0 })
-            return Usage("A paired set needs a name, at least one arm and at least one task.");
+            return Usage(Texts.T("cli-run.paired.needs"));
         if (set.Arms.Select(a => a.Name).Distinct(StringComparer.Ordinal).Count() != set.Arms.Count
             || set.Tasks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != set.Tasks.Count)
-            return Usage("Arm names and task ids must be unique.");
+            return Usage(Texts.T("cli-run.paired.unique"));
 
         var done = args.Has("again")
             ? []
@@ -1149,7 +1364,8 @@ public sealed class CliRunner(
                     var job = await client.CreateJobAsync(new CreateJobRequest(
                         task.Repo, task.Prompt, task.TestCommand, task.BuildCommand, [arm.Worker], task.BaseRef, null,
                         SkipPlan: arm.SkipPlan, EscalateOnFailure: false, Question: false, Model: arm.Model, Effort: arm.Effort,
-                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name)), ct)
+                        Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name),
+                        Origin: new JobOrigin("cli", null, null)), ct)
                         .ConfigureAwait(false);
                     started++;
                     stdout.WriteLine($"{task.Id} / {arm.Name}: job {job.Id}");
@@ -1157,41 +1373,48 @@ public sealed class CliRunner(
                 catch (ApiException ex)
                 {
                     refused++;
-                    stderr.WriteLine($"{task.Id} / {arm.Name}: recusado - {ex.Message}");
+                    stderr.WriteLine(Texts.T("cli-run.paired.refused", ("item", $"{task.Id} / {arm.Name}"), ("message", ex.Message)));
                 }
             }
         }
 
-        stdout.WriteLine($"{started} jobs criados, {skipped} pares já tinham job, {refused} recusados.");
+        stdout.WriteLine(Texts.T("cli-run.paired.summary", ("started", started), ("skipped", skipped), ("refused", refused)));
         if (started > 0 && !args.Has("now"))
-            stdout.WriteLine("São adiáveis: rodam um por vez, quando não houver outro job e a assinatura do braço estiver com cota ociosa.");
+            stdout.WriteLine(Texts.T("cli-run.paired.deferred"));
         return refused > 0 ? 1 : 0;
     }
 
     private void WritePaired(PairedReport r)
     {
-        var c = CultureInfo.InvariantCulture;
-        stdout.WriteLine($"Conjunto pareado {r.Set}: {r.Tasks} tarefas, {r.Pending} execuções ainda sem fim"
-            + (r.Voided > 0 ? $", {r.Voided} anuladas (sem crédito, canceladas ou interrompidas; 'paired run' as repete)" : ""));
+        stdout.WriteLine(Texts.T("cli-run.paired.header", ("set", r.Set), ("tasks", r.Tasks), ("pending", r.Pending))
+            + (r.Voided > 0 ? Texts.T("cli-run.paired.voided", ("n", r.Voided)) : ""));
         if (r.Arms.Count == 0)
             return;
-        stdout.WriteLine("  por braço (sucesso, intervalo de Wilson, custo médio, tempo mediano):");
+        stdout.WriteLine(Texts.T("cli-run.paired.byArm"));
         foreach (var arm in r.Arms)
-            stdout.WriteLine(string.Create(c,
-                $"    {arm.Arm}: {arm.Successes}/{arm.N}, {Percent(arm.Rate)} [{Percent(arm.WilsonLow)}-{Percent(arm.WilsonHigh)}], US$ {arm.MeanCostUsd:0.0000}, {arm.MedianSeconds:0} s{(arm.Unverified > 0 ? $", {arm.Unverified} sem teste" : "")}"));
+            stdout.WriteLine(Texts.T("cli-run.paired.armRow",
+                ("arm", arm.Arm), ("successes", arm.Successes), ("n", arm.N), ("rate", Percent(arm.Rate)),
+                ("low", Percent(arm.WilsonLow)), ("high", Percent(arm.WilsonHigh)),
+                ("cost", Num(arm.MeanCostUsd, "0.0000")), ("seconds", Num(arm.MedianSeconds, "0")),
+                ("unverified", arm.Unverified > 0 ? Texts.T("cli-run.paired.unverified", ("n", arm.Unverified)) : "")));
         if (r.Differences.Count > 0)
         {
-            stdout.WriteLine("  diferenças pareadas A - B (IC 95% por bootstrap sobre as tarefas):");
+            const string points = "+0;-0;0", usd = "+0.0000;-0.0000;0.0000";
+            stdout.WriteLine(Texts.T("cli-run.paired.differences"));
             foreach (var d in r.Differences)
-                stdout.WriteLine(string.Create(c,
-                    $"    {d.A} - {d.B} (n={d.Tasks}): sucesso {d.RateDiff * 100:+0;-0;0} pts [{d.RateLow * 100:+0;-0;0}, {d.RateHigh * 100:+0;-0;0}], custo US$ {d.CostDiffUsd:+0.0000;-0.0000;0.0000} [{d.CostLow:+0.0000;-0.0000;0.0000}, {d.CostHigh:+0.0000;-0.0000;0.0000}], tempo {d.SecondsDiff:+0;-0;0} s [{d.SecondsLow:+0;-0;0}, {d.SecondsHigh:+0;-0;0}]"));
+                stdout.WriteLine(Texts.T("cli-run.paired.differenceRow",
+                    ("a", d.A), ("b", d.B), ("n", d.Tasks),
+                    ("rate", Num(d.RateDiff * 100, points)), ("rateLow", Num(d.RateLow * 100, points)), ("rateHigh", Num(d.RateHigh * 100, points)),
+                    ("cost", Num(d.CostDiffUsd, usd)), ("costLow", Num(d.CostLow, usd)), ("costHigh", Num(d.CostHigh, usd)),
+                    ("seconds", Num(d.SecondsDiff, points)), ("secondsLow", Num(d.SecondsLow, points)), ("secondsHigh", Num(d.SecondsHigh, points))));
         }
         if (r.BestArm is not null)
         {
-            stdout.WriteLine(string.Create(c,
-                $"  nas {r.CompleteTasks} tarefas com fim em todos os braços: melhor braço {r.BestArm} {Percent(r.BestRate)}, oráculo {Percent(r.OracleRate)}, distância {r.Gap * 100:0} pts [{r.GapLow * 100:0}, {r.GapHigh * 100:0}]"));
+            stdout.WriteLine(Texts.T("cli-run.paired.best",
+                ("n", r.CompleteTasks), ("arm", r.BestArm), ("rate", Percent(r.BestRate)), ("oracle", Percent(r.OracleRate)),
+                ("gap", Num(r.Gap * 100, "0")), ("low", Num(r.GapLow * 100, "0")), ("high", Num(r.GapHigh * 100, "0"))));
             if (r.CompleteTasks < 30)
-                stdout.WriteLine("  aviso: menos de 30 tarefas completas; a distância ao oráculo ainda não decide nada");
+                stdout.WriteLine(Texts.T("cli-run.paired.fewTasks"));
         }
     }
 
@@ -1199,37 +1422,38 @@ public sealed class CliRunner(
     private int WriteQuotaWeights(QuotaWeightsFit f)
     {
         var c = CultureInfo.InvariantCulture;
-        stdout.WriteLine($"Pesos de cota por tipo de token (Claude, janela {f.Window}, NNLS sem intercepto):");
-        stdout.WriteLine($"  chamadas com 'quota': {f.WithQuota}; fora: {f.Concurrent} com chamada concorrente, {f.Unusable} sem leitura antes, com reset no meio ou sem tokens");
+        stdout.WriteLine(Texts.T("cli-run.quota.header", ("window", f.Window)));
+        stdout.WriteLine(Texts.T("cli-run.quota.calls", ("calls", f.WithQuota), ("concurrent", f.Concurrent), ("unusable", f.Unusable)));
         if (f.Weights is not { } w)
         {
-            stdout.WriteLine($"  sem ajuste: {f.Refused}");
+            stdout.WriteLine(Texts.T("cli-run.quota.noFit", ("reason", f.Refused)));
             return 1;
         }
         string Points(double perToken) => (perToken * 100 * 1_000_000).ToString("0.0000", c);
-        stdout.WriteLine($"  n = {f.Samples}, R² = {(f.RSquared is { } r ? r.ToString("0.000", c) : "n/d")}");
-        stdout.WriteLine("  pontos percentuais da janela por milhão de tokens:");
-        stdout.WriteLine($"    saída        {Points(w.Output)}");
-        stdout.WriteLine($"    cache write  {Points(w.CacheWrite)}");
-        stdout.WriteLine($"    cache read   {Points(w.CacheRead)}");
-        stdout.WriteLine($"    entrada      {Points(w.Input)}");
+        stdout.WriteLine($"  n = {f.Samples}, R² = {(f.RSquared is { } r ? r.ToString("0.000", c) : Texts.T("cli-run.na"))}");
+        stdout.WriteLine(Texts.T("cli-run.quota.points"));
+        stdout.WriteLine(Texts.T("cli-run.quota.output", ("points", Points(w.Output))));
+        stdout.WriteLine(Texts.T("cli-run.quota.cacheWrite", ("points", Points(w.CacheWrite))));
+        stdout.WriteLine(Texts.T("cli-run.quota.cacheRead", ("points", Points(w.CacheRead))));
+        stdout.WriteLine(Texts.T("cli-run.quota.input", ("points", Points(w.Input))));
         if (w.Output > 0)
-            stdout.WriteLine(string.Create(c,
-                $"  relativo à saída: cache write {w.CacheWrite / w.Output:0.000}, cache read {w.CacheRead / w.Output:0.000}, entrada {w.Input / w.Output:0.000}"));
+            stdout.WriteLine(Texts.T("cli-run.quota.relative",
+                ("cacheWrite", Num(w.CacheWrite / w.Output, "0.000")), ("cacheRead", Num(w.CacheRead / w.Output, "0.000")),
+                ("input", Num(w.Input / w.Output, "0.000"))));
         return 0;
     }
 
     private async Task<int> GoldenAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count != 1 || args.Positionals[0] is not ("init" or "run" or "report"))
-            return Usage("Use: golden init [--from-history N] [--force] | golden run [--now] [--force] | golden report.");
+            return Usage(Texts.T("cli-run.golden.usage"));
         int? limit = null;
         if (args.Get("from-history") is { } raw)
         {
             if (args.Positionals[0] != "init")
-                return Usage("--from-history only applies to 'golden init'.");
+                return Usage(Texts.T("cli-run.golden.fromHistoryOnlyInit"));
             if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0)
-                return Usage($"Invalid --from-history '{raw}' (a positive number of candidates).");
+                return Usage(Texts.T("cli-run.golden.invalidFromHistory", ("value", raw)));
             limit = n;
         }
         if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
@@ -1247,9 +1471,9 @@ public sealed class CliRunner(
                 {
                     return Usage(ex.Message);
                 }
-                stdout.WriteLine($"{result.Set.Tasks.Count} tarefas candidatas em {result.Path}.");
-                stdout.WriteLine("Cure o arquivo antes de 'capataz golden run': fique com 30 a 50 tarefas variadas, ajuste o critério de cada uma");
-                stdout.WriteLine("(testCommand; checkCommand opcional, um comando a mais que precisa passar no resultado) e tire as triviais.");
+                stdout.WriteLine(Texts.T("cli-run.golden.written", ("n", result.Set.Tasks.Count), ("path", result.Path)));
+                stdout.WriteLine(Texts.T("cli-run.golden.curate"));
+                stdout.WriteLine(Texts.T("cli-run.golden.curateCriterion"));
                 return 0;
             case "report":
                 return WriteGolden(await client.GetGoldenReportAsync(ct).ConfigureAwait(false));
@@ -1257,13 +1481,13 @@ public sealed class CliRunner(
 
         var set = await client.GetGoldenAsync(ct).ConfigureAwait(false);
         if (set is null || set.Tasks is not { Count: > 0 })
-            return Usage("There is no golden set yet: run 'capataz golden init' and curate the file first.");
+            return Usage(Texts.T("cli-run.golden.noSet"));
         if (set.Tasks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != set.Tasks.Count)
-            return Usage("Golden task ids must be unique.");
+            return Usage(Texts.T("cli-run.golden.uniqueIds"));
         if (set.Tasks.FirstOrDefault(t => t.AcceptanceCommand is null) is { } untested)
-            return Usage($"Golden task {untested.Id} has no testCommand nor checkCommand: it would have no acceptance criterion.");
+            return Usage(Texts.T("cli-run.golden.noCriterion", ("task", untested.Id)));
         if (!args.Has("force") && (await client.GetGoldenReportAsync(ct).ConfigureAwait(false)).Current is { Pending: > 0 } going)
-            return Usage($"The last golden run ({going.Run}) still has {going.Pending} jobs going; wait for it or use --force.");
+            return Usage(Texts.T("cli-run.golden.stillRunning", ("run", going.Run), ("n", going.Pending)));
 
         var run = GoldenService.RunName(DateTimeOffset.UtcNow);
         int started = 0, refused = 0;
@@ -1275,20 +1499,21 @@ public sealed class CliRunner(
                     task.Repo, task.Prompt, task.AcceptanceCommand, task.BuildCommand,
                     task.Workers is { Count: > 0 } workers ? workers : null, task.BaseRef, null,
                     EscalateOnFailure: false, Question: false, Deferrable: args.Has("now") ? null : true,
-                    Paired: new PairedRun(run, task.Id, GoldenService.Arm)), ct).ConfigureAwait(false);
+                    Paired: new PairedRun(run, task.Id, GoldenService.Arm),
+                    Origin: new JobOrigin("cli", null, null)), ct).ConfigureAwait(false);
                 started++;
                 stdout.WriteLine($"{task.Id}: job {job.Id}");
             }
             catch (ApiException ex)
             {
                 refused++;
-                stderr.WriteLine($"{task.Id}: recusado - {ex.Message}");
+                stderr.WriteLine(Texts.T("cli-run.paired.refused", ("item", task.Id), ("message", ex.Message)));
             }
         }
 
-        stdout.WriteLine($"Rodada {run}: {started} jobs criados, {refused} recusados.");
+        stdout.WriteLine(Texts.T("cli-run.golden.started", ("run", run), ("started", started), ("refused", refused)));
         if (started > 0 && !args.Has("now"))
-            stdout.WriteLine("São adiáveis: rodam um por vez, quando não houver outro job e houver cota ociosa. Depois: 'capataz golden report'.");
+            stdout.WriteLine(Texts.T("cli-run.golden.deferred"));
         return refused > 0 ? 1 : 0;
     }
 
@@ -1298,33 +1523,33 @@ public sealed class CliRunner(
         var c = CultureInfo.InvariantCulture;
         if (r.Current is not { } current)
         {
-            stdout.WriteLine("Nenhuma rodada do golden set ainda ('capataz golden run').");
+            stdout.WriteLine(Texts.T("cli-run.golden.noRun"));
             return 0;
         }
-        string Run(GoldenRun g) => $"{g.Run}: {g.Approved}/{g.Ended} aprovadas ({Percent(g.Rate)})"
-            + (g.Pending > 0 ? $", {g.Pending} sem fim" : "") + (g.Voided > 0 ? $", {g.Voided} anuladas" : "");
-        stdout.WriteLine($"Golden set, última rodada {Run(current)}");
+        string Run(GoldenRun g) => Texts.T("cli-run.golden.run", ("run", g.Run), ("approved", g.Approved), ("ended", g.Ended), ("rate", Percent(g.Rate)))
+            + (g.Pending > 0 ? Texts.T("cli-run.golden.pending", ("n", g.Pending)) : "")
+            + (g.Voided > 0 ? Texts.T("cli-run.golden.voided", ("n", g.Voided)) : "");
+        stdout.WriteLine(Texts.T("cli-run.golden.last", ("run", Run(current))));
         if (r.Previous is not { } previous)
         {
-            stdout.WriteLine("  primeira rodada: nada a comparar ainda");
+            stdout.WriteLine(Texts.T("cli-run.golden.first"));
             return 0;
         }
-        stdout.WriteLine($"  rodada anterior {Run(previous)}");
+        stdout.WriteLine(Texts.T("cli-run.golden.previous", ("run", Run(previous))));
         if (r.CurrentRate is { } cr && r.PreviousRate is { } pr)
-            stdout.WriteLine(string.Create(c,
-                $"  nas {r.Common} tarefas com fim nas duas: {Percent(pr)} -> {Percent(cr)} ({-(r.DropPoints ?? 0):+0;-0;0} pts)"));
+            stdout.WriteLine(Texts.T("cli-run.golden.common",
+                ("n", r.Common), ("previous", Percent(pr)), ("current", Percent(cr)), ("points", Num(-(r.DropPoints ?? 0), "+0;-0;0"))));
         else
-            stdout.WriteLine("  nenhuma tarefa com fim nas duas rodadas ainda");
-        string Mark(bool? ok) => ok switch { true => "ok", false => "falha", null => "-" };
+            stdout.WriteLine(Texts.T("cli-run.golden.noCommon"));
+        string Mark(bool? ok) => ok switch { true => "ok", false => Texts.T("cli-run.golden.fail"), null => "-" };
         foreach (var t in r.Tasks.Where(t => t.Change is not "passed" and not "failed"))
             stdout.WriteLine($"    {t.Task}: {Mark(t.Previous)} -> {Mark(t.Current)} ({t.Change}){(t.JobId is { } id ? $" job {id}" : "")}");
         var same = r.Tasks.Count(t => t.Change is "passed" or "failed");
         if (same > 0)
-            stdout.WriteLine($"    {same} tarefas sem mudança");
+            stdout.WriteLine(Texts.T("cli-run.golden.unchanged", ("n", same)));
         if (!r.Alert)
             return 0;
-        var warning = string.Create(c,
-            $"ALERTA: a aprovação do golden set caiu {r.DropPoints:0} pts (limite Golden:AlertDropPoints = {r.AlertDropPoints:0})");
+        var warning = Texts.T("cli-run.golden.alert", ("drop", r.DropPoints?.ToString("0", c)), ("limit", Num(r.AlertDropPoints, "0")));
         stdout.WriteLine("  " + warning);
         stderr.WriteLine(warning);
         return 1;
@@ -1333,7 +1558,7 @@ public sealed class CliRunner(
     private async Task<int> ConfigAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count == 0 || args.Positionals[0] != "show")
-            return Usage("Usage: capataz config show [prefix] [--origin] [--json]");
+            return Usage(Texts.T("cli-run.config.usage"));
         var json = await client.GetEffectiveConfigJsonAsync(ct).ConfigureAwait(false);
         if (args.Has("json"))
         {
@@ -1362,12 +1587,117 @@ public sealed class CliRunner(
         return true;
     }
 
+    // ---------------------------------------------------------------- memory
+
+    private async Task<int> MemoryAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        var sub = args.Positionals.Count > 0 ? args.Positionals[0] : null;
+        var rest = args.Positionals.Skip(1).ToList();
+        var valid = sub switch
+        {
+            "list" => rest.Count == 0,
+            "approve" or "reject" or "edit" or "delete" => rest.Count == 1,
+            "recall" => rest.Count > 0,
+            "eval" => rest is ["init" or "run"],
+            _ => false,
+        };
+        if (!valid)
+            return Usage(Texts.T("cli-run.memory.usage"));
+
+        long id = 0;
+        if (sub is "approve" or "reject" or "edit" or "delete")
+        {
+            // Both "12" and "m12", the form recall prints.
+            var raw = rest[0].StartsWith('m') ? rest[0][1..] : rest[0];
+            if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                return Usage(Texts.T("cli-run.memory.invalidId", ("value", rest[0])));
+        }
+        var text = args.Get("text");
+        if (sub == "edit" && string.IsNullOrWhiteSpace(text))
+            return Usage(Texts.T("cli-run.memory.textRequired"));
+        if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+            return 2;
+
+        var repoPath = Path.GetFullPath(args.Get("repo-path") ?? ".", WorkingDirectory);
+        try
+        {
+            switch (sub)
+            {
+                case "list":
+                    var items = await client.ListMemoriesAsync(repoPath, null, args.Get("status"), null, ct).ConfigureAwait(false);
+                    if (items.Count == 0)
+                        stdout.WriteLine(Texts.T("cli-run.memory.none"));
+                    foreach (var item in items)
+                        stdout.WriteLine($"m{item.Id}  [{item.Status}] {item.Kind}: {item.Text}");
+                    return 0;
+                case "approve":
+                    await client.ApproveMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.approved", ("id", id)));
+                    return 0;
+                case "reject":
+                    await client.RejectMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.rejected", ("id", id)));
+                    return 0;
+                case "edit":
+                    await client.UpdateMemoryAsync(id, text, null, null, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.updated", ("id", id)));
+                    return 0;
+                case "delete":
+                    await client.DeleteMemoryAsync(id, ct).ConfigureAwait(false);
+                    stdout.WriteLine(Texts.T("cli-run.memory.deleted", ("id", id)));
+                    return 0;
+                case "recall":
+                    var results = await client.RecallMemoryAsync(repoPath, string.Join(' ', rest), null, null, null, ct).ConfigureAwait(false);
+                    if (results.Count == 0)
+                        stdout.WriteLine(Texts.T("cli-run.memory.none"));
+                    foreach (var r in results)
+                    {
+                        stdout.WriteLine($"{r.Id}  [{r.Source}/{r.Kind}] {Num(r.Score, "0.00")} {r.Why}");
+                        stdout.WriteLine($"  {r.Text}");
+                    }
+                    return 0;
+                default:
+                    return await MemoryEvalAsync(rest[0], args.Has("force"), client, ct).ConfigureAwait(false);
+            }
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound && sub is "approve" or "reject" or "edit" or "delete")
+        {
+            stderr.WriteLine(Texts.T("cli-run.memory.notFound", ("id", id)));
+            return 1;
+        }
+    }
+
+    private async Task<int> MemoryEvalAsync(string action, bool force, CapatazClient client, CancellationToken ct)
+    {
+        if (action == "init")
+        {
+            try
+            {
+                var result = await client.InitMemoryEvalAsync(force, ct).ConfigureAwait(false);
+                stdout.WriteLine(Texts.T("cli-run.memory.evalWritten", ("n", result.Set.Cases.Count), ("path", result.Path)));
+                return 0;
+            }
+            catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.Conflict)
+            {
+                return Usage(ex.Message);
+            }
+        }
+
+        if (await client.GetMemoryEvalReportAsync(ct).ConfigureAwait(false) is not { } report)
+            return Usage(Texts.T("cli-run.memory.noEvalSet"));
+        stdout.WriteLine(Texts.T("cli-run.memory.evalHeader"));
+        foreach (var row in report.Rows.OrderBy(r => r.Set, StringComparer.Ordinal).ThenBy(r => r.Category, StringComparer.Ordinal))
+            stdout.WriteLine($"{row.Set,-10} {row.Category,-20} {row.Method,-14} {row.Cases,5} {Percent(row.RecallAt5),6} "
+                + $"{Percent(row.RecallAt10),6} {Percent(row.RecallAt20),6} {Percent(row.EmptyRate),6}");
+        return 0;
+    }
+
     // ---------------------------------------------------------------- workspaces
 
     private async Task<int> WorkspacesAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count == 0)
-            return Usage("workspaces needs a subcommand: create, list, get, update, delete, context, instructions.");
+            return Usage(Texts.T("cli-run.workspaces.needsSubcommand"));
 
         var sub = args.Positionals[0];
         return sub switch
@@ -1379,14 +1709,14 @@ public sealed class CliRunner(
             "delete" => await WorkspaceDeleteAsync(args, client, ct).ConfigureAwait(false),
             "context" => await WorkspaceContextAsync(args, client, ct).ConfigureAwait(false),
             "instructions" => await WorkspaceInstructionsAsync(args, client, ct).ConfigureAwait(false),
-            _ => Usage($"Unknown workspaces subcommand '{sub}'."),
+            _ => Usage(Texts.T("cli-run.workspaces.unknownSubcommand", ("name", sub))),
         };
     }
 
     private async Task<int> WorkspaceCreateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 2)
-            return Usage("workspaces create needs a name: workspaces create <name> [options]");
+            return Usage(Texts.T("cli-run.workspaces.createNeedsName"));
 
         var name = args.Positionals[1];
         var request = new
@@ -1409,7 +1739,7 @@ public sealed class CliRunner(
         };
 
         var detail = await client.CreateWorkspaceAsync(request, ct);
-        stdout.WriteLine($"Workspace '{detail.Workspace.Name}' created with id {detail.Workspace.Id}.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.created", ("name", detail.Workspace.Name), ("id", detail.Workspace.Id)));
         return 0;
     }
 
@@ -1420,15 +1750,15 @@ public sealed class CliRunner(
         
         if (workspaces.Count == 0)
         {
-            stdout.WriteLine("No workspaces found.");
+            stdout.WriteLine(Texts.T("cli-run.workspaces.none"));
             return 0;
         }
 
         foreach (var ws in workspaces)
         {
-            var archived = ws.Workspace.ArchivedAt is not null ? " (archived)" : "";
-            var active = ws.ActiveThreads > 0 ? $" [{ws.ActiveThreads} active]" : "";
-            var ctx = ws.ContextItemCount > 0 ? $" [{ws.ContextItemCount} context]" : "";
+            var archived = ws.Workspace.ArchivedAt is not null ? Texts.T("cli-run.workspaces.archived") : "";
+            var active = ws.ActiveThreads > 0 ? Texts.T("cli-run.workspaces.active", ("n", ws.ActiveThreads)) : "";
+            var ctx = ws.ContextItemCount > 0 ? Texts.T("cli-run.workspaces.context", ("n", ws.ContextItemCount)) : "";
             stdout.WriteLine($"{ws.Workspace.Id}  {ws.Workspace.Name}{archived}{active}{ctx}");
             if (!string.IsNullOrWhiteSpace(ws.Workspace.Description))
                 stdout.WriteLine($"  {ws.Workspace.Description}");
@@ -1439,45 +1769,47 @@ public sealed class CliRunner(
     private async Task<int> WorkspaceGetAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 2)
-            return Usage("workspaces get needs an id: workspaces get <id>");
+            return Usage(Texts.T("cli-run.workspaces.getNeedsId"));
 
         var detail = await client.GetWorkspaceAsync(args.Positionals[1], ct);
         if (detail is null)
         {
-            stderr.WriteLine($"Workspace '{args.Positionals[1]}' not found.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
             return 1;
         }
 
         var ws = detail.Workspace;
-        stdout.WriteLine($"Id:          {ws.Id}");
-        stdout.WriteLine($"Name:        {ws.Name}");
-        stdout.WriteLine($"Description: {ws.Description ?? "-"}");
-        stdout.WriteLine($"Icon:        {ws.Icon ?? "-"}");
-        stdout.WriteLine($"Color:       {ws.Color ?? "-"}");
-        stdout.WriteLine($"RepoPath:    {ws.RepoPath ?? "-"}");
-        stdout.WriteLine($"DefaultBase: {ws.DefaultBaseRef ?? "-"}");
-        stdout.WriteLine($"Instructions:{(!string.IsNullOrWhiteSpace(ws.Instructions) ? "\n" + ws.Instructions : " -")}");
-        stdout.WriteLine($"MemoryMode:  {ws.MemoryMode}");
-        stdout.WriteLine($"DefWorker:   {ws.DefaultWorker ?? "-"}");
-        stdout.WriteLine($"DefModel:    {ws.DefaultModel ?? "-"}");
-        stdout.WriteLine($"TestCmd:     {ws.TestCommand ?? "-"}");
-        stdout.WriteLine($"BuildCmd:    {ws.BuildCommand ?? "-"}");
-        stdout.WriteLine($"AutoMerge:   {ws.AutoMerge}");
-        stdout.WriteLine($"InstrMode:   {ws.InstructionsMode}");
-        stdout.WriteLine($"Archived:    {ws.ArchivedAt?.ToString() ?? "active"}");
-        stdout.WriteLine($"Created:     {ws.CreatedAt}");
-        stdout.WriteLine($"Updated:     {ws.UpdatedAt}");
+        void Field(string name, object? value) =>
+            stdout.WriteLine(Texts.T($"cli-run.workspaces.field.{name}", ("value", value)));
+        Field("id", ws.Id);
+        Field("name", ws.Name);
+        Field("description", ws.Description ?? "-");
+        Field("icon", ws.Icon ?? "-");
+        Field("color", ws.Color ?? "-");
+        Field("repoPath", ws.RepoPath ?? "-");
+        Field("defaultBase", ws.DefaultBaseRef ?? "-");
+        Field("instructions", !string.IsNullOrWhiteSpace(ws.Instructions) ? "\n" + ws.Instructions : " -");
+        Field("memoryMode", $"{ws.MemoryMode}");
+        Field("defaultWorker", ws.DefaultWorker ?? "-");
+        Field("defaultModel", ws.DefaultModel ?? "-");
+        Field("testCommand", ws.TestCommand ?? "-");
+        Field("buildCommand", ws.BuildCommand ?? "-");
+        Field("autoMerge", $"{ws.AutoMerge}");
+        Field("instructionsMode", $"{ws.InstructionsMode}");
+        Field("archived", ws.ArchivedAt?.ToString() ?? Texts.T("cli-run.workspaces.notArchived"));
+        Field("created", $"{ws.CreatedAt}");
+        Field("updated", $"{ws.UpdatedAt}");
         if (!string.IsNullOrWhiteSpace(ws.PendingInstructions))
         {
-            stdout.WriteLine($"Pending:     {ws.PendingInstructions}");
-            stdout.WriteLine($"PendingAt:   {ws.PendingInstructionsAt}");
-            stdout.WriteLine($"PendingWhy:  {ws.PendingInstructionsReason ?? "-"}");
+            Field("pending", ws.PendingInstructions);
+            Field("pendingAt", $"{ws.PendingInstructionsAt}");
+            Field("pendingWhy", ws.PendingInstructionsReason ?? "-");
         }
 
         if (detail.ContextItems.Count > 0)
         {
             stdout.WriteLine();
-            stdout.WriteLine("Context Items:");
+            stdout.WriteLine(Texts.T("cli-run.workspaces.contextItems"));
             foreach (var item in detail.ContextItems)
             {
                 var pin = item.Pinned ? " 📌" : "";
@@ -1490,7 +1822,7 @@ public sealed class CliRunner(
     private async Task<int> WorkspaceUpdateAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 2)
-            return Usage("workspaces update needs an id: workspaces update <id> [options]");
+            return Usage(Texts.T("cli-run.workspaces.updateNeedsId"));
 
         var id = args.Positionals[1];
         var request = new
@@ -1514,32 +1846,32 @@ public sealed class CliRunner(
         var detail = await client.UpdateWorkspaceAsync(id, request, ct);
         if (detail is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", id)));
             return 1;
         }
-        stdout.WriteLine($"Workspace '{detail.Workspace.Name}' updated.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.updated", ("name", detail.Workspace.Name)));
         return 0;
     }
 
     private async Task<int> WorkspaceDeleteAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 2)
-            return Usage("workspaces delete needs an id: workspaces delete <id>");
+            return Usage(Texts.T("cli-run.workspaces.deleteNeedsId"));
 
         var deleted = await client.DeleteWorkspaceAsync(args.Positionals[1], ct);
         if (!deleted)
         {
-            stderr.WriteLine($"Workspace '{args.Positionals[1]}' not found.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
             return 1;
         }
-        stdout.WriteLine("Workspace deleted.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.deleted"));
         return 0;
     }
 
     private async Task<int> WorkspaceContextAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 3)
-            return Usage("workspaces context <id> add|remove <itemId> [options]");
+            return Usage(Texts.T("cli-run.workspaces.contextUsage"));
 
         var id = args.Positionals[1];
         var action = args.Positionals[2];
@@ -1548,7 +1880,7 @@ public sealed class CliRunner(
         {
             "add" => await WorkspaceContextAddAsync(args, client, ct, id).ConfigureAwait(false),
             "remove" => await WorkspaceContextRemoveAsync(args, client, ct, id).ConfigureAwait(false),
-            _ => Usage("workspaces context needs 'add' or 'remove'."),
+            _ => Usage(Texts.T("cli-run.workspaces.contextAction")),
         };
     }
 
@@ -1561,9 +1893,9 @@ public sealed class CliRunner(
         var sortOrder = int.TryParse(args.Get("sort-order") ?? "", out var so) ? so : (int?)null;
 
         if (string.IsNullOrWhiteSpace(label))
-            return Usage("--label is required for context add");
+            return Usage(Texts.T("cli-run.workspaces.labelRequired"));
         if (string.IsNullOrWhiteSpace(value))
-            return Usage("--value is required for context add");
+            return Usage(Texts.T("cli-run.workspaces.valueRequired"));
 
         var request = new
         {
@@ -1577,33 +1909,33 @@ public sealed class CliRunner(
         var item = await client.AddWorkspaceContextItemAsync(id, request, ct);
         if (item is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", id)));
             return 1;
         }
-        stdout.WriteLine($"Context item '{item.Id}' added to workspace '{id}'.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.itemAdded", ("item", item.Id), ("id", id)));
         return 0;
     }
 
     private async Task<int> WorkspaceContextRemoveAsync(CliArgs args, CapatazClient client, CancellationToken ct, string id)
     {
         if (args.Positionals.Count < 4)
-            return Usage("workspaces context <id> remove <itemId>");
+            return Usage(Texts.T("cli-run.workspaces.removeUsage"));
 
         var itemId = args.Positionals[3];
         var removed = await client.RemoveWorkspaceContextItemAsync(id, itemId, ct);
         if (!removed)
         {
-            stderr.WriteLine($"Context item '{itemId}' not found in workspace '{id}'.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.itemNotFound", ("item", itemId), ("id", id)));
             return 1;
         }
-        stdout.WriteLine($"Context item '{itemId}' removed.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.itemRemoved", ("item", itemId)));
         return 0;
     }
 
     private async Task<int> WorkspaceInstructionsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 3)
-            return Usage("workspaces instructions <id> refresh|accept|discard|revert [options]");
+            return Usage(Texts.T("cli-run.workspaces.instructionsUsage"));
 
         var id = args.Positionals[1];
         var action = args.Positionals[2];
@@ -1614,7 +1946,7 @@ public sealed class CliRunner(
             "accept" => await WorkspaceInstructionsAcceptAsync(args, client, ct, id).ConfigureAwait(false),
             "discard" => await WorkspaceInstructionsDiscardAsync(args, client, ct, id).ConfigureAwait(false),
             "revert" => await WorkspaceInstructionsRevertAsync(args, client, ct, id).ConfigureAwait(false),
-            _ => Usage("workspaces instructions needs 'refresh', 'accept', 'discard', or 'revert'."),
+            _ => Usage(Texts.T("cli-run.workspaces.instructionsAction")),
         };
     }
 
@@ -1624,14 +1956,14 @@ public sealed class CliRunner(
         var result = await client.RefreshWorkspaceInstructionsAsync(id, forceApply, ct);
         if (result is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", id)));
             return 1;
         }
-        stdout.WriteLine($"Instructions refresh: Updated={result.Updated}, Applied={result.Applied}");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.refreshed", ("updated", result.Updated), ("applied", result.Applied)));
         if (!string.IsNullOrWhiteSpace(result.Reason))
-            stdout.WriteLine($"Reason: {result.Reason}");
+            stdout.WriteLine(Texts.T("cli-run.workspaces.reason", ("reason", result.Reason)));
         if (!string.IsNullOrWhiteSpace(result.Provider))
-            stdout.WriteLine($"Provider: {result.Provider}");
+            stdout.WriteLine(Texts.T("cli-run.workspaces.provider", ("provider", result.Provider)));
         return 0;
     }
 
@@ -1640,10 +1972,10 @@ public sealed class CliRunner(
         var detail = await client.AcceptWorkspaceInstructionsAsync(id, ct);
         if (detail is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found or no pending instructions.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.noPending", ("id", id)));
             return 1;
         }
-        stdout.WriteLine("Pending instructions accepted and applied.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.accepted"));
         return 0;
     }
 
@@ -1652,10 +1984,10 @@ public sealed class CliRunner(
         var detail = await client.DiscardWorkspaceInstructionsAsync(id, ct);
         if (detail is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found or no pending instructions.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.noPending", ("id", id)));
             return 1;
         }
-        stdout.WriteLine("Pending instructions discarded.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.discarded"));
         return 0;
     }
 
@@ -1664,10 +1996,10 @@ public sealed class CliRunner(
         var detail = await client.RevertWorkspaceInstructionsAsync(id, ct);
         if (detail is null)
         {
-            stderr.WriteLine($"Workspace '{id}' not found or no previous instructions to revert to.");
+            stderr.WriteLine(Texts.T("cli-run.workspaces.noPrevious", ("id", id)));
             return 1;
         }
-        stdout.WriteLine("Instructions reverted to previous version.");
+        stdout.WriteLine(Texts.T("cli-run.workspaces.reverted"));
         return 0;
     }
 

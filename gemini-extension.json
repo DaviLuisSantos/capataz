@@ -1,0 +1,13 @@
+{
+  "name": "capataz",
+  "version": "0.1.0",
+  "description": "Delegate coding jobs to Capataz: workers edit in isolated git worktrees, the result is tested and comes back as a branch to review and merge.",
+  "mcpServers": {
+    "capataz": {
+      "command": "capataz",
+      "args": ["mcp"],
+      "timeout": 3600000
+    }
+  },
+  "contextFileName": "plugins/capataz/skills/delegate-to-capataz/SKILL.md"
+}

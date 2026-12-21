@@ -60,6 +60,11 @@ public sealed class FailureClassifierTests
     }
 
     [Fact]
+    public void The_text_of_a_denied_request_does_not_change_the_class() =>
+        Assert.Equal(FailureClass.PermissionDenied, FailureClassifier.Classify(
+            "worker_denied: ACP worker requested permission outside worktree or unsafe command: execute grep \"rate limit\" app.log").Class);
+
+    [Fact]
     public void Only_provider_failures_punish_health()
     {
         var punished = Enum.GetValues<FailureClass>().Where(FailureClassifier.PunishesHealth);

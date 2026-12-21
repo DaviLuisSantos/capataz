@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -78,7 +79,7 @@ public sealed class RoutingHardeningTests
         var reservations = new QuotaReservations();
         reservations.Reserve(QuotaScopes.For(options, "claude"), "claude", 0m, new QuotaEstimate(10, 2));
 
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
             new EmptyHistory(), options, time: new FakeTime(Now), reservations: reservations);
 
@@ -97,7 +98,7 @@ public sealed class RoutingHardeningTests
             new ClaudeUsageWindow("session", null, 20, Now.AddHours(2), null, TimeSpan.FromHours(5)),
         ], Now);
 
-        var provider = new RouteSignalsProvider(
+        var provider = Build.RouteSignalsProvider(
             new Dictionary<string, IUsageSource> { ["claude"] = new StaticUsage(status) },
             new EmptyHistory(), new CapatazOptions(), time: new FakeTime(Now));
 
@@ -116,7 +117,7 @@ public sealed class RoutingHardeningTests
         var clock = new FakeTime(Now);
         var telemetry = new RateLimitTelemetry();
         telemetry.Report(new RateLimitSnapshot("claude", null, 100, null, Now.AddHours(123), Now));
-        var health = new WorkerHealthTracker(
+        var health = Build.WorkerHealthTracker(
             Options.Create(new CapatazOptions { CircuitBreaker = new CircuitBreakerOptions { Enabled = true } }),
             clock, null, telemetry);
 
@@ -138,7 +139,7 @@ public sealed class RoutingHardeningTests
     public void QuotaCircuitWithResetInTheReasonStaysOpenPastFiveHours()
     {
         var clock = new FakeTime(Now);
-        var health = new WorkerHealthTracker(
+        var health = Build.WorkerHealthTracker(
             Options.Create(new CapatazOptions { CircuitBreaker = new CircuitBreakerOptions { Enabled = true } }), clock);
 
         health.RecordQuotaSignal("claude", new QuotaFailureSignal(
@@ -155,12 +156,12 @@ public sealed class RoutingHardeningTests
     [Fact]
     public async Task OpenCircuitDoesNotComeBackWhenEveryoneElseIsQuotaOrBudgetLimited()
     {
-        var health = new WorkerHealthTracker(Options.Create(new CapatazOptions
+        var health = Build.WorkerHealthTracker(Options.Create(new CapatazOptions
         {
             CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
         }));
         health.RecordFailure("dsh", "worker timed out");
-        var catalog = new WorkerCatalog(
+        var catalog = Build.WorkerCatalog(
             new WorkerRegistry([new Fake("dsh"), new Fake("codex"), new Fake("claude")]),
             Options.Create(new CapatazOptions()),
             new Signals(new QuotaSignal("codex", 100, "week", null)),
@@ -188,7 +189,7 @@ public sealed class RoutingHardeningTests
     private static Task<BanditTrace?> Suggest(string pairedWorker, DateTimeOffset at)
     {
         var source = new Source([.. Paid("codex", 40), .. Paid(pairedWorker, 40)]);
-        return new BanditAdvisor(source, Options.Create(new CapatazOptions()), new FakeTime(at))
+        return Build.BanditAdvisor(source, Options.Create(new CapatazOptions()), new FakeTime(at))
             .SuggestAsync([Worker("codex", WorkerBilling.Subscription), Worker(pairedWorker, WorkerBilling.Money)],
                 RouteSignals.Empty, "old", "change", 42, false, new Random(7), CancellationToken.None);
     }
@@ -222,7 +223,7 @@ public sealed class RoutingHardeningTests
     private static Task<BanditTrace?> SuggestPaid(DateTimeOffset at)
     {
         var source = new Source([.. Paid("openrouter", 40), .. Paid("dsh", 40)]);
-        return new BanditAdvisor(source, Options.Create(new CapatazOptions()), new FakeTime(at))
+        return Build.BanditAdvisor(source, Options.Create(new CapatazOptions()), new FakeTime(at))
             .SuggestAsync([Worker("openrouter", WorkerBilling.Money), Worker("dsh", WorkerBilling.Money)],
                 RouteSignals.Empty, "old", "change", 42, false, new Random(7), CancellationToken.None);
     }

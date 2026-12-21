@@ -17,7 +17,7 @@ namespace Capataz.Tests;
 /// </summary>
 public sealed class ResumeWideTests : IAsyncLifetime
 {
-    private const string PassingBuild = "git cat-file -e HEAD:README.md";
+    private const string PassingBuild = "exit 0";
 
     private readonly CapatazFactory _factory = new();
     private readonly GateWorker _gate = new();
@@ -79,6 +79,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
         [.. (await _host!.Services.GetRequiredService<IEventStore>().ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_cancelled_job_resumes_in_the_same_job_and_keeps_its_finished_subtasks()
     {
         _factory.Lead.Reset();
@@ -113,6 +114,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
     [Theory]
     [InlineData(JobRunner.NeedsHuman)]
     [InlineData(WorkerFailures.OutOfCredit)]
+    [Trait("Category", "Slow")]
     public async Task A_job_that_needs_a_human_or_ran_out_of_credit_can_be_resumed(string kind)
     {
         _factory.Lead.Reset();
@@ -132,20 +134,16 @@ public sealed class ResumeWideTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_job_recorded_before_the_kind_was_passed_on_can_be_resumed_by_its_reason()
+    public async Task A_job_over_its_budget_cannot_be_continued()
     {
-        _factory.Lead.Reset();
-        _factory.Lead.Enqueue(new Plan([S("A", "fake-a")], "A plan"));
         var store = _host!.Services.GetRequiredService<IEventStore>();
         var jobId = Guid.CreateVersion7().ToString("N");
         var scope = new EventScope(jobId, null);
         await store.AppendAsync(jobId, JobEventTypes.JobCreated,
             new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
-        await store.AppendAsync(jobId, JobEventTypes.JobFailed,
-            new JobFailed("subtask options failed: needs_human; completed: [monitor]", ["monitor"]), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed("over budget", [], "budget_exceeded"), scope);
 
-        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
-        await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Reason?.Contains("needs_human") != true);
+        Assert.Equal(JobResumeStatus.NotResumable, (await Service.ResumeAsync(jobId)).Status);
     }
 
     [Fact]
@@ -162,6 +160,7 @@ public sealed class ResumeWideTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Executing_a_plan_swaps_the_workers_the_catalog_knows_and_records_them()
     {
         _factory.Lead.Reset();

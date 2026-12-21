@@ -1,5 +1,6 @@
 import { useEffect } from 'preact/hooks';
-import { clip, plural, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from '../fmt';
+import { t, tn } from '../i18n';
+import { clip, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from '../fmt';
 import { closePanel, type PanelState } from '../panel';
 import { jobData, liveSummary, refreshJob } from '../store';
 import type { Thread } from '../types';
@@ -14,16 +15,16 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
   if (!thread) return null;
 
   const turns = thread.jobs.map((sum) => ({ sum, full: jobData.value[sum.id]?.j ?? null }));
-  const cost = turns.reduce((acc, t) => {
-    const c = t.full?.costByRole;
+  const cost = turns.reduce((acc, turn) => {
+    const c = turn.full?.costByRole;
     return {
       lead: acc.lead + (c?.lead ?? 0),
       workers: acc.workers + (c?.workers ?? 0),
       repair: acc.repair + (c?.repair ?? 0) + (c?.escalation ?? 0),
     };
   }, { lead: 0, workers: 0, repair: 0 });
-  const swaps = turns.filter((t) => {
-    if (t.full) return workerChain(t.full).hadSwap;
+  const swaps = turns.filter((turn) => {
+    if (turn.full) return workerChain(turn.full).hadSwap;
     return false;
   }).length;
 
@@ -35,12 +36,12 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
   return (
     <>
       <div class="decisions-head">
-        <strong>Tomada de decisão da conversa</strong>
+        <strong>{t('job.decisionsTab.title')}</strong>
         <span class="card-meta mono">
-          {plural(turns.length, 'turno', 'turnos')}
-          {swaps > 0 ? ` · ${plural(swaps, 'troca/failover', 'trocas/failovers')}` : ''}
+          {tn('job.decisionsTab.turns', turns.length)}
+          {swaps > 0 ? ` · ${tn('job.decisionsTab.swaps', swaps)}` : ''}
           {(cost.lead + cost.workers + cost.repair) > 0
-            ? ` · lead ${usd4(cost.lead)} · workers ${usd4(cost.workers)}${cost.repair > 0 ? ` · reparo ${usd4(cost.repair)}` : ''}`
+            ? ` · ${t('job.decisionsTab.cost', { lead: usd4(cost.lead), workers: usd4(cost.workers) })}${cost.repair > 0 ? ` · ${t('job.decisionsTab.repairCost', { cost: usd4(cost.repair) })}` : ''}`
             : ''}
         </span>
       </div>
@@ -53,7 +54,7 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
             <div key={sum.id} class="decisions-turn">
               <div class="decisions-turn-head">
                 <button type="button" class="link-btn mono" onClick={() => jump(sum.id)}>
-                  Turno {idx + 1}
+                  {t('job.decisionsTab.turn', { n: idx + 1 })}
                 </button>
                 <span class="decisions-prompt" title={liveSum.prompt}>{clip(liveSum.prompt, 72)}</span>
                 <span class="grow" />
@@ -84,7 +85,10 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
               )}
               {full?.advice && (
                 <div class="card-meta mono">
-                  assessor: {full.advice.exit} · {workerShort(full.advice.worker)} ({full.advice.rule}{full.advice.confidence ? `, ${full.advice.confidence}` : ''})
+                  {t('job.decisionsTab.advisor', {
+                    exit: full.advice.exit, worker: workerShort(full.advice.worker), rule: full.advice.rule,
+                    confidence: full.advice.confidence ? `, ${full.advice.confidence}` : '',
+                  })}
                 </div>
               )}
             </div>

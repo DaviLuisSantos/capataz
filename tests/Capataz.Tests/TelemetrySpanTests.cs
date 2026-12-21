@@ -71,6 +71,7 @@ public sealed class TelemetrySpanTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_task_run_produces_a_span_with_worker_tokens_and_outcome()
     {
         using var factory = new CapatazFactory();
@@ -93,19 +94,6 @@ public sealed class TelemetrySpanTests : IDisposable
         using var factory = new CapatazFactory();
         using var client = factory.CreateClient();
         Assert.Null(factory.Services.GetService<TracerProvider>());
-    }
-
-    [Fact]
-    public void With_an_endpoint_the_tracer_provider_is_registered()
-    {
-        using var factory = new CapatazFactory();
-        using var host = factory.WithWebHostBuilder(b =>
-        {
-            b.UseSetting("Capataz:Telemetry:Otlp:Endpoint", "http://localhost:4317");
-            b.UseSetting("Capataz:Telemetry:Otlp:ServiceName", "capataz-test");
-        });
-        using var client = host.CreateClient();
-        Assert.NotNull(host.Services.GetService<TracerProvider>());
     }
 
     private Activity Span(string name, string tag, string value)

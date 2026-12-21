@@ -1,0 +1,5 @@
+{
+  "common.lang.invalid": "Invalid language for --lang: '{value}'. Use pt, en or auto.",
+  "common.units.job.one": "{n} job",
+  "common.units.job.other": "{n} jobs"
+}

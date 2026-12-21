@@ -1,0 +1,27 @@
+# Dependências entre os namespaces do Core
+
+O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests` falha quando uma destas regras é quebrada.
+
+| Namespace | Não pode depender de | O que é |
+|---|---|---|
+| `Contracts` | `Jobs`, `Events`, `Workers`, `Budget` | tipos usados por mais de uma camada |
+| `Events` | `Jobs` | o formato do log |
+| `Workers` | `Jobs`, `Budget` | quem executa um prompt |
+| `Completions` | `Jobs`, `Events`, `Budget` | chamada de texto por provider (`ITextCompletion`) |
+
+`Jobs` orquestra e pode usar todos. `Budget` pode usar `Workers`.
+
+Um tipo que duas camadas precisam, contra a direção acima, vai para `Contracts`. Os nomes dos tipos e os nomes das
+propriedades fazem parte do formato dos eventos gravados: mover de namespace é seguro, renomear não.
+
+# Dependências nos construtores
+
+O que o container sempre registra é parâmetro obrigatório: um registro esquecido vira erro, não um comportamento
+diferente. `ConstructorDependencyTests` falha se um serviço registrado aparecer como parâmetro com valor padrão.
+
+Continuam opcionais (`= null`) só os parâmetros que o container não fornece:
+
+- `CodexAppServerClient`: nulo quando `CodexUseAppServer` está desligado.
+- Pontos de troca para teste (funções, `HttpClient`, caminhos, limites), com o padrão de produção dentro da classe.
+
+Os testes criam essas classes por `tests/Capataz.Tests/Support/Build.cs`, que mantém os padrões antigos.

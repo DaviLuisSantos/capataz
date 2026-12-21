@@ -1,0 +1,31 @@
+{
+  "name": "capataz",
+  "version": "0.1.0",
+  "description": "Delegate coding jobs to Capataz: workers edit in isolated git worktrees, the result is tested and comes back as a branch to review and merge.",
+  "author": {
+    "name": "Davi Luis",
+    "url": "https://github.com/DaviLuisSantos"
+  },
+  "homepage": "https://capataz.daviluis.dev",
+  "repository": "https://github.com/DaviLuisSantos/capataz",
+  "license": "MIT",
+  "keywords": ["orchestration", "worktree", "delegation", "agents", "mcp"],
+  "skills": "./skills",
+  "mcpServers": "./.codex-mcp.json",
+  "interface": {
+    "displayName": "Capataz",
+    "shortDescription": "Delegate coding jobs to isolated worktrees",
+    "longDescription": "Capataz hands a coding request to a worker that edits in an isolated git worktree. The result is tested with the command you give and comes back as a branch: your checkout does not change until you merge it. Several independent jobs run in parallel. Requires Capataz installed on this machine.",
+    "developerName": "Davi Luis",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://capataz.daviluis.dev",
+    "supportURL": "https://github.com/DaviLuisSantos/capataz/issues",
+    "defaultPrompt": [
+      "Delegate this change to Capataz and show me the diff.",
+      "Ask Capataz how the job runner retries a failed test."
+    ],
+    "logo": "./.claude-plugin/icon.png",
+    "composerIcon": "./.claude-plugin/icon.png"
+  }
+}

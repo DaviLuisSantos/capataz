@@ -1,11 +1,17 @@
+import { locale, t } from './i18n';
 import type { ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution } from './types';
 
-const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const nf4 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-const nf1 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nf4 = new Intl.NumberFormat(locale(), { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const nf1 = new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-export const usd2 = (n: number | null | undefined) => 'US$ ' + nf2.format(Number(n) || 0);
-export const usd4 = (n: number | null | undefined) => 'US$ ' + nf4.format(Number(n) || 0);
+/** 2 places; 4 only for an amount below one cent, which 2 would show as zero. */
+export const usd = (n: number | null | undefined) => {
+  const v = Number(n) || 0;
+  return t('common.fmt.usd', { value: (v !== 0 && Math.abs(v) < 0.01 ? nf4 : nf2).format(v) });
+};
+export const usd2 = usd;
+export const usd4 = usd;
 export const dec2 = (n: number) => nf2.format(n);
 
 const two = (n: number) => (n < 10 ? '0' : '') + n;
@@ -30,7 +36,7 @@ export function dur(ms: number | null | undefined): string {
 
 export const secs = (ms: number) => (ms < 60000 ? nf1.format(ms / 1000) + ' s' : dur(ms));
 
-export const plural = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many);
+export const plural = (n: number, one: string, many: string) => t('common.fmt.count', { n, word: n === 1 ? one : many });
 
 export const norm = (p: string | null | undefined) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
@@ -44,7 +50,7 @@ export const clip = (t: string | null | undefined, n: number) => {
 export const unique = <T,>(a: T[]) => a.filter((x, i) => a.indexOf(x) === i);
 
 export function tokensLabel(n: number): string {
-  return n >= 1000 ? Math.round(n / 1000) + ' mil tokens' : n + ' tokens';
+  return n >= 1000 ? t('common.fmt.tokensThousand', { n: Math.round(n / 1000) }) : t('common.fmt.tokens', { n });
 }
 
 const WORKERS: Record<string, string> = {
@@ -62,65 +68,65 @@ export const stepLimited = (warning?: string | null) => !!warning && warning !==
 export const upstreamLabel = (b: RemoteBehind) => `${b.upstream} (${b.remoteCommit.slice(0, 8)})`;
 
 const ROUTE_SOURCES: Record<string, string> = {
-  haiku: 'Roteador Haiku',
-  advisor: 'Assessor',
-  rules: 'Regras',
-  codex: 'Fallback Codex',
-  dsh: 'Fallback DeepSeek',
+  haiku: t('common.fmt.source.haiku'),
+  advisor: t('common.fmt.source.advisor'),
+  rules: t('common.fmt.source.rules'),
+  codex: t('common.fmt.source.codex'),
+  dsh: t('common.fmt.source.dsh'),
 };
 
 const ROUTE_REASONS: Record<string, string> = {
-  plan: 'plano',
-  router: 'roteador',
-  advisor: 'assessor',
-  rules: 'regras',
-  request: 'escolha manual',
-  worker_fallback: 'failover de worker',
-  budget_swap: 'troca por orçamento',
-  quota: 'cota',
-  quota_swap: 'troca por cota',
-  repair: 'reparo',
-  cross_model_repair: 'reparo cross-model',
-  lead_fallback: 'fallback do lead',
-  escalation_model: 'escalação de modelo',
-  router_fallback: 'fallback do roteador',
+  plan: t('common.fmt.reason.plan'),
+  router: t('common.fmt.reason.router'),
+  advisor: t('common.fmt.reason.advisor'),
+  rules: t('common.fmt.reason.rules'),
+  request: t('common.fmt.reason.request'),
+  worker_fallback: t('common.fmt.reason.workerFallback'),
+  budget_swap: t('common.fmt.reason.budgetSwap'),
+  quota: t('common.fmt.reason.quota'),
+  quota_swap: t('common.fmt.reason.quotaSwap'),
+  repair: t('common.fmt.reason.repair'),
+  cross_model_repair: t('common.fmt.reason.crossModelRepair'),
+  lead_fallback: t('common.fmt.reason.leadFallback'),
+  escalation_model: t('common.fmt.reason.escalationModel'),
+  router_fallback: t('common.fmt.reason.routerFallback'),
 };
 
 export const routeSourceLabel = (source?: string | null) =>
-  !source ? 'Desconhecido' : ROUTE_SOURCES[source] || workerShort(source);
+  !source ? t('common.fmt.source.unknown') : ROUTE_SOURCES[source] || workerShort(source);
 
 export const routeReasonLabel = (reason?: string | null) =>
   !reason ? '' : ROUTE_REASONS[reason] || reason;
 
 const EXCLUDED_REASONS: Record<string, string> = {
-  quota_exhausted: 'sem cota',
-  quota: 'perto do limite',
-  quota_unknown: 'cota desconhecida',
-  no_balance: 'sem saldo',
-  circuit_open: 'em pausa por falha',
-  budget: 'orçamento',
-  no_executable: 'sem executável',
-  context_too_small: 'contexto pequeno',
+  quota_exhausted: t('common.fmt.excluded.quotaExhausted'),
+  quota: t('common.fmt.excluded.quota'),
+  quota_unknown: t('common.fmt.excluded.quotaUnknown'),
+  no_balance: t('common.fmt.excluded.noBalance'),
+  circuit_open: t('common.fmt.excluded.circuitOpen'),
+  budget: t('common.fmt.excluded.budget'),
+  no_executable: t('common.fmt.excluded.noExecutable'),
+  context_too_small: t('common.fmt.excluded.contextTooSmall'),
 };
 
-/** Why a worker was left out of an automatic choice, in Portuguese. */
+/** Why a worker was left out of an automatic choice. */
 export const excludedReasonLabel = (reason?: string | null) =>
   !reason ? '' : EXCLUDED_REASONS[reason] || reason;
 
 /** E.g. "Gemini: sem cota (100% usado, renova 14:30)". */
 export function excludedLine(e: ExcludedWorker): string {
   const bits = [
-    e.usedPercent != null ? `${Math.round(e.usedPercent)}% usado` : null,
-    e.resetsAt ? `renova ${whenAhead(e.resetsAt)}` : null,
+    e.usedPercent != null ? t('common.fmt.excluded.used', { percent: Math.round(e.usedPercent) }) : null,
+    e.resetsAt ? t('common.fmt.excluded.resets', { when: whenAhead(e.resetsAt) }) : null,
   ].filter(Boolean).join(', ');
   return `${workerShort(e.worker)}: ${excludedReasonLabel(e.reason)}${bits ? ` (${bits})` : ''}`;
 }
 
 export function routeTargetLabel(target: string): string {
-  if (target === 'lead') return 'Lead';
-  if (target === 'answer') return 'Resposta direta';
-  if (target.startsWith('subtask:')) return `Subtarefa ${target.slice(8)}`;
-  if (target.startsWith('repair:')) return `Reparo (${target.slice(7).replace(/^subtask:/, '')})`;
+  if (target === 'lead') return t('common.fmt.target.lead');
+  if (target === 'answer') return t('common.fmt.target.answer');
+  if (target.startsWith('subtask:')) return t('common.fmt.target.subtask', { id: target.slice(8) });
+  if (target.startsWith('repair:')) return t('common.fmt.target.repair', { id: target.slice(7).replace(/^subtask:/, '') });
   return target;
 }
 
@@ -199,20 +205,28 @@ export function decisionLine(d: RouteDecision, routes?: JobRoute[]): string {
     : chain.length === 1
       ? providerModelLabel(chain[0].w, chain[0].m ?? d.model, chain[0].e ?? d.effort)
       : providerModelLabel(d.worker, d.model, d.effort);
-  const parts = [d.question ? 'leitura' : 'alteração', who, d.plan ? 'com plano' : 'direto'];
-  if (d.source === 'rules') parts.push('regras');
+  const parts = [
+    d.question ? t('common.fmt.decision.question') : t('common.fmt.decision.change'),
+    who,
+    d.plan ? t('common.fmt.decision.plan') : t('common.fmt.decision.direct'),
+  ];
+  if (d.source === 'rules') parts.push(t('common.fmt.decision.rules'));
   return parts.join(' · ');
 }
 
-export function groupOf(iso: string): 'Hoje' | 'Ontem' | 'Anteriores' {
+const startOfToday = () => {
   const now = new Date();
-  const s0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const t = Date.parse(iso);
-  if (t >= s0) return 'Hoje';
-  if (t >= s0 - 86400000) return 'Ontem';
-  return 'Anteriores';
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+};
+const isToday = (iso: string) => Date.parse(iso) >= startOfToday();
+
+/** The visible name of the age group, in the language of the interface. */
+export function groupOf(iso: string): string {
+  if (isToday(iso)) return t('common.fmt.group.today');
+  if (Date.parse(iso) >= startOfToday() - 86400000) return t('common.fmt.group.yesterday');
+  return t('common.fmt.group.older');
 }
 
 /** Short "when" label: the time today, the date otherwise. */
-export const whenShort = (iso: string) => (groupOf(iso) === 'Hoje' ? hhmm(iso) : ddmm(iso));
-export const whenLong = (iso: string) => (groupOf(iso) === 'Hoje' ? hhmm(iso) : ddmm(iso) + ' ' + hhmm(iso));
+export const whenShort = (iso: string) => (isToday(iso) ? hhmm(iso) : ddmm(iso));
+export const whenLong = (iso: string) => (isToday(iso) ? hhmm(iso) : ddmm(iso) + ' ' + hhmm(iso));

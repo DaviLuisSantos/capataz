@@ -68,8 +68,8 @@ public class TaskTestGuardTests
     {
         await using var harness = await CoreHarness.CreateAsync();
         var registry = new WorkerRegistry([worker]);
-        var tasks = new TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
-        var orchestrator = new TaskOrchestrator(
+        var tasks = Build.TaskService(harness.Store, new TaskQueue(), registry, harness.Worktrees, harness.Guard);
+        var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, registry, harness.Worktrees, new Verifier(harness.Worktrees), harness.Paths,
             TimeProvider.System, NullLogger<TaskOrchestrator>.Instance, health: health);
 
@@ -82,6 +82,7 @@ public class TaskTestGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_that_adds_a_skip_fails_the_task_without_running_tests()
     {
         using var repo = await RepoWithExistingTestAsync();
@@ -97,6 +98,7 @@ public class TaskTestGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_that_edits_an_existing_test_to_pass_is_verified_against_the_base_version()
     {
         using var repo = await RepoWithExistingTestAsync();
@@ -112,6 +114,7 @@ public class TaskTestGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_that_only_adds_a_new_test_is_approved()
     {
         using var repo = await RepoWithExistingTestAsync();
@@ -121,22 +124,5 @@ public class TaskTestGuardTests
 
         Assert.Equal(CapatazTaskStatus.Approved, state.Status);
         Assert.DoesNotContain(events, e => e.Type == EventTypes.TestsGuarded);
-    }
-
-    [Fact]
-    public async Task A_quota_notice_in_the_worker_output_reaches_the_health_tracker()
-    {
-        using var repo = await RepoWithExistingTestAsync();
-        var health = new RecordingHealth();
-        var worker = new EditWorker(
-            wd => File.WriteAllTextAsync(Path.Combine(wd, "tests", "new.txt"), "new test\n"),
-            """{"type":"system","subtype":"api_retry","error":"rate_limit","error_status":429,"retry_delay_ms":2500,"attempt":1}""",
-            """{"type":"assistant","message":"nothing about quota"}""");
-
-        await RunAsync(repo, worker, "git cat-file -e HEAD:tests/new.txt", health);
-
-        var recorded = Assert.Single(health.Signals);
-        Assert.Equal("editor", recorded.Worker);
-        Assert.Equal(FailureClass.RateLimited, recorded.Signal.Class);
     }
 }

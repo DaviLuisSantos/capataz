@@ -23,7 +23,10 @@ public sealed record AdvisorResult(
 /// cost and tokens are recorded as an advisor.answered event of the job, scoped to the subtask that asked.
 /// </summary>
 public sealed class AdvisorService(
-    IEventStore store, IOptions<CapatazOptions> options, IBudgetGuard? budget = null, RateLimitTelemetry? telemetry = null)
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    IBudgetGuard budget,
+    RateLimitTelemetry telemetry)
 {
     public const string RefusedByBudget = "budget";
     private const int MaxQuestionChars = 8000;

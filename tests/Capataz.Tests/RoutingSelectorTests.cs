@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Jobs;
@@ -56,7 +57,7 @@ public class RoutingSelectorTests
 
     private static UnifiedRouteSelector Selector(IWorkerCatalog catalog, IRouteSignals? signals = null,
         IQuotaReservations? reservations = null, IWorkerHealth? health = null, CapatazOptions? options = null) =>
-        new(catalog, Options.Create(options ?? new CapatazOptions()), signals, reservations, health,
+        Build.UnifiedRouteSelector(catalog, Options.Create(options ?? new CapatazOptions()), signals, reservations, health,
             new FixedTime(new DateTimeOffset(2026, 12, 13, 3, 0, 0, TimeSpan.Zero)));
 
     private static RouteSelectionRequest Request(RouteAction action, params string[] candidates) =>

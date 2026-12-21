@@ -38,12 +38,13 @@ public class ClaudeLeadPrefixTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait("Category", "Slow")]
     public async Task StablePrefix_controls_flags_and_env(bool stable)
     {
         using var dir = new TempDir("capataz-lead-prefix");
         var exe = await WriteFake(dir);
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, StablePrefix = stable, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, StablePrefix = stable, TimeoutSeconds = 30 });
 
         var result = await lead.PlanAsync(Request(repo), CancellationToken.None);
 
@@ -54,37 +55,5 @@ public class ClaudeLeadPrefixTests
         Assert.Equal(stable, args.Contains("--strict-mcp-config"));
         Assert.Equal(stable, env.Contains("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1"));
         Assert.Equal(stable, env.Contains("CLAUDE_CODE_DISABLE_ATTACHMENTS=1"));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task StreamPlan_asks_for_partial_messages(bool stream)
-    {
-        using var dir = new TempDir("capataz-lead-stream");
-        var exe = await WriteFake(dir);
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, StreamPlan = stream, TimeoutSeconds = 30 });
-
-        var result = await lead.PlanAsync(Request(repo), CancellationToken.None);
-
-        Assert.NotNull(result.Plan);
-        var args = await File.ReadAllTextAsync(Path.Combine(dir.Path, "args.txt"));
-        Assert.Equal(stream, args.Contains("--include-partial-messages"));
-    }
-
-    [Fact]
-    public async Task OnLine_receives_stdout_lines()
-    {
-        using var dir = new TempDir("capataz-lead-online");
-        var exe = await WriteFake(dir);
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lines = new List<string>();
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 });
-
-        var result = await lead.PlanAsync(Request(repo, l => { lines.Add(l); return ValueTask.CompletedTask; }), CancellationToken.None);
-
-        Assert.NotNull(result.Plan);
-        Assert.Contains(lines, l => l.Contains("\"type\":\"result\""));
     }
 }

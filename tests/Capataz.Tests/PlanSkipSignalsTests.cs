@@ -1,3 +1,4 @@
+using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -109,6 +110,7 @@ public sealed class PlanSkipSignalsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Approved_jobs_are_counted_per_repository_and_read_again_as_new_ones_end()
     {
         using var env = await UsageEnv.CreateAsync(At);
@@ -140,7 +142,7 @@ public sealed class PlanSkipSignalsTests
     }
 
     private static Task<AdvisorReport> ReportAsync(UsageEnv env) =>
-        new AdvisorReportService(env.Store, Options.Create(new CapatazOptions()))
+        Build.AdvisorReportService(env.Store, Options.Create(new CapatazOptions()))
             .GetAsync(UsageEnv.Utc(2026, 11, 1, 0), UsageEnv.Utc(2026, 12, 1, 0), CancellationToken.None);
 
     private static async Task TrialJobAsync(UsageEnv env, string jobId, string arm, PlanSignals? signals, bool completed)

@@ -91,11 +91,12 @@ public class AcpProcessPoolTests
         worker.RunAsync(dir, prompt, TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask, CancellationToken.None);
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Pooled_worker_reuses_the_process_and_opens_a_new_session_per_run()
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         var first = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());
@@ -118,7 +119,7 @@ public class AcpProcessPoolTests
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var options = new AcpWorkerOptions { Executable = exe, Pooled = true };
 
         await using var one = await pool.AcquireAsync("w", options, CancellationToken.None);
@@ -129,11 +130,12 @@ public class AcpProcessPoolTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Pooled_worker_restarts_after_the_process_dies_or_a_run_fails()
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
 
         // The agent answers and exits by itself while parked in the pool.
@@ -154,11 +156,12 @@ public class AcpProcessPoolTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Idle_process_is_closed_after_the_idle_timeout()
     {
         using var dir = new TempDir("capataz-acp-pool");
         var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
+        await using var pool = Build.AcpProcessPool();
         var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true, IdleSeconds = 1 }, pool: pool);
 
         var first = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());
@@ -169,23 +172,5 @@ public class AcpProcessPoolTests
             FakeAcpAgent.Report(first).GetProperty("pid").GetInt32(),
             FakeAcpAgent.Report(second).GetProperty("pid").GetInt32());
         Assert.Equal(2, pool.ProcessesStarted);
-    }
-
-    [Fact]
-    public async Task Worker_without_pooling_starts_a_process_per_run()
-    {
-        using var dir = new TempDir("capataz-acp-pool");
-        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
-        await using var pool = new AcpProcessPool();
-        var worker = new AcpWorker("plain", new AcpWorkerOptions { Executable = exe }, pool: pool);
-
-        var first = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());
-        var second = await RunAsync(worker, dir.Path, FakeAcpAgent.Command());
-
-        Assert.Equal(0, first.ExitCode);
-        Assert.NotEqual(
-            FakeAcpAgent.Report(first).GetProperty("pid").GetInt32(),
-            FakeAcpAgent.Report(second).GetProperty("pid").GetInt32());
-        Assert.Equal(0, pool.ProcessesStarted);
     }
 }

@@ -17,6 +17,7 @@ import { enhanceMarkdown, markdownHtml } from './markdown';
 import { announce, getPaneOptions, setPaneOptions } from './store';
 import { SwitchControl } from './SettingsControls';
 import { Chip, Icon } from './ui';
+import { locale, t, tn } from './i18n';
 import type {
   ContextKind,
   McpServerCatalogItem,
@@ -52,16 +53,16 @@ const KIND_ICON: Record<ContextKind, 'folder' | 'box' | 'pencil'> = {
 };
 
 const KIND_LABEL: Record<ContextKind, string> = {
-  repo_path: 'Repo',
-  note: 'Nota',
-  file: 'Arquivo',
+  repo_path: t('boards.drawer.kindRepo'),
+  note: t('boards.drawer.kindNote'),
+  file: t('boards.drawer.kindFile'),
 };
 
 function MarkdownView({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = markdownHtml(text);
   useEffect(() => {
-    if (ref.current) enhanceMarkdown(ref.current, () => announce('Código copiado'));
+    if (ref.current) enhanceMarkdown(ref.current, () => announce(t('boards.drawer.codeCopied')));
   }, [html]);
   return <div class="md ctx-markdown" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
@@ -120,7 +121,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
       setDetail(d);
       setMcpCatalog(catalog);
       setLoading(false);
-      if (!b && !d) flash('bad', 'Falha ao carregar o contexto do projeto.');
+      if (!b && !d) flash('bad', t('boards.drawer.loadFailed'));
     });
     return () => { alive = false; };
   }, [workspaceId]);
@@ -166,10 +167,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     setInstructionsBusy(false);
     if (updated) {
       setDetail(updated);
-      flash('ok', action === 'accept' ? 'Proposta aplicada.' : 'Proposta descartada.');
+      flash('ok', action === 'accept' ? t('boards.drawer.proposalApplied') : t('boards.drawer.proposalDiscarded'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao executar a ação de instruções.');
+      flash('bad', t('boards.drawer.instructionsActionFailed'));
     }
   };
 
@@ -184,10 +185,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     if (updated) {
       setDetail(updated);
       setEditingInstructions(false);
-      flash('ok', 'Instruções salvas.');
+      flash('ok', t('boards.drawer.instructionsSaved'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao salvar instruções.');
+      flash('bad', t('boards.drawer.instructionsFailed'));
     }
   };
 
@@ -196,10 +197,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     const updated = await patchWorkspaceContextItem(workspaceId, row.itemId, { pinned: !row.pinned });
     setBusyItem(null);
     if (updated) {
-      flash('ok', updated.pinned ? 'Item fixado.' : 'Item desafixado.');
+      flash('ok', updated.pinned ? t('boards.drawer.itemPinned') : t('boards.drawer.itemUnpinned'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao atualizar a fixação do item.');
+      flash('bad', t('boards.drawer.pinFailed'));
     }
   };
 
@@ -209,10 +210,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     setBusyItem(null);
     if (ok) {
       if (preview?.itemId === row.itemId) setPreview(null);
-      flash('ok', 'Item removido.');
+      flash('ok', t('boards.drawer.itemRemoved'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao remover item.');
+      flash('bad', t('boards.drawer.removeFailed'));
     }
   };
 
@@ -226,7 +227,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     setBusyItem(null);
     const content = fetched?.content ?? detailById.get(row.itemId)?.value ?? '';
     if (!fetched && !content) {
-      flash('bad', 'Falha ao carregar o conteúdo do item.');
+      flash('bad', t('boards.drawer.previewFailed'));
       return;
     }
     setPreview({ itemId: row.itemId, content, editing: false, draft: content });
@@ -239,10 +240,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     setBusyItem(null);
     if (updated) {
       setPreview({ itemId: preview.itemId, content: updated.value, draft: updated.value, editing: false });
-      flash('ok', 'Item salvo.');
+      flash('ok', t('boards.drawer.itemSaved'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao salvar item.');
+      flash('bad', t('boards.drawer.saveFailed'));
     }
   };
 
@@ -256,10 +257,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     if (created) {
       setNewLabel('');
       setNewValue('');
-      flash('ok', 'Item adicionado.');
+      flash('ok', t('boards.drawer.itemAdded'));
       void refresh();
     } else {
-      flash('bad', 'Falha ao adicionar item.');
+      flash('bad', t('boards.drawer.addFailed'));
     }
   };
 
@@ -279,10 +280,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     }
     setUploading(false);
     if (ok > 0) {
-      flash('ok', `${ok} arquivo(s) enviado(s) ao projeto.`);
+      flash('ok', t('boards.drawer.filesSent', { n: ok }));
       void refresh();
     }
-    if (failed > 0) flash('bad', `Falha ao enviar ${failed} arquivo(s).`);
+    if (failed > 0) flash('bad', t('boards.drawer.filesFailed', { n: failed }));
   };
 
   const paneOpts = getPaneOptions(paneKey);
@@ -299,15 +300,15 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
   };
 
   return (
-    <aside class="ctx-drawer" aria-label="Contexto do projeto">
+    <aside class="ctx-drawer" aria-label={t('boards.drawer.aria')}>
       {notice && <div class={`ctx-notice ${notice.kind}`} role={notice.kind === 'bad' ? 'alert' : 'status'}>{notice.text}</div>}
 
-      <section class="ctx-section" aria-label="Capacidade do contexto">
+      <section class="ctx-section" aria-label={t('boards.drawer.capacityAria')}>
         <div class="ctx-head">
-          <span title={ws?.name}>Contexto de {ws?.name ?? 'projeto'}</span>
+          <span title={ws?.name}>{t('boards.drawer.contextOf', { name: ws?.name ?? t('boards.drawer.defaultName') })}</span>
           <span class="grow" />
-          <span class="muted" title={`${pct}% da capacidade`}>
-            {totalChars.toLocaleString('pt-BR')} de {budgetChars.toLocaleString('pt-BR')} caracteres
+          <span class="muted" title={t('boards.drawer.capacity', { percent: pct })}>
+            {t('boards.drawer.totalChars', { used: totalChars.toLocaleString(locale()), budget: budgetChars.toLocaleString(locale()) })}
           </span>
         </div>
         <div class="bar ctx-budget-bar">
@@ -315,31 +316,35 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
         </div>
         {(instructionsTruncated || anyTruncated || anyOverflow || anyMissing || pending != null) && (
           <div class="ctx-budget-meta">
-            {instructionsTruncated && <Chip tone="warn">Instruções truncadas</Chip>}
-            {anyTruncated && <Chip tone="warn">Arquivo cortado</Chip>}
-            {anyOverflow && <Chip tone="bad">Item em overflow</Chip>}
-            {anyMissing && <Chip tone="bad">Item ausente</Chip>}
-            {pending != null && <Chip tone="warn">Proposta pendente</Chip>}
+            {instructionsTruncated && <Chip tone="warn">{t('boards.drawer.instructionsTruncated')}</Chip>}
+            {anyTruncated && <Chip tone="warn">{t('boards.drawer.fileCut')}</Chip>}
+            {anyOverflow && <Chip tone="bad">{t('boards.drawer.itemOverflow')}</Chip>}
+            {anyMissing && <Chip tone="bad">{t('boards.drawer.itemMissing')}</Chip>}
+            {pending != null && <Chip tone="warn">{t('boards.drawer.pending')}</Chip>}
           </div>
         )}
-        {loading && <p class="muted">Carregando contexto…</p>}
+        {loading && <p class="muted">{t('boards.drawer.loading')}</p>}
       </section>
 
-      <section class="ctx-section" aria-label="Instruções do projeto">
-        <h4>Instruções{instructionsChars > 0 ? ` (${instructionsChars.toLocaleString('pt-BR')} caracteres)` : ''}</h4>
+      <section class="ctx-section" aria-label={t('boards.drawer.instructionsAria')}>
+        <h4>
+          {instructionsChars > 0
+            ? t('boards.drawer.instructionsWithSize', { n: instructionsChars.toLocaleString(locale()) })
+            : t('boards.drawer.instructions')}
+        </h4>
         {pending != null && (
           <div class="ctx-pending">
-            <strong>Proposta pendente</strong>
+            <strong>{t('boards.drawer.pending')}</strong>
             {ws?.pendingInstructionsReason && <p class="muted">{ws.pendingInstructionsReason}</p>}
             <MarkdownView text={pending} />
             <div class="ctx-actions">
               <button type="button" class="btn btn-sm" disabled={instructionsBusy}
                 onClick={() => void handleInstructionsAction('discard')}>
-                {instructionsBusy ? '…' : 'Descartar'}
+                {instructionsBusy ? '…' : t('boards.drawer.discard')}
               </button>
               <button type="button" class="btn btn-sm btn-primary" disabled={instructionsBusy}
                 onClick={() => void handleInstructionsAction('accept')}>
-                {instructionsBusy ? '…' : 'Aplicar proposta'}
+                {instructionsBusy ? '…' : t('boards.drawer.applyProposal')}
               </button>
             </div>
           </div>
@@ -347,15 +352,15 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
         {editingInstructions ? (
           <div class="ctx-section">
             <textarea class="field ctx-textarea" value={instructionsDraft} rows={10}
-              placeholder="Instruções persistentes do projeto (Markdown)"
+              placeholder={t('boards.drawer.instructionsPlaceholder')}
               onInput={(e) => setInstructionsDraft(e.currentTarget.value)} />
             <div class="ctx-actions">
               <button type="button" class="btn btn-sm" disabled={savingInstructions}
                 onClick={() => { setInstructionsDraft(ws?.instructions ?? ''); setEditingInstructions(false); }}>
-                Cancelar
+                {t('boards.drawer.cancel')}
               </button>
               <button type="button" class="btn btn-sm btn-primary" disabled={savingInstructions} onClick={() => void saveInstructions()}>
-                {savingInstructions ? 'Salvando…' : 'Salvar'}
+                {savingInstructions ? t('boards.drawer.saving') : t('boards.drawer.save')}
               </button>
             </div>
           </div>
@@ -364,19 +369,19 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
             {ws?.instructions ? (
               <MarkdownView text={ws.instructions} />
             ) : (
-              <p class="muted">Nenhuma instrução definida. Clique em Editar para adicionar.</p>
+              <p class="muted">{t('boards.drawer.noInstructions')}</p>
             )}
             <div>
               <button type="button" class="btn btn-sm"
                 onClick={() => { setInstructionsDraft(ws?.instructions ?? ''); setEditingInstructions(true); }}>
-                Editar
+                {t('boards.drawer.edit')}
               </button>
             </div>
           </div>
         )}
       </section>
 
-      <section class={`ctx-section${dragOver ? ' ctx-drop over' : ''}`} aria-label="Conhecimento do projeto"
+      <section class={`ctx-section${dragOver ? ' ctx-drop over' : ''}`} aria-label={t('boards.drawer.knowledgeAria')}
         style={dragOver ? { alignItems: 'stretch' } : undefined}
         onDragOver={(e: DragEvent) => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={(e: DragEvent) => {
@@ -388,10 +393,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
           const files = e.dataTransfer?.files;
           if (files?.length) void uploadFiles(files);
         }}>
-        <h4>Conhecimento ({rows.length} {rows.length === 1 ? 'item' : 'itens'})</h4>
+        <h4>{tn('boards.drawer.knowledge', rows.length)}</h4>
 
         {sortedRows.length === 0 ? (
-          <p class="muted">Nenhum item de conhecimento.</p>
+          <p class="muted">{t('boards.drawer.noKnowledge')}</p>
         ) : (
           sortedRows.map((row) => {
             const detailItem = detailById.get(row.itemId);
@@ -413,23 +418,23 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
                       </span>
                     )}
                     <span class="mono ctx-item-meta">
-                      {row.includedChars.toLocaleString()} / {row.originalChars.toLocaleString()} chars
-                      {row.truncated && <Chip tone="warn">Truncado</Chip>}
-                      {row.overflow && <Chip tone="bad">Excedido</Chip>}
-                      {row.missing && <Chip tone="bad">Ausente</Chip>}
+                      {t('boards.drawer.itemChars', { included: row.includedChars.toLocaleString(locale()), original: row.originalChars.toLocaleString(locale()) })}
+                      {row.truncated && <Chip tone="warn">{t('boards.drawer.truncated')}</Chip>}
+                      {row.overflow && <Chip tone="bad">{t('boards.drawer.overflow')}</Chip>}
+                      {row.missing && <Chip tone="bad">{t('boards.drawer.missing')}</Chip>}
                     </span>
                   </div>
                 </div>
                 <div class="ctx-item-actions">
                   <button type="button" class="btn btn-sm" disabled={rowBusy} onClick={() => void togglePin(row)}>
-                    {row.pinned ? 'Desafixar' : 'Fixar'}
+                    {row.pinned ? t('boards.drawer.unpin') : t('boards.drawer.pin')}
                   </button>
                   <button type="button" class="btn btn-sm" disabled={rowBusy} aria-expanded={isPreviewOpen}
                     onClick={() => void openPreview(row)}>
-                    {isPreviewOpen ? 'Fechar' : 'Visualizar'}
+                    {isPreviewOpen ? t('boards.drawer.close') : t('boards.drawer.view')}
                   </button>
                   <button type="button" class="btn btn-sm btn-danger" disabled={rowBusy} onClick={() => void removeItem(row)}>
-                    Remover
+                    {t('boards.drawer.remove')}
                   </button>
                 </div>
                 {isPreviewOpen && preview && (
@@ -441,10 +446,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
                         <div class="ctx-actions">
                           <button type="button" class="btn btn-sm" disabled={rowBusy}
                             onClick={() => setPreview({ ...preview, editing: false, draft: preview.content })}>
-                            Cancelar
+                            {t('boards.drawer.cancel')}
                           </button>
                           <button type="button" class="btn btn-sm btn-primary" disabled={rowBusy} onClick={() => void savePreviewEdit()}>
-                            {rowBusy ? 'Salvando…' : 'Salvar'}
+                            {rowBusy ? t('boards.drawer.saving') : t('boards.drawer.save')}
                           </button>
                         </div>
                       </>
@@ -455,10 +460,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
                           {row.kind === 'note' && (
                             <button type="button" class="btn btn-sm"
                               onClick={() => setPreview({ ...preview, editing: true, draft: preview.content })}>
-                              Editar
+                              {t('boards.drawer.edit')}
                             </button>
                           )}
-                          <button type="button" class="btn btn-sm" onClick={() => setPreview(null)}>Fechar</button>
+                          <button type="button" class="btn btn-sm" onClick={() => setPreview(null)}>{t('boards.drawer.close')}</button>
                         </div>
                       </>
                     )}
@@ -470,11 +475,11 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
         )}
         <div class="ctx-actions ctx-mcp-actions">
           <button type="button" class="btn btn-sm" aria-expanded={showForm} onClick={() => setShowForm(!showForm)}>
-            Nova nota
+            {t('boards.drawer.newNote')}
           </button>
           <button type="button" class="btn btn-sm" disabled={uploading} onClick={() => fileInput.current?.click()}
-            title="Também é possível arrastar arquivos de texto para esta seção">
-            {uploading ? 'Enviando…' : 'Incluir arquivo'}
+            title={t('boards.drawer.dropHint')}>
+            {uploading ? t('boards.drawer.sending') : t('boards.drawer.attachFile')}
           </button>
           <input ref={fileInput} type="file" multiple hidden
             accept=".md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.mdx"
@@ -487,42 +492,42 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
 
         {showForm && (
           <div class="ctx-section">
-            <select class="field" aria-label="Tipo do item" value={newKind}
+            <select class="field" aria-label={t('boards.drawer.itemTypeAria')} value={newKind}
               onChange={(e) => setNewKind(e.currentTarget.value as ContextKind)}>
-              <option value="note">Nota livre (note)</option>
-              <option value="repo_path">Caminho do repositório (repo_path)</option>
+              <option value="note">{t('boards.drawer.optionNote')}</option>
+              <option value="repo_path">{t('boards.drawer.optionRepoPath')}</option>
             </select>
-            <input class="field" placeholder="Rótulo (ex: Spec da API, src/routes.ts)" value={newLabel}
+            <input class="field" placeholder={t('boards.drawer.labelPlaceholder')} value={newLabel}
               onInput={(e) => setNewLabel(e.currentTarget.value)} />
             <textarea class="field ctx-textarea" rows={3}
-              placeholder={newKind === 'repo_path' ? 'Caminho relativo no repo (ex: src/routes.ts)' : 'Conteúdo da nota (Markdown)'}
+              placeholder={newKind === 'repo_path' ? t('boards.drawer.repoPathPlaceholder') : t('boards.drawer.notePlaceholder')}
               value={newValue} onInput={(e) => setNewValue(e.currentTarget.value)} />
             <div>
               <button type="button" class="btn btn-sm btn-primary" disabled={adding || !newLabel.trim() || !newValue.trim()}
                 onClick={() => void addItem()}>
-                {adding ? 'Adicionando…' : 'Adicionar'}
+                {adding ? t('boards.drawer.adding') : t('boards.drawer.add')}
               </button>
             </div>
           </div>
         )}
       </section>
 
-      <section class="ctx-section" aria-label="Servidores MCP desta sessão">
-        <h4>MCPs desta sessão</h4>
+      <section class="ctx-section" aria-label={t('boards.drawer.mcpAria')}>
+        <h4>{t('boards.drawer.mcpTitle')}</h4>
         <p class="muted">
           {override === undefined
-            ? 'Usando os MCPs do projeto. Marcar ou desmarcar cria um override só para esta sessão.'
-            : 'Override ativo apenas nesta sessão: não afeta o modo Code nem outras sessões.'}
+            ? t('boards.drawer.mcpFromProject')
+            : t('boards.drawer.mcpOverride')}
         </p>
         {allMcps.length === 0 ? (
-          <p class="muted">Nenhum servidor MCP configurado no projeto.</p>
+          <p class="muted">{t('boards.drawer.noMcpServers')}</p>
         ) : (
           allMcps.map((name) => (
             <div key={name} class="ctx-mcp-item">
               <span class="mono">{name}</span>
               <span class="grow" />
-              <span class="muted">{projectMcps.includes(name) ? catalogType.get(name) ?? 'do projeto' : 'desligado no projeto'}</span>
-              <SwitchControl id={`ctx-mcp-${paneKey}-${name}`} label={`MCP ${name}`} value={isMcpChecked(name)}
+              <span class="muted">{projectMcps.includes(name) ? catalogType.get(name) ?? t('boards.drawer.mcpOfProject') : t('boards.drawer.mcpOff')}</span>
+              <SwitchControl id={`ctx-mcp-${paneKey}-${name}`} label={t('boards.drawer.mcpSwitch', { name })} value={isMcpChecked(name)}
                 disabled={false} onChange={() => toggleMcp(name)} />
             </div>
           ))
@@ -530,11 +535,11 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
         <div class="ctx-actions ctx-mcp-actions">
           {override !== undefined && (
             <button type="button" class="btn btn-sm" onClick={() => setPaneOptions(paneKey, { mcpServers: projectMcps })}>
-              Restaurar seleção do projeto
+              {t('boards.drawer.restoreMcp')}
             </button>
           )}
           <button type="button" class="btn btn-sm" onClick={() => openWorkspaceHub(workspaceId)}>
-            Abrir o projeto
+            {t('boards.drawer.openProject')}
           </button>
         </div>
       </section>

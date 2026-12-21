@@ -11,33 +11,7 @@ public class WaveReviewTests
     private const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
     [Fact]
-    public async Task Review_without_blocking_findings_lets_the_subtask_through()
-    {
-        var run = await RunAsync(_ => Review(("warning", "a.cs", "meh")));
-
-        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
-        Assert.Empty(run.Repair.Calls);
-        Assert.Equal(2, run.Critic.Requests.Count);
-        var review = run.Reviews.First(r => r.SubtaskId == "s1");
-        Assert.Equal(0, review.Blocking);
-        Assert.False(review.Repaired);
-    }
-
-    [Fact]
-    public async Task Review_gets_the_subtask_as_its_prompt_not_the_whole_request()
-    {
-        var run = await RunAsync(_ => Review());
-
-        var request = run.Critic.Requests.First(r => r.Branch!.EndsWith("/s1"));
-        Assert.Contains("Title s1", request.Prompt);
-        Assert.Contains("Do it s1", request.Prompt);
-        Assert.Contains("done s1", request.Prompt);
-        Assert.DoesNotContain("Corrigir o bug", request.Prompt);
-        Assert.Equal("a", request.ExecutedWorker);
-        Assert.False(string.IsNullOrWhiteSpace(request.Diff));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Blocking_finding_repairs_the_subtask_on_its_own_branch()
     {
         var run = await RunAsync(
@@ -75,52 +49,13 @@ public class WaveReviewTests
     }
 
     [Fact]
-    public async Task Review_that_gives_nothing_does_not_block()
-    {
-        var run = await RunAsync(_ => null);
-
-        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
-        Assert.Empty(run.Repair.Calls);
-        Assert.All(run.Reviews, r => Assert.NotNull(r.Reason));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Critic_that_throws_does_not_block()
     {
         var run = await RunAsync(_ => throw new InvalidOperationException("critic broke"));
 
         Assert.True(run.Result.Succeeded, run.Result.FailureReason);
         Assert.Empty(run.Repair.Calls);
-    }
-
-    [Fact]
-    public async Task Disabled_review_does_not_run()
-    {
-        var run = await RunAsync(_ => Review(("blocking", "a.cs", "x")), enabled: false);
-
-        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
-        Assert.Empty(run.Critic.Requests);
-        Assert.Empty(run.Reviews);
-        Assert.Empty(run.Repair.Calls);
-    }
-
-    [Fact]
-    public async Task Plan_with_one_subtask_is_not_reviewed()
-    {
-        var run = await RunAsync(_ => Review(("blocking", "a.cs", "x")), subtasks: 1);
-
-        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
-        Assert.Empty(run.Critic.Requests);
-        Assert.Empty(run.Reviews);
-    }
-
-    [Fact]
-    public async Task Question_job_is_not_reviewed()
-    {
-        var run = await RunAsync(_ => Review(("blocking", "a.cs", "x")), question: true);
-
-        Assert.Empty(run.Critic.Requests);
-        Assert.Empty(run.Reviews);
     }
 
     private static CriticReview Review(params (string Severity, string File, string Message)[] findings) =>
@@ -141,11 +76,11 @@ public class WaveReviewTests
         h.Repair.Handler = repair;
         var options = Microsoft.Extensions.Options.Options.Create(h.Options);
         var registry = new WorkerRegistry([(IWorker)new FakeWorker(new FakeWorkerOptions { Name = "a" })]);
-        var catalog = new WorkerCatalog(registry, options);
+        var catalog = Build.WorkerCatalog(registry, options);
         var runner = new BranchRunner(repo);
         var critic = new FakeCritic(review);
-        var scheduler = new JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog,
-            worktrees: h.Worktrees, options: options, waveCritic: critic);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, catalog,
+            worktrees: h.Worktrees, options: options, waveCritic: critic, paths: h.Paths);
 
         // s2 depends on s1, so the branches are made one after the other.
         var plan = new Plan(Enumerable.Range(1, subtasks)

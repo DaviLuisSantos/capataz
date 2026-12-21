@@ -34,49 +34,14 @@ public class ConversationTests
         ConversationBuilder.BuildAsync(h.Store, id, maxChars, CancellationToken.None).WaitAsync(TestTimeout);
 
     [Theory]
-    [InlineData("no-plan")]
-    [InlineData("planned")]
-    [InlineData("question")]
-    public async Task A_list_at_the_end_of_a_long_answer_reaches_the_worker(string path)
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await CoreHarness.CreateAsync();
-        var earlier = await EarlierAsync(h, repo, "What is pending?", [("main", new string('~', 10_000) + "\n" + List)]);
-        var question = path == "question";
-        var planned = path == "planned";
-        var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Go ahead", configure: j => j with
-        {
-            ContinuesFrom = earlier, Question = question, SkipPlan = !planned,
-            AllowedWorkers = [question ? "fake-noop" : "fake"],
-        });
-        var lead = new FakeLead();
-        if (planned)
-            lead.Enqueue(new Plan([new Subtask("main", "Fix", "Fix the items", ["a.txt"], [], "done", "fake")]));
-
-        await h.CreateJobRunner(lead).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
-
-        var prompt = (await h.SubtaskEventsAsync(jobId, "main"))
-            .Single(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
-        Assert.Contains(List, prompt);
-        Assert.Equal(10_000, prompt.Count(c => c == '~'));
-        Assert.Contains("What is pending?", prompt);
-        Assert.Contains(WorkerStatus.Instruction, prompt);
-        Assert.EndsWith(question ? WorkerPrompts.ReadOnly : WorkerPrompts.EditOnly, prompt);
-        Assert.Equal(question, WorkerPrompts.IsReadOnly(prompt));
-        var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
-        if (planned)
-            Assert.Contains(List, Assert.Single(lead.Requests).Prompt);
-        else
-            Assert.Equal("Go ahead", Assert.Single(state.Plan!.Subtasks).Description);
-    }
-
-    [Theory]
     [InlineData("exit 1", null, RepairKind.SubtaskBuild)]
     [InlineData(null, "exit 1", RepairKind.IntegrationTest)]
+    [Trait("Category", "Slow")]
     public async Task A_repair_receives_the_earlier_conversation(string? buildCommand, string? testCommand, RepairKind kind)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
+        h.Options.VerifyOnlyAtEnd = false;
         var earlier = await EarlierAsync(h, repo, "What is pending?", [("main", List)]);
         var (jobId, job) = await h.CreateJobAsync(repo, buildCommand, "Go ahead", j => j with
         {

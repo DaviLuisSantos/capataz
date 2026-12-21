@@ -19,7 +19,11 @@ public sealed record ToolCallPage(bool Exists, bool Truncated, long LastSeq, IRe
 /// (the full picture of the call, with an increasing <c>seq</c>) and one transient <c>tool.call</c> event on the hub.
 /// Singleton, thread-safe. A failure to write or to parse never reaches the worker.
 /// </summary>
-public sealed class ToolCallRecorder(DataPaths paths, TimeProvider time, ILogger<ToolCallRecorder> logger, TaskEventHub? hub = null)
+public sealed class ToolCallRecorder(
+    DataPaths paths,
+    TimeProvider time,
+    ILogger<ToolCallRecorder> logger,
+    TaskEventHub hub)
 {
     private sealed class JobFile
     {

@@ -48,6 +48,31 @@ public class ReferencedFilesReaderTests
         Assert.Contains("second content", block);
     }
 
+    // The request cites the file in the user's repository; the lead reads it from a checkout somewhere else.
+    [Theory]
+    [InlineData(@"{repo}\docs\plan.md", true)]
+    [InlineData("{repo}/docs/plan.md", true)]
+    [InlineData(@"`{repo}\docs\plan.md`", true)]
+    [InlineData(@"{repo}-other\docs\plan.md", false)]
+    [InlineData(@"{repo}\..\docs\plan.md", false)]
+    public async Task ReadAsync_resolves_absolute_paths_only_inside_the_source_repo(string cited, bool included)
+    {
+        using var dir = new TempDir("capataz-ref-files");
+        var checkout = Directory.CreateDirectory(Path.Combine(dir.Path, "checkout")).FullName;
+        Directory.CreateDirectory(Path.Combine(checkout, "docs"));
+        await File.WriteAllTextAsync(Path.Combine(checkout, "docs", "plan.md"), "plan body");
+        // With a space: the root must be stripped before the prompt is split into tokens.
+        var sourceRepo = Path.Combine(dir.Path, "meu repo");
+
+        var prompt = $"analise o plano em {cited.Replace("{repo}", sourceRepo)} e execute";
+        var block = await ReferencedFilesReader.ReadAsync(checkout, prompt, sourceRoot: sourceRepo);
+
+        if (included)
+            Assert.Contains("### docs/plan.md\nplan body", block);
+        else
+            Assert.Null(block);
+    }
+
     [Fact]
     public void LeadPrompt_includes_referenced_files_in_job_part_without_changing_stable_prefix()
     {

@@ -36,14 +36,14 @@ public interface IModelPolicy
 /// A choice with <see cref="PolicyChoice.Proceed"/> false and no stop reason means there is simply no such attempt.
 /// </summary>
 public sealed class ModelPolicy(
-    IEventStore? store = null,
-    IOptions<CapatazOptions>? options = null,
-    IBudgetGuard? budget = null,
-    IWorkerCatalog? catalog = null,
-    Capataz.Core.Stats.IRepairStats? repairStats = null,
-    IWorkerHealth? health = null,
-    IRouteSelector? selector = null,
-    IRouteShadowSink? shadowSink = null) : IModelPolicy
+    IEventStore store,
+    IOptions<CapatazOptions> options,
+    IBudgetGuard budget,
+    IWorkerCatalog catalog,
+    Capataz.Core.Stats.IRepairStats repairStats,
+    IWorkerHealth health,
+    IRouteSelector selector,
+    IRouteShadowSink shadowSink) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";

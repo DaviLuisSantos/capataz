@@ -3,8 +3,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
-using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -14,9 +14,15 @@ namespace Capataz.Core.Jobs;
 /// unreadable answer) falls back to <see cref="RuleRouter"/>; the usage of a call that was made is always kept.
 /// </summary>
 public sealed class ClaudeRouter(
-    RouterOptions options, IWorkerCatalog catalog, IBudgetGuard? budget = null, IRouteSignals? signals = null,
-    IModelPolicy? policy = null, ModelPrice? dshPrice = null, IOllamaClient? ollama = null, IGeminiClient? gemini = null,
-    string? openRouterModel = null, IOpenRouterClient? openRouter = null) : IRouter
+    RouterOptions options,
+    IWorkerCatalog catalog,
+    IModelPolicy policy,
+    IBudgetGuard budget,
+    IRouteSignals signals,
+    IGeminiClient gemini,
+    TextCompletionRegistry completions,
+    string? openRouterModel = null,
+    Func<string, OpenAiCompatibleOptions?>? compatible = null) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -27,7 +33,7 @@ public sealed class ClaudeRouter(
     private const int MaxConversationChars = 12000;
     private const int MaxReasonChars = 300;
 
-    private readonly IModelPolicy _policy = policy ?? new ModelPolicy(budget: budget, catalog: catalog);
+    private readonly IModelPolicy _policy = policy;
 
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
@@ -109,95 +115,69 @@ public sealed class ClaudeRouter(
             ? attempt.Error ?? ""
             : $"{attempt.Provider}: {attempt.Error}";
 
+    // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router provider.
+    private static readonly string[] Supported = ["claude", "codex", "dsh", OllamaSource, GeminiSource, OpenRouterSource];
+
     private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunProviderAsync(
         string provider, int position, RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates,
         CancellationToken ct)
     {
-        switch (provider)
+        var named = compatible?.Invoke(provider);
+        if (!Supported.Contains(provider) && named is null)
+            return (null, null,
+                $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter, claude or an enabled OpenAiCompatible provider)");
+
+        var cli = provider is "claude" or "codex" or "dsh";
+        if (provider == "claude")
         {
-            case OllamaSource:
-                return await RunOllamaAsync(prompt, candidates, ct).ConfigureAwait(false);
-            case GeminiSource:
-                return await RunGeminiAsync(prompt, candidates, ct).ConfigureAwait(false);
-            case OpenRouterSource:
-                return await RunOpenRouterAsync(prompt, candidates, ct).ConfigureAwait(false);
-            case "claude":
-                if (position > 0 && !catalog.Get(provider).Enabled)
-                    return (null, null, "fallback 'claude' is disabled");
-                return await RunClaudePrimaryAsync(request, prompt, candidates, ct).ConfigureAwait(false);
-            case "codex" or "dsh":
-                if (!catalog.Get(provider).Enabled)
-                    return (null, null, $"fallback '{provider}' is disabled");
-                // The executable override belongs to the fallback position, as before.
-                var exeName = position > 0 && !string.IsNullOrWhiteSpace(options.FallbackExecutable)
-                    ? options.FallbackExecutable! : provider;
-                var exe = ExecutableResolver.Resolve(exeName);
-                if (exe is null)
-                    return (null, null, $"fallback '{exeName}' not found");
-                return provider == "codex"
-                    ? await RunCodexFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false)
-                    : await RunDshFallbackAsync(exe, request.RepoPath, prompt, candidates, ct).ConfigureAwait(false);
-            default:
-                // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router provider.
-                return (null, null,
-                    $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter or claude)");
-        }
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunClaudePrimaryAsync(
-        RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        if (budget is not null)
-        {
-            var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
-            if (check.Action == BudgetAction.Refuse)
-                return (null, null, check.Reason ?? "Claude call refused by the budget");
-        }
-
-        var exe = ExecutableResolver.Resolve(options.Executable);
-        if (exe is null)
-            return (null, null, $"router executable '{options.Executable}' was not found on PATH");
-
-        var spec = new ProcessSpec
-        {
-            FileName = exe,
-            Arguments =
-            [
-                "-p", "--output-format", "json",
-                "--model", options.Model,
-                "--json-schema", Schema(candidates),
-                "--tools", "",
-                "--safe-mode", "--no-session-persistence",
-            ],
-            WorkingDirectory = RealPath.Resolve(request.RepoPath),
-            StandardInput = prompt,
-            Environment = ClaudeEnvironment.Overrides(),
-        };
-
-        var stdout = new StringBuilder();
-        var result = await ProcessRunner.RunAsync(
-            spec,
-            line =>
+            if (position > 0 && !catalog.Get(provider).Enabled)
+                return (null, null, "fallback 'claude' is disabled");
+            if (budget is not null)
             {
-                if (line.Stream == OutputStream.StdOut) stdout.AppendLine(line.Text);
-                return ValueTask.CompletedTask;
-            },
-            TimeSpan.FromSeconds(options.TimeoutSeconds),
+                var check = await budget.CheckClaudeCallAsync(null, request.ForceClaude, ct).ConfigureAwait(false);
+                if (check.Action == BudgetAction.Refuse)
+                    return (null, null, check.Reason ?? "Claude call refused by the budget");
+            }
+        }
+        else if (cli && !catalog.Get(provider).Enabled)
+            return (null, null, $"fallback '{provider}' is disabled");
+
+        if (completions.Find(provider) is not { } completion)
+            return (null, null, $"{provider} is not available");
+
+        // The executable override belongs to the fallback position, as before.
+        var exeName = provider == "claude" ? options.Executable
+            : cli ? position > 0 && !string.IsNullOrWhiteSpace(options.FallbackExecutable) ? options.FallbackExecutable! : provider
+            : null;
+        var result = await completion.CompleteAsync(
+            new TextCompletionRequest(
+                prompt, Schema(candidates),
+                TimeSpan.FromSeconds(cli ? options.TimeoutSeconds : Math.Max(1, options.TimeoutSeconds)),
+                Model: ModelOf(provider, named), WorkingDirectory: request.RepoPath, Executable: exeName,
+                Effort: provider == GeminiSource ? gemini?.RouterEffort : null, Think: false, OwnProcess: true),
             ct).ConfigureAwait(false);
+        if (cli)
+            ct.ThrowIfCancellationRequested();
 
-        ct.ThrowIfCancellationRequested();
+        if (result.NotRun)
+            return (null, null, provider == "claude" ? "router " + result.Error
+                : cli ? $"fallback '{exeName}' not found" : result.Error ?? $"{provider} is not available");
 
-        // The envelope is the same one the lead reads, so its usage parsing is reused.
-        var output = stdout.ToString();
-        var usage = ClaudeLead.Parse(output, result.ExitCode, "", (long)result.Duration.TotalMilliseconds,
-            lean: true, options.Model).Usage;
-
-        if (result.TimedOut)
-            return (null, usage, $"router timed out after {options.TimeoutSeconds}s");
-
-        var decision = Parse(output, result.ExitCode, candidates, out var error);
+        // The cost of codex is not estimated: it was never recorded for the router.
+        var usage = new LeadUsage(result.Usage, provider == "codex" ? 0m : provider == "claude" ? result.CostUsd : result.CostUsd ?? 0m,
+            result.DurationMs, result.Model, Lean: provider == "claude", result.Turns, provider);
+        var decision = Read(result, provider, candidates, out var error);
         return (decision, usage, error);
     }
+
+    /// <summary>The model asked for on a call; codex, dsh and ollama take their own default.</summary>
+    private string? ModelOf(string provider, OpenAiCompatibleOptions? named) => provider switch
+    {
+        "claude" => options.Model,
+        GeminiSource => gemini?.RouterModel,
+        OpenRouterSource => openRouterModel,
+        _ => named?.RouterModel,
+    };
 
     private async Task<RouteDecision> FinalizeAsync(RouteDecision decision, RouteRequest request, LeadUsage? usage, CancellationToken ct)
     {
@@ -206,163 +186,9 @@ public sealed class ClaudeRouter(
                 request.Candidates, request.ForceClaude, RouteReasons.Router, TraceJobId: request.JobId),
             ct).ConfigureAwait(false);
         decision = decision with { Worker = choice.Route.Worker, Model = choice.Route.Model, Effort = choice.Route.Effort };
-        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), Random.Shared, request.SkipSignals);
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker),
+            request.PlanTrial ? Random.Shared : null, request.SkipSignals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunOllamaAsync(
-        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        if (ollama is null || !ollama.IsEnabled)
-            return (null, null, "ollama is not enabled");
-
-        var resp = await ollama.ChatAsync(
-            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct, think: false)
-            .ConfigureAwait(false);
-        var usage = new LeadUsage(resp.Tokens, 0m, resp.DurationMs, ollama.Model, false, null, OllamaSource);
-        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunGeminiAsync(
-        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        if (gemini is null || !gemini.IsAvailable)
-            return (null, null, "gemini is not available");
-
-        var resp = await gemini.GenerateAsync(
-            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct,
-            model: gemini.RouterModel, googleSearch: false, thinkingLevel: gemini.RouterEffort)
-            .ConfigureAwait(false);
-        var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, gemini.RouterModel, false, null, GeminiSource);
-        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunOpenRouterAsync(
-        string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        if (openRouter is null || !openRouter.IsEnabled)
-            return (null, null, "openrouter is not enabled");
-
-        var resp = await openRouter.ChatAsync(
-            prompt, Schema(candidates), TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds)), ct, model: openRouterModel)
-            .ConfigureAwait(false);
-        var usage = new LeadUsage(resp.Tokens, 0m, resp.DurationMs, resp.Model ?? openRouterModel ?? openRouter.Model, false, null, OpenRouterSource);
-        return ParseJsonDecision(resp.Content, resp.Error, usage, candidates);
-    }
-
-    private static (RouteDecision? Decision, LeadUsage? Usage, string Error) ParseJsonDecision(
-        string? content, string? error, LeadUsage usage, IReadOnlyList<WorkerEntry> candidates)
-    {
-        if (string.IsNullOrWhiteSpace(content))
-            return (null, usage, error ?? "empty output");
-
-        try
-        {
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(content));
-            var decision = Sanitize(doc.RootElement, candidates, out var parseError);
-            return (decision, usage, parseError);
-        }
-        catch (JsonException)
-        {
-            return (null, usage, "unreadable JSON");
-        }
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunCodexFallbackAsync(
-        string exe, string repoPath, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        var id = Guid.NewGuid().ToString("N");
-        var schemaPath = Path.Combine(Path.GetTempPath(), $"capataz-router-schema-{id}.json");
-        var outputPath = Path.Combine(Path.GetTempPath(), $"capataz-router-out-{id}.json");
-        try
-        {
-            await File.WriteAllTextAsync(schemaPath, Schema(candidates), ct).ConfigureAwait(false);
-            var repo = RealPath.Resolve(repoPath);
-            var spec = new ProcessSpec
-            {
-                FileName = exe,
-                Arguments = ["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--output-schema", schemaPath, "-o", outputPath, "-C", repo, "-"],
-                WorkingDirectory = repo,
-                StandardInput = prompt,
-            };
-
-            var acc = new CodexRunAccumulator();
-            var result = await ProcessRunner.RunAsync(
-                spec,
-                line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text); return ValueTask.CompletedTask; },
-                TimeSpan.FromSeconds(options.TimeoutSeconds),
-                ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-
-            var usage = new LeadUsage(acc.Usage, 0m, (long)result.Duration.TotalMilliseconds, null, false, null, "codex");
-            if (result.TimedOut)
-                return (null, usage, $"timed out after {options.TimeoutSeconds}s");
-            if (result.ExitCode != 0)
-                return (null, usage, $"exit {result.ExitCode}");
-
-            var body = File.Exists(outputPath) ? await File.ReadAllTextAsync(outputPath, ct).ConfigureAwait(false) : acc.FinalMessage;
-            if (string.IsNullOrWhiteSpace(body))
-                return (null, usage, "empty output");
-
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(body));
-            var decision = Sanitize(doc.RootElement, candidates, out var error);
-            return (decision, usage, error);
-        }
-        catch (JsonException)
-        {
-            return (null, null, "unreadable JSON");
-        }
-        finally
-        {
-            try { File.Delete(schemaPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            try { File.Delete(outputPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunDshFallbackAsync(
-        string exe, string repoPath, string prompt, IReadOnlyList<WorkerEntry> candidates, CancellationToken ct)
-    {
-        var sb = new StringBuilder(prompt);
-        sb.AppendLine();
-        sb.AppendLine("Required JSON Schema for your answer (respond ONLY with the JSON object, no fences):");
-        sb.AppendLine(Schema(candidates));
-
-        var repo = RealPath.Resolve(repoPath);
-        var spec = new ProcessSpec
-        {
-            FileName = exe,
-            Arguments = ["--profile", "headless", "--json", "--permission-mode", "read-only", "--approval-policy", "never", "-"],
-            WorkingDirectory = repo,
-            StandardInput = sb.ToString(),
-        };
-
-        // The server passes Capataz:Dsh:Price; without one the cost is not estimated rather than guessed.
-        var acc = new DshRunAccumulator(dshPrice);
-        var result = await ProcessRunner.RunAsync(
-            spec,
-            line => { if (line.Stream == OutputStream.StdOut) acc.Add(line.Text, DateTimeOffset.UtcNow); return ValueTask.CompletedTask; },
-            TimeSpan.FromSeconds(options.TimeoutSeconds),
-            ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-
-        var usage = new LeadUsage(acc.Usage, acc.EstimatedCostUsd ?? 0m, (long)result.Duration.TotalMilliseconds, null, false, acc.Steps, "dsh");
-        if (result.TimedOut)
-            return (null, usage, $"timed out after {options.TimeoutSeconds}s");
-        if (result.ExitCode != 0 && !acc.FinalSeen)
-            return (null, usage, $"exit {result.ExitCode}");
-        if (string.IsNullOrWhiteSpace(acc.FinalMessage))
-            return (null, usage, "empty output");
-
-        try
-        {
-            using var doc = JsonDocument.Parse(DshLead.ExtractJson(acc.FinalMessage));
-            var decision = Sanitize(doc.RootElement, candidates, out var error);
-            return (decision, usage, error);
-        }
-        catch (JsonException)
-        {
-            return (null, usage, "unreadable JSON");
-        }
     }
 
     /// <summary>The signals only help the choice: failing to read them never costs the router's decision.</summary>
@@ -431,7 +257,9 @@ public sealed class ClaudeRouter(
             return decision;
 
         var rate = Math.Clamp(options.PlanTrialRate, 0, 1);
-        if (rng is null || rate <= 0)
+        // Only small work is drawn: a larger change run direct times out on a cheap worker and is planned anyway.
+        var small = decision.Complexity is Complexities.Trivial or Complexities.Simple;
+        if (rng is null || rate <= 0 || !small)
             return decision with { Plan = true };
         return rng.NextDouble() < rate
             ? decision with { PlanTrial = new PlanTrial(PlanTrial.Direct, rate) }
@@ -442,43 +270,25 @@ public sealed class ClaudeRouter(
     /// Reads the final JSON of `claude -p --output-format json` and sanitizes the decision. Null (with
     /// <paramref name="error"/> set) when the call failed or the answer cannot be used.
     /// </summary>
-    public static RouteDecision? Parse(string output, int exitCode, IReadOnlyList<WorkerEntry> candidates, out string error)
+    public static RouteDecision? Parse(string output, int exitCode, IReadOnlyList<WorkerEntry> candidates, out string error) =>
+        Read(ClaudeCompletion.Parse(output, exitCode, null, 0), "claude", candidates, out error);
+
+    private static RouteDecision? Read(
+        TextCompletionResult result, string provider, IReadOnlyList<WorkerEntry> candidates, out string error)
     {
+        if (!result.Success)
+        {
+            error = provider == "claude" ? "router " + result.Error : result.Error ?? "empty output";
+            return null;
+        }
         try
         {
-            var text = output.Trim();
-            if (!text.StartsWith('{'))
-                text = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{')) ?? text;
-
-            using var envelope = JsonDocument.Parse(text);
-            var root = envelope.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                error = "router output was not a JSON object";
-                return null;
-            }
-
-            if (exitCode != 0 || Bool(root, "is_error") == true)
-            {
-                error = $"router call failed (exit {exitCode})";
-                return null;
-            }
-
-            if (root.TryGetProperty("structured_output", out var structured) && structured.ValueKind == JsonValueKind.Object)
-                return Sanitize(structured, candidates, out error);
-
-            if (Text(root, "result") is { } answer)
-            {
-                using var doc = JsonDocument.Parse(LeadPlanParser.StripFences(answer));
-                return Sanitize(doc.RootElement, candidates, out error);
-            }
-
-            error = "router answer had neither structured_output nor result";
-            return null;
+            using var doc = JsonDocument.Parse(result.Json!);
+            return Sanitize(doc.RootElement, candidates, out error);
         }
         catch (JsonException)
         {
-            error = $"router answer was not readable JSON (exit {exitCode})";
+            error = "unreadable JSON";
             return null;
         }
     }

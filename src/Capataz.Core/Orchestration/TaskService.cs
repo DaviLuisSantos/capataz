@@ -43,8 +43,13 @@ public abstract record DiffOutcome
 }
 
 /// <summary>Application service behind the HTTP API.</summary>
-public sealed class TaskService(IEventStore store, TaskQueue queue, WorkerRegistry workers, WorktreeManager worktrees, IBudgetGuard? budget = null,
-    IOptions<CapatazOptions>? options = null)
+public sealed class TaskService(
+    IEventStore store,
+    TaskQueue queue,
+    WorkerRegistry workers,
+    WorktreeManager worktrees,
+    IBudgetGuard budget,
+    IOptions<CapatazOptions> options)
 {
     public const int MaxTimeoutSeconds = 24 * 60 * 60;
 
@@ -182,16 +187,16 @@ public sealed class CapatazInitializer(
         _deferredJobIds.Clear();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
+            await DatabaseBackup.BackupIfPendingAsync(db, paths.DatabasePath, paths.Root, DatabaseBackup.CurrentVersion(), ct).ConfigureAwait(false);
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);
         }
 
-        var repos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var taskId in await store.ListTaskIdsAsync(ct).ConfigureAwait(false))
+        var repos = new HashSet<string>(await store.ListRepoPathsAsync(ct).ConfigureAwait(false), StringComparer.OrdinalIgnoreCase);
+        repos.RemoveWhere(string.IsNullOrWhiteSpace);
+        foreach (var taskId in await store.ListUnfinishedTaskIdsAsync(ct).ConfigureAwait(false))
         {
             var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, ct).ConfigureAwait(false));
-            if (state is not null && !string.IsNullOrWhiteSpace(state.RepoPath))
-                repos.Add(state.RepoPath);
             if (state is null || state.IsTerminal)
                 continue;
 
@@ -217,16 +222,14 @@ public sealed class CapatazInitializer(
                 }
             }
 
-            await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason), ct).ConfigureAwait(false);
+            await store.AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(InterruptedReason, FailureCategoryClassifier.Classify(InterruptedReason)), ct).ConfigureAwait(false);
             logger.LogInformation("Task {TaskId} was in progress at startup and is now failed (interrupted)", taskId);
         }
 
         // Jobs last: their subtasks' tasks were just closed above.
-        foreach (var jobId in await store.ListJobIdsAsync(ct).ConfigureAwait(false))
+        foreach (var jobId in await store.ListUnfinishedJobIdsAsync(ct).ConfigureAwait(false))
         {
             var job = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
-            if (!string.IsNullOrWhiteSpace(job.RepoPath))
-                repos.Add(job.RepoPath);
             if (job.IsTerminal)
                 continue;
             if (job.Deferred)
@@ -236,7 +239,7 @@ public sealed class CapatazInitializer(
             }
 
             var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
-            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed),
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed, null, null, FailureCategoryClassifier.Classify(InterruptedReason)),
                 new EventScope(jobId, null), ct).ConfigureAwait(false);
             _interruptedJobIds.Add(jobId);
             logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);

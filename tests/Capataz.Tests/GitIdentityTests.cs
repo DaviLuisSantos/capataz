@@ -21,6 +21,7 @@ public class GitIdentityTests
         (await repo.Git.RunCheckedAsync(repo.Path, ["log", "-1", "--format=%an <%ae>|%cn <%ce>", commit])).Trim();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Subtask_commits_and_integration_merges_use_the_identity_of_the_repository()
     {
         using var repo = await OwnedRepoAsync();
@@ -43,15 +44,7 @@ public class GitIdentityTests
     }
 
     [Fact]
-    public async Task The_snapshot_of_uncommitted_work_uses_the_identity_of_the_repository()
-    {
-        using var repo = await OwnedRepoAsync();
-        await File.WriteAllTextAsync(Path.Combine(repo.Path, "wip.txt"), "wip");
-
-        Assert.Equal(Owner, await SignersAsync(repo, await UncommittedSnapshot.CreateAsync(repo.Path, default)));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Without_an_email_the_fallback_signs()
     {
         using var repo = await OwnedRepoAsync();

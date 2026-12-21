@@ -249,19 +249,21 @@ public class BaseConfigTests
 
         var options = Bind(resource);
 
-        Assert.Equal("gemini", options.Lead.Provider);
-        Assert.Equal("openrouter", options.Lead.Fallback);
+        // The factory base names no provider, worker or budget of the author's setup: those come from the code and the detected layer.
+        Assert.Equal(new LeadOptions().Provider, options.Lead.Provider);
+        Assert.Equal(new LeadOptions().Fallback, options.Lead.Fallback);
+        Assert.Equal(new LeadOptions().EscalationProvider, options.Lead.EscalationProvider);
         // A free Gemini key answers 429 to every request with search grounding, so the lead would never plan.
         Assert.False(options.Lead.GeminiGoogleSearch);
-        Assert.Equal("opencode", options.Lead.Explorer);
+        Assert.Equal(new LeadOptions().Explorer, options.Lead.Explorer);
         Assert.Equal(40000, options.Lead.ExplorerMaxContextChars);
-        Assert.Equal("gemini", options.Critic.Provider);
-        Assert.Equal("openrouter", options.Critic.FallbackProvider);
-        Assert.Equal(new[] { "gemini", "openrouter", "ollama" }, options.Router.Providers);
+        Assert.Equal(new CriticOptions().Provider, options.Critic.Provider);
+        Assert.Equal(new CriticOptions().FallbackProvider, options.Critic.FallbackProvider);
+        Assert.Empty(options.Router.Providers);
+        Assert.Equal(new RouterOptions().PlanForWorkers, options.Router.PlanForWorkers);
+        Assert.Equal(new RouterOptions().ComplexOnly, options.Router.ComplexOnly);
         Assert.Equal(90, options.Router.AvoidAtPercent);
         Assert.Equal(0.5, options.Router.PlanTrialRate);
-        Assert.Equal(["opencode"], options.Router.PlanForWorkers);
-        Assert.Equal(["agy-gemini", "agy-claude", "claude"], options.Router.ComplexOnly);
         // The list has OpenCode Zen models too, so OpenRouter's allowance alone does not take the worker out.
         Assert.Equal("opencode", WorkerDefaults.Resolve("opencode", options).QuotaSource);
         Assert.Equal("gemini-3.5-flash-lite", options.Gemini.RouterModel);
@@ -269,28 +271,23 @@ public class BaseConfigTests
         // Hydrogen's free allowance is 20 calls a day: kept for the plans.
         Assert.Equal("gemini-3.6-flash", options.Gemini.CriticModel);
         Assert.Equal("gemini-3.6-flash", options.Gemini.ResearchModel);
-        var quota = new Capataz.Core.Budget.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options));
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options));
         Assert.Equal(20, quota.GetSnapshot("gemini", "gemini-4-hydrogen").DailyRequestLimit);
         Assert.Equal(250, quota.GetSnapshot("gemini", "gemini-3.6-flash").DailyRequestLimit);
         Assert.Equal(24576, options.Ollama.NumCtx);
-        Assert.Equal("claude-sonnet-5-5-low", options.Antigravity.Profiles["agy-claude"].Model);
-        Assert.Equal(40, options.Antigravity.Profiles["agy-gemini"].CostRank);
-        Assert.False(options.Workers["codex"].Enabled);
-        Assert.False(options.Workers["claude"].Direct);
-        // What the base leaves out comes from the code, and the resolved workers are what they were before.
+        Assert.Empty(options.Antigravity.Profiles);
+        Assert.Empty(options.Workers);
+        Assert.Equal(new BudgetOptions().ClaudeCallsPerDay, options.Budget.ClaudeCallsPerDay);
+        Assert.Equal(new BudgetOptions().ClaudeCallsPerWeek, options.Budget.ClaudeCallsPerWeek);
+        // What the base leaves out comes from the code.
         Assert.True(options.Gemini.Enabled);
         Assert.True(WorkerDefaults.Resolve("gemini", options).Enabled);
         // FreeTierOnly in base.json makes gemini Free with CostRank 5 (FF-T05); otherwise Money/10.
         Assert.Equal(options.Gemini.FreeTierOnly ? 5 : 10, WorkerDefaults.Resolve("gemini", options).CostRank);
         Assert.Equal(5, WorkerDefaults.Resolve("opencode", options).CostRank);
-        Assert.Equal(90, WorkerDefaults.Resolve("claude", options).CostRank);
-        Assert.Equal(50, WorkerDefaults.Resolve("agy-claude", options).CostRank);
-        Assert.Equal(40, WorkerDefaults.Resolve("agy-gemini", options).CostRank);
-        Assert.True(options.Antigravity.Profiles["agy-claude"].Enabled);
         Assert.Equal("shadow", options.Router.Multidimensional.Mode);
         Assert.True(options.Router.PreferIdleSubscription);
-        Assert.Equal(new[] { "ollama", "openrouter" }, options.Memory.Providers);
-        Assert.Equal(150, options.Budget.ClaudeCallsPerWeek);
+        Assert.Equal(new RepoMemoryOptions().Providers, options.Memory.Providers);
         Assert.Null(options.Budget.MonthlyMoneyUsd);
         Assert.Equal("dsh", options.Dsh.Executable);
     }

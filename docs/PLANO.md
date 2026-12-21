@@ -73,9 +73,9 @@ Detalhes de API e eventos: `README.md`.
 | M2a Jobs: lead, subtarefas, agendador com dependências, worker DSH | ✅ 24/11 | `docs/M2a-acceptance.md` |
 | M2b Integração, testes do job, reparo e escalonamento | ✅ 24/11 | `docs/M2b-acceptance.md` |
 | M3 CLI, Web UI, estatísticas, orçamento, binário | ✅ 24/11 (CLI provada em uso real) | `docs/M3-acceptance.md`, `docs/M3-ui-acceptance.md` |
-| M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · ❓ Parte 2 sem registro de cota até 08/12 | `docs/M4-parte1/relatorio.md`, seção 6 |
+| M4 Comparação com o Claude Code e medição do Pro | ✅ Parte 1 (24/11) · ❓ Parte 2 sem registro de cota até 08/12 | Seção 6 |
 | M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
-| Decisão do downgrade Max → Pro | ❓ até 09/12/2026 | Seção 6 |
+| Decisão do downgrade Max → Pro | ✅ 19/12/2026: fica no Max (saiu e voltou); a semana de uso não foi medida | Seção 6 |
 | M6 Decisor autônomo (camadas da arquitetura de 23/11) | ✅ itens 1, 2, 4 e 5 (26/11) · 🔄 item 3 em sombra | Seção 7F |
 
 **Entregue depois de 26/11** (pelos commits): lead DeepSeek via DSH, telemetria completada e tela Estatísticas,
@@ -124,8 +124,7 @@ US$ 12,02. Depois de B1–B5 o Capataz entregou as 4 tarefas, custando entre 1/4
 Entrega menos (T4: 16 testes contra 59; T1: 9 arquivos contra 19), o que conta a favor quando o pedido é estrito.
 
 Leitura 💭: onde entrega, o Capataz custa um décimo e faz só o que foi pedido (9 arquivos contra 19).
-As duas falhas eram defeito do orquestrador (B1 e B2); corrigidos, T2 e T3 entregaram na repetição de 24/11
-(detalhes em `docs/M4-parte1/relatorio.md`). Com as repetições: Capataz 3 de 3 entregas no próprio braço.
+As duas falhas eram defeito do orquestrador (B1 e B2); corrigidos, T2 e T3 entregaram na repetição de 24/11. Com as repetições: Capataz 3 de 3 entregas no próprio braço.
 
 Falta: T3 no Claude Code, a T4, e a escolha de qual diff da T1 seria usado de verdade
 (`t1-capataz.patch` × `t1-claude.patch`).
@@ -188,7 +187,21 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 - [x] Repetir T2 e T3 no Capataz depois de B1 e B2. ✅ 24/11: as duas entregaram (US$ 0,54 no total).
 - [x] Rodar T3 no Claude Code e a T4 nos dois braços. ✅ 24/11, US$ 4,58; o Capataz falhou na T4 (B5).
-- [ ] Preencher a Parte 2 e aplicar a regra de decisão. ❓ Prazo: 09/12 (cobrança em 10/12) (issue #1).
+- [x] Preencher a Parte 2 e aplicar a regra de decisão (issue #1).
+  ❌ 19/12: encerrado sem a medição. O plano voltou a ser o Max; a tabela não foi preenchida e a regra não foi aplicada.
+
+### B2. Provar que o Capataz se paga (18/12/2026)
+
+As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (leads Gemini e grátis) não foi comparada.
+
+- [ ] Teste pareado da configuração atual contra o Claude Code sozinho, com 6 a 8 tarefas reais (issue #89).
+  19/12: não feito.
+- [ ] Tarefa com várias issues: defeitos de segurança e de integração passam pela verificação (issue #90).
+  🔄 19/12: revisor lê o diff grande em partes, sem corte. A repetição das três issues não entregou (`docs/B2-medicao/relatorio.md`).
+- [ ] Plano raso quando o lead não é o Claude: medir os leads atuais e corrigir (issue #91).
+  🔄 19/12: medidos; planos bons, falhava a cobertura. Regras novas no lead; ainda faltou 1 tela de 8 (`docs/B2-medicao/relatorio.md`).
+- [ ] Pedido de testes entrega cobertura pequena: 16 testes contra 59 na T4 do M4 (issue #92).
+  🔄 19/12: 16 testes pegam 7 de 20 quebras, os 59 do Claude pegam 13. A repetição trouxe mais testes, mas com 61 falhando (`docs/B2-medicao/relatorio.md`).
 
 ### C. Interface
 
@@ -210,7 +223,8 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 
 - [ ] Guarda de orçamento com worker de verdade (só testada com workers falsos).
 - [ ] `--include-uncommitted` e o `serve` em segundo plano no Windows.
-- [ ] Rodar no Linux (compila, nunca foi executado).
+- [x] Rodar no Linux (compila, nunca foi executado).
+  ✅ 19/12: o CI publica e sobe o servidor no Ubuntu; passou. Job real com Codex já tinha passado em 10/12 (README, "Linux").
 - [x] Testes de fluxo sensíveis à carga da máquina (é a T3 do M4). ✅ 08/12 (#7): prazo único de 5 min nas esperas
   (`TestTimeouts.Flow`), limite do `RemoteChecker` folgado nos testes e o teste do índice temporário deixa de contar
   arquivos de outras execuções. Três suítes em paralelo passam.
@@ -253,8 +267,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   ✅ 01/12, outras tarefas: #19 (tradução no README) e #18 (aba com a tela Estatísticas aberta) saíram certas na primeira
   tentativa, US$ 0 no worker. A #18 custou US$ 0,335 em reparo e escalada por um comando de teste errado
   (`NODE_ENV=production` no ambiente: usar `npm ci --include=dev`). Falta retestar os Gemini.
-  ✅ 01/12, comparação em 5 tarefas reais (`dsh`, Antigravity Sonnet low, Codex; `--worker`, revisão às cegas; relatório
-  em `reports/Planejadores e executores por efetividade e economia.md`): aprovadas 2, 3 e 3 de 5; nota média 6,6, 6,3 e
+  ✅ 01/12, comparação em 5 tarefas reais (`dsh`, Antigravity Sonnet low, Codex; `--worker`, revisão às cegas): aprovadas 2, 3 e 3 de 5; nota média 6,6, 6,3 e
   3,4; tempo do worker em T1 a T3: ~4 min, 46 s e ~2,8 min. O Antigravity passou na tarefa grande, mas na T4 parou sem
   alterar nada (2 de 2). Gemini 4 (reteste na #20): Carbon low e Hydrogen medium passaram, Carbon medium estourou o
   limite, Hydrogen low não compilou; o Sonnet low segue melhor.
@@ -276,7 +289,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
   onda (`WaveReview`), brief completo (`decisions`, arquivos fechados, regras de esforço) e sobreposição de pastas no
   validador de plano. Contagem de testes: 1673 (1666 passam, 7 ignorados).
 - [ ] Enviar tarefa de uma máquina para outra; cliente desktop.
-- [ ] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`.
+- [x] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`. ✅ 19/12: livre.
 
 ### F. Decisor autônomo (M6, implementado em 26/11/2026)
 
@@ -284,7 +297,7 @@ Base: arquitetura "Decision Engine" da pesquisa de 23/11/2026 (no vault: `99 - A
 Pesquisa de roteadores de IA e boas práticas.md`, seção "Arquitetura revisada"). Quadro:
 https://claude.ai/artifact/MNxwe5GQHptRefncjX2TZd. Camadas que o Capataz já tem: Intake (CLI, Web UI, backend),
 Planner (lead), Scheduler (worktrees, concorrência), Supervisor (testes como juiz, reparo) e telemetria de custo.
-Em ordem (plano de implementação: `.claude/plans/2026-11-26-m6-decisor.md`):
+Em ordem:
 
 - [x] **1. Registry de política e catálogo** (determinístico, sem IA). Workers com capacidades (código, ferramentas,
   contexto), custo, cota medida e se a cota é de assinatura ou de API; `ClaudeUsage` e `CodexUsage` num catálogo
@@ -344,4 +357,3 @@ uso real, com franquia sem número publicado.
 - `docs/prompts/web-ui-envio.md`: ajuste da área de envio da Web UI, rodado em 24/11/2026, resultado em
   `docs/M3-ui-acceptance.md` (seção "Área de envio sem campos de comando").
 - `docs/ui-reference.html`: desenho aprovado da Web UI.
-- `.claude/plans/`: planos arquivados dos marcos M2a, M2b, M3 e da Web UI.

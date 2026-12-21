@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.1.0-beta.3</Version>
+    <!-- Same metadata in every binary (code signing requires it). -->
+    <Product>Capataz</Product>
+    <Company>Davi Luis</Company>
+    <Copyright>Copyright (c) 2026 Davi Luis</Copyright>
+    <!-- /health shows the version exactly, without the +<sha> suffix. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

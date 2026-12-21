@@ -46,6 +46,7 @@ public class DependencySyncTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Changed_manifest_gets_its_lockfile_regenerated_and_committed_before_verification()
     {
         using var repo = await TempGitRepo.CreateAsync();

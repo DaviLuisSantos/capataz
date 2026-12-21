@@ -2,8 +2,8 @@
 // and only the lines on screen are rendered, so a large diff does not weigh on the scroll.
 import { useEffect, useState } from 'preact/hooks';
 import { parseDiff } from '../derive';
-import { plural } from '../fmt';
 import { fileExt, highlightLine } from '../highlight';
+import { t, tn } from '../i18n';
 import { fetchDiff } from '../store';
 import type { DiffFile, DiffLine } from '../types';
 import { Icon } from '../ui';
@@ -45,16 +45,16 @@ function FileBlock({ file, startOpen, onComment }: { file: DiffFile; startOpen: 
           <span class="idiff-path">{file.name}</span>
         </button>
         <span class="nums mono"><span class="add-n">+{file.add}</span> <span class="del-n">-{file.del}</span></span>
-        <button type="button" class="act-btn" aria-label={`Comentar ${file.name}`} onClick={onComment}>Comentar</button>
+        <button type="button" class="act-btn" aria-label={t('job.inlineDiff.commentFile', { name: file.name })} onClick={onComment}>{t('job.inlineDiff.comment')}</button>
       </div>
       {open && (
         <>
-          <div class="idiff-code" tabIndex={0} aria-label={`Trechos mudados de ${file.name}`}>
+          <div class="idiff-code" tabIndex={0} aria-label={t('job.inlineDiff.hunks', { name: file.name })}>
             {lines.slice(0, shown).map((l, i) => <Line key={i} line={l} ext={ext} />)}
           </div>
           {left > 0 && (
             <button type="button" class="idiff-more" onClick={() => setShown(shown + MORE_LINES)}>
-              Mostrar mais {plural(Math.min(left, MORE_LINES), 'linha', 'linhas')}
+              {tn('job.inlineDiff.moreLines', Math.min(left, MORE_LINES))}
             </button>
           )}
         </>
@@ -80,21 +80,21 @@ export function InlineDiff({ jobId, auto, onOpen }: { jobId: string; auto?: bool
   }, [jobId, wanted]);
 
   if (!wanted) {
-    return <div class="idiff"><button type="button" class="link-btn" onClick={() => setWanted(true)}>Mostrar alterações</button></div>;
+    return <div class="idiff"><button type="button" class="link-btn" onClick={() => setWanted(true)}>{t('job.inlineDiff.show')}</button></div>;
   }
-  if (load.state === 'loading') return <div class="idiff card-meta">Carregando as alterações…</div>;
-  if (load.state === 'error') return <div class="idiff card-meta t-bad">Não foi possível carregar as alterações: {load.msg}</div>;
-  if (!load.files.length) return <div class="idiff card-meta">Nenhuma alteração.</div>;
+  if (load.state === 'loading') return <div class="idiff card-meta">{t('job.inlineDiff.loading')}</div>;
+  if (load.state === 'error') return <div class="idiff card-meta t-bad">{t('job.inlineDiff.loadFailed', { error: load.msg })}</div>;
+  if (!load.files.length) return <div class="idiff card-meta">{t('job.inlineDiff.none')}</div>;
 
   const left = load.files.length - count;
   return (
-    <div class="idiff" role="group" aria-label="Arquivos alterados">
+    <div class="idiff" role="group" aria-label={t('job.inlineDiff.changedFiles')}>
       {load.files.slice(0, count).map((f, i) => (
         <FileBlock key={f.name} file={f} startOpen={i < OPEN_FILES} onComment={() => onOpen(f.name)} />
       ))}
       {left > 0 && (
         <button type="button" class="link-btn" onClick={() => setCount(count + FILE_STEP)}>
-          Mostrar mais {plural(Math.min(left, FILE_STEP), 'arquivo', 'arquivos')}
+          {tn('job.inlineDiff.moreFiles', Math.min(left, FILE_STEP))}
         </button>
       )}
     </div>

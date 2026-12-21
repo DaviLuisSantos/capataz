@@ -1,9 +1,12 @@
+using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
+using Capataz.Core.Stats;
 using Capataz.Core.Streaming;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
@@ -30,12 +33,15 @@ public sealed class DirectAnswerer(
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<DirectAnswerer> logger,
-    IWorkerHealth? health = null,
-    IBudgetGuard? budget = null,
-    SharedWorktreePool? pool = null,
-    ProcessSlots? slots = null,
-    IWorkspaceStore? workspaces = null,
-    ToolCallRecorder? recorder = null)
+    IWorkerHealth health,
+    IBudgetGuard budget,
+    SharedWorktreePool pool,
+    ProcessSlots slots,
+    IWorkspaceStore workspaces,
+    ToolCallRecorder recorder,
+    McpApprovalBroker approvals,
+    MemoryRecall recall,
+    McpReachability reachability)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -49,7 +55,9 @@ public sealed class DirectAnswerer(
     private readonly IWorkspaceStore? _workspaces = workspaces;
     private readonly DataPaths _paths = paths;
 
-    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct)
+    /// <param name="query">The message being answered: a long document enters by its matching sections. Null for the
+    /// session key, which must not change from one message to the next.</param>
+    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct, string? query = null)
     {
         if (_workspaces is null)
             return null;
@@ -59,7 +67,7 @@ public sealed class DirectAnswerer(
         var filesRoot = Path.Combine(_paths.Root, "workspace-files", workspaceId);
         var budget = await WorkspaceContextBuilder.BuildWithReportAsync(
             detail, repoPath, options.Value.Workspaces.ContextMaxChars, options.Value.Workspaces.MaxContextFileChars,
-            filesRoot, ct).ConfigureAwait(false);
+            filesRoot, ct, query).ConfigureAwait(false);
         return budget.Text;
     }
 
@@ -90,7 +98,8 @@ public sealed class DirectAnswerer(
         {
             if (string.IsNullOrWhiteSpace(name)
                 || !options.Value.McpServers.TryGetValue(name.Trim(), out var cfg)
-                || cfg is null)
+                || cfg is null
+                || string.Equals(name.Trim(), McpAccess.ApprovalServer, StringComparison.OrdinalIgnoreCase))
                 continue;
             resolved.Add(new ResolvedMcpServer(
                 name.Trim(),
@@ -99,7 +108,9 @@ public sealed class DirectAnswerer(
                 cfg.Headers is { Count: > 0 } headers ? new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase) : null,
                 cfg.Command,
                 cfg.Args is { Count: > 0 } args ? args.ToList() : null,
-                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null));
+                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null,
+                cfg.ReadTools is { Count: > 0 } read ? read.ToList() : null,
+                cfg.Trusted));
         }
         return resolved.Count == 0 ? null : resolved;
     }
@@ -146,12 +157,72 @@ public sealed class DirectAnswerer(
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         // Only runs that read get MCP servers: a chat and a question about the folder. Jobs that change files have none.
         var resolvedMcp = job.Chat || job.Question ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
-        var prompt = SubtaskPrompt.Build(new SubtaskRunRequest(
+        if (resolvedMcp is not null)
+        {
+            // A worker that cannot ask the user only gets the trusted servers.
+            var usable = McpAccess.Usable(catalog.Get(worker.Name).Mcp, resolvedMcp);
+            if (usable.Count < resolvedMcp.Count)
+                await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
+                    new McpSkipped(worker.Name, [.. resolvedMcp.Except(usable).Select(s => s.Name)]),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            // A server whose host does not answer is left out: the worker would wait for its connection timeout.
+            IReadOnlyList<ResolvedMcpServer> reachable = usable;
+            if (usable.Count > 0)
+            {
+                var checks = await Task.WhenAll(usable.Select(s => reachability.IsReachableAsync(s, ct))).ConfigureAwait(false);
+                reachable = [.. usable.Where((_, i) => checks[i])];
+                if (reachable.Count < usable.Count)
+                    await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
+                        new McpSkipped(worker.Name, [.. usable.Where((_, i) => !checks[i]).Select(s => s.Name)]),
+                        new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+            }
+            resolvedMcp = reachable.Count == 0 ? null : reachable;
+        }
+        // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
+        using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;
+        var approval = approvalRun is null ? null
+            : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token,
+                token => approvals!.Adopt(token, jobId));
+        if (approvalRun is not null)
+            timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
+        var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
+
+        // A worker that keeps sessions picks up the one the previous message of the thread left, when nothing changed.
+        string? sessionKey = null;
+        string? resume = null;
+        if (worker is ISessionWorker { ResumesSessions: true })
+        {
+            // The key reads the project context without the message: with it, a long document would enter by other
+            // sections on each message, the key would change and the session would never be resumed.
+            var keyContext = job.WorkspaceId is not null
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false)
+                : null;
+            sessionKey = AnswerSessions.Key(job.Chat, resolvedMcp?.Select(s => s.Name).ToList(),
+                job.Chat ? null : job.BaseCommit, keyContext);
+            if (!string.IsNullOrWhiteSpace(job.ContinuesFrom))
+            {
+                var previous = AnswerSessions.Find(await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false));
+                if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey))
+                    resume = previous!.SessionId;
+            }
+        }
+
+        string? fullPrompt = null;
+        async Task<string> FullPromptAsync() => fullPrompt ??= SubtaskPrompt.Build(new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
             Question: job.Chat ? false : true,
             RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
-            Context: context, ProjectContext: job.WorkspaceId is not null ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false) : null,
-            Chat: job.Chat));
+            Context: context,
+            ProjectContext: job.WorkspaceId is not null
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct, job.Prompt).ConfigureAwait(false)
+                : null,
+            Chat: job.Chat,
+            Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
+
+        // A resumed session already holds the context and the earlier turns: it gets only the new message.
+        var prompt = resume is null
+            ? await FullPromptAsync().ConfigureAwait(false)
+            : SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat);
         var before = job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
 
         // The same events as a subtask, so usage, history, conversation and route are read as usual.
@@ -163,22 +234,22 @@ public sealed class DirectAnswerer(
                 Title: subtask.Title, Model: route.Model, Effort: route.Effort),
             new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
 
-        async Task<(string? Answer, string? Partial, string? Failure, bool TimedOut, bool ExitNonZero)> RunOnceAsync(
-            string dir, string runTaskId)
+        async Task<(string? Answer, string? Partial, string? Failure, bool TimedOut, bool ExitNonZero, bool SessionUnusable)> RunOnceAsync(
+            string dir, string runTaskId, string runPrompt, string? resumeSession)
         {
             try
             {
-                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, prompt, timeout, route, ct, resolvedMcp, job.Chat)
-                    .ConfigureAwait(false);
+                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, approval,
+                    sessionKey, resumeSession).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
                 return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
-                    result.TimedOut, result.ExitCode != 0);
+                    result.TimedOut, result.ExitCode != 0, resumeSession is not null && result.SessionUnusable);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 if (shutdown.IsCancellationRequested)
-                    await AppendAsync(runTaskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason)).ConfigureAwait(false);
+                    await AppendAsync(runTaskId, EventTypes.TaskFailed, new TaskFailed(JobRunner.ShutdownReason, FailureCategoryClassifier.Classify(JobRunner.ShutdownReason))).ConfigureAwait(false);
                 else
                     await AppendAsync(runTaskId, EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request.")).ConfigureAwait(false);
                 throw;
@@ -186,12 +257,35 @@ public sealed class DirectAnswerer(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Job {JobId}: the direct answer failed", jobId);
-                return (null, null, $"Unexpected error: {ex.Message}", false, false);
+                return (null, null, $"Unexpected error: {ex.Message}", false, false, false);
             }
         }
 
-        var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
-        var (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(runDir, taskId).ConfigureAwait(false);
+        // Fails the current task and starts another one, which answers with the full prompt and a session of its own.
+        async Task RestartAsync(string reason, string repoPath, string newPrompt)
+        {
+            await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason))).ConfigureAwait(false);
+            taskId = Guid.CreateVersion7().ToString("N");
+            await store.AppendAsync(taskId, EventTypes.TaskCreated,
+                new TaskCreated(repoPath, newPrompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
+                    Title: subtask.Title, Model: route.Model, Effort: route.Effort),
+                new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
+            // The draft of the first attempt is discarded: the question is answered again.
+            hub.Publish(StreamEvent.Transient(taskId, EventTypes.AnswerDelta, time.GetUtcNow(),
+                new AnswerDelta("", Reset: true), jobId, SubtaskId));
+        }
+
+        var (answer, partial, failure, timedOut, exitNonZero, sessionUnusable) =
+            await RunOnceAsync(runDir, taskId, prompt, resume).ConfigureAwait(false);
+
+        // The session is gone or belongs to another account: the agent never started, so it is asked again from scratch.
+        if (sessionUnusable)
+        {
+            var newPrompt = await FullPromptAsync().ConfigureAwait(false);
+            await RestartAsync(failure ?? "the previous session could not be resumed", job.RepoPath, newPrompt).ConfigureAwait(false);
+            (answer, partial, failure, timedOut, exitNonZero, _) =
+                await RunOnceAsync(runDir, taskId, newPrompt, null).ConfigureAwait(false);
+        }
 
         // Checked after a failed run too: a change in the user's folder matters more than why the worker failed.
         if (before is not null)
@@ -210,7 +304,8 @@ public sealed class DirectAnswerer(
 
         // The folder changed (the user kept working, or the worker wrote): the question is answered again, at the base
         // commit, in the shared worktree. The folder itself is never touched.
-        if (failure == RepoChangedReason && pool is not null)
+        // Never after a run with MCP servers: it would repeat what was already done outside.
+        if (failure == RepoChangedReason && pool is not null && resolvedMcp is null)
         {
             SharedWorktreeLease? lease = null;
             try
@@ -226,16 +321,11 @@ public sealed class DirectAnswerer(
             {
                 await using (lease.ConfigureAwait(false))
                 {
-                    await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(RepoChangedReason)).ConfigureAwait(false);
-                    taskId = Guid.CreateVersion7().ToString("N");
-                    await store.AppendAsync(taskId, EventTypes.TaskCreated,
-                        new TaskCreated(lease.Path, prompt, worker.Name, null, timeout, job.BaseRef, job.BaseCommit,
-                            Title: subtask.Title, Model: route.Model, Effort: route.Effort),
-                        new EventScope(jobId, SubtaskId), CancellationToken.None).ConfigureAwait(false);
-                    // The draft of the first attempt is discarded: the question is answered again.
-                    hub.Publish(StreamEvent.Transient(taskId, EventTypes.AnswerDelta, time.GetUtcNow(),
-                        new AnswerDelta("", Reset: true), jobId, SubtaskId));
-                    (answer, partial, failure, timedOut, exitNonZero) = await RunOnceAsync(lease.Path, taskId).ConfigureAwait(false);
+                    // Another folder than the one of any session: always the full prompt and a new session.
+                    var newPrompt = await FullPromptAsync().ConfigureAwait(false);
+                    await RestartAsync(RepoChangedReason, lease.Path, newPrompt).ConfigureAwait(false);
+                    (answer, partial, failure, timedOut, exitNonZero, _) =
+                        await RunOnceAsync(lease.Path, taskId, newPrompt, null).ConfigureAwait(false);
                 }
             }
         }
@@ -253,9 +343,11 @@ public sealed class DirectAnswerer(
         if (canHealthRecord || failureClass == FailureClass.QuotaExhausted)
             health?.RecordFailure(worker.Name, failure, route.Model);
 
-        await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure)).ConfigureAwait(false);
+        await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
 
         if (failure != RepoChangedReason
+            // Another worker would repeat what this one already did through the MCP servers.
+            && resolvedMcp is null
             // A denied permission says nothing about the provider's health, but another worker may still answer.
             && (canHealthRecord || failureClass is FailureClass.QuotaExhausted or FailureClass.PermissionDenied
                 || (exitNonZero && job.Decision?.AutoWorkers == true))
@@ -346,11 +438,15 @@ public sealed class DirectAnswerer(
     private async Task<WorkerResult> RunWorkerAsync(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
-        IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false)
+        IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false, McpApprovalEndpoint? approval = null,
+        string? sessionKey = null, string? resumeSession = null)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+        // A conversation with no model asked for may take another one than the rest of the worker's runs.
+        var model = WorkerValues.Clean(route.Model)
+            ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatModel) : null);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
-            WorkerValues.Clean(route.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
+            model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(route.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
 
         void Publish(string type, object payload) =>
@@ -368,6 +464,13 @@ public sealed class DirectAnswerer(
                 TimeSpan.FromSeconds(timeoutSeconds),
                 async line =>
                 {
+                    // Chunks of a message that also arrives whole: only the text of the answer is taken from them.
+                    if (line.Stream == OutputStream.StdOut && line.Text.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
+                    {
+                        if (deltas.Feed(line.Text) is { } chunk)
+                            Publish(EventTypes.AnswerDelta, new AnswerDelta(chunk));
+                        return;
+                    }
                     await log.WriteAsync(line).ConfigureAwait(false);
                     if (line.Stream == OutputStream.StdOut)
                         calls?.Feed(line.Text);
@@ -385,9 +488,8 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                route.Model is null && route.Effort is null && mcpServers is null && !chat
-                    ? null
-                    : new WorkerSettings(route.Model, route.Effort, McpServers: mcpServers, ChatMode: chat)).ConfigureAwait(false);
+                new WorkerSettings(model, route.Effort,McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
+                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
@@ -399,7 +501,12 @@ public sealed class DirectAnswerer(
             result.FinalMessage,
             result.EstimatedCostUsd,
             result.StepLimitHit,
-            result.Quota)).ConfigureAwait(false);
+            result.Quota,
+            SessionId: result.SessionId,
+            SessionDir: sessionKey is null ? null : repo,
+            SessionKey: sessionKey,
+            ResumedFrom: resumeSession,
+            SessionCompacted: result.SessionCompacted)).ConfigureAwait(false);
         return result;
     }
 
@@ -411,7 +518,11 @@ public sealed class DirectAnswerer(
         if (result.StepLimitHit)
             return $"{WorkerFailures.MaxSteps}: step limit reached";
         if (result.FailureReason is not null)
-            return $"{WorkerFailures.Denied}: {result.FailureReason}";
+        {
+            return WorkerFailures.IsPermissionDenial(result.FailureReason)
+                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
+                : result.FailureReason;
+        }
         var answered = !string.IsNullOrWhiteSpace(answer);
         if (result.ExitCode != 0)
         {

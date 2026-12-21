@@ -11,9 +11,8 @@ button.plan-bar-header:hover { background: var(--g2); }
 .plan-bar-step.p-wait, .plan-bar-step.p-skip { color: var(--i2); }
 .plan-bar-sep { width: 10px; height: 1px; background: var(--fio); margin: 0 4px 0 3px; }
 .plan-bar-mark { box-sizing: border-box; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; }
-.plan-bar-mark.m-run { width: 12px; height: 12px; color: var(--run); border-right-color: transparent; animation: plan-bar-spin 1s linear infinite; }
+.plan-bar-mark.m-run { width: 12px; height: 12px; color: var(--run); border-right-color: transparent; animation: spin 1s linear infinite; }
 .plan-bar-mark.m-skip { height: 0; border-width: 0.75px 0 0; border-radius: 0; }
-@keyframes plan-bar-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .plan-bar-mark.m-run { animation: none; } }
 .plan-bar-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .plan-bar-live { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--run); font-size: calc(var(--k, 1) * 11px); text-align: right; }

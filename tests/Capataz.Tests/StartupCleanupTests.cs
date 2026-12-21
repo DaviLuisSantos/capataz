@@ -19,6 +19,7 @@ public sealed class StartupCleanupTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_locked_worktree_whose_directory_was_deleted_is_gone_after_cleanup()
     {
         var worktrees = new WorktreeManager(_repo.Git);
@@ -43,6 +44,7 @@ public sealed class StartupCleanupTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repeated_push_request_does_not_push_twice()
     {
         using var remote = new TempDir("capataz-bare");

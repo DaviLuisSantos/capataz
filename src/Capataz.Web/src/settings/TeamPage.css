@@ -1,0 +1,42 @@
+/* Team page: one grid row per step; below 860px it stacks and the reserve gets its own label. */
+.team-row {
+  display: grid; align-items: center; gap: 8px 12px; min-width: 0;
+  grid-template-columns: 14px minmax(0, 1fr) 180px 96px minmax(0, 96px) 28px;
+  padding: 10px 0; border-top: 1px solid var(--ln);
+}
+.team-head { padding: 6px 0; border-top: none; font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
+.team-num { font-family: var(--fm); font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.team-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: calc(var(--k, 1) * 13px); color: var(--ink); }
+.team-text b { font-weight: 600; }
+.team-text p { margin: 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.team-text p.team-note { color: var(--i2); }
+.team-text p.team-error { color: var(--vezt); }
+.team-select {
+  width: 100%; min-width: 0; padding: 6px 8px; font-size: calc(var(--k, 1) * 13px);
+  background: var(--g0); color: var(--ink); border: 1px solid var(--fio); border-radius: var(--r-sm);
+}
+.team-select:disabled { opacity: 0.6; }
+.team-reserve { overflow: hidden; text-overflow: ellipsis; color: var(--i2); font-size: calc(var(--k, 1) * 13px); white-space: nowrap; min-width: 0; }
+.team-reserve-label { display: none; margin-right: 4px; }
+.team-muted { color: var(--i3); }
+.team-open { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.team-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+@media (min-width: 761px) {
+  .team-cols .set-field-md > .set-row-control { width: calc(var(--k, 1) * 128px); }
+}
+.team-quota-row { flex-wrap: wrap; }
+.team-empty { margin: 0; padding: 10px 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.team-diff {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  font-size: calc(var(--k, 1) * 12.5px); color: var(--i2);
+}
+
+@media (max-width: 860px) {
+  .team-head { display: none; }
+  .team-row { grid-template-columns: 14px minmax(0, 1fr) 28px; }
+  .team-text { grid-column: 2; }
+  .team-open { grid-column: 3; grid-row: 1; }
+  .team-model, .team-effort, .team-reserve { grid-column: 2 / 4; }
+  .team-reserve-label { display: inline; }
+  .team-cols { grid-template-columns: minmax(0, 1fr); }
+}

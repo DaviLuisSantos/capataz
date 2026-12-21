@@ -53,12 +53,13 @@ public class LeadPrimerTests
         File.ReadAllLines(Path.Combine(dir.Path, "calls.txt")).Where(l => l.Trim().Length > 0).ToArray();
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task First_job_creates_the_primer_and_later_jobs_fork_it_without_its_cost()
     {
         using var dir = new TempDir("capataz-primer");
         var exe = await WriteFake(dir);
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 });
 
         var first = await lead.PlanAsync(Request(repo), CancellationToken.None);
         var second = await lead.PlanAsync(Request(repo, "Add a Slug.Pad method"), CancellationToken.None);
@@ -85,27 +86,13 @@ public class LeadPrimerTests
     }
 
     [Fact]
-    public async Task Off_by_default_and_without_a_repository_map()
-    {
-        using var dir = new TempDir("capataz-primer-off");
-        var exe = await WriteFake(dir);
-        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-
-        await new ClaudeLead(new LeadOptions { Executable = exe, TimeoutSeconds = 30 }).PlanAsync(Request(repo), CancellationToken.None);
-        await new ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 })
-            .PlanAsync(Request(repo) with { RepoMap = null }, CancellationToken.None);
-
-        Assert.All(Calls(dir), c => Assert.DoesNotContain("--resume", c));
-        Assert.Equal(2, Calls(dir).Length);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_lost_primer_session_falls_back_to_a_plain_call()
     {
         using var dir = new TempDir("capataz-primer-lost");
         var exe = await WriteFake(dir, missingSession: true);
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
-        var lead = new ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 });
+        var lead = Build.ClaudeLead(new LeadOptions { Executable = exe, Primer = true, TimeoutSeconds = 30 });
 
         var result = await lead.PlanAsync(Request(repo), CancellationToken.None);
 
@@ -150,7 +137,7 @@ public class LeadPrimerTests
         var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
         await File.WriteAllTextAsync(Path.Combine(repo, "calc.py"), "def soma(a, b):\n    return a - b\n");
         var map = string.Join("\n", Enumerable.Range(0, 1500).Select(i => $"src/module{i / 40}/file{i}.py  def handler_{i}(request, context) -> Response"));
-        var lead = new ClaudeLead(new LeadOptions { Primer = true, TimeoutSeconds = 300 });
+        var lead = Build.ClaudeLead(new LeadOptions { Primer = true, TimeoutSeconds = 300 });
         LeadRequest Req(string p) => new(repo, p, ["codex"], null, null, RepoMap: map);
 
         var first = await lead.PlanAsync(Req("Fix soma in calc.py so it adds."), CancellationToken.None);

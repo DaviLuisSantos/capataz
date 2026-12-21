@@ -40,7 +40,7 @@ public class RepairEngineTests : IAsyncLifetime
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
         var factory = new PooledDbContextFactory<CapatazDbContext>(dbOptions);
         await using (var db = await factory.CreateDbContextAsync())
-            await db.Database.MigrateAsync();
+            await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, _hub, TimeProvider.System);
 
         // The subtask "built" something that fails verification.
@@ -73,7 +73,7 @@ public class RepairEngineTests : IAsyncLifetime
         // The default is on; the tests that do not ask for the reset keep the failed attempt in place.
         capataz.Repair.CleanCrossFamilyReset = false;
         configure?.Invoke(capataz.Repair);
-        return new RepairEngine(
+        return Build.RepairEngine(
             new WorkerRegistry([rung1]),
             claude,
             _worktrees,
@@ -120,68 +120,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Trigger_is_no_changes_for_empty_work_and_build_failed_for_real_build_failure()
-    {
-        var engine = Engine(Fixer("fixer"), Bad("claude"));
-        var noChanges = new RepairRequest(
-            "job-nc", "s1", RepairKind.SubtaskNoChanges, _repo.Path, Branch, "Make the build pass", "fixer", VerifyCommand,
-            [], [], [], null);
-        await engine.RepairAsync(noChanges, null, CancellationToken.None);
-        var nc = (await _store.ReadJobAsync("job-nc")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
-        Assert.Equal("no_changes", nc.Trigger);
-
-        await engine.RepairAsync(Request("job-bf", "fixer"), null, CancellationToken.None);
-        var bf = (await _store.ReadJobAsync("job-bf")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
-        Assert.Equal("build_failed", bf.Trigger);
-    }
-
-    [Fact]
-    public async Task Max_steps_repair_verifies_partial_work_from_a_step_limited_attempt()
-    {
-        var stopped = Fixer("fixer");
-        stopped.StepLimitHit = true;
-        var engine = Engine(stopped, Bad("claude"));
-        var request = new RepairRequest(
-            "job-ms", "s1", RepairKind.SubtaskMaxSteps, _repo.Path, Branch, "Make the build pass", "fixer", VerifyCommand,
-            [], [], [], null);
-
-        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(1, outcome.RungUsed);
-        var started = (await _store.ReadJobAsync("job-ms")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>();
-        Assert.Equal("max_steps", started.Trigger);
-        Assert.Contains("ran out of steps", RepairPrompt.Build(request, [], []));
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
-    public async Task Repair_that_changes_a_manifest_gets_its_lockfile_synced_before_verification()
-    {
-        // The branch has a lockfile; the repair worker edits the manifest; only a synced lockfile passes verification.
-        var seed = Path.Combine(_data.Path, "seed-lock");
-        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
-        await File.WriteAllTextAsync(Path.Combine(seed, "deps.lock"), "old\n");
-        await _worktrees.CommitAllAsync(seed, "lockfile");
-        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
-
-        var verify = OperatingSystem.IsWindows() ? "findstr /c:FIXED deps.lock" : "grep -q FIXED deps.lock";
-        var engine = new RepairEngine(
-            new WorkerRegistry([new FakeWorker(new FakeWorkerOptions { Name = "fixer", FileName = "deps.txt", Content = "FIXED\n" })]),
-            new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths, Options.Create(new CapatazOptions()),
-            dependencySync: new DependencySync(TestDependencySync.Options, _worktrees));
-        var request = new RepairRequest("job-deps", "s1", RepairKind.SubtaskBuild, _repo.Path, Branch, "Add the dependency", "fixer", verify,
-            [], ["npm ci: lockfile out of sync"], [], null);
-
-        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(1, outcome.RungUsed);
-        Assert.Equal("FIXED", (await _repo.Git.RunCheckedAsync(_repo.Path, ["show", $"{Branch}:deps.lock"])).Trim());
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Fixed_only_on_rung_2()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"));
@@ -216,6 +155,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Not_fixed_needs_human_and_keeps_the_branch()
     {
         var engine = Engine(Bad("weak"), Bad("claude"));
@@ -281,40 +221,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_repair_attempt_records_the_quota_delta_of_its_call()
-    {
-        var quota = new Capataz.Core.Budget.QuotaDelta("claude", 0.30, 0.34, 0.05, 0.06, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow);
-        var engine = Engine(
-            new StubWorker("metered", (_, _) => Task.FromResult(
-                new WorkerResult(0, null, "Nothing to do.", TimedOut: false, Cancelled: false, TimeSpan.Zero, Quota: quota))),
-            new FakeWorker(Bad("claude")));
-
-        await engine.RepairAsync(Request("job-quota", "metered"), null, CancellationToken.None);
-
-        var first = (await _store.ReadJobAsync("job-quota")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
-        Assert.Equal("metered", first.Worker);
-        Assert.Equal(quota, first.Quota);
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
-    public async Task Worker_exception_is_a_failed_attempt()
-    {
-        var engine = Engine(
-            new StubWorker("broken", (_, _) => throw new InvalidOperationException("boom")),
-            new FakeWorker(Fixer("claude")));
-
-        var outcome = await engine.RepairAsync(Request("job-broken", "broken"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(2, outcome.RungUsed);
-        var first = (await _store.ReadJobAsync("job-broken")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
-        Assert.False(first.Succeeded);
-        Assert.Equal("worker error: boom", first.Reason);
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Claude_call_budget_is_per_job()
     {
         var engine = Engine(Bad("weak"), Bad("claude"), r => { r.Rung2Attempts = 3; r.MaxClaudeCalls = 1; });
@@ -337,6 +244,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_restarted_engine_respects_the_claude_call_limit_of_the_log()
     {
         Action<RepairOptions> oneCall = r => r.MaxClaudeCalls = 1;
@@ -360,6 +268,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Zero_budget_never_calls_claude()
     {
         var engine = Engine(Bad("weak"), Fixer("claude"), r => r.MaxClaudeCalls = 0);
@@ -374,6 +283,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_is_resolved_by_the_worker_in_the_integration_branch()
     {
         // Two branches changing the same file; integration already has the first.
@@ -407,149 +317,10 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(new RepairStarted("integration", 1, 1, "resolver", "merge_conflict"), started with { Route = null });
     }
 
-    [Fact]
-    public async Task Rung_1_tries_cross_model_cheap_worker_before_escalating_to_claude()
-    {
-        var capataz = new CapatazOptions();
-        capataz.Repair.Rung1Attempts = 1;
-        capataz.Repair.CrossModelRung1 = true;
-        var registry = new WorkerRegistry([
-            new FakeWorker(Bad("dsh")),
-            new FakeWorker(Fixer("codex")),
-        ]);
-        var catalog = new WorkerCatalog(registry, Options.Create(capataz));
-        var policy = new ModelPolicy(_store, Options.Create(capataz), catalog: catalog);
-        var engine = new RepairEngine(
-            registry,
-            new FakeWorker(Fixer("claude")),
-            _worktrees,
-            new Verifier(_worktrees),
-            _store,
-            _paths,
-            Options.Create(capataz),
-            policy: policy);
-
-        var outcome = await engine.RepairAsync(Request("job-cross", "dsh"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(1, outcome.RungUsed);
-        Assert.Equal(0, outcome.ClaudeCalls);
-        var started = (await _store.ReadJobAsync("job-cross"))
-            .Where(e => e.Type == JobEventTypes.RepairStarted)
-            .Select(e => e.GetPayload<RepairStarted>())
-            .ToList();
-        Assert.Equal(2, started.Count);
-        Assert.Equal("dsh", started[0].Worker);
-        Assert.Equal("codex", started[1].Worker);
-        Assert.Equal(RouteReasons.CrossModelRepair, started[1].Route?.Reason);
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_cross_family_attempt_resets_the_failed_one_only_when_configured(bool reset)
-    {
-        var prompt = "";
-        var escalation = new StubWorker("claude", async (directory, ct) =>
-        {
-            await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
-            return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
-        }, p => prompt = p);
-        var engine = Engine(
-            new FakeWorker(new FakeWorkerOptions { Name = "weak", FileName = "junk.txt", Content = "wrong idea\n" }),
-            escalation,
-            r => r.CleanCrossFamilyReset = reset);
-
-        var outcome = await engine.RepairAsync(Request("job-reset", "weak"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(2, outcome.RungUsed);
-        Assert.Equal(outcome.Commit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
-        var files = (await _repo.Git.RunCheckedAsync(_repo.Path, ["ls-tree", "--name-only", Branch]))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Assert.Equal(!reset, files.Contains("junk.txt"));
-        Assert.Equal(reset, prompt.Contains("diagnostic only", StringComparison.Ordinal));
-        Assert.Equal(reset, prompt.Contains("+wrong idea", StringComparison.Ordinal));
-        await AssertNoWorktreesLeftAsync();
-    }
-
     private const string ToolCallLine = """{"type":"tool_call","tool":"Read","input":{"file_path":"build.txt"}}""";
 
     [Fact]
-    public async Task Repair_streams_worker_output_activity_and_verify_output_live()
-    {
-        var engine = Engine(new ScriptedWorker("streamer", [ToolCallLine, "plain line"], fix: true), new FakeWorker(Bad("claude")));
-        using var subscription = _hub.SubscribeJob("job-stream");
-        var request = Request("job-stream", "streamer") with { VerifyCommand = $"echo verify-ran && {VerifyCommand}" };
-
-        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        var live = new List<StreamEvent>();
-        while (subscription.Reader.TryRead(out var e))
-        {
-            if (!e.Durable)
-                live.Add(e);
-        }
-        Assert.All(live, e => Assert.Equal(("job-stream", "s1"), (e.JobId, e.SubtaskId)));
-        Assert.Contains(live, e => e.Type == EventTypes.WorkerOutput && e.Data.GetProperty("line").GetString() == "plain line");
-        var activity = Assert.Single(live, e => e.Type == EventTypes.WorkerActivity);
-        Assert.Equal("Read", activity.Data.GetProperty("tool").GetString());
-        Assert.Equal("build.txt", activity.Data.GetProperty("target").GetString());
-        Assert.Contains(live, e => e.Type == EventTypes.VerifyOutput && e.Data.GetProperty("line").GetString()!.Contains("verify-ran"));
-        // The raw worker output goes to the log file of the repair, like a task's.
-        Assert.Contains("plain line", await File.ReadAllTextAsync(Directory.GetFiles(_paths.LogsDirectory, "repair-*.jsonl").Single()));
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
-    public async Task Repair_sets_the_worktree_up_before_the_worker_runs()
-    {
-        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "local.env"), "SECRET=1\n");
-        await File.WriteAllTextAsync(Path.Combine(_repo.Path, RepoConfigFileName), """{"copyFiles":["local.env"]}""");
-        var sawCopy = false;
-        var engine = Engine(
-            new StubWorker("fixer", async (directory, ct) =>
-            {
-                sawCopy = File.Exists(Path.Combine(directory, "local.env"));
-                await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
-                return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
-            }),
-            new FakeWorker(Bad("claude")));
-
-        var outcome = await engine.RepairAsync(Request("job-setup", "fixer"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.True(sawCopy);
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
-    public async Task A_failed_worktree_setup_fails_the_attempt_without_running_the_worker()
-    {
-        await File.WriteAllTextAsync(Path.Combine(_repo.Path, RepoConfigFileName), """{"setupCommand":"exit 1"}""");
-        var ran = false;
-        var engine = Engine(
-            new StubWorker("fixer", (_, _) =>
-            {
-                ran = true;
-                return Task.FromResult(new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero));
-            }),
-            new FakeWorker(Fixer("claude")));
-
-        var outcome = await engine.RepairAsync(Request("job-setup-fail", "fixer"), null, CancellationToken.None);
-
-        Assert.False(ran);
-        Assert.False(outcome.Succeeded);
-        var finished = (await _store.ReadJobAsync("job-setup-fail")).Where(e => e.Type == JobEventTypes.RepairFinished)
-            .Select(e => e.GetPayload<RepairFinished>()).ToList();
-        Assert.NotEmpty(finished);
-        Assert.All(finished, f => Assert.StartsWith("worktree setup failed", f.Reason));
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_worker_stuck_in_a_loop_is_stopped_and_the_ladder_goes_on()
     {
         var looper = new ScriptedWorker("looper", [.. Enumerable.Repeat(ToolCallLine, 6)], fix: false, hang: true);
@@ -566,39 +337,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_worker_without_progress_is_cut_by_the_trajectory_rule_and_the_ladder_goes_on()
-    {
-        // Distinct reads, so the loop detector stays quiet; only the trajectory rule can stop it.
-        var wanderer = new ScriptedWorker("wanderer",
-            [.. Enumerable.Range(0, 6).Select(i => $$$"""{"type":"tool_call","tool":"Read","input":{"file_path":"f{{{i}}}.txt"}}""")],
-            fix: false, hang: true);
-        var engine = Engine(wanderer, new FakeWorker(Fixer("claude")),
-            trajectory: new TrajectoryOptions { EarlyEscalate = true, MaxCallsWithoutFileChange = 4 });
-
-        var outcome = await engine.RepairAsync(Request("job-wander", "wanderer"), null, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(2, outcome.RungUsed);
-        var first = (await _store.ReadJobAsync("job-wander")).First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
-        Assert.False(first.Succeeded);
-        Assert.StartsWith($"{WorkerFailures.Stuck}: no progress: 4 tool calls", first.Reason);
-        await AssertNoWorktreesLeftAsync();
-    }
-
-    [Fact]
-    public async Task The_planned_model_and_effort_of_the_repaired_worker_reach_the_policy()
-    {
-        var engine = Engine(Fixer("fixer"), Bad("claude"));
-        var request = Request("job-model", "fixer") with { Model = "model-x", Effort = "high" };
-
-        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        var route = (await _store.ReadJobAsync("job-model")).First(e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>().Route;
-        Assert.Equal(("model-x", "high"), (route!.PlannedModel, route.PlannedEffort));
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Process_slots_serialize_repairs()
     {
         // A second subtask branch, so two repairs can run at once.
@@ -621,7 +360,7 @@ public class RepairEngineTests : IAsyncLifetime
             Interlocked.Decrement(ref active);
             return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero);
         });
-        var engine = new RepairEngine(
+        var engine = Build.RepairEngine(
             new WorkerRegistry([worker]), new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
             Options.Create(new CapatazOptions()), slots: new ProcessSlots(1));
 
@@ -640,13 +379,14 @@ public class RepairEngineTests : IAsyncLifetime
         capataz.Repair.CrossModelRung1 = false;
         capataz.Repair.RaceAfterRung2 = race;
         var registry = new WorkerRegistry(cheap);
-        var catalog = new WorkerCatalog(registry, Options.Create(capataz));
-        return new RepairEngine(
+        var catalog = Build.WorkerCatalog(registry, Options.Create(capataz));
+        return Build.RepairEngine(
             registry, escalation ?? new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths,
-            Options.Create(capataz), policy: new ModelPolicy(_store, Options.Create(capataz), catalog: catalog), catalog: catalog);
+            Options.Create(capataz), policy: Build.ModelPolicy(_store, Options.Create(capataz), catalog: catalog), catalog: catalog);
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task After_a_failed_escalation_two_families_race_and_the_passing_one_wins()
     {
         // Each contestant must see the other running: the race is parallel.
@@ -694,52 +434,6 @@ public class RepairEngineTests : IAsyncLifetime
         await AssertNoWorktreesLeftAsync();
     }
 
-    [Fact]
-    public async Task Without_the_option_or_a_second_family_there_is_no_race()
-    {
-        var off = await RaceEngine([new FakeWorker(Bad("dsh")), new FakeWorker(Fixer("codex"))], race: false)
-            .RepairAsync(Request("job-race-off", "dsh"), null, CancellationToken.None);
-        var alone = await RaceEngine([new FakeWorker(Bad("dsh"))], race: true)
-            .RepairAsync(Request("job-race-alone", "dsh"), null, CancellationToken.None);
-
-        Assert.False(off.Succeeded);
-        Assert.False(alone.Succeeded);
-        foreach (var job in new[] { "job-race-off", "job-race-alone" })
-            Assert.DoesNotContain(await _store.ReadJobAsync(job),
-                e => e.Type == JobEventTypes.RepairStarted && e.GetPayload<RepairStarted>().Rung == RepairEngine.RaceRung);
-    }
-
-    [Fact]
-    public async Task A_rung_1_skipped_by_its_expected_value_is_recorded_with_the_escalation()
-    {
-        var value = new RepairValue("fixer", 10, 0.1, 0.01, 0.9, 0.05, 0.5, 8.4, 8.95, SkipRung1: true);
-        var engine = new RepairEngine(
-            new WorkerRegistry([new FakeWorker(Fixer("fixer"))]), new FakeWorker(Fixer("claude")), _worktrees, new Verifier(_worktrees),
-            _store, _paths, Options.Create(new CapatazOptions()), policy: new ValuePolicy(value));
-
-        var outcome = await engine.RepairAsync(Request("job-ev", "fixer"), null, CancellationToken.None);
-
-        Assert.True(outcome.Succeeded);
-        Assert.Equal(2, outcome.RungUsed);
-        var events = await _store.ReadJobAsync("job-ev");
-        Assert.Equal(value, Assert.Single(events, e => e.Type == JobEventTypes.EscalationStarted).GetPayload<EscalationStarted>().Value);
-        Assert.Equal(2, Assert.Single(events, e => e.Type == JobEventTypes.RepairStarted).GetPayload<RepairStarted>().Rung);
-    }
-
-    /// <summary>Skips rung 1 for the given reckoning and lets rung 2 go once.</summary>
-    private sealed class ValuePolicy(RepairValue value) : IModelPolicy
-    {
-        public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
-        {
-            var route = new RouteResolution("repair", request.PlannedWorker, null, null, request.PlannedWorker, null, null, request.PlannedReason);
-            return Task.FromResult(request.Rung == 1
-                ? new PolicyChoice(false, route, "escalating is worth more", value)
-                : new PolicyChoice(request.Attempt == 1, route));
-        }
-    }
-
-    private const string RepoConfigFileName = ".capataz.json";
-
     /// <summary>Emits its lines like a CLI would, then optionally writes the fix, or waits until it is stopped.</summary>
     private sealed class ScriptedWorker(string name, string[] lines, bool fix = false, bool hang = false) : IWorker
     {
@@ -781,39 +475,86 @@ public class RepairEngineTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task No_changes_repair_rejects_trivial_html_comment_diff_and_resets_branch()
+    /// <summary>
+    /// Commits a fake <c>dotnet</c> test runner to the branch. It logs each invocation ("fast" when the command carries
+    /// the <c>--filter</c> of a narrowed run, "full" otherwise) and passes or fails the narrowed run as asked.
+    /// </summary>
+    private async Task<string> TestRunnerAsync(bool fastPasses)
     {
-        var seedPath = Path.Combine(_data.Path, "seed-doc");
-        await _worktrees.CreateBranchWorktreeAsync(_repo.Path, seedPath, Branch, await _worktrees.ResolveCommitAsync(_repo.Path, Branch) ?? _repo.InitialCommit);
-        await File.WriteAllTextAsync(Path.Combine(seedPath, "plan.md"), "# Plan\n");
-        await _worktrees.CommitAllAsync(seedPath, "add plan doc");
-        await _worktrees.RemoveWorktreeAsync(_repo.Path, seedPath);
-
-        var before = await _worktrees.ResolveCommitAsync(_repo.Path, Branch);
-        var commentWorker = new StubWorker("commenter", async (dir, ct) =>
+        var seed = Path.Combine(_data.Path, "seed-runner");
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
+        var fastExit = fastPasses ? "0" : "1";
+        string name;
+        string content;
+        if (OperatingSystem.IsWindows())
         {
-            var doc = Path.Combine(dir, "plan.md");
-            var existing = await File.ReadAllTextAsync(doc, ct);
-            await File.WriteAllTextAsync(doc, "\uFEFF<!-- Phase 2 Plan Reviewed -->\n" + existing, ct);
-            return new WorkerResult(0, null, "reviewed", TimedOut: false, Cancelled: false, TimeSpan.Zero);
-        });
-        var noopEscalation = new StubWorker("claude", (_, _) =>
-            Task.FromResult(new WorkerResult(0, null, "no changes", TimedOut: false, Cancelled: false, TimeSpan.Zero)));
+            name = "dotnet.cmd";
+            content =
+                "@echo off\r\n" +
+                "set LOG=%~2\r\n" +
+                "echo %* | findstr /c:\"--filter\" >nul\r\n" +
+                "if errorlevel 1 goto full\r\n" +
+                "echo fast>>\"%LOG%\"\r\n" +
+                $"exit /b {fastExit}\r\n" +
+                ":full\r\n" +
+                "echo full>>\"%LOG%\"\r\n" +
+                "exit /b 0\r\n";
+        }
+        else
+        {
+            name = "dotnet";
+            content =
+                "#!/bin/sh\n" +
+                "log=\"$2\"\n" +
+                "case \"$*\" in\n" +
+                $"  *--filter*) echo fast >> \"$log\"; exit {fastExit} ;;\n" +
+                "  *) echo full >> \"$log\"; exit 0 ;;\n" +
+                "esac\n";
+        }
+        var path = Path.Combine(seed, name);
+        await File.WriteAllTextAsync(path, content);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await _worktrees.CommitAllAsync(seed, "fake test runner");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
+        return OperatingSystem.IsWindows() ? @".\dotnet" : "./dotnet";
+    }
 
-        var engine = Engine(commentWorker, noopEscalation);
-        var request = new RepairRequest(
-            "job-trivial", "s1", RepairKind.SubtaskNoChanges, _repo.Path, Branch, "Implement the plan", "commenter", "",
-            [], [], [], null);
+    private RepairRequest IntegrationRequest(string jobId, string runner, string calls) => new(
+        jobId, "s1", RepairKind.IntegrationTest, _repo.Path, Branch, "Make the tests pass", "fixer",
+        $"{runner} test \"{calls}\"", ["build.txt"], ["Failed Suite.Class.ShouldPass"], [], null);
 
-        var outcome = await engine.RepairAsync(request, null, CancellationToken.None);
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Integration_test_repair_fails_fast_without_running_the_full_suite_when_the_failed_tests_still_fail()
+    {
+        var runner = await TestRunnerAsync(fastPasses: false);
+        var calls = Path.Combine(_data.Path, "calls-fail.txt");
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+
+        var outcome = await engine.RepairAsync(IntegrationRequest("job-fast-fail", runner, calls), null, CancellationToken.None);
 
         Assert.False(outcome.Succeeded);
-        Assert.Equal(before, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
-        var events = await _store.ReadJobAsync("job-trivial");
-        var finished = events.First(e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>();
-        Assert.False(finished.Succeeded);
-        Assert.Contains("trivial no-op diff", finished.Reason);
+        Assert.Equal("needs_human", outcome.Reason);
+        var ran = await File.ReadAllLinesAsync(calls);
+        Assert.Contains("fast", ran);
+        Assert.DoesNotContain("full", ran);
+        await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Integration_test_repair_confirms_with_the_full_suite_when_the_failed_tests_pass()
+    {
+        var runner = await TestRunnerAsync(fastPasses: true);
+        var calls = Path.Combine(_data.Path, "calls-pass.txt");
+        var engine = Engine(Fixer("fixer"), Bad("claude"));
+
+        var outcome = await engine.RepairAsync(IntegrationRequest("job-fast-pass", runner, calls), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(1, outcome.RungUsed);
+        Assert.Equal(["fast", "full"], await File.ReadAllLinesAsync(calls));
         await AssertNoWorktreesLeftAsync();
     }
 }

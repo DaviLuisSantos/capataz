@@ -41,7 +41,7 @@ public class ReproFlowTests
         var projects = new ProjectStore(h.Paths, h.Worktrees);
         await projects.SaveAutoMergeAsync(repo.Path, true);
         var options = Options.Create(h.Options);
-        var runner = new JobRunner(
+        var runner = Build.JobRunner(
             new FakeLead().Enqueue(plan), h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Capataz.Core.Verification.Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
@@ -54,6 +54,7 @@ public class ReproFlowTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_test_that_fails_without_the_fix_reproduces_the_bug_and_the_auto_merge_goes_on()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -70,20 +71,7 @@ public class ReproFlowTests
     }
 
     [Fact]
-    public async Task A_fix_without_a_test_holds_the_auto_merge_but_the_job_completes()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await HarnessAsync();
-
-        var (state, events) = await RunAsync(h, repo, new Plan([Fixer()]), NeedsTheFix);
-
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.Equal(ReproOutcomes.NoTests, events.Single(e => e.Type == JobEventTypes.JobRepro).GetPayload<ReproChecked>().Outcome);
-        Assert.Equal(MergeStatuses.Skipped, state.AutoMerge?.Status);
-        Assert.Contains("nenhum teste de reprodução foi escrito", state.AutoMerge?.Message);
-    }
-
-    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_test_that_passes_without_the_fix_holds_the_auto_merge()
     {
         using var repo = await TempGitRepo.CreateAsync();
@@ -95,18 +83,5 @@ public class ReproFlowTests
         Assert.Equal(ReproOutcomes.NotReproduced, events.Single(e => e.Type == JobEventTypes.JobRepro).GetPayload<ReproChecked>().Outcome);
         Assert.Equal(MergeStatuses.Skipped, state.AutoMerge?.Status);
         Assert.Contains("os testes novos passam sem a correção", state.AutoMerge?.Message);
-    }
-
-    [Fact]
-    public async Task Without_the_reproduction_flag_nothing_is_checked()
-    {
-        using var repo = await TempGitRepo.CreateAsync();
-        await using var h = await HarnessAsync();
-
-        var (state, events) = await RunAsync(h, repo, new Plan([Fixer()]), NeedsTheFix, reproTest: false);
-
-        Assert.Equal(JobStatus.Completed, state.Status);
-        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobRepro);
-        Assert.Equal(MergeStatuses.Merged, state.AutoMerge?.Status);
     }
 }

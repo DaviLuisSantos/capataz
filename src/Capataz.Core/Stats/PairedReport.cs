@@ -45,7 +45,10 @@ public interface IPairedReportService
     Task<PairedSet> CandidatesAsync(string name, CancellationToken ct);
 }
 
-public sealed class PairedReportService(IEventStore store, IWorkerCatalog catalog, IWorkerHealth? health = null) : IPairedReportService
+public sealed class PairedReportService(
+    IEventStore store,
+    IWorkerCatalog catalog,
+    IWorkerHealth health) : IPairedReportService
 {
     public const int Resamples = 2000;
 
