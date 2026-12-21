@@ -39,7 +39,16 @@ jobs:
           git config --global user.email ci@localhost
 
       - name: Testes
-        run: dotnet test tests/Capataz.Tests -c Release --nologo -p:AllTests=true
+        # --blame: se o testhost cair, o log diz qual teste estava rodando (a sequência fica em artifacts/test-blame).
+        run: dotnet test tests/Capataz.Tests -c Release --nologo -p:AllTests=true --blame --results-directory artifacts/test-blame
+
+      - name: Guardar diagnóstico dos testes
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-blame
+          path: artifacts/test-blame
+          if-no-files-found: ignore
 
       - name: Inno Setup (ISCC)
         shell: pwsh
