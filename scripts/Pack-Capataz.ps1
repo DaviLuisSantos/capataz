@@ -7,6 +7,7 @@
       capataz-<versao>-win-x64.zip      capataz.exe, capataz-desktop.exe (self-contained), Update-Capataz.ps1, LICENSE
       capataz-<versao>-win-x64-setup.exe instalador (Inno Setup, scripts\Capataz.iss) com os mesmos arquivos do zip
       capataz-<versao>-linux-x64.tar.gz capataz, install.sh, LICENSE (capataz e install.sh com modo 0755; install.sh com LF)
+      capataz-<versao>.mcpb             extensao do Claude Desktop (plugins/mcpb; precisa de npx)
     Publica com -p:CapatazPackage=true: o binario nao grava o caminho do repo e usa o base.json embutido.
     O setup.exe precisa do Inno Setup 6 (ISCC.exe): sem ele o script avisa e segue, exceto com -Tag (release), que falha.
     Em etapas (-Stage), para assinar os binarios entre elas: Publish (stage), Setup (setup.exe), Package (zip, tar.gz, hashes).
@@ -216,6 +217,27 @@ try {
     } finally { $gz.Dispose() }
 } finally { $fs.Dispose() }
 
+# --- extensao do Claude Desktop (.mcpb) -----------------------------------------
+# So o launcher (plugins/mcpb): ele acha o capataz instalado. A versao do manifesto vira a do produto.
+$mcpbPath = Join-Path $Out "capataz-$Version.mcpb"
+$npx = Get-Command npx -ErrorAction SilentlyContinue
+if ($npx) {
+    $mcpbSrc = Join-Path $Build 'mcpb'
+    if (Test-Path $mcpbSrc) { Remove-Item -Recurse -Force $mcpbSrc }
+    Copy-Item -Recurse -LiteralPath (Join-Path $Repo 'plugins\mcpb') -Destination $mcpbSrc
+    $mf = Join-Path $mcpbSrc 'manifest.json'
+    $mfText = [System.IO.File]::ReadAllText($mf) -replace '"version":\s*"[^"]*"', "`"version`": `"$Version`""
+    [System.IO.File]::WriteAllText($mf, $mfText, (New-Object System.Text.UTF8Encoding($false)))
+    if (Test-Path -LiteralPath $mcpbPath) { Remove-Item -LiteralPath $mcpbPath -Force }
+    & $npx.Source -y '@anthropic-ai/mcpb@2.1.2' pack $mcpbSrc $mcpbPath | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $mcpbPath)) { throw 'mcpb pack falhou ao gerar o .mcpb.' }
+} elseif ($Tag) {
+    throw 'npx (Node.js) nao encontrado; o .mcpb e necessario no release.'
+} else {
+    Write-Warning 'npx (Node.js) nao encontrado: o .mcpb nao foi gerado.'
+    $mcpbPath = $null
+}
+
 # --- install.ps1, install.sh, SHA256SUMS, release.json ------------------------
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function ConvertTo-LfBytes([string]$Path) {
@@ -242,6 +264,10 @@ foreach ($a in $assetDefs) {
 if ($setupPath) {
     $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
     [void]$sums.Append("$setupHash  $([System.IO.Path]::GetFileName($setupPath))`n")
+}
+if ($mcpbPath) {
+    $mcpbHash = (Get-FileHash -LiteralPath $mcpbPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    [void]$sums.Append("$mcpbHash  $([System.IO.Path]::GetFileName($mcpbPath))`n")
 }
 [System.IO.File]::WriteAllText((Join-Path $Out 'SHA256SUMS'), $sums.ToString(), $utf8)
 

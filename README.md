@@ -95,6 +95,7 @@ Packages for the **0.1.0-beta.3** beta release are on the [releases page](https:
 | Windows | `capataz-<version>-win-x64-setup.exe` | Installer with the same files as the zip, plus `PATH`, Start menu shortcut and "Installed apps" entry |
 | Windows | `capataz-<version>-win-x64.zip` | CLI, server and Web UI (`capataz.exe`), desktop app (`capataz-desktop.exe`), updater |
 | Linux | `capataz-<version>-linux-x64.tar.gz` | CLI, server and Web UI (`capataz`), `install.sh`. No desktop app |
+| Claude Desktop | `capataz-<version>.mcpb` | Extension that connects Claude Desktop to the installed Capataz: open the file to install it ([`plugins/mcpb`](plugins/mcpb)) |
 
 **Windows.** Run the `setup.exe`: it installs into `%LOCALAPPDATA%\Programs\Capataz` (no administrator needed) and sets up the
 `PATH`, the shortcut and the "Installed apps" entry, the same as the one-line install. `capataz update` and `capataz uninstall`

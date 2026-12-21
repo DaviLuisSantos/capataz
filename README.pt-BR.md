@@ -96,6 +96,7 @@ só para x64. Eles não precisam do .NET instalado, apenas do git e de um proved
 | Windows | `capataz-<version>-win-x64-setup.exe` | Instalador com os mesmos arquivos do zip, mais `PATH`, atalho no menu Iniciar e entrada em "Aplicativos instalados" |
 | Windows | `capataz-<version>-win-x64.zip` | CLI, servidor e interface web (`capataz.exe`), app desktop (`capataz-desktop.exe`), atualizador |
 | Linux | `capataz-<version>-linux-x64.tar.gz` | CLI, servidor e interface web (`capataz`), `install.sh`. Sem app desktop |
+| Claude Desktop | `capataz-<version>.mcpb` | Extensão que liga o Claude Desktop ao Capataz instalado: abra o arquivo para instalar ([`plugins/mcpb`](plugins/mcpb)) |
 
 **Windows.** Rode o `setup.exe`: ele instala em `%LOCALAPPDATA%\Programs\Capataz` (sem precisar de administrador) e
 configura o `PATH`, o atalho e a entrada em "Aplicativos instalados", como a instalação em uma linha. `capataz update` e
