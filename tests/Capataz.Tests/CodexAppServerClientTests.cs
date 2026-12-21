@@ -73,6 +73,9 @@ public class CodexAppServerClientTests
         });
         """;
 
+    // The fake starts through cmd and node; with the whole suite running in parallel that can pass the 30 s default.
+    private static readonly TimeSpan Handshake = TimeSpan.FromMinutes(2);
+
     private static async Task<string> WriteFakeAsync(TempDir dir)
     {
         File.Copy(
@@ -116,7 +119,7 @@ public class CodexAppServerClientTests
     {
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
         var seen = new List<string>();
 
         var first = await RunAsync(client, dir.Path, lines: seen);
@@ -140,7 +143,7 @@ public class CodexAppServerClientTests
     {
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
 
         await RunAsync(client, dir.Path, readOnly: true, settings: new WorkerSettings("some-model", "high"));
 
@@ -163,11 +166,11 @@ public class CodexAppServerClientTests
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
         await File.WriteAllTextAsync(Path.Combine(dir.Path, "approval.flag"), "");
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
 
         var result = await RunAsync(client, dir.Path, readOnly);
 
-        Assert.True(result.Completed);
+        Assert.True(result.Completed, result.Error);
         Assert.Equal($"{{\"decision\":\"{decision}\"}}", Assert.Single(Lines(dir, "approval.txt")));
     }
 
@@ -178,7 +181,7 @@ public class CodexAppServerClientTests
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
         await File.WriteAllTextAsync(Path.Combine(dir.Path, "hang.flag"), "");
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
 
         var result = await RunAsync(client, dir.Path, limit: TimeSpan.FromMilliseconds(1500));
 
@@ -194,7 +197,7 @@ public class CodexAppServerClientTests
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
         await File.WriteAllTextAsync(Path.Combine(dir.Path, "hang-once.flag"), "");
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
         var steering = new WorkerSteering();
 
         var run = RunAsync(client, dir.Path, settings: new WorkerSettings(Steering: steering));
@@ -222,7 +225,7 @@ public class CodexAppServerClientTests
     {
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMilliseconds(200));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMilliseconds(200), handshakeTimeout: Handshake);
 
         await RunAsync(client, dir.Path);
         await Task.Delay(1500);
@@ -239,7 +242,7 @@ public class CodexAppServerClientTests
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
         var workDir = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
         var worker = Build.CodexWorker(
             new CodexWorkerOptions { Executable = "does-not-exist", UseAppServer = true, Price = new CapatazOptions().CodexPrice },
             appServer: client);
@@ -265,7 +268,7 @@ public class CodexAppServerClientTests
     {
         using var dir = new TempDir("capataz-appsrv");
         var exe = await WriteFakeAsync(dir);
-        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5));
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: Handshake);
         var job = new WorkerSettings(Session: "job-1");
 
         await RunAsync(client, dir.Path, settings: job);

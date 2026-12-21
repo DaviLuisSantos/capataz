@@ -30,9 +30,10 @@ public sealed record CodexTurnResult(
 /// once, and is forgotten by <see cref="ForgetSession"/> or when the process goes away.
 /// </para>
 /// </summary>
-public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogger? log = null) : IAsyncDisposable
+public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogger? log = null, TimeSpan? handshakeTimeout = null) : IAsyncDisposable
 {
-    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
+    // How long the process may take to start and answer initialize (and the usage read). Tests under load pass more.
+    private readonly TimeSpan _handshakeTimeout = handshakeTimeout ?? TimeSpan.FromSeconds(30);
     private static readonly TimeSpan InterruptTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan SteerSettleTimeout = TimeSpan.FromSeconds(10);
 
@@ -244,7 +245,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         try
         {
             using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limited.CancelAfter(HandshakeTimeout);
+            limited.CancelAfter(_handshakeTimeout);
             try
             {
                 return await RequestAsync(conn, "account/rateLimits/read", null, limited.Token).ConfigureAwait(false);
@@ -389,7 +390,7 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(HandshakeTimeout);
+            limit.CancelAfter(_handshakeTimeout);
             var init = new JsonObject
             {
                 ["clientInfo"] = new JsonObject { ["name"] = "capataz", ["version"] = "1.0" },
