@@ -11,6 +11,8 @@ All notable changes to Capataz will be documented in this file.
   one click through OpenRouter's OAuth. New endpoints `POST /config/keys/{provider}` and `/config/openrouter/connect`.
 - Groq and Cerebras (the `OpenAiCompatible` presets) are listed on the Providers page, with a link to create the key and
   the key field.
+- Team page: two new rows, Route (`Router.Providers`) and Titles and memory (`Memory.Providers`), where Groq, Cerebras
+  and the other `OpenAiCompatible` entries can be chosen once connected.
 
 ## [0.1.0-beta.4] - 2026-12-21
 

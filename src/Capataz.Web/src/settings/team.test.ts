@@ -67,4 +67,32 @@ describe('team', () => {
     expect(r.reserve).toBe('Claude · Opus');
     expect(chooseModel(only, 'repair', 'opus')).toEqual([{ path: 'Repair.ClaudeRung1Model', value: 'opus' }]);
   });
+
+  it('offers Groq and Cerebras to route and to titles and memory, first in the list when chosen', () => {
+    const compat = (name: string) => [
+      f(`OpenAiCompatible.${name}.Enabled`, { type: 'bool' }),
+      f(`OpenAiCompatible.${name}.ApiKeyVariable`, { description: `(variável ${name.toUpperCase()}_API_KEY: definida)` }),
+    ];
+    const fields = [
+      f('Router.Providers', { type: 'list' }), f('Router.Provider'), f('Router.Fallback'),
+      f('Memory.Providers', { type: 'list' }), f('Memory.UseOpenRouter'), f('Memory.UseOllama'),
+      ...compat('groq'), ...compat('cerebras'),
+    ];
+    const c = ctx({
+      'Router.Provider': 'gemini', 'Router.Fallback': 'openrouter', 'Gemini.Enabled': true, 'OpenRouter.Enabled': true,
+      'OpenAiCompatible.groq.Enabled': true, 'OpenAiCompatible.groq.ApiKeyVariable': 'GROQ_API_KEY',
+      'OpenAiCompatible.cerebras.Enabled': false,
+    }, fields);
+
+    const route = row(c, 'route');
+    expect(route.choice).toBe('gemini');
+    expect(route.choices.map((x) => x.value)).toContain('groq');
+    expect(route.choices.map((x) => x.value)).not.toContain('cerebras');
+    expect(chooseModel(c, 'route', 'groq')).toEqual([{ path: 'Router.Providers', value: ['groq', 'gemini', 'openrouter'] }]);
+
+    const texts = row(c, 'texts');
+    expect(texts.choice).toBe('off');
+    expect(chooseModel(c, 'texts', 'groq')).toEqual([{ path: 'Memory.Providers', value: ['groq'] }]);
+    expect(chooseModel(c, 'texts', 'cerebras')).toEqual([]);
+  });
 });

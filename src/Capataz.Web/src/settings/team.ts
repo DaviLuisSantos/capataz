@@ -5,7 +5,7 @@ import { fallbackOf, isLocked, isSameValue } from './logic';
 import { PROVIDERS, modelLabel, providerInUse, providerStatus } from './providers';
 import type { ProviderId, SettingsCategoryId } from './types';
 
-export type TeamRole = 'plan' | 'run' | 'review' | 'repair';
+export type TeamRole = 'plan' | 'run' | 'review' | 'repair' | 'route' | 'texts';
 export interface TeamContext { fields: ConfigField[]; get: (path: string) => unknown; caps: MachineCapabilities | null }
 export interface TeamChoice { value: string; label: string }
 export type TeamEdit = { path: string; value: unknown } | { path: string; revert: true };
@@ -23,6 +23,7 @@ export const TEAM_RULES = ['Budget.MonthlyMoneyUsd', 'MaxConcurrency', 'Critic.A
 const TIERS = ['trivial', 'simple', 'moderate', 'complex'] as const;
 const TITLES: Record<TeamRole, string> = {
   plan: t('settings.team.plan'), run: t('settings.team.run'), review: t('settings.team.review'), repair: t('settings.team.repair'),
+  route: t('settings.team.route'), texts: t('settings.team.texts'),
 };
 const EFFORT_LABELS: Record<string, string> = {
   auto: t('settings.team.effortAuto'), low: t('settings.team.effortLow'), medium: t('settings.team.effortMedium'),
@@ -330,10 +331,68 @@ function repairModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
   return edits;
 }
 
+// ------------------------------------------------------------------ Route and texts
+
+// The short text calls: the router picks the worker of each task; the texts are thread titles and memory lessons.
+// Each one tries its ordered list and takes the first provider that answers; the second one shown is the reserve.
+const ROUTE_PATHS = ['Router.Providers', 'Router.Provider', 'Router.Fallback'];
+const TEXT_PATHS = ['Memory.Providers', 'Memory.UseOpenRouter', 'Memory.UseOllama'];
+/** Mirrors ClaudeRouter.Supported and the writers of ThreadTitleGenerator and RepoMemoryConsolidator, on the server. */
+const ROUTE_SUPPORTED = ['claude', 'codex', 'dsh', 'ollama', 'gemini', 'openrouter'];
+const TEXT_SUPPORTED = ['openrouter', 'ollama'];
+
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => lower(x)) : [];
+const unique = (names: string[]) => names.filter((n, i) => n !== '' && names.indexOf(n) === i);
+
+/** The OpenAiCompatible entries (Groq, Cerebras and those the user added): all of them serve every text call. */
+function compatibleNames(ctx: TeamContext): string[] {
+  return unique(ctx.fields.map((f) => /^OpenAiCompatible\.([^.]+)\.Enabled$/i.exec(f.path)?.[1].toLowerCase() ?? ''));
+}
+
+/** Mirrors RoutingOptions.EffectiveProviders and RepoMemoryOptions.EffectiveProviders. */
+function textList(ctx: TeamContext, role: 'route' | 'texts'): string[] {
+  if (role === 'route') {
+    const list = strings(read(ctx, 'Router.Providers'));
+    return unique(list.length > 0 ? list : [lower(read(ctx, 'Router.Provider')) || 'claude', lower(read(ctx, 'Router.Fallback'))]);
+  }
+  const list = strings(read(ctx, 'Memory.Providers'));
+  if (list.length > 0) return unique(list);
+  return [read(ctx, 'Memory.UseOpenRouter') === true ? 'openrouter' : '', read(ctx, 'Memory.UseOllama') === true ? 'ollama' : '']
+    .filter((n) => n !== '');
+}
+
+function textRow(ctx: TeamContext, role: 'route' | 'texts'): TeamRow & { choiceId: ProviderId | null; reserveId: ProviderId | null } {
+  const list = textList(ctx, role);
+  const supported = [...(role === 'route' ? ROUTE_SUPPORTED : TEXT_SUPPORTED), ...compatibleNames(ctx)];
+  const choice = list[0] ?? 'off';
+  const choices: TeamChoice[] = list.length === 0 ? [{ value: 'off', label: t('settings.team.noText') }] : [];
+  for (const n of unique([...supported.filter((n) => available(ctx, n)), ...(list[0] ? [list[0]] : [])])) {
+    choices.push({ value: n, label: orUnavailable(withModel(ctx, n), available(ctx, n)) });
+  }
+  const second = list[1];
+  const paths = role === 'route' ? ROUTE_PATHS : TEXT_PATHS;
+  return {
+    role, title: TITLES[role],
+    description: role === 'route' ? t('settings.team.routeDescription') : t('settings.team.textsDescription'),
+    advanced: role === 'route' ? 'roteamento' : 'memoria',
+    choice, choices, effort: null, efforts: [], reserve: second ? withModel(ctx, second) : null,
+    locked: lockedAny(ctx, paths), paths,
+    choiceId: list[0] ? providerOfName(list[0]) : null, reserveId: second ? providerOfName(second) : null,
+  };
+}
+
+/** The chosen provider goes first; the others keep their order behind it. */
+function textModelEdits(ctx: TeamContext, role: 'route' | 'texts', value: string): TeamEdit[] {
+  if (value === 'off' || !available(ctx, value)) return [];
+  const rest = textList(ctx, role).filter((n) => n !== lower(value));
+  return [set(ctx, role === 'route' ? 'Router.Providers' : 'Memory.Providers', [lower(value), ...rest])];
+}
+
 // ------------------------------------------------------------------ API
 
 function internalRows(ctx: TeamContext) {
-  return [planRow(ctx), runRow(ctx), reviewRow(ctx), repairRow(ctx)];
+  return [planRow(ctx), runRow(ctx), reviewRow(ctx), repairRow(ctx), textRow(ctx, 'route'), textRow(ctx, 'texts')];
 }
 
 export function teamRows(ctx: TeamContext): TeamRow[] {
@@ -346,6 +405,8 @@ export function chooseModel(ctx: TeamContext, role: TeamRole, value: string): Te
     case 'run': return runModelEdits(ctx, value);
     case 'review': return reviewModelEdits(ctx, value);
     case 'repair': return repairModelEdits(ctx, value);
+    case 'route':
+    case 'texts': return textModelEdits(ctx, role, value);
   }
 }
 
