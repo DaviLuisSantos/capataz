@@ -1,14 +1,15 @@
 // Basic providers page: who is ready and where each one works in the team, plus how to connect the missing ones.
 import type { JSX } from 'preact';
-import { useEffect, useId, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n';
 import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
 import { isLocked } from './logic';
 import {
-  PROVIDERS, keyInfo, liveFields, pendingAwareGet, providerInUse, providerStatus, quotaWindows,
+  PROVIDERS, PROVIDER_LINKS, keyInfo, liveFields, pendingAwareGet, providerInUse, providerStatus, quotaWindows,
   type ProviderInfo, type ProviderStatus,
 } from './providers';
+import { ExternalLink, KeyConnect, enableAndRestart } from './KeyConnect';
 import { QuotaMeters } from './QuotaMeters';
 import { State, setEnabled } from './ProvidersPage';
 import { openAdvanced } from './route';
@@ -32,12 +33,6 @@ const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
   gemini: 'GEMINI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
   opencode: 'OPENROUTER_API_KEY',
-};
-
-const ACCOUNT: Partial<Record<ProviderId, string>> = {
-  gemini: 'Gemini',
-  openrouter: 'OpenRouter',
-  opencode: 'OpenRouter',
 };
 
 function modelList(value: unknown): string[] {
@@ -100,20 +95,40 @@ function ProviderCard({ provider }: { provider: ProviderInfo }) {
   );
 }
 
-function steps(p: ProviderInfo): string[] {
-  if (p.id === 'ollama') {
-    return [t('settings.basicProviders.installOllama'), t('settings.basicProviders.pullModel'), t('settings.basicProviders.clickCheck')];
-  }
+function keyVariable(p: ProviderInfo): string {
   const get = pendingAwareGet(readPath, pending.value);
-  const key = keyInfo(p.id, get, liveFields(view.value?.fields ?? [], pending.value));
-  const variable = key?.variable || DEFAULT_VARIABLE[p.id] || t('settings.basicProviders.keyVariable');
-  const out = [
-    t('settings.basicProviders.createKey', { account: ACCOUNT[p.id] ?? p.name }),
-    t('settings.basicProviders.setVariable', { variable }),
-    t('settings.basicProviders.restart'),
-  ];
-  if (p.id === 'opencode' && caps.value?.openCodeFound === false) out.unshift(t('settings.basicProviders.installOpenCode'));
-  return out;
+  // OpenCode has no variable of its own: it reads OpenRouter's.
+  const key = keyInfo(p.id === 'opencode' ? 'openrouter' : p.id, get, liveFields(view.value?.fields ?? [], pending.value));
+  return key?.variable || DEFAULT_VARIABLE[p.id] || t('settings.basicProviders.keyVariable');
+}
+
+/** How to connect: Ollama is installed and given a model; the others take an API key, given right here. */
+function HowTo({ provider, id }: { provider: ProviderInfo; id: string }) {
+  const links = PROVIDER_LINKS[provider.id];
+  if (provider.id === 'ollama') {
+    return (
+      <ol id={id} class="set-bprov-steps" aria-label={t('settings.basicProviders.howToSteps', { name: provider.name })}>
+        <li>
+          {t('settings.basicProviders.installOllama')}{' '}
+          {links.install && <ExternalLink href={links.install}>{t('settings.basicProviders.download', { name: provider.name })}</ExternalLink>}
+        </li>
+        <li>{t('settings.basicProviders.pullModel')}</li>
+        <li>{t('settings.basicProviders.clickCheck')}</li>
+      </ol>
+    );
+  }
+  const needsInstall = provider.id === 'opencode' && caps.value?.openCodeFound === false;
+  return (
+    <div id={id} aria-label={t('settings.basicProviders.howToSteps', { name: provider.name })} role="group">
+      {needsInstall && links.install && (
+        <p class="set-bprov-install">
+          {t('settings.basicProviders.installOpenCode')}{' '}
+          <ExternalLink href={links.install}>{t('settings.basicProviders.installGuide', { name: provider.name })}</ExternalLink>
+        </p>
+      )}
+      <KeyConnect provider={provider} variable={keyVariable(provider)} />
+    </div>
+  );
 }
 
 function isInstalled(p: ProviderInfo, c: MachineCapabilities | null): boolean {
@@ -149,21 +164,14 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
       <div class="set-row-text">
         <span>{provider.name}</span>
         {GAIN[provider.id] && <p>{GAIN[provider.id]}</p>}
-        {open && (
-          <ol id={bodyId} class="set-bprov-steps" aria-label={t('settings.basicProviders.howToSteps', { name: provider.name })}>
-            {steps(provider).map((s) => <li key={s}>{s}</li>)}
-          </ol>
-        )}
       </div>
       <div class="set-row-control set-bprov-actions">
         <State status={shown} />
         {pendingIssue
           ? (
             <>
-              {!isOllama && (
-                <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
-                  aria-label={t('settings.basicProviders.howToOf', { name: provider.name })} onClick={onToggle}>{t('settings.basicProviders.howTo')}</button>
-              )}
+              <button type="button" class="btn" aria-expanded={open} aria-controls={open ? bodyId : undefined}
+                aria-label={t('settings.basicProviders.howToOf', { name: provider.name })} onClick={onToggle}>{t('settings.basicProviders.howTo')}</button>
               <button type="button" class="btn" onClick={() => { void load(); }}>
                 {isOllama ? t('settings.basicProviders.testAgain') : t('settings.basicProviders.checkAgain')}
               </button>
@@ -174,13 +182,47 @@ function ConnectRow({ provider, open, onToggle }: { provider: ProviderInfo; open
               onClick={() => setEnabled(provider.enabledPath!, true)}>{t('settings.basicProviders.turnOn')}</button>
           )}
       </div>
+      {open && <div class="set-bprov-howto"><HowTo provider={provider} id={bodyId} /></div>}
     </div>
   );
+}
+
+/** The install pages of the providers that are not on this machine. */
+function InstallLinks({ providers }: { providers: ProviderInfo[] }) {
+  const withPage = providers.filter((p) => PROVIDER_LINKS[p.id].install);
+  if (withPage.length === 0) return null;
+  return (
+    <span class="set-bprov-install-links">
+      {t('settings.basicProviders.installLinks')}{' '}
+      {withPage.map((p, i) => (
+        <span key={p.id}>{i > 0 && ' · '}<ExternalLink href={PROVIDER_LINKS[p.id].install!}>{p.name}</ExternalLink></span>
+      ))}
+    </span>
+  );
+}
+
+/** Back from OpenRouter's authorization (`?connected=<id>`): the key is saved, so the item is switched on and the server restarted. */
+function useConnectedReturn(): void {
+  const done = useRef(false);
+  const loaded = view.value !== null;
+  useEffect(() => {
+    if (done.current || !loaded) return;
+    const params = new URLSearchParams(location.search);
+    const id = params.get('connected');
+    if (!id) return;
+    done.current = true;
+    params.delete('connected');
+    const query = params.toString();
+    history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
+    const provider = PROVIDERS.find((p) => p.id === id);
+    if (provider) void enableAndRestart(provider);
+  }, [loaded]);
 }
 
 export function BasicProvidersPage(): JSX.Element {
   const [openIds, setOpenIds] = useState<ReadonlySet<ProviderId>>(new Set());
   useEffect(() => { refreshHeader(); }, []);
+  useConnectedReturn();
 
   const get = pendingAwareGet(readPath, pending.value);
   const fields = liveFields(view.value?.fields ?? [], pending.value);
@@ -218,12 +260,14 @@ export function BasicProvidersPage(): JSX.Element {
               {t('settings.basicProviders.others', { names: others.map((p) => p.name).join(', ') })}{' '}
               <button type="button" class="set-bprov-link" onClick={() => openAdvanced('provedores')}>
                 {t('settings.basicProviders.seeAdvanced')}
-              </button>
+              </button>{' '}
+              <InstallLinks providers={others.filter((p) => !isInstalled(p, caps.value))} />
             </p>
           )
           : (
             <p class="set-bprov-others">
-              {t('settings.basicProviders.notInstalled', { names: joinNames(others.map((p) => p.name)) })}
+              {t('settings.basicProviders.notInstalled', { names: joinNames(others.map((p) => p.name)) })}{' '}
+              <InstallLinks providers={others} />
             </p>
           )
       )}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import {
-  PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
+  PROVIDERS, PROVIDER_LINKS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
   providerStatus, quotaUsed, quotaWindows, usageEntriesFor,
 } from './providers';
 import type { PendingChange, ProviderId } from './types';
@@ -303,5 +303,21 @@ describe('list labels', () => {
     expect(usageEntriesFor('agy', all).map((e) => e.id)).toEqual(['agy', 'agy-gemini']);
     expect(usageEntriesFor('deepseek', all).map((e) => e.id)).toEqual(['deepseek']);
     expect(usageEntriesFor(null, all)).toEqual([]);
+  });
+});
+
+describe('PROVIDER_LINKS', () => {
+  it('gives every provider a page to get started: its key or its install', () => {
+    for (const p of PROVIDERS) {
+      const links = PROVIDER_LINKS[p.id];
+      expect(links.key ?? links.install, p.id).toMatch(/^https:\/\//);
+    }
+  });
+
+  it('lets the providers that read a key take it on the screen', () => {
+    for (const p of PROVIDERS) {
+      const links = PROVIDER_LINKS[p.id];
+      if (links.key) expect(links.keyTarget, p.id).toBeDefined();
+    }
   });
 });

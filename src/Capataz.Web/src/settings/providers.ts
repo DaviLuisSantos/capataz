@@ -32,6 +32,34 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'dsh', name: 'DeepSeek', kind: API, enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
 ];
 
+/** Where to get what a provider needs: the page that creates its API key and the one that installs it. */
+export interface ProviderLinks {
+  key?: string;
+  /** The account the key page belongs to, when it is another provider's (OpenCode uses OpenRouter's key). */
+  keyAccount?: string;
+  install?: string;
+  /** The server endpoint that takes the pasted key (`POST /config/keys/<id>`), when it can be given on the screen. */
+  keyTarget?: 'gemini' | 'openrouter' | 'dsh';
+}
+
+export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
+  claude: { install: 'https://code.claude.com/docs/en/setup' },
+  codex: { install: 'https://developers.openai.com/codex/cli' },
+  gemini: { key: 'https://aistudio.google.com/apikey', keyTarget: 'gemini' },
+  antigravity: { install: 'https://antigravity.google/download' },
+  openrouter: { key: 'https://openrouter.ai/settings/keys', keyTarget: 'openrouter' },
+  ollama: { install: 'https://ollama.com/download' },
+  opencode: { key: 'https://openrouter.ai/settings/keys', keyAccount: 'OpenRouter', install: 'https://opencode.ai/docs/', keyTarget: 'openrouter' },
+  copilot: { install: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli' },
+  dsh: { key: 'https://platform.deepseek.com/api_keys', keyTarget: 'dsh' },
+};
+
+/** Starts OpenRouter's OAuth on the server; it comes back to the providers page with the key saved. */
+export const OPENROUTER_CONNECT_URL = '/config/openrouter/connect';
+
+/** Whether the provider connects through OpenRouter's OAuth (one click instead of a pasted key). */
+export const connectsWithOpenRouter = (id: ProviderId): boolean => PROVIDER_LINKS[id].keyTarget === 'openrouter';
+
 const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
   gemini: 'Gemini.ApiKeyVariable',
   openrouter: 'OpenRouter.ApiKeyVariable',

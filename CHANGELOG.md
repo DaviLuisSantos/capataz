@@ -4,6 +4,12 @@ All notable changes to Capataz will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Providers page: each provider links to the page that creates its API key or installs it; the key can be pasted on the
+  screen (saved in the user's environment variable, then the server restarts), and OpenRouter (and OpenCode) connect in
+  one click through OpenRouter's OAuth. New endpoints `POST /config/keys/{provider}` and `/config/openrouter/connect`.
+
 ## [0.1.0-beta.4] - 2026-12-21
 
 ### Added

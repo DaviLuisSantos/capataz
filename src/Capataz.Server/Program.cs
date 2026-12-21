@@ -112,6 +112,7 @@ builder.Services.AddSingleton(new StartupSources(
     new ConfigurationBuilder().AddCommandLine(serverArgs).Build()));
 builder.Services.AddSingleton(capabilities);
 builder.Services.AddSingleton<ConfigState>();
+builder.Services.AddSingleton(_ => new OpenRouterAuth(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, TimeProvider.System));
 builder.Services.AddSingleton(sp => new ServerRestart(
     sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(),
     ServerRestart.LaunchReplacement, serverArgs));
@@ -192,6 +193,7 @@ app.MapUsageEndpoints();
 app.MapAdminEndpoints();
 app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
+app.MapProviderKeyEndpoints();
 
 app.Run();
 return 0;

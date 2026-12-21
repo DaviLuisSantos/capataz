@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { AntigravityProfilesEditor, SwitchControl } from '../SettingsControls';
 import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
+import { KeyConnect } from './KeyConnect';
 import { SettingGroup } from './SettingRow';
 import { SETTINGS_CATEGORIES } from './meta';
 import { currentOf, groupFields, isLocked, isSecretField } from './logic';
@@ -77,7 +78,7 @@ function keyText(key: KeyInfo): string {
   return t('settings.providersPage.notChecked');
 }
 
-function KeyCard({ info }: { info: KeyInfo }) {
+function KeyCard({ info, provider }: { info: KeyInfo; provider: ProviderInfo }) {
   return (
     <section class="set-card" aria-label={t('settings.providersPage.apiKey')}>
       <h3 class="set-card-title">{t('settings.providersPage.apiKey')}</h3>
@@ -96,6 +97,9 @@ function KeyCard({ info }: { info: KeyInfo }) {
           </div>
         )}
       </div>
+      {info.state !== 'defined' && (
+        <div class="set-row"><div class="set-row-text"><KeyConnect provider={provider} variable={info.variable} /></div></div>
+      )}
     </section>
   );
 }
@@ -113,7 +117,7 @@ function ProviderBody({ provider }: { provider: ProviderInfo }) {
 
   return (
     <>
-      {key && <KeyCard info={key} />}
+      {key && <KeyCard info={key} provider={provider} />}
       {provider.id === 'antigravity' && (
         <section class="set-card set-prov-profiles" aria-label={t('settings.providersPage.antigravityProfiles')}>
           <h3 class="set-card-title">{t('settings.providersPage.profiles')}</h3>

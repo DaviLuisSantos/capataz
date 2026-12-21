@@ -1,0 +1,10 @@
+.set-keyc { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.set-keyc p { margin: 0; color: var(--i2); }
+.set-keyc-oauth { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.set-keyc-oauth .btn { text-decoration: none; }
+.set-keyc-oauth .btn.is-disabled { pointer-events: none; opacity: .5; }
+.set-keyc-link { color: var(--i1, var(--ink)); text-decoration: underline; white-space: nowrap; }
+.set-keyc-link svg { vertical-align: -1px; }
+.set-keyc-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.set-keyc-form .field { flex: 1 1 220px; min-width: 0; }
+.set-keyc-note { font-size: calc(var(--k, 1) * 12px); color: var(--i3) !important; }

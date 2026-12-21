@@ -84,6 +84,18 @@ $task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType 
 curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ```
 
+### Connecting a provider
+
+Used by the Providers page; accepted from this machine only. The key goes to the environment variables the provider
+reads (in the server process and, on Windows, in the user's saved variables), never to a config file nor to a response,
+and the server reports a pending restart.
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/config/keys/{provider}` | `200 { variables, persisted }`. Body: `{ key }`. `provider` is `gemini`, `openrouter` (also written to `OPENROUTER_API_KEY`, which `opencode` reads) or `dsh`; `persisted` is false off Windows |
+| `GET` | `/config/openrouter/connect?for=openrouter\|opencode` | Redirects to OpenRouter's OAuth (PKCE), with `http://localhost:<port>/config/openrouter/callback` as the return |
+| `GET` | `/config/openrouter/callback?code=` | Exchanges the code for a key, saves it as above and redirects to `/?connected=<for>#/config/basico/provedores`, which switches the provider on and restarts |
+
 ### Repository memory
 
 See [memory.md](memory.md). JSON is camelCase.
