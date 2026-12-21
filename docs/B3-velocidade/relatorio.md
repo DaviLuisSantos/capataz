@@ -53,3 +53,39 @@ opencode com HTTP 400; dependência quebrada na base deveria virar aviso no job,
 Limites: uma execução por braço; servidor atualizado de beta.3 para beta.4 no meio da rodada (#51 e #53 rodaram na
 beta.3); custo do braço Claude Code + Capataz na tarefa grande é aproximado (a lista de jobs da pasta pode incluir
 jobs de uma primeira tentativa abortada, com base errada).
+
+## Segunda rodada, com as correções (21/12/2026, à tarde)
+
+Mesmo método, configuração normal do servidor (lead Gemini, agora com `Lead.Fallback=openrouter`), binário com
+`2af8fe2` (reserva real do lead, 400 do provedor no opencode), `a162a22` (base com dependência quebrada encerra o job
+sem reparo) e, a partir da tarefa grande, `68a1f24` (404 do modelo no opencode). A cota gratuita do Gemini esteve
+esgotada a rodada inteira, e o Nemotron Ultra (Nvidia) no OpenRouter estava fora do ar: os jobs foram todos para
+os modelos gratuitos do OpenRouter e do opencode.
+
+| Tarefa | Capataz direto | Claude Code sozinho | Claude Code + Capataz |
+|---|---|---|---|
+| #51 | 2m20s, US$ 0,00, nada mudou | **1m13s**, US$ 0,38, nada mudou | 12m17s, US$ 0,26, 1 linha |
+| #53 | 5m20s, US$ 0,07, nada mudou (job `completed`) | **1m13s**, US$ 0,27, nada mudou | 46m49s, US$ 0,27, job descartado |
+| Grande | ❌ 7m13s, plano rejeitado | **9m23s**, US$ 1,37, 28 arq. | 21m10s, US$ 0,44, sem merge |
+| Três issues | ❌ 2m57s, plano rejeitado | **10m50s**, US$ 2,46, 17 arq. | 18m30s, US$ 2,25, 18 arq. |
+
+Três execuções foram repetidas porque o servidor reiniciou no meio delas (14:21 e 14:42, causa não achada nos logs;
+não foi a tarefa agendada) ou pela instalação do `68a1f24`; a tabela traz a repetição.
+
+- **As correções funcionaram:** o lead caiu do Gemini para o OpenRouter sem parar o job, e o #53 no Capataz direto,
+  que antes falhava no 404 do Nvidia, terminou.
+- **O que travou agora:** com o Gemini sem cota, o plano fica com os Nemotron menores do OpenRouter (Super e
+  Lightning), que devolveram duas vezes seguidas uma subtarefa só de leitura, rejeitada pela validação. Assim
+  falharam a tarefa grande e as três issues no Capataz direto. O planejador do OpenRouter também parava no primeiro
+  modelo quando o provedor devolvia 400 ("Provider returned error"): corrigido em `27c73e3`, depois da rodada.
+- **Claude Code + Capataz:** mais rápido nas três issues (18m30s contra 44m01s), mais lento nas pequenas. No #53,
+  um job de 5 subtarefas em fila nos modelos gratuitos levou 47 min para entregar só mudança de forma, e o Claude o
+  descartou. Na tarefa grande o Claude não fez merge: o job saiu parcial e a base não compila (NU1903).
+- **Claude Code sozinho** segue o mais rápido nas quatro, com tempos parecidos com os da manhã.
+
+💭 Leitura: o gargalo deixou de ser bug de failover e passou a ser a qualidade dos modelos gratuitos quando o Gemini
+falta. A validação do plano está certa em rejeitar; falta o lead, depois de duas rejeições pelo mesmo motivo, tentar
+outro provedor em vez de encerrar.
+
+Achado à parte: `capataz update --repo` instala em `%LOCALAPPDATA%\Programs\Capataz`, mas a tarefa agendada
+`Capataz` ainda sobe `%LOCALAPPDATA%\Capataz\bin\capataz.exe`. Um reinício pela tarefa (logon) volta à versão antiga.
