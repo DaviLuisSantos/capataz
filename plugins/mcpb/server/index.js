@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Launcher for the Capataz MCP bundle: finds the installed `capataz` command and runs `capataz mcp` with the same stdio.
+// Launcher for the Capataz MCP bundle: finds the installed `capataz` command and runs `capataz mcp`, relaying its stdio.
 // The bundle carries no Capataz binary, so `capataz update` keeps working and the bundle stays a few kilobytes.
 'use strict';
 
@@ -59,10 +59,21 @@ if (!capataz) {
   process.exit(1);
 }
 
-const child = spawn(capataz, ['mcp'], { stdio: 'inherit', env: cleanEnv(process.env), windowsHide: true });
+// Pipes, not 'inherit': Claude Desktop runs this script inside its own Electron process, whose stdin and stdout are
+// not real file descriptors. An inherited stdin reaches capataz empty and it exits at once.
+const child = spawn(capataz, ['mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: cleanEnv(process.env), windowsHide: true });
+process.stdin.pipe(child.stdin);
+child.stdout.pipe(process.stdout);
+child.stderr.pipe(process.stderr);
+child.stdin.on('error', () => {}); // capataz gone: the exit handler below ends this process
 child.on('error', (err) => {
   process.stderr.write(`Could not start ${capataz}: ${err.message}\n`);
   process.exit(1);
 });
-child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
+child.on('exit', (code, signal) => {
+  if (code !== 0) process.stderr.write(`capataz mcp exited (code ${code}, signal ${signal})\n`);
+  process.exitCode = signal ? 1 : (code ?? 0);
+});
+// Exit only after the last answer is flushed to stdout.
+child.on('close', () => process.exit(process.exitCode ?? 0));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
