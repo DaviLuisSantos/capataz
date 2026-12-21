@@ -375,6 +375,24 @@ public sealed class GeminiIntegrationTests
     }
 
     [Fact]
+    public async Task GeminiLead_keeps_its_own_failover_when_the_reserve_lead_is_disabled()
+    {
+        // Lead:Fallback = codex with codex turned off: no reserve will plan, so Gemini must not give up its light model.
+        var gemini = new FakeGeminiClient();
+        var options = new CapatazOptions();
+        options.Gemini.FreeTierOnly = true;
+        options.Lead.Fallback = "codex";
+        options.Lead.TimeoutSeconds = 300;
+        options.Lead.GeminiFreeTimeoutSeconds = 60;
+
+        await new GeminiLead(gemini, Options.Create(options), reserve: _ => null).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["opencode"], null, null, Complexity: "complex"), CancellationToken.None);
+
+        Assert.Null(gemini.LastFailover);
+        Assert.Equal(TimeSpan.FromSeconds(300), gemini.LastTimeout);
+    }
+
+    [Fact]
     public async Task GeminiLead_reports_the_model_that_answered()
     {
         var gemini = new FakeGeminiClient

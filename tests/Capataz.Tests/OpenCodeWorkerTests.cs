@@ -49,6 +49,14 @@ public class OpenCodeWorkerTests
             setInterval(() => {}, 1000);
             return;
           }
+          if (model.includes('degraded')) {
+            // OpenRouter passing on an upstream outage as a 400 (seen with Nvidia on 2026-12-21).
+            console.log(JSON.stringify({ type: 'error', error: { name: 'APIError', data: {
+              message: "[Nvidia] Function id '948fe171': DEGRADED function cannot be invoked", statusCode: 400,
+              isRetryable: false } } }));
+            process.exitCode = 1;
+            return;
+          }
           if (model.includes('overloaded')) {
             console.error('AI_APICallError: Provider returned error (status 502)');
             process.exitCode = 1;
@@ -170,6 +178,19 @@ public class OpenCodeWorkerTests
         Assert.Null(result.FailureReason);
         Assert.Contains("openrouter/c/good:free", result.FinalMessage);
         Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/b/missing:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_provider_outage_reported_as_400_hands_over_to_the_next()
+    {
+        using var dir = new TempDir("capataz-opencode-degraded");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/degraded:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/degraded:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
     [Fact]

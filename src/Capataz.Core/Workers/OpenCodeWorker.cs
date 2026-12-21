@@ -455,7 +455,8 @@ public sealed partial class OpenCodeWorker(
     [GeneratedRegex(@"\w*Error\s*:|^\w+Error\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ErrorLine();
 
-    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway",
+    /// <summary>The provider is down; "DEGRADED function" is an upstream outage OpenRouter passes on as a 400.</summary>
+    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway|degraded function",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerFailure();
 

@@ -34,7 +34,6 @@ internal sealed class LeadRegistry(
             TimeoutSeconds = o.Lead.TimeoutSeconds,
             Price = o.Lead.DshPrice,
         }),
-        ["gemini"] = _ => new GeminiLead(gemini, options),
         ["openrouter"] = _ => new OpenRouterLead(openRouter, options),
     };
 
@@ -52,6 +51,9 @@ internal sealed class LeadRegistry(
             && WorkerDefaults.IsEnabled(key, o)
             && workers.Find(key) is AcpWorker acpWorker)
             return new AcpLead(acpWorker.Name, acpWorker, options);
+        // Gemini asks the registry whether its reserve lead exists before giving up its own light model.
+        if (key == "gemini")
+            return new GeminiLead(gemini, options, reserve: Get);
         if (_factories.TryGetValue(key, out var factory))
             return factory(o);
         return workers.Find(provider) is AcpWorker registeredAcp && WorkerDefaults.IsEnabled(registeredAcp.Name, o)

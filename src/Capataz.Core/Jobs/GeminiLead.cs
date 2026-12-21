@@ -9,7 +9,10 @@ namespace Capataz.Core.Jobs;
 /// Plans via Google Gemini REST API (<see cref="IGeminiClient"/>) using the repository map, optional explorer
 /// context/excerpts, strict JSON schema output and optional Google Search grounding. It never edits the repository.
 /// </summary>
-public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> options) : ILead
+/// <param name="reserve">
+/// Resolves a lead by provider name, to tell whether <c>Lead:Fallback</c> can really take over; null trusts the setting.
+/// </param>
+public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> options, Func<string, ILead?>? reserve = null) : ILead
 {
     public string Name => "gemini";
 
@@ -37,7 +40,7 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
 
         var prompt = LeadPrompt.Build(request);
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
-        var handsOver = o.Gemini.FreeTierOnly && !string.IsNullOrWhiteSpace(o.Lead.Fallback);
+        var handsOver = o.Gemini.FreeTierOnly && HasReserve(o.Lead.Fallback);
         // Without the main model the light one still plans a small task well and in seconds. For anything else (or an
         // unknown complexity) its plans are too vague for the cheap workers: the reserve lead takes it.
         var simple = request.Complexity?.Trim().ToLowerInvariant() is Complexities.Trivial or Complexities.Simple;
@@ -65,6 +68,20 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
                 ModelOnly: failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
 
         return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage);
+    }
+
+    /// <summary>
+    /// Is there a reserve lead to hand the plan to? A fallback that is turned off (or is Gemini itself) is none: then the
+    /// light model and the full timeout are all that is left.
+    /// </summary>
+    private bool HasReserve(string? fallback)
+    {
+        if (string.IsNullOrWhiteSpace(fallback))
+            return false;
+        if (reserve is null)
+            return true;
+        var name = fallback.Trim();
+        return !string.Equals(name, Name, StringComparison.OrdinalIgnoreCase) && reserve(name) is { IsAvailable: true };
     }
 
     private string ResolveModel(string? requested, CapatazOptions o)
