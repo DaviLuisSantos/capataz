@@ -22,8 +22,9 @@ branch própria, pronta para revisar e fazer merge.
 
 ![Um pedido entregue na interface web: plano, subtarefas, junção das branches, testes e a branch pronta para merge](docs/ui/sessao-pt.png)
 
+**Windows:** baixe e rode o `setup.exe` da [página de releases](https://github.com/DaviLuisSantos/capataz/releases) (Linux: ver Instalação). Depois:
+
 ```powershell
-irm https://raw.githubusercontent.com/DaviLuisSantos/capataz/main/scripts/install.ps1 | iex   # instala (Linux: ver Instalação)
 capataz doctor                                                                                # confere provedores e git
 capataz run "add a --version flag"                                                            # roda o primeiro pedido
 ```
@@ -139,7 +140,9 @@ chave de API em `GEMINI_API_KEY` ou `OPENROUTER_API_KEY`. Só o Ollama não bast
 Capataz escolhe o que esta máquina tem (veja [docs/config.md](docs/config.md)); sem nenhum, o servidor sobe mesmo assim, e
 o `capataz doctor` e o log de inicialização dizem o que instalar.
 
-### Instalação em uma linha
+### Instalação em uma linha (alternativa)
+
+O `setup.exe` acima é o caminho principal no Windows. Este script faz o mesmo pelo PowerShell:
 
 ```powershell
 # Windows (PowerShell)

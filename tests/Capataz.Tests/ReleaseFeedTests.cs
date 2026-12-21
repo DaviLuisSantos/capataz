@@ -77,4 +77,21 @@ public class ReleaseFeedTests
         }
         finally { if (File.Exists(file)) File.Delete(file); }
     }
+
+    [Fact]
+    public async Task Configured_feed_base_replaces_the_github_api()
+    {
+        var routes = new Dictionary<string, byte[]>
+        {
+            ["http://127.0.0.1:9/releases"] = Encoding.UTF8.GetBytes(
+                """[{"tag_name":"v2.0.0","prerelease":false,"draft":false,"assets":[{"name":"release.json","browser_download_url":"http://127.0.0.1:9/dl/release.json"},{"name":"pkg.zip","browser_download_url":"http://127.0.0.1:9/dl/pkg.zip"}]}]"""),
+            ["http://127.0.0.1:9/dl/release.json"] = Encoding.UTF8.GetBytes(
+                $$"""{"version":"2.0.0","channel":"stable","assets":[{"name":"pkg.zip","rid":"win-x64","sha256":"{{Sha(Zip)}}"}]}"""),
+            ["http://127.0.0.1:9/dl/pkg.zip"] = Zip,
+        };
+        var feed = new ReleaseFeed(new HttpClient(new FakeHandler(routes)), feedBase: "http://127.0.0.1:9/");
+        var latest = await feed.LatestAsync(UpdateChannel.Stable, CancellationToken.None);
+        Assert.Equal("2.0.0", latest!.Version);
+        Assert.Equal("http://127.0.0.1:9/dl/pkg.zip", latest.Assets[0].DownloadUrl);
+    }
 }
