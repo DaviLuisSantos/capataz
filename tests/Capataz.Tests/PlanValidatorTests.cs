@@ -22,6 +22,24 @@ public class PlanValidatorTests
     }
 
     [Fact]
+    public void Placeholder_subtask_from_the_lead_is_rejected()
+    {
+        // A lead once answered id, title, description and acceptance all "invalid"; the job ran and committed "capataz: invalid".
+        var r = Run(new Subtask("invalid", "invalid", "invalid", [], [], "invalid", "dsh"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("placeholder", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("TODO", "Do A", "A works")]
+    [InlineData("Title A", "Same text", "Same text")]
+    public void Placeholder_or_repeated_fields_are_rejected(string title, string description, string acceptance)
+    {
+        var r = Run(new Subtask("A", title, description, ["src/A.cs"], [], acceptance, "dsh"));
+        Assert.False(r.IsValid);
+    }
+
+    [Fact]
     public void Atomic_plan_must_have_exactly_one_subtask()
     {
         var split = PlanValidator.Validate(new Plan([S("A"), S("B"), S("C")], "rename", Atomic: true), Workers);

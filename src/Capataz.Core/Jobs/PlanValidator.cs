@@ -135,6 +135,11 @@ public static partial class PlanValidator
         if (string.IsNullOrWhiteSpace(s.Worker)) errors.Add($"Subtask {label}: worker is empty.");
         else if (!allowedWorkers.Contains(s.Worker, StringComparer.OrdinalIgnoreCase))
             errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
+        if (PlaceholderField(s) is var (field, value))
+            errors.Add($"Subtask {label}: {field} is a placeholder ('{value}'); write the real title, description and acceptance of the change.");
+        else if (!string.IsNullOrWhiteSpace(s.Description)
+                 && string.Equals(s.Description.Trim(), s.Acceptance?.Trim(), StringComparison.OrdinalIgnoreCase))
+            errors.Add($"Subtask {label}: acceptance repeats the description; say how to check that the change works.");
         if (IsReadOnlyExplorationSubtask(s))
         {
             errors.Add(
@@ -142,6 +147,22 @@ public static partial class PlanValidator
         }
         return errors;
     }
+
+    // Words a model writes in place of content ("invalid", "TODO"): a plan made of them carries no task, and its title
+    // would end up as the commit subject.
+    private static readonly HashSet<string> Placeholders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "invalid", "placeholder", "todo", "tbd", "n/a", "null", "undefined", "...", "…",
+    };
+
+    private static (string Field, string Value)? PlaceholderField(Subtask s) =>
+        IsPlaceholder(s.Title) ? ("title", s.Title)
+        : IsPlaceholder(s.Description) ? ("description", s.Description)
+        : IsPlaceholder(s.Acceptance) ? ("acceptance", s.Acceptance)
+        : null;
+
+    private static bool IsPlaceholder(string? text) =>
+        text is not null && Placeholders.Contains(text.Trim().TrimEnd('.', ':'));
 
     private static bool IsReadOnlyExplorationSubtask(Subtask s)
     {
