@@ -88,9 +88,9 @@ In Claude Code, the plugin sets it up together with a delegation skill ([`plugin
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
 
-## Install (0.1.0-beta.3)
+## Install (0.1.0-beta.4)
 
-Packages for the **0.1.0-beta.3** beta release are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
+Packages for the **0.1.0-beta.4** beta release are on the [releases page](https://github.com/DaviLuisSantos/capataz/releases), for x64 only. They need no
 .NET installed, only git and one provider (below).
 
 | Platform | Package | What it has |

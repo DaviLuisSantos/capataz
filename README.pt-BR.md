@@ -88,9 +88,9 @@ delegação ([`plugins/capataz`](plugins/capataz/README.md)): `/plugin marketpla
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
 
-## Instalação (0.1.0-beta.3)
+## Instalação (0.1.0-beta.4)
 
-Os pacotes da versão beta **0.1.0-beta.3** estão na [página de releases](https://github.com/DaviLuisSantos/capataz/releases),
+Os pacotes da versão beta **0.1.0-beta.4** estão na [página de releases](https://github.com/DaviLuisSantos/capataz/releases),
 só para x64. Eles não precisam do .NET instalado, apenas do git e de um provedor (abaixo).
 
 | Plataforma | Pacote | O que traz |

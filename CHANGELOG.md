@@ -4,6 +4,8 @@ All notable changes to Capataz will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-21
+
 ### Added
 
 - Windows installer `capataz-<version>-win-x64-setup.exe` (Inno Setup, `scripts/Capataz.iss`), built by `Pack-Capataz.ps1`, attached to each release and listed in `SHA256SUMS`.
@@ -13,6 +15,8 @@ All notable changes to Capataz will be documented in this file.
 - New icon, a foreman in a wide-brimmed hat. In the app it follows the theme, or stays in the brand colours.
 - Presentation page at https://capataz.daviluis.dev/, in Portuguese and English.
 - The setup.exe shows a privacy notice and supports silent removal (`QuietUninstallString`, keeps the data).
+- End-to-end install and update test (`scripts/Test-InstallUpdate.ps1`) in the release workflow: installs an older setup.exe, updates through the same call as the "Update" button, reinstalls on top and uninstalls keeping the data. A failure stops the release. It also runs on demand (`workflow_dispatch`).
+- `CAPATAZ_RELEASE_FEED` points the update check and download to another release feed (used by the test).
 
 ### Changed
 
@@ -23,11 +27,13 @@ All notable changes to Capataz will be documented in this file.
 - The default update channel follows the installed version: `beta` for a pre-release, `stable` for a final one. A configured `Update:Channel` is kept.
 - The diff critic reviews a large diff in up to 8 parts instead of cutting it, and names the files that did not fit.
 - The lead's plan covers every occurrence, null values, security and tests.
+- The setup.exe is the main way to install on Windows (README and site); `install.ps1` stays as an alternative.
 
 ### Fixed
 
 - The answer to a question cites the files in the repository, not in the temporary worktree it was answered from.
 - `capataz doctor` shows the real state of `Gemini:FreeTierOnly`; it always said off.
+- A plan whose subtasks hold placeholder text ("invalid", "TODO") is rejected and asked again, instead of running and committing "capataz: invalid".
 
 ## [0.1.0-beta.3] - 2026-12-18
 

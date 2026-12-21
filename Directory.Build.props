@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version>0.1.0-beta.3</Version>
+    <Version>0.1.0-beta.4</Version>
     <!-- Same metadata in every binary (code signing requires it). -->
     <Product>Capataz</Product>
     <Company>Davi Luis</Company>
