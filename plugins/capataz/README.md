@@ -1,0 +1,33 @@
+# Capataz plugin for Claude Code
+
+Connects Claude Code to [Capataz](https://github.com/DaviLuisSantos/capataz): Claude hands coding jobs to workers that edit
+in isolated git worktrees; each result is tested and comes back as a branch to review and merge.
+
+## What it adds
+
+- **MCP server `capataz`** (`capataz mcp`): tools to create, wait for, review, merge and discard jobs, plus workspaces,
+  workers and memory recall.
+- **Skill `delegate-to-capataz`**: when to delegate and how to write a job request that a worker can do without this
+  conversation.
+
+## Requirements
+
+- Capataz installed with `capataz` on the `PATH` ([install](https://github.com/DaviLuisSantos/capataz#install)).
+- git, and at least one worker provider configured in Capataz.
+- Remote server (optional): set `CAPATAZ_URL` and `CAPATAZ_TOKEN` before starting Claude Code.
+
+## Install
+
+```
+/plugin marketplace add DaviLuisSantos/capataz
+/plugin install capataz@capataz
+```
+
+## Data
+
+The plugin itself sends nothing anywhere. The MCP server talks only to the Capataz server you run (local by default);
+which model providers see your code depends on the workers you configure in Capataz.
+
+## License
+
+MIT

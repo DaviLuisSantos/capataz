@@ -80,7 +80,9 @@ Use os agentes que você já tem, sozinhos ou juntos:
 
 Alguns executores ficam desligados até você ativá-los ([docs/config.md](docs/config.md)). O OpenRouter também pode planejar
 os jobs, e o Ollama pode cuidar de pequenas etapas de apoio, como o roteamento. Outros clientes de IA podem conduzir o
-Capataz pelo servidor MCP dele (`capataz mcp`).
+Capataz pelo servidor MCP dele (`capataz mcp`). No Claude Code, o plugin configura esse servidor e traz uma skill de
+delegação ([`plugins/capataz`](plugins/capataz/README.md)): `/plugin marketplace add DaviLuisSantos/capataz`, depois
+`/plugin install capataz@capataz`.
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
 
