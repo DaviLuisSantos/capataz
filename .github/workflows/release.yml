@@ -67,7 +67,7 @@ jobs:
       - name: Publicar binários
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @{ Tag = $env:GITHUB_REF_NAME } } else { @{} }
           ./scripts/Pack-Capataz.ps1 -Stage Publish @tag
 
       - name: Assinatura desligada
@@ -124,7 +124,7 @@ jobs:
       - name: Gerar setup.exe
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @{ Tag = $env:GITHUB_REF_NAME } } else { @{} }
           ./scripts/Pack-Capataz.ps1 -Stage Setup @tag
 
       # --- Assinatura do instalador ---
@@ -176,7 +176,7 @@ jobs:
       - name: Empacotar
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @('-Tag', $env:GITHUB_REF_NAME) } else { @() }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { @{ Tag = $env:GITHUB_REF_NAME } } else { @{} }
           ./scripts/Pack-Capataz.ps1 -Stage Package @tag
 
       - name: Manifesto do winget
