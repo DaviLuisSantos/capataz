@@ -213,6 +213,19 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         return verified with { OutputTail = tail };
     }
 
+    /// <summary>
+    /// True when the dependency install (or .NET restore) that <paramref name="command"/> needs also fails at
+    /// <paramref name="commit"/> (the job's base): the failure is not the diff's. Runs only the install, in the worktree
+    /// <c>job-{id8}-base</c> (a pool slot with the warm pool); writes no event. Called only after an install failed.
+    /// </summary>
+    public async Task<bool> InstallFailsAtAsync(string jobId, string repoPath, string commit, string command, CancellationToken ct)
+    {
+        var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-base");
+        var result = await verifier.InstallAsync(
+            repoPath, commit, verifyPath, command, TimeSpan.FromSeconds(options.Value.Repair.JobVerifyTimeoutSeconds), ct).ConfigureAwait(false);
+        return result is { Passed: false, InstallFailed: true, Cancelled: false };
+    }
+
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
     /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
     public async Task<VerificationResult> VerifyQuietAsync(

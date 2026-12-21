@@ -10,6 +10,9 @@ const known = (key: Key, next?: Key): ServerText => (next ? { text: t(key), next
 const FIXED = new Map<string, ServerText>([
   ['needs_human', known('common.serverText.needsHuman', 'common.serverText.needsHumanNext')],
   ['job failed', known('common.serverText.jobFailed')],
+  // JobRunner.BaseInstallFailed: the base is broken, not the diff.
+  ['the base commit already fails the dependency install',
+    known('common.serverText.baseInstallFailed', 'common.serverText.baseInstallFailedNext')],
   ['unknown error', known('common.serverText.unknownError')],
   // Why the automatic merge held back (JobAutoMerger): these come without the final period.
   ['nothing was tested', known('common.serverText.merge.nothingTested')],

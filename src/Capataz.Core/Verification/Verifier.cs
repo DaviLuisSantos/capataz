@@ -9,13 +9,15 @@ using InstallStep = Capataz.Core.Verification.DependencyInstall.InstallStep;
 
 namespace Capataz.Core.Verification;
 
+/// <param name="InstallFailed">The dependency install (or the .NET restore) failed, so the command itself never ran.</param>
 public sealed record VerificationResult(
     bool Passed,
     int ExitCode,
     bool TimedOut,
     bool Cancelled,
     TimeSpan Duration,
-    IReadOnlyList<string> OutputTail);
+    IReadOnlyList<string> OutputTail,
+    bool InstallFailed = false);
 
 /// <summary>
 /// Runs the test command in a fresh, clean worktree checked out at the task commit, after installing the dependencies
@@ -83,7 +85,7 @@ public sealed class Verifier(WorktreeManager worktrees)
 
     private static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
-    public async Task<VerificationResult> VerifyAsync(
+    public Task<VerificationResult> VerifyAsync(
         string repo,
         string commit,
         string verifyPath,
@@ -92,17 +94,31 @@ public sealed class Verifier(WorktreeManager worktrees)
         Func<OutputLine, ValueTask> onOutput,
         CancellationToken cancellationToken,
         TestOverlay? overlay = null)
+        => RunAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly: false, cancellationToken);
+
+    /// <summary>
+    /// Only the preparation <see cref="VerifyAsync"/> makes before the command: worktree setup, dependency install and
+    /// .NET restore, in the same kind of worktree (a pool slot with <see cref="WarmPool"/>). Passed = everything installed;
+    /// <see cref="VerificationResult.InstallFailed"/> tells an install that failed. The command itself does not run.
+    /// </summary>
+    public Task<VerificationResult> InstallAsync(
+        string repo, string commit, string verifyPath, string command, TimeSpan timeout, CancellationToken cancellationToken)
+        => RunAsync(repo, commit, verifyPath, command, timeout, _ => ValueTask.CompletedTask, overlay: null, installOnly: true, cancellationToken);
+
+    private async Task<VerificationResult> RunAsync(
+        string repo, string commit, string verifyPath, string command, TimeSpan timeout,
+        Func<OutputLine, ValueTask> onOutput, TestOverlay? overlay, bool installOnly, CancellationToken cancellationToken)
     {
         if (WarmPool)
-            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
+            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
 
         var gate = Gate;
         if (gate is null)
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -183,6 +199,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
         TestOverlay? overlay,
+        bool installOnly,
         CancellationToken cancellationToken)
     {
         if (Directory.Exists(verifyPath))
@@ -190,7 +207,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         await worktrees.CreateDetachedWorktreeAsync(repo, verifyPath, commit, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, overlay, cancellationToken).ConfigureAwait(false);
+            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, overlay, installOnly, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -206,6 +223,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
         TestOverlay? overlay,
+        bool installOnly,
         CancellationToken cancellationToken)
     {
         var repoHash = RepoHash(repo);
@@ -224,7 +242,7 @@ public sealed class Verifier(WorktreeManager worktrees)
                 await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, overlay, cancellationToken).ConfigureAwait(false);
+                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, overlay, installOnly, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -280,6 +298,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         Func<OutputLine, ValueTask> onOutput,
         bool pooled,
         TestOverlay? overlay,
+        bool installOnly,
         CancellationToken cancellationToken)
     {
         var tail = new Queue<string>();
@@ -392,7 +411,7 @@ public sealed class Verifier(WorktreeManager worktrees)
             if (installed is null || (!installed.TimedOut && !installed.Cancelled && installed.ExitCode == 0))
                 continue;
             Keep($"Dependency install failed: `{step.Command}` in '{(step.Directory.Length == 0 ? "." : step.Directory)}'; the tests did not run.");
-            return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, Output(false));
+            return new VerificationResult(false, installed.ExitCode, installed.TimedOut, installed.Cancelled, installTime, Output(false), InstallFailed: true);
         }
 
         // Installs that ran side by side: the tail reports the test command only.
@@ -416,7 +435,7 @@ public sealed class Verifier(WorktreeManager worktrees)
                     if (restored.TimedOut || restored.Cancelled || restored.ExitCode != 0)
                     {
                         Keep($"Dependency install failed: `{restore}`; the tests did not run.");
-                        return new VerificationResult(false, restored.ExitCode, restored.TimedOut, restored.Cancelled, installTime, Output(false));
+                        return new VerificationResult(false, restored.ExitCode, restored.TimedOut, restored.Cancelled, installTime, Output(false), InstallFailed: true);
                     }
                 }
                 if (pooled)
@@ -426,6 +445,9 @@ public sealed class Verifier(WorktreeManager worktrees)
             }
             command = dotnet.Command;
         }
+
+        if (installOnly)
+            return new VerificationResult(true, 0, false, false, installTime, Output(true));
 
         var result = await RunAsync(command, workdir).ConfigureAwait(false);
 

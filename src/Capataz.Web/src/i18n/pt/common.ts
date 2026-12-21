@@ -85,6 +85,9 @@ export default {
   'common.serverText.needsHuman': 'precisa de uma decisão sua',
   'common.serverText.needsHumanNext': 'Abra a sessão e responda ou refaça o pedido.',
   'common.serverText.jobFailed': 'o pedido falhou',
+  'common.serverText.baseInstallFailed':
+    'a instalação das dependências já falha no commit de partida, antes da mudança do pedido; nenhum reparo foi tentado',
+  'common.serverText.baseInstallFailedNext': 'Corrija as dependências na base e refaça o pedido.',
   'common.serverText.unknownError': 'erro desconhecido',
   'common.serverText.completed': '{reason} Concluídas: {list}.',
   'common.serverText.notMerged': 'Merge não feito: {reason}',

@@ -49,6 +49,22 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             return null;
         }
 
+        // An install that fails at the base too is not the diff's: no repair rung (agy, opencode, Claude) can fix it.
+        if (tamper is null && verification is { Passed: false, InstallFailed: true } && !string.IsNullOrWhiteSpace(job.BaseCommit))
+        {
+            var baseBroken = await verifier.InstallFailsAtAsync(jobId, job.RepoPath, job.BaseCommit, verifyCommand, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
+                return null;
+            }
+            if (baseBroken)
+            {
+                await ender.FailBaseBrokenAsync(jobId, delivery.Completed, verification.OutputTail).ConfigureAwait(false);
+                return null;
+            }
+        }
+
         if (tamper is not null || verification is { Passed: false })
         {
             IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;

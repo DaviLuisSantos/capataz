@@ -120,7 +120,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
         string[] subtasks, Dictionary<string, (string File, string Content)> files, string? testCommand,
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
         CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
-        IWorkerHealth? health = null, IUsageSource? claudeUsage = null, Func<string, ILead?>? resolveLead = null)
+        IWorkerHealth? health = null, IUsageSource? claudeUsage = null, Func<string, ILead?>? resolveLead = null,
+        Verifier? verifier = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -134,7 +135,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         var runner = Build.JobRunner(
             lead, scheduler, _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_wt, _paths, _store),
-            new JobVerifier(new Verifier(_wt), _wt, _store, options, _paths),
+            new JobVerifier(verifier ?? new Verifier(_wt), _wt, _store, options, _paths),
             _repair, _wt, _paths,
             budget: claudeUsage is null ? null : Build.BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
             escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead);
@@ -375,6 +376,51 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(["boom", "still broken"], failed.LastTestOutput);
         Assert.Equal(["A"], failed.CompletedSubtasks);
         Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+    }
+
+    /// <summary>A base commit with a lockfile, so the verification plans a dependency install before the command.</summary>
+    private async Task<string> CommitLockfileAsync()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "package-lock.json"), "{}");
+        await GitAsync("add", "-A");
+        await GitAsync("-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "lockfile");
+        return await GitAsync("rev-parse", "HEAD");
+    }
+
+    // job-radar-au at bd6bbf3: `dotnet restore` fails with NU1903 at the base itself; the job used to spend three repairs.
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task An_install_that_fails_at_the_base_too_ends_the_job_with_that_reason_and_no_repair()
+    {
+        var baseCommit = await CommitLockfileAsync();
+        var verifier = new Verifier(_wt) { InstallRules = [("package-lock.json", "echo error NU1903 && exit 3")] };
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), "echo npm ok", verifier: verifier,
+            configureJob: j => j with { BaseCommit = baseCommit });
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal(JobRunner.BaseInstallFailed, failed.Reason);
+        Assert.Equal("needs_human", failed.FailureKind);
+        Assert.Contains(failed.LastTestOutput!, l => l.Contains("NU1903", StringComparison.Ordinal));
+        Assert.Equal(["A"], failed.CompletedSubtasks);
+        Assert.Empty(_repair.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task An_install_the_diff_broke_still_goes_to_repair()
+    {
+        var baseCommit = await CommitLockfileAsync();
+        var install = OperatingSystem.IsWindows() ? "if exist broken.txt (exit 3) else (exit 0)" : "test ! -f broken.txt";
+        var verifier = new Verifier(_wt) { InstallRules = [("package-lock.json", install)] };
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "broken.txt", "x\n")), "echo npm ok", verifier: verifier,
+            configureJob: j => j with { BaseCommit = baseCommit });
+
+        Assert.Equal("needs_human", Payload<JobFailed>(events, JobEventTypes.JobFailed).Reason);
+        Assert.Equal(RepairKind.IntegrationTest, Assert.Single(_repair.Requests).Kind);
     }
 
     private sealed class RecordingEscalator(string? newJobId = "next-job") : IJobEscalator
