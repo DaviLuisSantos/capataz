@@ -69,6 +69,7 @@ public sealed class CliArgs
         ["skip-plan"] = ["run"],
         ["plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
+        ["adopt-folder"] = ["run"],
         ["force-claude"] = ["run", "chat"],
         ["question"] = ["run"],
         ["change"] = ["run"],

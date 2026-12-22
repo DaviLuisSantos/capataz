@@ -383,6 +383,17 @@ describe('single session body', () => {
     expect(sent(0)).toEqual({ prompt: 'explique', chat: false, question: true, repoPath: 'C:\\repo' });
   });
 
+  it('sends adoptFolder only after the user accepts a folder without git', async () => {
+    const s = await boot();
+    project = { isRepo: false };
+    s.drafts.value = { 'draft:a': { projectPath: 'C:\\repo' } };
+    await expect(s.sendPrompt('draft:a', 'faça')).rejects.toThrow();
+    expect(posts()).toHaveLength(0);
+    s.acceptFolder('C:\\repo');
+    await s.sendPrompt('draft:a', 'faça');
+    expect(posts()[0].body).toMatchObject({ repoPath: 'C:\\repo', adoptFolder: true });
+  });
+
   it('changes the folder of a thread with the next message, and only then', async () => {
     const s = await boot();
     project = { path: 'C:\\other', testCommand: 'npm test' };

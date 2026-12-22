@@ -291,7 +291,8 @@ public sealed class McpServer(
             Effort: OptionalString(args, "effort"),
             ForceClaude: OptionalBool(args, "forceClaude"),
             Origin: new JobOrigin("mcp", _mcpClientName, sessionId),
-            Kind: OptionalString(args, "kind"));
+            Kind: OptionalString(args, "kind"),
+            AdoptFolder: OptionalBool(args, "adoptFolder"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 

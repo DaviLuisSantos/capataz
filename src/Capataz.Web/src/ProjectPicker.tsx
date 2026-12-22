@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, getJson } from './api';
 import { baseName } from './fmt';
 import { t } from './i18n';
-import { addFolder, folders, picker, pickFolder } from './store';
-import type { FolderEntry, FolderListing } from './types';
+import { acceptFolder, addFolder, folderAccepted, folders, picker, pickFolder } from './store';
+import type { FolderEntry, FolderListing, ProjectInfo } from './types';
 import { Icon } from './ui';
 
 interface Item extends FolderEntry { group?: string; up?: boolean }
@@ -31,6 +31,8 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const [repos, setRepos] = useState<FolderEntry[] | null>(null);
   const [listing, setListing] = useState<{ dir: string; data: FolderListing | null; error: string } | null>(null);
   const [error, setError] = useState('');
+  /** A folder without git that was just refused: it can still be used. */
+  const [plain, setPlain] = useState<ProjectInfo | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const close = () => (picker.value = null);
@@ -83,15 +85,20 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
 
   useEffect(() => { list.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }, [cur, items.length]);
 
-  const type = (q: string) => { setQuery(q); setIndex(0); setError(''); };
+  const type = (q: string) => { setQuery(q); setIndex(0); setError(''); setPlain(null); };
   const enter = (item: Item) => { type(item.path ? withSeparator(item.path) : '~'); input.current?.focus(); };
 
+  const use = (path: string) => { close(); onPick(path); };
+  const take = (info: ProjectInfo) => {
+    if (info.isRepo || folderAccepted(info.path)) { use(info.path); return; }
+    setError(t('shell.shared.notRepo'));
+    setPlain(info);
+  };
+
   const choose = async (path: string) => {
+    setPlain(null);
     try {
-      const info = await addFolder(path);
-      if (!info.isRepo) { setError(t('shell.shared.notRepo')); return; }
-      close();
-      onPick(info.path);
+      take(await addFolder(path));
     } catch (e) { setError((e as Error).message); }
   };
 
@@ -100,12 +107,10 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
 
   const native = async () => {
     setError('');
+    setPlain(null);
     try {
       const info = await pickFolder();
-      if (!info) return;
-      if (!info.isRepo) { setError(t('shell.shared.notRepo')); return; }
-      close();
-      onPick(info.path);
+      if (info) take(info);
     } catch (e) { setError(e instanceof ApiError ? e.message : (e as Error).message); }
   };
 
@@ -155,6 +160,12 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
           ))}
         </div>
         {error && <p class="field-err" role="alert">{error}</p>}
+        {plain && (
+          <div>
+            <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(plain.path); use(plain.path); }}>{t('shell.shared.useAnyway')}</button>
+            <p class="muted">{t('shell.shared.historyOutside')}</p>
+          </div>
+        )}
         <div class="picker-foot">
           <span>{browsing ? t('shell.picker.footBrowsing') : t('shell.picker.foot')}</span>
           <button type="button" class="btn btn-sm" onClick={native}>{t('shell.picker.systemDialog')}</button>

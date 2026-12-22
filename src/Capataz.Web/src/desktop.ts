@@ -1,7 +1,9 @@
 // Bridge with the desktop app (WebView2). In a plain browser `window.chrome.webview` does not exist and nothing is installed.
 import { t } from './i18n';
 import { sideOpen } from './Sidebar';
-import { addFolder, announce, dialog, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob } from './store';
+import {
+  acceptFolder, addFolder, announce, dialog, folderAccepted, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob,
+} from './store';
 
 declare global {
   interface Window {
@@ -60,10 +62,17 @@ export function installDesktop(ready: Promise<unknown>): () => void {
       started.then(async () => {
         try {
           const info = await addFolder(path);
-          if (!info.isRepo) { showError(t('shell.shared.notRepo')); return; }
-          uncover();
-          picker.value = null;
-          newSession(info.path);
+          const open = () => {
+            uncover();
+            picker.value = null;
+            newSession(info.path);
+          };
+          if (info.isRepo || folderAccepted(info.path)) { open(); return; }
+          dialog.value = {
+            text: `${t('shell.shared.notRepo')} ${t('shell.shared.historyOutside')}`,
+            okLabel: t('shell.shared.useAnyway'),
+            onOk: () => { acceptFolder(info.path); open(); },
+          };
         } catch (e) { showError((e as Error).message); }
       });
     },

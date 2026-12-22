@@ -18,6 +18,8 @@ export default {
   'shell.shared.collapseSidebar': 'Collapse sidebar',
   'shell.shared.nameGroup': 'Give the group a name.',
   'shell.shared.notRepo': 'This folder is not a git repository.',
+  'shell.shared.useAnyway': 'Use this folder anyway',
+  'shell.shared.historyOutside': 'Capataz keeps the history outside the folder.',
   'shell.shared.requestNotFound': 'Request not found on the server.',
   'shell.shared.exportSession': 'Export session (.md)',
 

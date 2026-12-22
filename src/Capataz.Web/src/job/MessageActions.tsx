@@ -7,10 +7,10 @@ import { t, tn } from '../i18n';
 import { suggestTitle } from '../messageDocs';
 import { kindBody } from '../panel/previewState';
 import {
-  announce, canContinue, dialog, ensureJob, ensureProject, jobData, liveSummary, loadExtra, openSession, refreshJob,
-  refreshJobs, threadOfJob, workers,
+  announce, canContinue, dialog, ensureJob, ensureProject, folderAccepted, jobData, liveSummary, loadExtra, openSession,
+  refreshJob, refreshJobs, threadOfJob, workers,
 } from '../store';
-import type { JobState, JobSummary } from '../types';
+import type { JobBody, JobState, JobSummary } from '../types';
 import { addWorkspaceContext, threadMetaMap, uploadWorkspaceFile } from '../workspaces';
 import { CopyButton, MarkdownBody } from './Answer';
 
@@ -40,7 +40,7 @@ function previousTurn(sum: JobSummary): string | null {
 async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: string) {
   const repo = job.repoPath || '';
   const chat = !!job.chat || !repo;
-  const body: Record<string, unknown> = { prompt, chat, origin: { channel: 'ui' } };
+  const body: JobBody = { prompt, chat, origin: { channel: 'ui' } };
   // The new request keeps the kind of the original one.
   if (!chat) {
     Object.assign(body, kindBody((job as JobState & { kind?: string }).kind));
@@ -67,6 +67,8 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
     if (workspaceId) body.workspaceId = workspaceId;
     if (workspaceId && !repo) body.detachRepo = true;
   }
+  // A folder without git the user accepted: the original request may have failed before adopting it.
+  if (body.repoPath && folderAccepted(repo)) body.adoptFolder = true;
   if (repo && !chat && !job.question) {
     // The commands of the project may have been fixed since the original request.
     const info = await ensureProject(repo);

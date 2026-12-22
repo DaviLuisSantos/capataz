@@ -146,6 +146,16 @@ public class CliArgsTests
     }
 
     [Fact]
+    public void Adopt_folder_flag_is_accepted_for_run_only_and_reaches_the_settings()
+    {
+        var a = CliArgs.Parse(["run", "x", "--adopt-folder"]);
+        Assert.Null(a.Error);
+        Assert.True(RunSettings.Resolve(a, null).AdoptFolder);
+        Assert.False(RunSettings.Resolve(CliArgs.Parse(["run", "x"]), null).AdoptFolder);
+        Assert.NotNull(CliArgs.Parse(["chat", "--adopt-folder"]).Error);
+    }
+
+    [Fact]
     public void Question_flag_is_accepted_for_run_only()
     {
         var a = CliArgs.Parse(["run", "x", "--question"]);

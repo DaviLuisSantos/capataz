@@ -16,6 +16,8 @@ export default {
   'shell.shared.collapseSidebar': 'Recolher barra lateral',
   'shell.shared.nameGroup': 'Dê um nome ao grupo.',
   'shell.shared.notRepo': 'Esta pasta não é um repositório git.',
+  'shell.shared.useAnyway': 'Usar esta pasta mesmo assim',
+  'shell.shared.historyOutside': 'O Capataz guarda o histórico fora da pasta.',
   'shell.shared.requestNotFound': 'Pedido não encontrado no servidor.',
   'shell.shared.exportSession': 'Exportar sessão (.md)',
 

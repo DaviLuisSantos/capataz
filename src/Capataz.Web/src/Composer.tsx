@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import { locale, t, tn } from './i18n';
 import {
-  CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
+  CMDS, acceptFolder, activeProject, checkPending, checkRemote, drafts, ensureProject, folderAccepted, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
   getPaneKind, setPaneKind, addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
@@ -245,6 +245,8 @@ export function Composer({
   // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
   const showTurn = !isChat || turn !== 'auto';
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo;
+  // The folder without git that still blocks the send; null once accepted.
+  const plain = !isChat && info && !info.isRepo && !folderAccepted(info.path) ? info : null;
 
   return (
     <div class="composer-wrap">
@@ -270,6 +272,14 @@ export function Composer({
           <Icon name="alert" size={13} />
           <span class="composer-warn-text">{tn('session.composer.leftOut', pendingCount, { why: thread ? t('session.composer.fromDelivery') : t('session.composer.fromBranch') })}</span>
           <button type="button" class="link-btn" onClick={() => askRemote()}>{t('session.composer.checkAgain')}</button>
+        </div>
+      )}
+      {/* A new session is warned by the empty pane above; a thread only here. */}
+      {thread && plain && (
+        <div class="warn-band composer-warn" role="status">
+          <Icon name="alert" size={13} />
+          <span class="composer-warn-text">{t('session.empty.notRepo', { name: plain.name })} {t('shell.shared.historyOutside')}</span>
+          <button type="button" class="link-btn" onClick={() => acceptFolder(plain.path)}>{t('shell.shared.useAnyway')}</button>
         </div>
       )}
       {noTests && projectPath && (
@@ -454,7 +464,7 @@ export function Composer({
               className={getPaneKind(k) === 'code' ? undefined : 'on'}
               options={KINDS.map((id) => [id, t(`job.kind.${id}`)] as const)} />
           )}
-          {!isChat && info && !info.isRepo && <span class="pill bad">{t('session.composer.notRepo')}</span>}
+          {plain && <span class="pill bad">{t('session.composer.notRepo')}</span>}
           {!isChat && onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}
               title={t('session.composer.advancedTitle')}

@@ -27,7 +27,7 @@ import {
 } from './workspaces';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, UpdateAvailability, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
-  RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry,
+  RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry, JobBody,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -874,6 +874,13 @@ export async function addFolder(path: string): Promise<ProjectInfo> {
   return info;
 }
 
+/** Folders without git the user chose to use anyway: their requests go with `adoptFolder: true`. */
+export const acceptedFolders = signal<Record<string, true>>({});
+export const folderAccepted = (path: string) => !!acceptedFolders.value[norm(path)];
+export function acceptFolder(path: string) {
+  acceptedFolders.value = { ...acceptedFolders.value, [norm(path)]: true };
+}
+
 /** The project picker is open while this is set; `onPick` receives the chosen repository. */
 export const picker = signal<{ onPick: (path: string) => void } | null>(null);
 export const openPicker = (onPick: (path: string) => void) => { picker.value = { onPick }; };
@@ -1599,7 +1606,7 @@ export async function sendPrompt(
   if (!folder && !read && (mode === 'change' || plan !== 'auto' || review)) throw new Error(NEEDS_FOLDER);
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = folder && !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
-  const body: Record<string, unknown> = folder
+  const body: JobBody = folder
     ? { prompt, chat: false, origin: { channel: 'ui' }, ...turnBody(mode, plan, race) }
     : { prompt, chat: true, origin: { channel: 'ui' } };
   if (review) body.review = true;
@@ -1613,11 +1620,17 @@ export async function sendPrompt(
   // Absent inherits the workspace's MCPs; an empty array disables them for this turn.
   if (opts.mcpServers !== undefined) body.mcpServers = opts.mcpServers;
   if (worker !== 'auto') body.allowedWorkers = [worker];
-  /** The folder of a request: it must be a repository; the commands go along unless the message only talks. */
+  /**
+   * The folder of a request: a repository, or one without git the user accepted; the commands go along unless the
+   * message only talks.
+   */
   const useFolder = async (path: string) => {
     const info = (await ensureProject(path)) ?? null;
     if (!info) throw new Error(tr('shell.store.projectUnreadable'));
-    if (!info.isRepo) throw new Error(tr('shell.shared.notRepo'));
+    if (!info.isRepo) {
+      if (!folderAccepted(info.path)) throw new Error(tr('shell.shared.notRepo'));
+      body.adoptFolder = true;
+    }
     body.repoPath = info.path;
     if (!read && info.testCommand) body.testCommand = info.testCommand;
     if (!read && info.buildCommand) body.buildCommand = info.buildCommand;

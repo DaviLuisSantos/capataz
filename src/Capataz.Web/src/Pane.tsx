@@ -7,7 +7,7 @@ import { statusOf } from './derive';
 import { baseName, clip, norm, usd4 } from './fmt';
 import { t, tn } from './i18n';
 import {
-  attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
+  acceptFolder, folderAccepted, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
   ensureProject, escalatedFrom, executePlan, focused, folderLock, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
   paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
@@ -29,7 +29,7 @@ import {
 } from './workspaces';
 import { announce } from './store';
 import { mergeText } from './derive';
-import type { ModeChoice, PlanChoice, Thread, WorkspaceContextBudget } from './types';
+import type { ModeChoice, PlanChoice, ProjectInfo, Thread, WorkspaceContextBudget } from './types';
 import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
 import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
 import { lastDelivered } from './panel/DiffTab';
@@ -494,7 +494,7 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
         {path && info?.isRepo && !info.testCommand && !chat && (
           <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></p>
         )}
-        {path && info && !info.isRepo && !chat && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+        {path && info && !chat && <PlainFolderNotice info={info} />}
         <p class="muted">{chat ? t('session.empty.chatHint') : t('session.empty.requestHint')} {tn('session.empty.openPanes', panes.value.length)}.</p>
       </div>
     );
@@ -527,9 +527,21 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
       {info?.isRepo && !info.testCommand && (
         <p><button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></p>
       )}
-      {info && !info.isRepo && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+      {info && <PlainFolderNotice info={info} />}
       <p class="muted">{turn === 'plan-only' ? t('session.empty.hintPlanOnly') : turn === 'plan' ? t('session.empty.hintPlan')
         : turn === 'direct' ? t('session.empty.hintDirect') : turn === 'talk' ? t('session.empty.hintTalk') : t('session.empty.requestHint')}</p>
+    </div>
+  );
+}
+
+/** The warning of a folder without git, with the action that releases the send. Nothing for a repository. */
+function PlainFolderNotice({ info }: { info: ProjectInfo }) {
+  if (info.isRepo || folderAccepted(info.path)) return null;
+  return (
+    <div>
+      <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>
+      <p><button type="button" class="btn btn-sm" onClick={() => acceptFolder(info.path)}>{t('shell.shared.useAnyway')}</button></p>
+      <p class="muted">{t('shell.shared.historyOutside')}</p>
     </div>
   );
 }
@@ -567,7 +579,7 @@ function Welcome({ k }: { k: string }) {
         <li>
           <h2>{t('session.welcome.step1')}</h2>
           <p>{path ? <>{t('session.welcome.chosen')} <b>{info?.name ?? baseName(path)}</b>.</> : t('session.empty.noFolderChat')}</p>
-          {info && !info.isRepo && <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>}
+          {info && <PlainFolderNotice info={info} />}
           <p>
             <button type="button" class="btn btn-sm" onClick={() => openPicker((p) => setSessionFolder(k, p))}><Icon name="folder" size={12} /> {path ? t('session.welcome.changeFolder') : t('session.shared.chooseFolder')}</button>
             {path && info?.isRepo && !info.testCommand && <> <button type="button" class="btn btn-sm" onClick={() => openProjectCommands(path)}>{t('session.shared.configureTest')}</button></>}

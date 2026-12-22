@@ -295,6 +295,12 @@ export interface ProjectGroup {
   projects: string[];
 }
 
+/** Body of POST /jobs: its fields vary with the message; only the ones listed here are typed. */
+export interface JobBody extends Record<string, unknown> {
+  /** The folder is not a git repository and the user chose to use it anyway. */
+  adoptFolder?: boolean;
+}
+
 export interface ProjectInfo {
   path: string;
   name: string;

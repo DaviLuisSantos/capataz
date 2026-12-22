@@ -68,6 +68,8 @@ public sealed class McpToolContractTests
                 Assert.True(property.Value.TryGetProperty("description", out _), $"{McpTools.NameOf(tool)}.{property.Name}");
         bool Hint(string name, string hint) =>
             tools.Single(t => McpTools.NameOf(t) == name).GetProperty("annotations").GetProperty(hint).GetBoolean();
+        var create = tools.Single(t => McpTools.NameOf(t) == "capataz_create_job").GetProperty("inputSchema").GetProperty("properties");
+        Assert.Equal("boolean", create.GetProperty("adoptFolder").GetProperty("type").GetString());
         Assert.True(Hint("capataz_get_job", "readOnlyHint"));
         Assert.True(Hint("capataz_discard_job", "destructiveHint"));
     }

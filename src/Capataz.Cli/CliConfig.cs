@@ -21,7 +21,8 @@ public sealed record RunSettings(
     bool ForcePlan = false,
     bool ExplicitWorkers = false,
     string? Model = null,
-    string? Effort = null)
+    string? Effort = null,
+    bool AdoptFolder = false)
 {
     public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
     {
@@ -50,7 +51,8 @@ public sealed record RunSettings(
             args.Has("plan"),
             CliArgs.SplitList(args.Get("workers")) is not null,
             Pick(args.Get("model"), null),
-            Pick(args.Get("effort"), null));
+            Pick(args.Get("effort"), null),
+            args.Has("adopt-folder"));
     }
 
     private static string? Pick(string? cli, string? repo) =>

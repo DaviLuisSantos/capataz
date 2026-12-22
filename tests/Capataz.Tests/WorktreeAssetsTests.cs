@@ -1,0 +1,75 @@
+using Capataz.Core.Git;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class WorktreeAssetsTests
+{
+    [Fact]
+    public void A_large_input_is_linked_when_the_link_works_and_copied_when_it_does_not()
+    {
+        using var source = new TempDir("capataz-assets-src");
+        using var worktree = new TempDir("capataz-assets-wt");
+        Directory.CreateDirectory(Path.Combine(source.Path, "media"));
+        File.WriteAllText(Path.Combine(source.Path, "media", "a.bin"), "a");
+        File.WriteAllText(Path.Combine(source.Path, "media", "b.bin"), "b");
+
+        var sync = WorktreeAssets.Sync(source.Path, worktree.Path, ["media/a.bin", "media/b.bin", "missing.bin"],
+            (existing, created) =>
+            {
+                if (!existing.EndsWith("a.bin", StringComparison.Ordinal))
+                    return false;
+                File.WriteAllText(created, "linked");
+                return true;
+            });
+
+        Assert.Equal(["media/a.bin"], sync.Linked);
+        Assert.Equal(["media/b.bin"], sync.Copied);
+        Assert.Equal("b", File.ReadAllText(Path.Combine(worktree.Path, "media", "b.bin")));
+    }
+
+    [Fact]
+    public void A_file_already_in_the_worktree_is_left_alone()
+    {
+        using var source = new TempDir("capataz-assets-src");
+        using var worktree = new TempDir("capataz-assets-wt");
+        File.WriteAllText(Path.Combine(source.Path, "a.bin"), "origin");
+        File.WriteAllText(Path.Combine(worktree.Path, "a.bin"), "mine");
+
+        var sync = WorktreeAssets.Sync(source.Path, worktree.Path, ["a.bin"]);
+
+        Assert.Empty(sync.Linked);
+        Assert.Empty(sync.Copied);
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(worktree.Path, "a.bin")));
+    }
+
+    [Fact]
+    public void A_path_outside_the_folder_is_ignored()
+    {
+        using var root = new TempDir("capataz-assets-root");
+        var source = Directory.CreateDirectory(Path.Combine(root.Path, "src")).FullName;
+        var worktree = Directory.CreateDirectory(Path.Combine(root.Path, "wt", "inner")).FullName;
+        var outside = Path.Combine(root.Path, "outside.bin");
+        File.WriteAllText(outside, "x");
+
+        var sync = WorktreeAssets.Sync(source, worktree, ["../outside.bin", outside]);
+
+        Assert.Empty(sync.Linked);
+        Assert.Empty(sync.Copied);
+        Assert.False(File.Exists(Path.Combine(root.Path, "wt", "outside.bin")));
+    }
+
+    [Fact]
+    public void A_hard_link_on_the_same_volume_shares_the_content()
+    {
+        using var dir = new TempDir("capataz-assets-link");
+        var existing = Path.Combine(dir.Path, "a.bin");
+        var created = Path.Combine(dir.Path, "b.bin");
+        File.WriteAllText(existing, "one");
+
+        Assert.True(WorktreeAssets.TryHardLink(existing, created));
+        File.WriteAllText(existing, "two");
+
+        Assert.Equal("two", File.ReadAllText(created));
+    }
+}

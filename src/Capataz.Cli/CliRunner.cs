@@ -382,7 +382,15 @@ public sealed class CliRunner(
 
         // Uncommitted work is invisible to the worktrees: warn, or capture it in a throwaway commit.
         var baseRef = settings.BaseRef;
-        var pending = await UncommittedSnapshot.PendingAsync(WorkingDirectory, ct).ConfigureAwait(false);
+        IReadOnlyList<string> pending = [];
+        try
+        {
+            pending = await UncommittedSnapshot.PendingAsync(WorkingDirectory, ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (settings.AdoptFolder)
+        {
+            // A folder without git has nothing uncommitted to warn about: the server adopts or refuses it.
+        }
         if (pending.Count > 0)
         {
             if (settings.IncludeUncommitted)
@@ -420,14 +428,14 @@ public sealed class CliRunner(
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
-                Origin: new JobOrigin("cli", null, null), Kind: kind)
+                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null)
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
-                Origin: new JobOrigin("cli", null, null), Kind: kind);
+                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null
             ? Texts.T("cli-run.job.continues", ("id", created.Id), ("from", continuesFrom))
