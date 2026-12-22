@@ -49,6 +49,8 @@ public static class ConfigSchema
     private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity"];
     private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter"];
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
+    // The providers that can be given images; the OpenAI-compatible ones are added by name.
+    private static readonly string[] VisualCriticProviderChoices = ["gemini", "openrouter", "codex", "claude"];
     private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     private static readonly string[] GeminiEffortChoices = ["low", "medium", "high"];
     private static readonly string[] ProfileChoices = [Profiles.Auto, Profiles.Multi, Profiles.ClaudeOnly];
@@ -579,6 +581,11 @@ public static class ConfigSchema
             if (string.Equals(path, "Critic.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Critic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
                 return MergeWithAcpChoices(CriticProviderChoices);
+            if (string.Equals(path, "VisualCritic.Provider", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "VisualCritic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
+                return [.. VisualCriticProviderChoices
+                    .Concat(DictionaryKeys(["OpenAiCompatible"], new CapatazOptions().OpenAiCompatible))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)];
             if (string.Equals(path, "Router.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Router.Fallback", StringComparison.OrdinalIgnoreCase))
                 return [.. ProviderChoices];

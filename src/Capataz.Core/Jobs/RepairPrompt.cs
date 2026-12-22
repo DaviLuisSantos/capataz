@@ -47,6 +47,7 @@ public static class RepairPrompt
             {
                 RepairKind.CriticFeedback => "## Cross-model review findings (fix the blocking issues)",
                 RepairKind.CheckFindings => "## Check findings to fix",
+                RepairKind.VisualFeedback => "## Visual review findings to fix",
                 RepairKind.IntegrationTest => "## Failing test output (end)",
                 _ => "## Failing build/verification output (end)",
             });
@@ -67,6 +68,12 @@ public static class RepairPrompt
             sb.AppendLine();
             sb.AppendLine("## Check findings to fix");
             sb.AppendLine("A check of the delivery did not pass and reported no details. Find the cause and fix it.");
+        }
+        else if (request.Kind == RepairKind.VisualFeedback)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Visual review findings to fix");
+            sb.AppendLine("The visual review of the delivery did not approve it and reported no details. Find the cause and fix it.");
         }
         else if (conflictFiles.Count == 0)
         {

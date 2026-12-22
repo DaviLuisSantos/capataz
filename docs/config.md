@@ -47,10 +47,10 @@ Provider choices, Antigravity profiles, worker switches and call allowances are 
 
 ## Provider detection
 
-When the provider of the lead, the critic or the router is not available on the machine, and the machine file does not
+When the provider of the lead, the critic, the visual critic or the router is not available on the machine, and the machine file does not
 set that key, the role takes the first available one in this order: `claude`, `codex`, `gemini`, `openrouter`, `ollama`.
 `claude` and `codex` count as available when their executable is found, `gemini` and `openrouter` when their API key
-variable is set, and `ollama` when it answers. The lead cannot use `ollama`. Detection does not check the login of a CLI.
+variable is set, and `ollama` when it answers. The lead and the visual critic cannot use `ollama`. Detection does not check the login of a CLI.
 
 With no provider for the lead, the server still starts, and `capataz doctor` and the startup log say what to install.
 
@@ -114,6 +114,21 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Media:MaxFreezeSeconds` | number | Longest frozen picture accepted (default: `3`). |
 | `Capataz:Media:MaxBlackSeconds` | number | Longest black picture accepted (default: `1`). |
 | `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
+
+## Visual critic
+
+The review of what a delivery looks like, on jobs that render something: a model that accepts images looks at stills.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:VisualCritic:Enabled` | bool | Turns the visual review on (default: `true`). |
+| `Capataz:VisualCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude` or an OpenAI-compatible provider (default: `gemini`). |
+| `Capataz:VisualCritic:FallbackProvider` | string | Used when the provider cannot serve (default: `claude`). |
+| `Capataz:VisualCritic:Model` | string | Model of the review; empty = the provider's default. |
+| `Capataz:VisualCritic:MaxImagePx` | int | Largest side of the image sent to the model, in pixels (default: `1568`). |
+| `Capataz:VisualCritic:TimeoutSeconds` | int | Longest a visual review may take (default: `120`). |
+| `Capataz:OpenRouter:VisionModels` | string[] | OpenRouter models that accept images; empty = no images on OpenRouter. |
+| `Capataz:OpenAiCompatible:<name>:VisionModels` | string[] | Models of that provider that accept images; empty = no images on it. |
 
 ## Speed
 

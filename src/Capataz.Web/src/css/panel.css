@@ -50,3 +50,23 @@
 @media (pointer: coarse), (max-width: 640px) {
   .doc-foot .act-btn, .doc-foot .btn, .doc-pick { min-height: 44px; }
 }
+
+/* ---------- achados sobre os keyframes (aba Preview) ---------- */
+.frame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.frame-item { margin: 0 0 12px; min-width: 0; }
+.frame-item.open { grid-column: 1 / -1; }
+.frame-view { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.frame-view > * { flex: 1 1 100%; min-width: 0; }
+.frame-item.open .frame-marked { flex: 3 1 260px; }
+.frame-marked { position: relative; }
+.frame-list { flex: 2 1 200px; margin: 0; }
+.frame-box { position: absolute; box-sizing: border-box; border: 2px solid var(--run); pointer-events: none; }
+.frame-box.blocking { border-color: var(--bad); }
+.frame-box.warning { border-color: var(--vezt); }
+.frame-box b { position: absolute; top: 0; left: 0; padding: 0 4px; background: var(--g0); color: var(--ink); font: calc(var(--k, 1) * 10px) var(--fm); }
+.frame-seal { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0; background: none; border: 0; cursor: pointer; }
+.frame-only { display: flex; align-items: center; gap: 6px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); }
+
+@media (pointer: coarse), (max-width: 640px) {
+  .frame-seal, .frame-only { min-height: 44px; align-items: center; }
+}

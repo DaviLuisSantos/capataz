@@ -264,6 +264,19 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Critic model',
     description: "OpenRouter model used for the critic's reviews.",
   },
+  'OpenRouter.VisionModels': {
+    group: 'Models',
+    label: 'Models that accept images',
+    description: 'Calls with images only go to one of these models; empty means OpenRouter gets no images.',
+  },
+  'OpenAiCompatible.groq.VisionModels': {
+    label: 'Models that accept images',
+    description: 'Calls with images only go to one of these models; empty means Groq gets no images.',
+  },
+  'OpenAiCompatible.cerebras.VisionModels': {
+    label: 'Models that accept images',
+    description: 'Calls with images only go to one of these models; empty means Cerebras gets no images.',
+  },
   'OpenRouter.DailyFreeLimit': {
     group: 'Limits',
     label: 'Daily free limit',

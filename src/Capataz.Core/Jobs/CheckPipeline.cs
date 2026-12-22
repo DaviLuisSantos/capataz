@@ -1,8 +1,10 @@
+using System.Globalization;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
 
@@ -93,8 +95,24 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         var outputs = globs.Select(glob => new OutputSpec(glob, role)).ToList();
         return async (worktree, token) =>
         {
-            var stored = await collector.CollectAsync(jobId, worktree, outputs, null, stage.Id, token).ConfigureAwait(false);
+            var meta = stage.Frames is { } frames ? FrameMeta(frames, collector.List(worktree, outputs)) : null;
+            var stored = await collector.CollectAsync(jobId, worktree, outputs, null, stage.Id, token, meta).ConfigureAwait(false);
             artifacts.AddRange(stored.Select(a => a.Id));
+        };
+    }
+
+    /// <summary>What is stored with each still: which frame and scene it shows, and the composition's size.</summary>
+    private static Func<string, IReadOnlyDictionary<string, string>?> FrameMeta(StageFrames frames, IReadOnlyList<string> names)
+    {
+        var map = FrameNames.Map(names, frames.Samples);
+        return name => !map.TryGetValue(name, out var sample) ? null : new Dictionary<string, string>
+        {
+            ["frame"] = sample.Frame.ToString(CultureInfo.InvariantCulture),
+            ["seconds"] = sample.Seconds.ToString("0.###", CultureInfo.InvariantCulture),
+            ["scene"] = sample.SceneId,
+            ["reason"] = sample.Reason,
+            ["width"] = frames.Width.ToString(CultureInfo.InvariantCulture),
+            ["height"] = frames.Height.ToString(CultureInfo.InvariantCulture),
         };
     }
 

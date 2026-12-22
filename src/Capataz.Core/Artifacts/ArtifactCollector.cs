@@ -17,10 +17,26 @@ public sealed class ArtifactCollector(ArtifactStore store)
     public async Task<IReadOnlyList<ArtifactStored>> CollectAsync(string jobId, string root, IReadOnlyList<OutputSpec> outputs,
         string? subtaskId, string? stage, CancellationToken ct, Func<string, IReadOnlyDictionary<string, string>?>? meta = null)
     {
-        var folder = Path.GetFullPath(root);
         var stored = new List<ArtifactStored>();
+        foreach (var (file, name, role) in Matches(root, outputs))
+        {
+            ct.ThrowIfCancellationRequested();
+            var artifact = await store.StoreAsync(jobId, file, name, role, subtaskId, stage, meta?.Invoke(name), ct).ConfigureAwait(false);
+            if (artifact is not null)
+                stored.Add(artifact);
+        }
+        return stored;
+    }
+
+    /// <summary>The relative names of the files <see cref="CollectAsync"/> would store, without keeping them.</summary>
+    public IReadOnlyList<string> List(string root, IReadOnlyList<OutputSpec> outputs) =>
+        Matches(root, outputs).Select(m => m.Name).ToList();
+
+    private static IEnumerable<(string File, string Name, string Role)> Matches(string root, IReadOnlyList<OutputSpec> outputs)
+    {
+        var folder = Path.GetFullPath(root);
         if (!Directory.Exists(folder))
-            return stored;
+            yield break;
 
         var realFolder = RealPath.Resolve(folder);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -31,17 +47,11 @@ public sealed class ArtifactCollector(ArtifactStore store)
             var matches = matcher.Execute(new LinkFreeDirectory(new DirectoryInfo(folder))).Files;
             foreach (var match in matches.Select(f => f.Path).Order(StringComparer.Ordinal).ToList())
             {
-                ct.ThrowIfCancellationRequested();
                 var file = Path.GetFullPath(Path.Combine(folder, match));
-                if (!IsCollectable(realFolder, file) || !seen.Add(file))
-                    continue;
-                var name = Path.GetRelativePath(folder, file).Replace('\\', '/');
-                var artifact = await store.StoreAsync(jobId, file, name, output.Role, subtaskId, stage, meta?.Invoke(name), ct).ConfigureAwait(false);
-                if (artifact is not null)
-                    stored.Add(artifact);
+                if (IsCollectable(realFolder, file) && seen.Add(file))
+                    yield return (file, Path.GetRelativePath(folder, file).Replace('\\', '/'), output.Role);
             }
         }
-        return stored;
     }
 
     private static bool IsCollectable(string realFolder, string file)

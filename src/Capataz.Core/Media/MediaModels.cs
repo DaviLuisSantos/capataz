@@ -11,4 +11,7 @@ public sealed record Timeline(double Fps, int Width, int Height, IReadOnlyList<T
 /// <summary><paramref name="Reason"/> is start, middle, end, cut, first or last.</summary>
 public sealed record FrameSample(int Frame, double Seconds, string SceneId, string Reason);
 
+/// <summary>The frames a stage renders as stills; <paramref name="Width"/> and <paramref name="Height"/> are the composition's.</summary>
+public sealed record StageFrames(IReadOnlyList<FrameSample> Samples, int Width, int Height);
+
 public sealed record MediaExpectation(double DurationSeconds, int Width, int Height, double Fps, bool HasNarration);

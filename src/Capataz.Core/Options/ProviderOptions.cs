@@ -173,6 +173,10 @@ public sealed class OpenRouterOptions
 
     public string? RouterModel { get; set; }
     public string? CriticModel { get; set; }
+
+    /// <summary>Models that accept images; a call with images only goes to one of these. Empty = no images on this provider.</summary>
+    public List<string> VisionModels { get; set; } = [];
+
     public int MaxRequestsPerMinute { get; set; } = 20;
     public int TimeoutSeconds { get; set; } = 60;
 
@@ -198,6 +202,9 @@ public sealed class OpenAiCompatibleOptions
 
     /// <summary>Null = the first of <see cref="Models"/>.</summary>
     public string? RouterModel { get; set; }
+
+    /// <summary>Models that accept images; a call with images only goes to one of these. Empty = no images on this provider.</summary>
+    public List<string> VisionModels { get; set; } = [];
 
     public int MaxRequestsPerMinute { get; set; } = 30;
     public int TimeoutSeconds { get; set; } = 30;

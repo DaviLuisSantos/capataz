@@ -48,6 +48,15 @@ public class CheckStepTests : IDisposable
     }
 
     [Fact]
+    public async Task The_accepted_round_comes_back_with_its_stages()
+    {
+        var (result, _, _) = await RunAsync(commit => commit == "c1" ? Exit(1, Overlap) : Exit(0));
+
+        var stage = Assert.Single(result.Stages!);
+        Assert.Equal(("geometry", true), (stage.Stage, stage.Passed));
+    }
+
+    [Fact]
     public async Task After_the_round_limit_the_step_fails_with_the_last_findings()
     {
         var (result, requests, runner) = await RunAsync(_ => Exit(1, Overlap));

@@ -21,9 +21,26 @@ public sealed class OpenAiCompatibleClient(
     /// <summary>Enabled in the options and the API key is present.</summary>
     public bool IsAvailable => options.Enabled && ResolveApiKey() is not null;
 
+    /// <summary>There are models in <see cref="OpenAiCompatibleOptions.VisionModels"/>.</summary>
+    public bool AcceptsImages => ChatCompletionsProtocol.VisionCandidates(options.VisionModels, null).Count > 0;
+
     /// <summary>With <paramref name="model"/>, that one is tried first and then the rest of the list.</summary>
-    public async Task<OpenRouterResponse> ChatAsync(
-        string prompt, string jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+    public Task<OpenRouterResponse> ChatAsync(
+        string prompt, string jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null) =>
+        RunAsync(prompt, null, jsonSchema, timeout, ct, model);
+
+    /// <summary>
+    /// <see cref="ChatAsync"/> with image files, on the vision models only: <paramref name="model"/> is tried first when
+    /// it is one of them.
+    /// </summary>
+    public Task<OpenRouterResponse> ChatWithImagesAsync(
+        string prompt, IReadOnlyList<CompletionImage> images, string jsonSchema, TimeSpan timeout, CancellationToken ct,
+        string? model = null) =>
+        RunAsync(prompt, images, jsonSchema, timeout, ct, model);
+
+    private async Task<OpenRouterResponse> RunAsync(
+        string prompt, IReadOnlyList<CompletionImage>? images, string jsonSchema, TimeSpan timeout, CancellationToken ct,
+        string? model)
     {
         var started = time.GetTimestamp();
         if (!options.Enabled)
@@ -37,9 +54,21 @@ public sealed class OpenAiCompatibleClient(
         if (options.MaxContextTokens is { } max && max > 0 && text.Length / 4 > max)
             return Failure($"{Name} prompt of about {text.Length / 4} tokens is above the limit of {max}", null, started);
 
-        var candidates = Candidates(model);
+        var hasImages = images is { Count: > 0 };
+        var candidates = hasImages
+            ? ChatCompletionsProtocol.VisionCandidates(options.VisionModels, model)
+            : Candidates(model);
         if (candidates.Count == 0)
-            return Failure($"{Name} has no model configured", null, started);
+            return Failure($"{Name} has no {(hasImages ? "vision " : "")}model configured", null, started);
+
+        IReadOnlyList<InlineImage>? inline = null;
+        if (hasImages)
+        {
+            var (read, readError) = await InlineImage.ReadAsync(images!, ct).ConfigureAwait(false);
+            if (readError is not null)
+                return Failure($"{Name} {readError}", null, started);
+            inline = read;
+        }
 
         var configured = TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds));
         var total = timeout > TimeSpan.Zero ? timeout : configured;
@@ -64,7 +93,7 @@ public sealed class OpenAiCompatibleClient(
 
             lastModel = candidate;
             var attempt = await SendAsync(
-                endpoint, apiKey, candidate, text, jsonSchema, remaining < perAttempt ? remaining : perAttempt, ct)
+                endpoint, apiKey, candidate, text, inline, jsonSchema, remaining < perAttempt ? remaining : perAttempt, ct)
                 .ConfigureAwait(false);
 
             if (attempt.Answer is { } answer)
@@ -81,11 +110,12 @@ public sealed class OpenAiCompatibleClient(
     }
 
     private async Task<Attempt> SendAsync(
-        string endpoint, string apiKey, string model, string prompt, string jsonSchema, TimeSpan timeout, CancellationToken ct)
+        string endpoint, string apiKey, string model, string prompt, IReadOnlyList<InlineImage>? images, string jsonSchema,
+        TimeSpan timeout, CancellationToken ct)
     {
         try
         {
-            var body = ChatCompletionsProtocol.Body(model, prompt, jsonSchema, options.SchemaMode);
+            var body = ChatCompletionsProtocol.Body(model, prompt, jsonSchema, options.SchemaMode, images);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(timeout);

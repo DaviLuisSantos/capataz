@@ -2,8 +2,8 @@ using Capataz.Core.Media;
 
 namespace Capataz.Core.Kinds.Engines;
 
-/// <summary>What an engine renders: the composition id and the entry file of the project.</summary>
-public sealed record MotionProject(string Composition, string Entry);
+/// <summary>What an engine renders: the composition id, the entry file of the project and the composition's size.</summary>
+public sealed record MotionProject(string Composition, string Entry, int Width = 0, int Height = 0);
 
 /// <summary>Builds the verification stages of a motion project for one engine.</summary>
 public interface IMotionEngine

@@ -1,5 +1,6 @@
 import { signal, type Signal } from '@preact/signals';
 import { getJson } from '../api';
+import type { CheckFinished, VisualFinished } from '../types';
 
 // What a request delivered as files (artifacts), one list per job id, and the kind of delivery asked for.
 
@@ -73,4 +74,59 @@ export function loadArtifacts(jobId: string): Promise<void> {
   })();
   loading.set(jobId, run);
   return run;
+}
+
+/** A finding about one frame, from a check or from the visual critic; `label` is the rule or the criterion. */
+export interface FrameFinding {
+  origin: 'check' | 'critic';
+  severity: string;
+  label: string;
+  message: string;
+  x?: number | null;
+  y?: number | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+/** Seconds between a finding and a frame for the two to be the same moment. */
+const SAME_TIME = 0.15;
+
+/** The findings at the time of the frame (and in its scene, when the finding names one): checks first, then the critic. */
+export function findingsFor(
+  frame: Artifact['meta'], checks: readonly CheckFinished[] | null | undefined, visual: VisualFinished | null | undefined,
+): FrameFinding[] {
+  const at = Number(frame?.seconds || NaN);
+  const here = (f: { timeSeconds?: number | null; scene?: string | null }) =>
+    f.timeSeconds != null && Math.abs(f.timeSeconds - at) <= SAME_TIME + 1e-9 && (!f.scene || f.scene === frame?.scene);
+  return [
+    ...(checks ?? []).flatMap((c) => c.findings).filter(here).map((f): FrameFinding => ({
+      origin: 'check', severity: f.severity, label: f.rule, message: f.message, x: f.x, y: f.y, width: f.width, height: f.height,
+    })),
+    ...(visual?.review?.findings ?? []).filter(here).map((f): FrameFinding => ({
+      origin: 'critic', severity: f.severity, label: f.file, message: f.message,
+    })),
+  ];
+}
+
+export interface Box { left: number; top: number; width: number; height: number }
+
+/** The box of a finding as fractions (0 to 1) of the composition; null without a box or without the size. */
+export function boxOf(finding: Pick<FrameFinding, 'x' | 'y' | 'width' | 'height'>, meta: Artifact['meta']): Box | null {
+  const w = Number(meta?.width);
+  const h = Number(meta?.height);
+  const { x, y, width, height } = finding;
+  if (!(w > 0 && h > 0) || x == null || y == null || width == null || height == null) return null;
+  const unit = (n: number) => Math.min(1, Math.max(0, n));
+  const left = unit(x / w);
+  const top = unit(y / h);
+  return { left, top, width: unit((x + width) / w) - left, height: unit((y + height) / h) - top };
+}
+
+export type Severity = 'blocking' | 'warning' | 'note';
+
+/** How many findings of each severity; an unknown one counts as a note. */
+export function countBySeverity(findings: readonly { severity: string }[]): Record<Severity, number> {
+  const out = { blocking: 0, warning: 0, note: 0 };
+  for (const f of findings) out[f.severity === 'blocking' || f.severity === 'warning' ? f.severity : 'note']++;
+  return out;
 }

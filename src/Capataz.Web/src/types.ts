@@ -170,6 +170,42 @@ export interface CriticFinding {
   severity: 'blocking' | 'warning' | 'note' | string;
   file: string;
   message: string;
+  timeSeconds?: number | null;
+  scene?: string | null;
+}
+
+/** One finding of a check; the box, when there is one, is in pixels of the composition. */
+export interface CheckFinding {
+  severity: 'blocking' | 'warning' | 'note' | string;
+  rule: string;
+  message: string;
+  file?: string | null;
+  selector?: string | null;
+  timeSeconds?: number | null;
+  x?: number | null;
+  y?: number | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface CheckFinished {
+  stage: string;
+  passed: boolean;
+  exitCode: number;
+  timedOut: boolean;
+  elapsedMs: number;
+  findings: CheckFinding[];
+  outputTail: string[];
+  artifacts?: string[] | null;
+}
+
+/** The visual review of the frames; `review` is null when it did not happen. */
+export interface VisualFinished {
+  review?: CriticReview | null;
+  skipped?: string | null;
+  unverified?: boolean;
+  /** Artifact id of the contact sheet. */
+  sheet?: string | null;
 }
 
 export interface CriticReview {
@@ -239,6 +275,9 @@ export interface JobState extends JobSummary {
   reviewResult?: CriticReview | null;
   /** Why the critic did not review (it did not run or failed); absent when it reviewed. */
   reviewSkipped?: string | null;
+  /** The last run of each check stage. */
+  checks?: CheckFinished[];
+  visual?: VisualFinished | null;
   /** A base sync started and has not finished. */
   syncing?: boolean;
   lastSync?: JobSynced | null;

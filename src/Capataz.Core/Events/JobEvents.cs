@@ -95,6 +95,11 @@ public static class JobEventTypes
     /// <summary>A verification stage ended: see <see cref="Events.CheckFinished"/>.</summary>
     public const string CheckFinished = "check.finished";
 
+    /// <summary>The visual review of a delivery started: see <see cref="Events.VisualStarted"/>.</summary>
+    public const string VisualStarted = "visual.started";
+    /// <summary>The visual review ended or was skipped: see <see cref="Events.VisualFinished"/>.</summary>
+    public const string VisualFinished = "visual.finished";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -299,7 +304,8 @@ public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, dou
 /// <summary>Action is swapped or refused; Reason is "budget_exceeded".</summary>
 public sealed record BudgetBlocked(string Kind, decimal Used, decimal Limit, string Action, string? FromWorker, string? ToWorker, string Reason);
 
-public sealed record CriticFinding(string Severity, string File, string Message);
+/// <summary><paramref name="TimeSeconds"/> and <paramref name="Scene"/> place a finding of the visual review.</summary>
+public sealed record CriticFinding(string Severity, string File, string Message, double? TimeSeconds = null, string? Scene = null);
 
 public sealed record CriticReview(
     bool Approved,
@@ -314,6 +320,15 @@ public sealed record CriticStarted(string Provider, string? Model);
 
 /// <summary>When the critic does not run or fails, Review is approved and empty and Skipped says why.</summary>
 public sealed record CriticFinished(CriticReview Review, string? Skipped = null);
+
+public sealed record VisualStarted(string Provider, string? Model, string Commit);
+
+/// <summary>
+/// A null <paramref name="Review"/> means there was no review, and <paramref name="Skipped"/> says why.
+/// <paramref name="Unverified"/>: the delivery was accepted without being looked at. <paramref name="Sheet"/> is the
+/// artifact id of the contact sheet that was reviewed.
+/// </summary>
+public sealed record VisualFinished(CriticReview? Review, string? Skipped = null, bool Unverified = false, string? Sheet = null);
 
 public sealed record RaceContestant(string SubtaskId, string Worker, string Family);
 
