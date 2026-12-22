@@ -230,13 +230,33 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
     public async Task<VerificationResult> VerifyQuietAsync(
         string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
+        => (await VerifyQuietWithCommandAsync(jobId, repoPath, commit, command, slot, ct, overlay, baseCommit).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// Same as <see cref="VerifyQuietAsync"/>, also returning the command job.verify.started reports for the run, so the
+    /// caller can write the pair with <see cref="AppendVerificationAsync"/> later.
+    /// </summary>
+    public async Task<(VerificationResult Result, string StartedCommand)> VerifyQuietWithCommandAsync(
+        string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
     {
         var (effectiveCommand, narrowed, docsOnly) = await ResolveCommandAsync(repoPath, commit, command, baseCommit, overlay, ct).ConfigureAwait(false);
+        var startedCommand = narrowed ?? effectiveCommand;
         if (docsOnly)
-            return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
+            return (new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]), startedCommand);
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
         var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct).ConfigureAwait(false);
-        return result;
+        return (result, startedCommand);
+    }
+
+    /// <summary>Writes job.verify.started and job.verify.finished for a run made without events (<see cref="VerifyQuietWithCommandAsync"/>).</summary>
+    public async Task AppendVerificationAsync(string jobId, string commit, string startedCommand, VerificationResult result)
+    {
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyStarted, new JobVerifyStarted(startedCommand, commit), scope, CancellationToken.None)
+            .ConfigureAwait(false);
+        await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
+            new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, result.OutputTail), scope, CancellationToken.None)
+            .ConfigureAwait(false);
     }
 }
