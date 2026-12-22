@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Capataz.Core;
+using Capataz.Core.Artifacts;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workspaces;
@@ -12,7 +13,7 @@ public enum WorkspaceFileUpdateStatus { Updated, NotFound, HashMismatch }
 public sealed record WorkspaceFileUpdate(WorkspaceFileUpdateStatus Status, string? Hash = null);
 
 /// <summary>
-/// Stores uploaded text files for a workspace in <DataDirectory>/workspace-files/{workspaceId}/.
+/// Stores uploaded text and binary files for a workspace in <DataDirectory>/workspace-files/{workspaceId}/.
 /// Validates extension whitelist, size limits, and prevents path traversal.
 /// </summary>
 public sealed class WorkspaceFileStore(
@@ -22,13 +23,38 @@ public sealed class WorkspaceFileStore(
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".xml", ".sql",
-        ".cs", ".ts", ".js", ".py"
+        ".cs", ".ts", ".js", ".py", ".svg"
     };
+
+    private static readonly Dictionary<string, string> BinaryMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".webp"] = "image/webp",
+        [".gif"] = "image/gif",
+        [".pdf"] = "application/pdf",
+        [".wav"] = "audio/wav",
+        [".mp3"] = "audio/mpeg",
+        [".m4a"] = "audio/mp4",
+        [".ogg"] = "audio/ogg",
+        [".mp4"] = "video/mp4",
+        [".webm"] = "video/webm",
+        [".ttf"] = "font/ttf",
+        [".otf"] = "font/otf",
+        [".woff2"] = "font/woff2",
+    };
+
+    private const int HeadBytes = 4096;
 
     private static readonly Regex InvalidChars = new(@"[<>:""/\\|?*\x00-\x1F]", RegexOptions.Compiled);
 
     // Serializes edits and deletes, so the hash check and the replace happen as one step.
     private readonly SemaphoreSlim _writeGate = new(1, 1);
+
+    /// <summary>True when the file extension names a binary attachment rather than editable text.</summary>
+    public static bool IsBinaryName(string fileName) =>
+        BinaryMimeTypes.ContainsKey(Path.GetExtension(fileName));
 
     /// <summary>SHA-256 (lowercase hex) of the UTF-8 bytes of the text.</summary>
     public static string HashText(string text) =>
@@ -48,14 +74,7 @@ public sealed class WorkspaceFileStore(
             throw new ArgumentException($"File extension '{ext}' is not allowed. Allowed: {string.Join(", ", AllowedExtensions)}", nameof(fileName));
         }
 
-        // Validate file name for traversal and invalid chars
-        if (fileName.Contains("..", StringComparison.Ordinal) ||
-            fileName.Contains(Path.DirectorySeparatorChar) ||
-            fileName.Contains(Path.AltDirectorySeparatorChar) ||
-            InvalidChars.IsMatch(fileName))
-        {
-            throw new ArgumentException("Invalid file name: contains path traversal or invalid characters", nameof(fileName));
-        }
+        ValidateFileName(fileName);
 
         // Validate file size
         var contentBytes = System.Text.Encoding.UTF8.GetBytes(content);
@@ -68,15 +87,7 @@ public sealed class WorkspaceFileStore(
         var workspaceDir = Path.Combine(paths.Root, "workspace-files", workspaceId);
         Directory.CreateDirectory(workspaceDir);
 
-        var totalSize = 0L;
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(workspaceDir))
-            {
-                totalSize += new FileInfo(file).Length;
-            }
-        }
-        catch { /* ignore */ }
+        var totalSize = SumWorkspaceBytes(workspaceDir, binary: false);
 
         if (totalSize + contentBytes.Length > opts.MaxWorkspaceFilesBytes)
         {
@@ -92,13 +103,108 @@ public sealed class WorkspaceFileStore(
         return safeName;
     }
 
+    /// <summary>
+    /// Streams a binary attachment into the workspace after checking its extension, size, and sniffed media type.
+    /// </summary>
+    public async Task<string> SaveFileAsync(string workspaceId, string fileName, Stream content, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ArgumentNullException.ThrowIfNull(content);
+
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrWhiteSpace(ext) || !BinaryMimeTypes.ContainsKey(ext))
+        {
+            throw new ArgumentException($"File extension '{ext}' is not allowed for binary uploads", nameof(fileName));
+        }
+
+        ValidateFileName(fileName);
+
+        var opts = options.Value.Workspaces;
+        var workspaceDir = Path.Combine(paths.Root, "workspace-files", workspaceId);
+        Directory.CreateDirectory(workspaceDir);
+
+        var safeName = $"{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}_{fileName}";
+        var filePath = Path.Combine(workspaceDir, safeName);
+        var tempPath = Path.Combine(workspaceDir, $".{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            long total = 0;
+            var head = new byte[HeadBytes];
+            var headLength = 0;
+
+            await using (var output = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                var buffer = new byte[81920];
+                while (true)
+                {
+                    var remaining = opts.MaxUploadedBinaryBytes - total;
+                    var toRead = (int)Math.Min(buffer.Length, remaining + 1);
+                    var read = await content.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+
+                    total += read;
+                    if (total > opts.MaxUploadedBinaryBytes)
+                    {
+                        throw new ArgumentException($"File size exceeds maximum {opts.MaxUploadedBinaryBytes} bytes", nameof(content));
+                    }
+
+                    if (headLength < head.Length)
+                    {
+                        var take = Math.Min(head.Length - headLength, read);
+                        buffer.AsSpan(0, take).CopyTo(head.AsSpan(headLength));
+                        headLength += take;
+                    }
+
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                }
+            }
+
+            var mime = MimeSniffer.Detect(head.AsSpan(0, headLength), fileName);
+            if (!string.Equals(mime, BinaryMimeTypes[ext], StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"File content type '{mime}' does not match extension '{ext}'", nameof(content));
+            }
+
+            var existing = SumWorkspaceBytes(workspaceDir, binary: true);
+            if (existing + total > opts.MaxWorkspaceBinaryBytes)
+            {
+                throw new ArgumentException($"Total workspace binary files would exceed maximum {opts.MaxWorkspaceBinaryBytes} bytes", nameof(content));
+            }
+
+            File.Move(tempPath, filePath);
+            return safeName;
+        }
+        finally
+        {
+            // No-op after a successful move.
+            File.Delete(tempPath);
+        }
+    }
+
     public async Task<string?> ReadTextFileAsync(string workspaceId, string storedName, CancellationToken ct = default)
     {
         var filePath = ResolveFilePath(workspaceId, storedName);
+        if (IsBinaryName(storedName))
+            throw new ArgumentException("Binary files cannot be read as text", nameof(storedName));
         if (!File.Exists(filePath))
             return null;
 
         return await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Absolute path of an existing binary attachment, or null when it is missing or not a binary name.
+    /// </summary>
+    public string? BinaryPath(string workspaceId, string storedName)
+    {
+        if (!IsBinaryName(storedName))
+            return null;
+
+        var filePath = ResolveFilePath(workspaceId, storedName);
+        return File.Exists(filePath) ? Path.GetFullPath(filePath) : null;
     }
 
     /// <summary>
@@ -112,6 +218,8 @@ public sealed class WorkspaceFileStore(
         ArgumentNullException.ThrowIfNull(expectedHash);
 
         var filePath = ResolveFilePath(workspaceId, storedName);
+        if (IsBinaryName(storedName))
+            throw new ArgumentException("Binary files cannot be updated as text", nameof(storedName));
         var opts = options.Value.Workspaces;
 
         // Reading strips a leading BOM; drop it here too so the returned hash matches the next read.
@@ -136,7 +244,9 @@ public sealed class WorkspaceFileStore(
                 return new WorkspaceFileUpdate(WorkspaceFileUpdateStatus.HashMismatch);
 
             // The file being replaced does not count twice; shrinking is always allowed.
-            var totalSize = file.Directory!.EnumerateFiles().Sum(f => f.Length) - file.Length;
+            var totalSize = file.Directory!.EnumerateFiles()
+                .Where(f => !IsBinaryName(f.Name))
+                .Sum(f => f.Length) - file.Length;
             if (contentBytes.Length > file.Length && totalSize + contentBytes.Length > opts.MaxWorkspaceFilesBytes)
             {
                 throw new ArgumentException($"Total workspace files would exceed maximum {opts.MaxWorkspaceFilesBytes} bytes", nameof(content));
@@ -189,6 +299,34 @@ public sealed class WorkspaceFileStore(
             }
         }
         catch { /* ignore */ }
+    }
+
+    /// <summary>Rejects traversal and characters that cannot appear in a stored file name.</summary>
+    private static void ValidateFileName(string fileName)
+    {
+        if (fileName.Contains("..", StringComparison.Ordinal) ||
+            fileName.Contains(Path.DirectorySeparatorChar) ||
+            fileName.Contains(Path.AltDirectorySeparatorChar) ||
+            InvalidChars.IsMatch(fileName))
+        {
+            throw new ArgumentException("Invalid file name: contains path traversal or invalid characters", nameof(fileName));
+        }
+    }
+
+    /// <summary>Total bytes of the workspace files that belong to the given category (binary or text).</summary>
+    private static long SumWorkspaceBytes(string workspaceDir, bool binary)
+    {
+        var total = 0L;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(workspaceDir))
+            {
+                if (IsBinaryName(file) == binary)
+                    total += new FileInfo(file).Length;
+            }
+        }
+        catch { /* ignore */ }
+        return total;
     }
 
     /// <summary>Validates the stored name and returns the absolute path inside the workspace directory.</summary>
