@@ -12,10 +12,10 @@ Settings (`appsettings.json`, environment `Capataz__X`, or `--Capataz:X=...`):
 | `Capataz:Remote:Listen` | off | Extra address for other machines, e.g. `0.0.0.0:5317`, `[::]:5317` or the address of one interface; requests not from loopback then need the access token (see "Remote access") |
 | `Capataz:MaxConcurrency` | `6` | Tasks running at once; with `AutoConcurrency` on, this is the ceiling of a limit that follows the free RAM (a DSH worker uses ~1.3 GB, a Codex run ~1 GB) |
 | `Capataz:MaxConcurrentVerifications` | `3` | Build/test verifications at once across tasks, repairs and integration (`0` = no limit); waiting for a slot does not count against the timeout |
-| `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1), recalculated every `ConcurrencyRecheckSeconds` with the RAM of the active workers counted as available; lowering the limit does not interrupt running tasks, it only makes new ones wait |
+| `Capataz:AutoConcurrency` | `true` | Limit `MaxConcurrency` to `(free RAM - ConcurrencyReserveMb) / ConcurrencyPerWorkerMb` (minimum 1; minimum 2, up to `MaxConcurrency`, while free RAM is at least `ConcurrencyReserveMb`), recalculated every `ConcurrencyRecheckSeconds` with the RAM of the active workers counted as available; lowering the limit does not interrupt running tasks, it only makes new ones wait |
 | `Capataz:ConcurrencyRecheckSeconds` | `30` | Seconds between recalculations of the auto limit (`0` = only at startup) |
 | `Capataz:ConcurrencyReserveMb` | `2048` | RAM kept free for the system by the auto limit |
-| `Capataz:ConcurrencyPerWorkerMb` | `1536` | RAM assumed per concurrent worker by the auto limit |
+| `Capataz:ConcurrencyPerWorkerMb` | `768` | RAM assumed per concurrent worker by the auto limit |
 | `Capataz:DataDirectory` | `%LOCALAPPDATA%\Capataz` / `~/.local/share/capataz` | Database, logs, worktrees |
 | `Capataz:CodexExecutable` | `codex` | Resolved through `PATH`/`PATHEXT` (`codex.cmd` on Windows) |
 | `Capataz:EnableFakeWorker` | `false` | Registers the in-process `fake` worker |

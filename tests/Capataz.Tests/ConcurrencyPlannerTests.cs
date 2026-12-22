@@ -28,6 +28,30 @@ public class ConcurrencyPlannerTests
         => Assert.Equal(1, ConcurrencyPlanner.Decide(4, true, 1 * Gb, 2048, 1536));
 
     [Fact]
+    public void Ram_covering_reserve_but_not_two_workers_gives_two()
+        // 3 GB free - 2 GB reserve = 1024 MB / 1536 = 0, floor 2
+        => Assert.Equal(2, ConcurrencyPlanner.Decide(4, true, 3 * Gb, 2048, 1536));
+
+    [Fact]
+    public void Ram_exactly_at_reserve_gives_two()
+        => Assert.Equal(2, ConcurrencyPlanner.Decide(4, true, 2 * Gb, 2048, 1536));
+
+    [Fact]
+    public void Ram_just_below_reserve_gives_one()
+        => Assert.Equal(1, ConcurrencyPlanner.Decide(4, true, 2 * Gb - 1024 * 1024, 2048, 1536));
+
+    [Fact]
+    public void Floor_never_exceeds_configured()
+    {
+        Assert.Equal(1, ConcurrencyPlanner.Decide(1, true, 3 * Gb, 2048, 1536));
+        Assert.Equal(1, ConcurrencyPlanner.Decide(1, true, 64 * Gb, 2048, 1536));
+    }
+
+    [Fact]
+    public void Default_per_worker_mb_is_768()
+        => Assert.Equal(768, new Capataz.Core.CapatazOptions().ConcurrencyPerWorkerMb);
+
+    [Fact]
     public void Unknown_ram_keeps_configured_value()
         => Assert.Equal(4, ConcurrencyPlanner.Decide(4, true, null, 2048, 1536));
 

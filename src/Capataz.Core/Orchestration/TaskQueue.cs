@@ -115,6 +115,32 @@ public sealed class TaskRunner(
         return Task.WhenAll(loops);
     }
 
+    private static readonly TimeSpan WaitNotice = TimeSpan.FromSeconds(5);
+
+    /// <summary>Acquires a slot; if that takes over 5 s, logs once that a task is waiting, and the total wait on acquiring.</summary>
+    private async Task<IDisposable> AcquireWithNoticeAsync(CancellationToken ct)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var acquire = slots.AcquireAsync(ct);
+        if (acquire.IsCompleted)
+            return await acquire.ConfigureAwait(false);
+
+        using var timerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var timer = Task.Delay(WaitNotice, timerCts.Token);
+        var first = await Task.WhenAny(acquire, timer).ConfigureAwait(false);
+        if (first == acquire)
+        {
+            timerCts.Cancel();
+            return await acquire.ConfigureAwait(false);
+        }
+
+        logger.LogInformation(
+            "A task is queued waiting for a free slot (limit {Limit}, in use {InUse})", slots.Limit, slots.InUse);
+        var lease = await acquire.ConfigureAwait(false);
+        logger.LogInformation("Queued task got a slot after waiting {WaitedSeconds:F1}s", started.Elapsed.TotalSeconds);
+        return lease;
+    }
+
     private async Task LoopAsync(CancellationToken stoppingToken)
     {
         try
@@ -124,7 +150,7 @@ public sealed class TaskRunner(
                 await queue.WaitForItemAsync(stoppingToken).ConfigureAwait(false);
                 // The id is chosen only once a slot is held, so an Interactive task that arrives while the loops wait
                 // still goes first. A waiting task is still queued and can be cancelled.
-                using var lease = slots is null ? null : await slots.AcquireAsync(stoppingToken).ConfigureAwait(false);
+                using var lease = slots is null ? null : await AcquireWithNoticeAsync(stoppingToken).ConfigureAwait(false);
                 // Items can still be claimed after a stop is requested: leave them unstarted, so their log stays queued.
                 if (stoppingToken.IsCancellationRequested)
                     break;

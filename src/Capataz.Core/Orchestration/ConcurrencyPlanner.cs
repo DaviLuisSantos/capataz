@@ -12,7 +12,9 @@ public static class ConcurrencyPlanner
 
         var availableMb = availableBytes.Value / (1024 * 1024);
         var fit = (availableMb - reserveMb) / Math.Max(1, perWorkerMb);
-        return (int)Math.Max(1, Math.Min(configured, fit));
+        // With at least the reserve free, two workers are allowed (up to configured) even if RAM does not cover them.
+        var floor = availableMb >= reserveMb ? Math.Min(configured, 2) : 1;
+        return (int)Math.Max(1, Math.Min(configured, Math.Max(floor, fit)));
     }
 
     /// <summary>
