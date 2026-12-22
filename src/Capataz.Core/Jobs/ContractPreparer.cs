@@ -73,6 +73,7 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
         try
         {
             await worktrees.CreateWorktreeOnBranchAsync(job.RepoPath, worktree, branch, ct).ConfigureAwait(false);
+            WorktreeAssets.SyncAdopted(job.RepoPath, worktree);
 
             foreach (var command in engine.NarrationCommands(voice, language))
             {

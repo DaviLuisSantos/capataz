@@ -354,6 +354,7 @@ public sealed class RepairEngine(
             created = true;
             before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
+            WorktreeAssets.SyncAdopted(request.RepoPath, worktree);
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(
@@ -502,6 +503,7 @@ public sealed class RepairEngine(
             started = true;
             var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
+            WorktreeAssets.SyncAdopted(request.RepoPath, worktree);
 
             // Before any merge is started: the reset would drop it.
             var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);

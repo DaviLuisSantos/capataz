@@ -1,5 +1,8 @@
 using Capataz.Core;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
+using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 
@@ -104,5 +107,28 @@ public sealed class FolderAdoptionTests : IDisposable
         Assert.NotEqual(first.Commit, second);
         Assert.Equal(["new.txt"], await TrackedAsync());
         Assert.Equal(second, await adoption.SnapshotAsync(_folder.Path, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_stage_of_an_adopted_folder_finds_the_large_file_that_is_not_in_the_commit()
+    {
+        Write("media/raw footage.mov", new string('a', 1_100_000));
+        var adopted = await Adoption(new PlainFolderOptions { MaxTrackedFileMb = 1 })
+            .AdoptAsync(_folder.Path, [], CancellationToken.None);
+        var worktrees = new WorktreeManager(_git, Build.Reaper());
+        var runner = new VerifierStageRunner(new Verifier(worktrees), worktrees, new DataPaths(_data.Path));
+        var found = false;
+
+        await runner.RunAsync(_folder.Path, adopted.Commit, new CheckStage("render", "echo ok", "integration", "exit"),
+            TimeSpan.FromSeconds(60),
+            (path, _) =>
+            {
+                found = File.Exists(Path.Combine(path, "media", "raw footage.mov"));
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        Assert.True(found);
+        Assert.True(File.Exists(Path.Combine(_folder.Path, "media", "raw footage.mov")));
     }
 }

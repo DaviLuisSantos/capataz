@@ -7,6 +7,16 @@ public sealed record AssetSync(IReadOnlyList<string> Linked, IReadOnlyList<strin
 /// <summary>Brings into a worktree the files the folder keeps out of git, by hard link when possible.</summary>
 public static class WorktreeAssets
 {
+    /// <summary>
+    /// Gives the worktree of an adopted folder the large files its commits do not have; does nothing for any other
+    /// repository. For every worktree where the project runs.
+    /// </summary>
+    public static void SyncAdopted(string repo, string worktree)
+    {
+        if (FolderAdoption.IsAdopted(repo))
+            Sync(repo, worktree, FolderAdoption.LargeFiles(repo));
+    }
+
     public static AssetSync Sync(string sourceRoot, string worktree, IReadOnlyList<string> files,
         Func<string, string, bool>? link = null)
     {
