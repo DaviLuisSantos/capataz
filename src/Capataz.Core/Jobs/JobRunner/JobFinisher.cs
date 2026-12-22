@@ -2,13 +2,15 @@ using Capataz.Core.Events;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Turns the completed subtasks of a job into its integrated, verified and reviewed branch.</summary>
+/// <summary>Turns the completed subtasks of a job into its integrated, verified, checked and reviewed branch.</summary>
 internal sealed class JobFinisher(
-    JobEventLog eventLog, IntegrationMerger merger, IntegrationVerifier verifier, IntegrationReviewer reviewer, JobAutoMerger autoMerger)
+    JobEventLog eventLog, IntegrationMerger merger, IntegrationVerifier verifier, IntegrationReviewer reviewer, JobAutoMerger autoMerger,
+    CheckStep checks, FinalRender finalRender, JobEnder ender)
 {
     /// <summary>
     /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
-    /// once) and writes the terminal event. Branches are never deleted.
+    /// once), runs the stages of the job's kind (before the review, and the final ones after it) and writes the terminal
+    /// event. Branches are never deleted.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
     /// <param name="priorVerification">
@@ -35,7 +37,15 @@ internal sealed class JobFinisher(
                     delivery, integrated, priorVerification, ct, shutdown, speculative is null ? null : speculative.DiscardAsync)
                     .ConfigureAwait(false) is not { } commit)
                 return;
-            reviewed = await reviewer.ReviewAsync(delivery, branch, commit, priorReview, ct, shutdown, speculative).ConfigureAwait(false);
+            var checkedCommit = await checks.RunAsync(delivery, branch, commit, ct).ConfigureAwait(false);
+            if (checkedCommit.Commit is not { } accepted)
+            {
+                if (speculative is not null)
+                    await speculative.DiscardAsync().ConfigureAwait(false);
+                await EndAsync(delivery, checkedCommit, shutdown).ConfigureAwait(false);
+                return;
+            }
+            reviewed = await reviewer.ReviewAsync(delivery, branch, accepted, priorReview, ct, shutdown, speculative).ConfigureAwait(false);
         }
         finally
         {
@@ -46,9 +56,21 @@ internal sealed class JobFinisher(
         if (reviewed is null)
             return;
 
+        var rendered = await finalRender.RunAsync(delivery, branch, reviewed.Commit, ct).ConfigureAwait(false);
+        if (rendered.Commit is not { } delivered)
+        {
+            await EndAsync(delivery, rendered, shutdown).ConfigureAwait(false);
+            return;
+        }
+
         await autoMerger.AutoMergeAsync(jobId, job, branch, result.Completed, reviewed.Held, ct).ConfigureAwait(false);
 
         await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted,
-            new JobCompleted(false, result.Completed, result.Branches, branch, reviewed.Commit)).ConfigureAwait(false);
+            new JobCompleted(false, result.Completed, result.Branches, branch, delivered)).ConfigureAwait(false);
     }
+
+    /// <summary>The terminal event of a job whose stages did not accept the commit.</summary>
+    private Task EndAsync(JobDelivery delivery, CheckStepResult step, CancellationToken shutdown) => step.Cancelled
+        ? ender.AppendCancelledAsync(delivery.JobId, delivery.Job.RepoPath, delivery.Completed, shutdown)
+        : ender.FailNeedsHumanAsync(delivery.JobId, delivery.Job, delivery.Completed, step.FailureDetail!, step.LastOutput);
 }

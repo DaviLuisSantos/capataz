@@ -7,9 +7,11 @@ using Capataz.Core.Config;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Projects;
 using Capataz.Core.Routing;
 using Capataz.Core.Streaming;
@@ -63,6 +65,13 @@ public static partial class ServiceCollectionExtensions
                 slots: sp.GetRequiredService<ProcessSlots>());
         });
         services.AddSingleton<IWorkerTaskList, JobTaskList>();
+        // The stages of a job's kind: the subtask gate, the integration checks and the final render.
+        services.AddSingleton<ICommandRunner, ProcessCommandRunner>();
+        services.AddSingleton<IStageSource, KindStageSource>();
+        services.AddSingleton<IStageRunner, VerifierStageRunner>();
+        services.AddSingleton<MediaProbe>();
+        services.AddSingleton<ContactSheet>();
+        services.AddSingleton<CheckPipeline>();
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
             workers: sp.GetRequiredService<WorkerRegistry>(),
@@ -215,7 +224,11 @@ public static partial class ServiceCollectionExtensions
                 webResearcher: sp.GetRequiredService<IWebResearcher>(),
                 health: sp.GetRequiredService<IWorkerHealth>(),
                 recorder: sp.GetRequiredService<ToolCallRecorder>(),
-                behindNotifier: sp.GetRequiredService<RemoteBehindNotifier>());
+                behindNotifier: sp.GetRequiredService<RemoteBehindNotifier>(),
+                checks: sp.GetRequiredService<CheckPipeline>(),
+                probe: sp.GetRequiredService<MediaProbe>(),
+                artifacts: sp.GetRequiredService<ArtifactStore>(),
+                stageRunner: sp.GetRequiredService<IStageRunner>());
         });
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();

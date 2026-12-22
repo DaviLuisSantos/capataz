@@ -1,6 +1,9 @@
+using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -88,6 +91,10 @@ public sealed class JobRunner
         IWorkerHealth health,
         ToolCallRecorder recorder,
         RemoteBehindNotifier behindNotifier,
+        CheckPipeline checks,
+        MediaProbe probe,
+        ArtifactStore artifacts,
+        IStageRunner stageRunner,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null)
     {
@@ -129,7 +136,10 @@ public sealed class JobRunner
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 verifier, ender, options),
-            new JobAutoMerger(eventLog, store, merger, projects, logger));
+            new JobAutoMerger(eventLog, store, merger, projects, logger),
+            new CheckStep(checks, repairs.RepairAsync, options),
+            new FinalRender(checks, probe, artifacts, stageRunner, store, repairs.RepairAsync, options),
+            ender);
         raceFinisher = new RaceFinisher(
             eventLog, finisher, verifier, worktrees, store, options, critic, tieJudge, paths, logger);
     }
@@ -284,8 +294,9 @@ public sealed class JobRunner
     }
 
     /// <summary>
-    /// Why the job's test or build command cannot start (its program is not on PATH nor in the repository); null when both
-    /// can, when the check is off, or for a job that verifies nothing (a question, a plan only).
+    /// Why the job's test or build command cannot start (its program is not on PATH nor in the repository), or a program a
+    /// motion job's stages need is missing; null when all can, when the check is off, or for a job that verifies nothing (a
+    /// question, a plan only).
     /// </summary>
     private string? CommandNotFoundReason(JobCreated job)
     {
@@ -297,6 +308,15 @@ public sealed class JobRunner
                 continue;
             if (Processes.CommandCheck.MissingProgram(command, job.RepoPath) is { } program)
                 return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {command})";
+        }
+
+        if (JobKinds.Normalize(job.Kind) != JobKinds.Motion)
+            return null;
+        var media = options.Value.Media;
+        foreach (var (kind, program) in new[] { ("probe", media.FfprobePath), ("media", media.FfmpegPath), ("render", "npx") })
+        {
+            if (Processes.ExecutableResolver.Resolve(program) is null)
+                return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {program})";
         }
         return null;
     }

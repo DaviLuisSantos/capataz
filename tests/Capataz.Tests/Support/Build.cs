@@ -9,9 +9,11 @@ using Capataz.Core.Config;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
+using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Projects;
 using Capataz.Core.Routing;
 using Capataz.Core.Stats;
@@ -52,6 +54,29 @@ internal static class Build
         ArtifactCollector? collector = null) =>
         new(new Verifier(worktrees), worktrees, store, options ?? Options.Create(new CapatazOptions()), paths,
             kinds ?? new KindRegistry(), collector ?? ArtifactCollector(paths, store, options));
+
+    public static VerifierStageRunner StageRunner(WorktreeManager worktrees, DataPaths paths) =>
+        new(new Verifier(worktrees), worktrees, paths);
+
+    public static MediaProbe MediaProbe(IOptions<CapatazOptions>? options = null, ICommandRunner? commands = null) =>
+        new(commands ?? new ProcessCommandRunner(), options ?? Options.Create(new CapatazOptions()));
+
+    public static ContactSheet ContactSheet(IOptions<CapatazOptions>? options = null, ICommandRunner? commands = null) =>
+        new(commands ?? new ProcessCommandRunner(), options ?? Options.Create(new CapatazOptions()));
+
+    public static CheckPipeline CheckPipeline(
+        IEventStore store,
+        DataPaths paths,
+        WorktreeManager worktrees,
+        IOptions<CapatazOptions>? options = null,
+        IKindRegistry? kinds = null,
+        IStageSource? source = null,
+        IStageRunner? runner = null)
+    {
+        options ??= Options.Create(new CapatazOptions());
+        return new(kinds ?? new KindRegistry(), source ?? new KindStageSource(options), runner ?? StageRunner(worktrees, paths),
+            ArtifactCollector(paths, store, options), store, options);
+    }
 
     public static JobScheduler JobScheduler(
         ISubtaskRunner runner,
@@ -130,7 +155,11 @@ internal static class Build
         IMemorySearch? memorySearch = null,
         IEpisodeStore? episodes = null,
         IWorkspaceStore? workspaces = null,
-        RemoteBehindNotifier? behindNotifier = null) =>
+        RemoteBehindNotifier? behindNotifier = null,
+        CheckPipeline? checks = null,
+        MediaProbe? probe = null,
+        ArtifactStore? artifacts = null,
+        IStageRunner? stageRunner = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -164,7 +193,11 @@ internal static class Build
             webResearcher: webResearcher!,
             health: health!,
             recorder: recorder!,
-            behindNotifier: behindNotifier!);
+            behindNotifier: behindNotifier!,
+            checks: checks ?? CheckPipeline(store, paths, worktrees, options, runner: stageRunner),
+            probe: probe ?? MediaProbe(options),
+            artifacts: artifacts ?? ArtifactStore(paths, store, options),
+            stageRunner: stageRunner ?? StageRunner(worktrees, paths));
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

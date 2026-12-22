@@ -261,6 +261,30 @@ A job request takes a `kind` (`code`, the default, `motion` or `document`): `--k
 file the job stored (name, role, type and size); `--save <dir>` also downloads the `final` ones into that folder.
 `capataz_get_job` lists them too (name, role, type, size and id).
 
+## Check stages
+
+A kind can ask for stages beyond the job's test command. A `code` job has none: it runs no stage and writes no `check.*`
+event. A `motion` job takes its stages from the engine (`engine` in `.capataz.json`, else `hyperframes` or `remotion` in
+`package.json`) and from `timeline.json`, both read at the commit being checked; when either is missing or invalid, a
+single blocking `setup` stage fails saying what is wrong. With `Capataz:ValidateCommands`, a `motion` job also stops before
+the lead when `npx`, `Capataz:Media:FfmpegPath` or `Capataz:Media:FfprobePath` cannot be found.
+
+Each stage runs in a clean worktree of the commit and writes `check.started` and `check.finished`, with its findings
+(`blocking`, `warning` or `note`) and the files it collected. It passes when the command exits with 0 and no finding is
+`blocking`; the first blocking stage that fails stops the ones after it.
+
+- **`subtask`**: the commands of these stages are the check of a subtask that has no build command.
+- **`integration`**: run once the test command accepts the integration commit, before the review result counts. Blocking
+  findings go to a repair and the stages run again, up to `Capataz:Checks:MaxRepairRounds` (default `3`) repairs. The
+  review then looks at the repaired commit; the test command is not run again on it.
+- **`final`**: run after the review and before the auto-merge. The videos they produce are inspected with `ffprobe` and
+  `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). A failure
+  gets one repair and one more render (none with `MaxRepairRounds` `0`), and the same commit is not rendered twice.
+
+A job whose `integration` or `final` stages still fail ends as `job.failed` with `failureKind: "needs_human"` and the last
+findings. When a stage needed a repair, `integrationCommit` of the completed job is the repaired commit; a repair of the
+`final` stages does not run the earlier stages or the review again.
+
 ## Repository memory
 
 The lead and every subtask get the same "Repository memory" block, chosen once per job from what earlier jobs learned
