@@ -309,7 +309,8 @@ A visual review never fails a job by not happening. The job completes with `unve
   sheet could not be built, or the provider failed (`visual.finished` says why in `skipped`);
 - no `geometry` stage passed: the approval of a model alone verifies nothing.
 
-This flag does not by itself hold the auto-merge of the project.
+A job that ends this way is never merged automatically: `job.auto_merge` is written as skipped, with the reason
+"the visuals were not verified".
 
 ## Repository memory
 

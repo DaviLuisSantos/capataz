@@ -1,10 +1,12 @@
 using Capataz.Core;
+using Capataz.Core.Api;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
+using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
@@ -70,10 +72,24 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         Assert.Empty(_repair.Calls);
     }
 
-    private async Task<List<TaskEvent>> RunJobAsync(string kind)
+    [Fact]
+    public async Task A_tested_job_whose_visuals_were_not_verified_is_not_merged_on_its_own()
+    {
+        var projects = new ProjectStore(_paths, _worktrees);
+        await projects.SaveAutoMergeAsync(_repo.Path, true);
+
+        var events = await RunJobAsync("motion", "git --version", projects);
+
+        var merge = Assert.Single(events, e => e.Type == JobEventTypes.JobAutoMerge).GetPayload<JobAutoMerged>();
+        Assert.Equal(MergeStatuses.Skipped, merge.Status);
+        Assert.Contains("the visuals were not verified", merge.Message);
+    }
+
+    private async Task<List<TaskEvent>> RunJobAsync(string kind, string? testCommand = null, ProjectStore? projects = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
+        var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind)
+            { TestCommand = testCommand };
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
         // The programs a motion job needs are not expected on the machine of the tests.
@@ -87,7 +103,8 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
             new JobVerifier(new Verifier(_worktrees), _worktrees, _store, options, _paths),
             _repair, _worktrees, _paths, critic: new SilentCritic(),
             checks: Build.CheckPipeline(_store, _paths, _worktrees, options, source: stages, runner: stages),
-            stageRunner: stages, visualCritic: _visual);
+            stageRunner: stages, visualCritic: _visual,
+            merger: projects is null ? null : new BranchMerger(new GitClient()), projects: projects);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
         return [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];

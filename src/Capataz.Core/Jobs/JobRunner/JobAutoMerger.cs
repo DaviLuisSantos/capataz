@@ -29,10 +29,13 @@ internal sealed class JobAutoMerger(JobEventLog eventLog, IEventStore store, Bra
                 return;
 
             var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
-            var subtasks = JobProjection.Fold(events, DateTimeOffset.UtcNow).Subtasks
+            var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+            var subtasks = state.Subtasks
                 .Where(s => completed.Contains(s.Id))
                 .ToList();
             held = string.IsNullOrWhiteSpace(job.TestCommand) ? "nothing was tested"
+                // An approval by the visual critic alone, or no visual review at all, is not a verification.
+                : state.Visual?.Unverified == true ? "the visuals were not verified"
                 : subtasks.Any(s => s.Partial is not null) ? "the delivery is partial"
                 : subtasks.Any(s => s.Warning == WorkerFailures.StepLimitWarning) ? "a worker hit the step limit"
                 : held;
