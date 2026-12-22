@@ -13,6 +13,10 @@ public static class MimeSniffer
         if (head.StartsWith("%PDF-"u8)) return "application/pdf";
         if (head.StartsWith("OggS"u8)) return "audio/ogg";
 
+        if (head.StartsWith((ReadOnlySpan<byte>)[0x00, 0x01, 0x00, 0x00]) || head.StartsWith("true"u8)) return "font/ttf";
+        if (head.StartsWith("OTTO"u8)) return "font/otf";
+        if (head.StartsWith("wOF2"u8)) return "font/woff2";
+
         if (head.Length >= 12 && head.StartsWith("RIFF"u8))
         {
             var form = head.Slice(8, 4);
@@ -25,6 +29,7 @@ public static class MimeSniffer
         {
             var brand = head.Slice(8, 4);
             if (brand.SequenceEqual("qt  "u8)) return "video/quicktime";
+            if (brand.SequenceEqual("M4A "u8)) return "audio/mp4";
             if (brand.StartsWith("iso"u8) || brand.StartsWith("mp4"u8) || brand.StartsWith("avc"u8)
                 || brand.SequenceEqual("M4V "u8) || brand.SequenceEqual("dash"u8))
                 return "video/mp4";
