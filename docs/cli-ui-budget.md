@@ -43,6 +43,7 @@ which runs the tests and publishes them as a pre-release.
 | `review <id> <correct\|wrong\|partial> [--note <text>]` | Record your check of an approved job (also `certo`, `errado`, `parcial`); see "False green" under Telemetry |
 | `stats [--from --to]`, `budget` | Cost by role and worker, approval rate, routes; this month's budget |
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
+| `stats --timing <jobId> [--json]` | Time each phase of a job took |
 | `stats --trajectory [--from --to]` | How the early-escalation rule would have fired on past runs (see "Trajectory early escalation") |
 | `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |

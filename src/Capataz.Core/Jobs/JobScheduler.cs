@@ -204,9 +204,13 @@ public sealed class JobScheduler(
                         DependencyReports: DependencyReportsFor(s, byId, reports),
                         ProjectContext: projectContext);
                     var count = plan.Subtasks.Count;
+                    // What the dependencies change is stale at the base commit.
+                    var staleFiles = TransitiveDependencies(s, byId)
+                        .SelectMany(d => byId[d].Files ?? [])
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
                     
                     await _taskList.UpdateProgressAsync(jobId, id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
-                    running[StartAsync(request, job, () => count, repoMap, ct)] = id;
+                    running[StartAsync(request, job, () => count, repoMap, staleFiles, ct)] = id;
                 }
             }
 
@@ -300,7 +304,8 @@ public sealed class JobScheduler(
             ReproTest: job.ReproTest,
             Memory: memory,
             ProjectContext: projectContext);
-        handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, cts.Token);
+        // Only roots start early: nothing they read is stale.
+        handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, new HashSet<string>(), cts.Token);
         return handle;
     }
 
@@ -400,7 +405,8 @@ public sealed class JobScheduler(
     }
 
     private async Task<Attempt> StartAsync(
-        SubtaskRunRequest request, JobCreated job, Func<int> subtaskCount, string? repoMap, CancellationToken ct)
+        SubtaskRunRequest request, JobCreated job, Func<int> subtaskCount, string? repoMap, IReadOnlySet<string> staleFiles,
+        CancellationToken ct)
     {
         try
         {
@@ -453,10 +459,13 @@ public sealed class JobScheduler(
                     request = request with { Handoff = handoff };
             }
 
+            // Only the run gets the packet: a repair works on a changed branch, where the copied contents are stale.
+            var packet = await BuildContextPacketAsync(request, staleFiles, repoMap, ct).ConfigureAwait(false);
+
             SubtaskOutcome outcome;
             while (true)
             {
-                outcome = await RunReservedAsync(request, ct).ConfigureAwait(false);
+                outcome = await RunReservedAsync(WithContextPacket(request, job, packet), ct).ConfigureAwait(false);
                 if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
@@ -512,6 +521,36 @@ public sealed class JobScheduler(
         {
             return new Attempt(null, ex.Message);
         }
+    }
+
+    /// <summary>The files of the subtask at the base commit, for its prompt; null for a question or when there is none.</summary>
+    private async Task<string?> BuildContextPacketAsync(
+        SubtaskRunRequest request, IReadOnlySet<string> staleFiles, string? repoMap, CancellationToken ct)
+    {
+        if (request.Question || !_options.ContextPacket.Enabled)
+            return null;
+        try
+        {
+            return await ContextPacket.BuildAsync(
+                    request.Subtask, ContextPacket.GitReader(request.RepoPath, request.BaseCommit), staleFiles, repoMap,
+                    _options.ContextPacket, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Without the packet the worker reads the files itself.
+            return null;
+        }
+    }
+
+    /// <summary>The request with the packet, unless the prompt would no longer fit the window of its worker.</summary>
+    private SubtaskRunRequest WithContextPacket(SubtaskRunRequest request, JobCreated job, string? packet)
+    {
+        if (packet is null)
+            return request;
+        var full = request with { ContextPacket = packet };
+        var tokens = Math.Max(job.PromptTokens ?? 0, TokenEstimator.Estimate(SubtaskPrompt.Build(full), _context.CharsPerToken));
+        return WorkerTooSmall(full.Subtask.Worker, tokens) ? request : full;
     }
 
     /// <summary>

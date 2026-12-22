@@ -306,6 +306,41 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public async Task The_second_round_resumes_the_session_of_the_first()
+    {
+        using var dir = new TempDir("capataz-claude-resume");
+        const string result = "{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s-1\"}";
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.cmd");
+            await File.WriteAllTextAsync(exe,
+                $"@echo off\r\necho %*>>\"%~dp0args.txt\"\r\nmore >>\"%~dp0stdin.txt\"\r\necho {result}\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.sh");
+            await File.WriteAllTextAsync(exe,
+                $"#!/bin/sh\necho \"$@\" >>\"$(dirname \"$0\")/args.txt\"\ncat >>\"$(dirname \"$0\")/stdin.txt\"\necho '{result}'\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var work = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe });
+        var kept = new WorkerSettings(KeepSession: true);
+        Task<WorkerResult> Run(string prompt, WorkerSettings settings) => worker.RunAsync(
+            work, prompt, TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, settings);
+
+        Assert.True(worker.CanResume(kept));
+        var first = await Run("Fix the slug", kept);
+        await Run("The build failed", kept with { ResumeSession = first.SessionId });
+
+        var runs = (await File.ReadAllLinesAsync(Path.Combine(dir.Path, "args.txt"))).Select(l => l.Replace("\"", "")).ToArray();
+        Assert.DoesNotContain("--resume", runs[0]);
+        Assert.Contains("--resume s-1 --fork-session", runs[1]);
+        Assert.Contains("The build failed", await File.ReadAllTextAsync(Path.Combine(dir.Path, "stdin.txt")));
+    }
+
+    [Fact]
     public void Parse_reads_the_session_id()
     {
         Assert.Equal("s-1", ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok","session_id":"s-1"}""").SessionId);

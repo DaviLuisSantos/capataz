@@ -49,6 +49,14 @@ public static class SubtaskPrompt
             foreach (var file in s.Files)
                 sb.AppendLine($"- {file}");
         }
+        if (!string.IsNullOrWhiteSpace(request.ContextPacket))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Files already read for you");
+            sb.AppendLine("Contents at the commit you start from, with line numbers. Do not read these files again: start editing.");
+            sb.AppendLine();
+            sb.AppendLine(request.ContextPacket.TrimEnd());
+        }
         if (!string.IsNullOrWhiteSpace(request.Handoff))
         {
             sb.AppendLine();

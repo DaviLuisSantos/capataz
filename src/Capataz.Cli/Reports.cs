@@ -166,6 +166,15 @@ public static class Reports
             w.WriteLine(Texts.T("cli-reports.reports.bandit", ("value", lambda.ToString("0.###", CultureInfo.InvariantCulture))));
     }
 
+    public static void WriteTiming(TextWriter w, TimingReport r)
+    {
+        static string Clock(long ms) => $"{ms / 60000:00}:{ms / 1000 % 60:00}";
+        foreach (var p in r.Phases)
+            w.WriteLine(Texts.T("cli-reports.timing.row", ("phase", p.Phase.PadRight(8)), ("time", Clock(p.Ms)), ("count", p.Count)));
+        w.WriteLine(Texts.T("cli-reports.timing.total", ("time", Clock(r.TotalMs))));
+        w.WriteLine(Texts.T("cli-reports.timing.overlap"));
+    }
+
     public static void WriteStats(TextWriter w, StatsReport r)
     {
         w.WriteLine(Texts.T("cli-reports.reports.stats", ("from", $"{r.From.UtcDateTime:yyyy-MM-dd}"), ("to", $"{r.To.UtcDateTime:yyyy-MM-dd}")));

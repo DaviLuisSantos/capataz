@@ -36,7 +36,7 @@ public sealed class RepairTestGuardTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _repo = await TempGitRepo.CreateAsync();
-        _worktrees = new WorktreeManager(_repo.Git);
+        _worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         _paths = new DataPaths(_data.Path);
         var hub = new TaskEventHub();
         var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()

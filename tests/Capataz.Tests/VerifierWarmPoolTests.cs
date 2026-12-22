@@ -40,7 +40,7 @@ public class VerifierWarmPoolTests : IDisposable
     private string PoolRoot => Path.Combine(_data.Path, "pool");
 
     private Verifier NewVerifier(int maxConcurrentRuns = 1, bool warmPool = true) =>
-        new(new WorktreeManager(_repo.Git))
+        new(new WorktreeManager(_repo.Git, Build.Reaper()))
         {
             WarmPool = warmPool,
             PoolRoot = PoolRoot,
@@ -143,7 +143,7 @@ public class VerifierWarmPoolTests : IDisposable
     public async Task A_failed_install_leaves_no_stamp_so_the_next_run_tries_again()
     {
         var commit = await CommitLockfileAsync("{ \"v\": 1 }");
-        var verifier = new Verifier(new WorktreeManager(_repo.Git))
+        var verifier = new Verifier(new WorktreeManager(_repo.Git, Build.Reaper()))
         {
             WarmPool = true,
             PoolRoot = PoolRoot,

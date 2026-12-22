@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 public static class PlanSchema
 {
     /// <summary>Changes whenever the schema or its meaning changes; part of the key of a reused plan.</summary>
-    public const int Version = 2;
+    public const int Version = 4;
 
     public const int MaxSubtasks = 24;
     public const int MaxDescriptionChars = 8000;
@@ -26,6 +26,7 @@ public static class PlanSchema
     public const int MaxDependsOn = 30;
     public const int MaxDecisions = 30;
     public const int MaxDecisionChars = 1500;
+    public const int MaxContextFiles = 12;
 
     /// <summary>Schema with the worker field left as a free string.</summary>
     public static string Json { get; } = Build(null);
@@ -71,8 +72,9 @@ public static class PlanSchema
                 ["worker"] = worker,
                 ["verifyAlone"] = new JsonObject { ["type"] = "boolean" },
                 ["decisions"] = StrList(MaxDecisions, MaxDecisionChars),
+                ["contextFiles"] = StrList(MaxContextFiles, MaxPathChars),
             },
-            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone", "decisions"),
+            ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone", "decisions", "contextFiles"),
             ["additionalProperties"] = false,
         };
 
@@ -81,13 +83,14 @@ public static class PlanSchema
         var root = new JsonObject
         {
             ["type"] = "object",
+            // "atomic" comes first: a plan read while it is written needs it before the first subtask.
             ["properties"] = new JsonObject
             {
-                ["summary"] = Str(MaxSummaryChars),
                 ["atomic"] = new JsonObject { ["type"] = "boolean" },
+                ["summary"] = Str(MaxSummaryChars),
                 ["subtasks"] = subtasks,
             },
-            ["required"] = strict ? new JsonArray("summary", "atomic", "subtasks") : new JsonArray("atomic", "subtasks"),
+            ["required"] = strict ? new JsonArray("atomic", "summary", "subtasks") : new JsonArray("atomic", "subtasks"),
             ["additionalProperties"] = false,
         };
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = false });

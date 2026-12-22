@@ -22,9 +22,13 @@ public sealed record ClaudeWorkerOutput(
 public sealed class ClaudeWorker(
     ClaudeWorkerOptions options,
     RateLimitTelemetry telemetry,
-    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker
+    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker, IResumableWorker
 {
     public bool ResumesSessions => options.ResumeSessions;
+
+    // A chat keeps its session through DirectAnswerer; this is the second round of a task, in the same worktree.
+    public bool CanResume(WorkerSettings? settings) =>
+        options.ResumeSessions && settings is { KeepSession: true, ChatMode: false };
 
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;

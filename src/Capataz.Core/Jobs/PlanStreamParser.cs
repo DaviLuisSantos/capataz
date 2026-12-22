@@ -20,6 +20,9 @@ public sealed class PlanStreamParser
     /// <summary>Name of the tool the CLI turns <c>--json-schema</c> into.</summary>
     public const string StructuredOutputTool = "StructuredOutput";
 
+    /// <summary>How a line made by <see cref="DeltaLine"/> starts.</summary>
+    internal const string DeltaLineStart = "{\"type\":\"plan_delta\"";
+
     private readonly StringBuilder _buffer = new();
     private readonly List<char> _stack = [];
     private int _activeBlock = -1;
@@ -48,6 +51,8 @@ public sealed class PlanStreamParser
     /// </summary>
     public IReadOnlyList<Subtask> Feed(string line)
     {
+        if (line?.StartsWith(DeltaLineStart, StringComparison.Ordinal) == true)
+            return FeedJson(DeltaText(line));
         if (string.IsNullOrWhiteSpace(line) || !line.Contains("\"stream_event\"", StringComparison.Ordinal))
             return [];
         string? chunk;
@@ -63,6 +68,41 @@ public sealed class PlanStreamParser
         if (string.IsNullOrEmpty(chunk))
             return [];
         _buffer.Append(chunk);
+        return Scan();
+    }
+
+    /// <summary>
+    /// A piece of a plan streamed as plain text, as a line for <see cref="LeadRequest.OnLine"/>, which <see cref="Feed"/>
+    /// passes to <see cref="FeedJson"/>.
+    /// </summary>
+    public static string DeltaLine(string fragment) => JsonSerializer.Serialize(new { type = "plan_delta", text = fragment });
+
+    private static string DeltaText(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String
+                ? text.GetString()!
+                : "";
+        }
+        catch (JsonException)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>
+    /// Like <see cref="Feed"/> for a lead that streams the plan as plain text (the REST leads): the next piece of the JSON
+    /// itself. One parser reads one answer.
+    /// </summary>
+    public IReadOnlyList<Subtask> FeedJson(string fragment)
+    {
+        if (string.IsNullOrEmpty(fragment))
+            return [];
+        if (Documents == 0)
+            Documents = 1;
+        _buffer.Append(fragment);
         return Scan();
     }
 

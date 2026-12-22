@@ -84,6 +84,26 @@ $task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType 
 curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ```
 
+### Job timing
+
+`GET /jobs/{id}/timing` returns `{ totalMs, phases: [{ phase, ms, count }] }` (`404` for an unknown job), measured
+from the job's events: `prepare`, `plan`, `workers`, `merge`, `verify`, `repair`, `critic`, `repro` and `tail`.
+A phase that did not happen is left out; phases may overlap, so they do not add up to `totalMs`.
+The CLI shows it with `capataz stats --timing <jobId>` (`--json` for the raw report).
+
+### MCP tools
+
+`capataz mcp` offers the job lifecycle as tools. Besides one tool per operation:
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `capataz_create_batch` | `jobs`: 1 to 8 objects with the arguments of `capataz_create_job` | `{ jobs: [{ jobId, status, duplicate }] }`, in order; an invalid item is `{ error }` and the others are still created |
+| `capataz_wait_all` | `jobIds`, `timeoutSeconds?`, `any?` | `{ jobs: [{ jobId, status, isTerminal, branch?, unverified, stat?, answer?, nextStep? }] }`; `any: true` returns when the first job ends; an unknown job is `{ jobId, error }` |
+| `capataz_diff_job` | `jobId`, `stat?`, `files?` | The unified diff; `stat: true` gives only the lines added and removed per file (at most 2000 characters), `files` keeps only those files or folders |
+
+`stat` and `files` are read by the MCP server from the diff of `GET /jobs/{id}/diff`; the HTTP API has no parameter for
+them.
+
 ### Connecting a provider
 
 Used by the Providers page; accepted from this machine only. The key goes to the environment variables the provider
@@ -162,6 +182,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed"), `partial` (see "Partial delivery") |
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
+| `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
 `rejected` (tests failed), `failed`, `cancelled`.
@@ -175,6 +196,12 @@ subtask (branches of subtasks that already succeeded stay for `resume`; a standa
 on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
 survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,
 becomes `task.failed` with reason `interrupted`.
+
+### Job events
+
+| Event | Payload |
+|---|---|
+| `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
 
 ### Memory events
 

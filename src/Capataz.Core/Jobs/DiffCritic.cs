@@ -95,32 +95,95 @@ public sealed class DiffCritic(
         var completion = completions.Find(provider);
         var prompts = BuildPrompts(request, critic.MaxDiffChars, out var unreviewed);
         var started = _time.GetTimestamp();
-        var parts = new List<CriticReview>();
-        for (var i = 0; i < prompts.Count; i++)
+        // The first part goes alone, as a probe: when the provider is out, the others would fail the same way.
+        if (await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false) is not { } first)
+            return null;
+
+        using var gate = new SemaphoreSlim(Math.Max(1, critic.MaxParallelParts));
+        // WhenAll keeps the order of the parts, whatever the order in which they are answered.
+        var later = await Task.WhenAll(prompts.Skip(1).Select(async p =>
         {
-            if (await ReviewPartAsync(request, provider, completion, prompts[i].Prompt, critic, ct).ConfigureAwait(false) is { } part)
-                parts.Add(part);
-            else if (parts.Count == 0)
-                return null; // nothing reviewed so far: the provider is out, and the others would fail the same way
-            else
-                unreviewed = [.. unreviewed, .. prompts[i].Files];
-        }
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return (Review: await ReviewPartAsync(request, provider, completion, p.Prompt, critic, ct).ConfigureAwait(false), p.Files);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        })).ConfigureAwait(false);
+
+        List<CriticReview> parts = [first, .. later.Select(l => l.Review).OfType<CriticReview>()];
+        unreviewed = [.. unreviewed, .. later.Where(l => l.Review is null).SelectMany(l => l.Files)];
         return Merge(parts, unreviewed, provider, (long)_time.GetElapsedTime(started).TotalMilliseconds);
     }
 
-    /// <summary>One call to the provider with one part of the diff; null when it did not run, failed or answered nonsense.</summary>
+    /// <summary>
+    /// The review of one part of the diff: by the provider or, when it is slow or fails, by a reserve called beside it
+    /// (<see cref="HedgeOptions"/>). Null when no call gave a review.
+    /// </summary>
     private async Task<CriticReview?> ReviewPartAsync(
         CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
+    {
+        // Waited for before the hedge: a queue for the slot says nothing about the speed of the provider.
+        var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+        List<Func<CancellationToken, Task<CriticReview?>>> attempts =
+        [
+            async token =>
+            {
+                using (slot)
+                    return await CallPartAsync(request, provider, completion, prompt, critic.Model, critic.Executable, token).ConfigureAwait(false);
+            },
+        ];
+        var hedge = options.Value.Hedge;
+        if (hedge.Enabled)
+        {
+            attempts.AddRange(Reserves(request, provider, critic).Select(reserve => (Func<CancellationToken, Task<CriticReview?>>)(async token =>
+            {
+                if (!await CanRunAsync(reserve, token).ConfigureAwait(false))
+                    return null;
+                using var lease = slots is null ? null : await slots.AcquireAsync(token).ConfigureAwait(false);
+                // The model and the executable of the configuration belong to the configured provider.
+                var configured = string.Equals(reserve, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
+                return await CallPartAsync(request, reserve, completions.Find(reserve), prompt,
+                    configured ? critic.Model : null, configured ? critic.Executable : null, token).ConfigureAwait(false);
+            })));
+        }
+        return await Hedge.RunAsync(attempts, Hedge.DelayOf(hedge), review => review is not null, _time, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The other configured reviewers, in order, that may run beside <paramref name="provider"/>: a paid one only beside
+    /// another paid one, and never one of the family that wrote the change, which speed alone does not justify.
+    /// </summary>
+    private IEnumerable<string> Reserves(CriticRequest request, string provider, CriticOptions critic)
+    {
+        var author = FamilyOf(request.ExecutedWorker, options.Value);
+        return new[] { critic.Provider, critic.FallbackProvider }
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim().ToLowerInvariant())
+            .Distinct()
+            .Where(p => !string.Equals(p, provider, StringComparison.OrdinalIgnoreCase)
+                && (Hedge.IsPaid(provider) || !Hedge.IsPaid(p))
+                && !string.Equals(FamilyOf(p, options.Value), author, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>One call to one provider with one part of the diff; null when it did not run, failed or answered nonsense.</summary>
+    private async Task<CriticReview?> CallPartAsync(
+        CriticRequest request, string provider, ITextCompletion? completion, string prompt, string? model, string? executable,
+        CancellationToken ct)
     {
         var started = _time.GetTimestamp();
         try
         {
-            using var lease = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
             var result = completion is null
                 ? null
                 : await completion.CompleteAsync(
-                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, critic.Model, critic.Executable), ct)
+                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, model, executable), ct)
                     .ConfigureAwait(false);
+            // A cancelled CLI comes back as a failed call, which is not a failure of the provider.
+            ct.ThrowIfCancellationRequested();
             if (result is null || result.NotRun)
             {
                 logger?.LogInformation("DiffCritic skipped: provider '{Provider}' did not run ({Reason}).", provider, result?.Error ?? "not registered");

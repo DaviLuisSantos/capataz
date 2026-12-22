@@ -18,6 +18,7 @@ public static class StatsEndpoints
     {
         app.MapGet("/stats", GetStatsAsync);
         app.MapGet("/stats/advisor", GetAdvisorAsync);
+        app.MapGet("/jobs/{id}/timing", GetTimingAsync);
         app.MapGet("/stats/key-spend", GetKeySpendAsync);
         app.MapGet("/paired/candidates", (string? name, IPairedReportService paired, CancellationToken ct) =>
             paired.CandidatesAsync(string.IsNullOrWhiteSpace(name) ? "conjunto" : name.Trim(), ct));
@@ -54,6 +55,14 @@ public static class StatsEndpoints
         if (!TryParsePeriod(from, to, time, out var start, out var end, out var problem))
             return problem!;
         return Results.Ok(await stats.GetAsync(start, end, ct));
+    }
+
+    private static async Task<IResult> GetTimingAsync(string id, IEventStore store, CancellationToken ct)
+    {
+        var events = await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false);
+        return events.Count == 0
+            ? Results.Problem($"Job '{id}' not found.", statusCode: StatusCodes.Status404NotFound)
+            : Results.Ok(JobTiming.Compute(events));
     }
 
     private static async Task<IResult> GetAdvisorAsync(string? from, string? to, IAdvisorReportService advisor, TimeProvider time, CancellationToken ct)

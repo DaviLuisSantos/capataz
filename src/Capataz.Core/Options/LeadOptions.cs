@@ -40,6 +40,9 @@ public sealed class LeadOptions
     /// </summary>
     public bool ReplanOnMaxTurns { get; set; } = true;
 
+    /// <summary>Plans in one call without tools, with the files a lexical search of the request points to.</summary>
+    public bool LexicalSingleShot { get; set; } = false;
+
     /// <summary>
     /// Reuses the plan of an earlier job with the same request, base commit, workers and lead model instead of calling
     /// the lead again.

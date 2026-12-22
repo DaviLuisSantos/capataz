@@ -21,7 +21,7 @@ public class WorktreeMergeTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         await BranchWithFileAsync(wt, repo, data, "capataz/a", "a.txt", "a\n");
         await BranchWithFileAsync(wt, repo, data, "capataz/integ-src", "b.txt", "b\n");
 
@@ -45,7 +45,7 @@ public class WorktreeMergeTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         await BranchWithFileAsync(wt, repo, data, "capataz/x", "same.txt", "x\n");
         await BranchWithFileAsync(wt, repo, data, "capataz/y", "same.txt", "y\n");
 
@@ -69,7 +69,7 @@ public class WorktreeMergeTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         await BranchWithFileAsync(wt, repo, data, "capataz/a", "a.txt", "a\n");
 
         var path = Path.Combine(data.Path, "again");
@@ -84,7 +84,7 @@ public class WorktreeMergeTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-merge");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         var path = Path.Combine(data.Path, "pool");
         await wt.CreateDetachedWorktreeAsync(repo.Path, path, repo.InitialCommit);
         await File.WriteAllTextAsync(Path.Combine(path, ".testmondata"), "db");

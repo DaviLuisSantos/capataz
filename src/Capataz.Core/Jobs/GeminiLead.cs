@@ -51,6 +51,10 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
         if (handsOver && o.Lead.GeminiFreeTimeoutSeconds > 0)
             seconds = Math.Min(seconds, o.Lead.GeminiFreeTimeoutSeconds);
         var timeout = TimeSpan.FromSeconds(Math.Max(5, seconds));
+        // With StreamPlan the plan is read while the model writes it, so root subtasks start before it ends.
+        Func<string, ValueTask>? onDelta = o.Lead.StreamPlan && request.OnLine is { } onLine
+            ? piece => onLine(PlanStreamParser.DeltaLine(piece))
+            : null;
         var resp = await gemini.GenerateAsync(
             prompt,
             schema,
@@ -58,7 +62,8 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             ct,
             model: model,
             googleSearch: o.Lead.GeminiGoogleSearch,
-            failover: failover).ConfigureAwait(false);
+            failover: failover,
+            onDelta: onDelta).ConfigureAwait(false);
 
         var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, resp.Model ?? model, false, null, Name);
         if (ct.IsCancellationRequested)

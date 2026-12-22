@@ -18,7 +18,7 @@ public sealed record GeminiResponse(
     bool ModelUnavailable = false,
     string? Model = null /* the one that gave this answer, which may not be the one asked for */);
 
-/// <summary>Google Gemini REST API client (<c>generateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
+/// <summary>Google Gemini REST API client (<c>streamGenerateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
 public interface IGeminiClient
 {
     bool IsAvailable { get; }
@@ -33,6 +33,10 @@ public interface IGeminiClient
     /// The free models to try after <paramref name="model"/>, in order; empty = none, null = those of
     /// <see cref="GeminiOptions.FreeModels"/>.
     /// </param>
+    /// <param name="onDelta">
+    /// Receives the text of the answer as it streams, never the thoughts. It gets the pieces of one model only: after a
+    /// model that sent some fails, the next one is not passed on.
+    /// </param>
     Task<GeminiResponse> GenerateAsync(
         string prompt,
         string? jsonSchema,
@@ -41,7 +45,8 @@ public interface IGeminiClient
         string? model = null,
         bool googleSearch = false,
         string? thinkingLevel = null,
-        IReadOnlyList<string>? failover = null);
+        IReadOnlyList<string>? failover = null,
+        Func<string, ValueTask>? onDelta = null);
 }
 
 public sealed class GeminiClient(
@@ -105,7 +110,8 @@ public sealed class GeminiClient(
         string? model = null,
         bool googleSearch = false,
         string? thinkingLevel = null,
-        IReadOnlyList<string>? failover = null)
+        IReadOnlyList<string>? failover = null,
+        Func<string, ValueTask>? onDelta = null)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.Gemini;
@@ -137,6 +143,8 @@ public sealed class GeminiClient(
             TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds)).Ticks, effectiveTimeout.Ticks / 2));
 
         GeminiResponse? lastFailure = null;
+        // Once a model's text was passed on, the text of another would be read as its continuation.
+        var passedOn = false;
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -157,9 +165,16 @@ public sealed class GeminiClient(
                 return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
                     $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
 
+            Func<string, ValueTask>? forward = onDelta is null || passedOn
+                ? null
+                : piece =>
+                {
+                    passedOn = true;
+                    return onDelta(piece);
+                };
             var attempt = await SendSingleAsync(
                 baseUrl, apiKey, o, candidate, prompt, jsonSchema, googleSearch, thinkingLevel,
-                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, ct).ConfigureAwait(false)
+                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, forward, ct).ConfigureAwait(false)
                 with { Model = candidate };
 
             if (attempt.Error is null)
@@ -209,8 +224,10 @@ public sealed class GeminiClient(
         int estimatedInputTokens,
         TimeSpan effectiveTimeout,
         long started,
+        Func<string, ValueTask>? onDelta,
         CancellationToken ct)
     {
+        using var limits = new StreamLimits(effectiveTimeout, o.FirstTokenTimeoutSeconds, _time, ct);
         try
         {
             var payload = new Dictionary<string, object?>
@@ -240,24 +257,40 @@ public sealed class GeminiClient(
                 generationConfig["responseMimeType"] = "application/json";
                 generationConfig["responseJsonSchema"] = schemaDoc.RootElement.Clone();
             }
+            var thinkingConfig = new Dictionary<string, object?>();
             if (Clean(thinkingLevel) is { } level)
-                generationConfig["thinkingConfig"] = new { thinkingLevel = level };
+                thinkingConfig["thinkingLevel"] = level;
+            // The thought summaries are the only sign of life of a model that thinks before it writes.
+            if (o.FirstTokenTimeoutSeconds > 0 && SummarizesThoughts(effectiveModel))
+                thinkingConfig["includeThoughts"] = true;
+            if (thinkingConfig.Count > 0)
+                generationConfig["thinkingConfig"] = thinkingConfig;
             if (generationConfig.Count > 0)
                 payload["generationConfig"] = generationConfig;
 
             var jsonBody = JsonSerializer.Serialize(payload);
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(effectiveTimeout);
-
-            var endpoint = $"{baseUrl}/models/{Uri.EscapeDataString(effectiveModel)}:generateContent";
+            var endpoint = $"{baseUrl}/models/{Uri.EscapeDataString(effectiveModel)}:streamGenerateContent?alt=sse";
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
                 Content = new StringContent(jsonBody, Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("x-goog-api-key", apiKey);
 
-            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limits.Token).ConfigureAwait(false);
+            string? body;
+            if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
+            {
+                body = await ReadStreamAsync(resp, limits, onDelta).ConfigureAwait(false);
+                if (body is null)
+                    return new GeminiResponse(null, null, null, ElapsedMs(started), [], "gemini returned an incomplete stream",
+                        ModelUnavailable: true);
+            }
+            else
+            {
+                // An error, or a server that answers in one piece.
+                limits.TokenArrived();
+                body = await resp.Content.ReadAsStringAsync(limits.Token).ConfigureAwait(false);
+            }
             var elapsed = ElapsedMs(started);
 
             if (!resp.IsSuccessStatusCode)
@@ -284,13 +317,97 @@ public sealed class GeminiClient(
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
-                $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s", ModelUnavailable: true);
+                limits.NoFirstToken
+                    ? $"gemini timed out: no first token in {o.FirstTokenTimeoutSeconds}s"
+                    : $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s", ModelUnavailable: true);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}",
                 ModelUnavailable: ex is HttpRequestException or IOException);
         }
+    }
+
+    /// <summary>Gemini 3 and later always think and can stream a summary of it; older ones and gemma may refuse the option.</summary>
+    private static bool SummarizesThoughts(string model) =>
+        model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)
+        && !model.StartsWith("gemini-1", StringComparison.OrdinalIgnoreCase)
+        && !model.StartsWith("gemini-2", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Puts the chunks of a streamed answer together in the shape of a <c>generateContent</c> body: the text without the
+    /// thoughts, every grounding source and the last usage. Null when the stream ended before the model did.
+    /// </summary>
+    private static async Task<string?> ReadStreamAsync(
+        HttpResponseMessage response, StreamLimits limits, Func<string, ValueTask>? onDelta)
+    {
+        var text = new StringBuilder();
+        var sources = new List<JsonElement>();
+        JsonElement? usage = null;
+        var ended = false;
+        await foreach (var data in ServerSentEvents.DataAsync(response, limits.Token).ConfigureAwait(false))
+        {
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(data);
+            }
+            catch (JsonException)
+            {
+                return data; // read, and refused, like any other unreadable body
+            }
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+                    return data;
+                // Each chunk has the usage so far, so the last one has it all.
+                if (root.TryGetProperty("usageMetadata", out var u) && u.ValueKind == JsonValueKind.Object)
+                    usage = u.Clone();
+                // A blocked prompt gets no candidate, and nothing after it.
+                ended |= root.TryGetProperty("promptFeedback", out var feedback) && feedback.ValueKind == JsonValueKind.Object
+                    && feedback.TryGetProperty("blockReason", out _);
+                if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array
+                    || candidates.GetArrayLength() == 0 || candidates[0].ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var candidate = candidates[0];
+                ended |= candidate.TryGetProperty("finishReason", out var reason) && reason.ValueKind == JsonValueKind.String;
+                if (candidate.TryGetProperty("groundingMetadata", out var grounding) && grounding.ValueKind == JsonValueKind.Object
+                    && grounding.TryGetProperty("groundingChunks", out var chunks) && chunks.ValueKind == JsonValueKind.Array)
+                    sources.AddRange(chunks.EnumerateArray().Select(c => c.Clone()));
+                if (!candidate.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Object
+                    || !content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+                    continue;
+                foreach (var part in parts.EnumerateArray())
+                {
+                    if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("text", out var t)
+                        || t.ValueKind != JsonValueKind.String || t.GetString() is not { Length: > 0 } piece)
+                        continue;
+                    limits.TokenArrived();
+                    if (part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True)
+                        continue;
+                    text.Append(piece);
+                    if (onDelta is not null)
+                        await onDelta(piece).ConfigureAwait(false);
+                }
+            }
+        }
+
+        if (!ended)
+            return null;
+        return JsonSerializer.Serialize(new
+        {
+            candidates = new[]
+            {
+                new
+                {
+                    content = new { role = "model", parts = new[] { new { text = text.ToString() } } },
+                    groundingMetadata = new { groundingChunks = sources },
+                },
+            },
+            usageMetadata = usage,
+        });
     }
 
     /// <summary>This model cannot answer now (not served, overloaded, down), while another one of the same key may.</summary>
@@ -327,7 +444,14 @@ public sealed class GeminiClient(
                 return new GeminiResponse(null, null, null, elapsedMs, [], "gemini returned non-object JSON");
 
             if (ExtractApiError(root) is { } errMsg)
-                return new GeminiResponse(null, null, null, elapsedMs, [], $"gemini error: {errMsg}");
+            {
+                // A failure after a stream started comes as a chunk, with HTTP 200: its code says what the status would.
+                var code = root.GetProperty("error") is { ValueKind: JsonValueKind.Object } error ? (int)GetLong(error, "code") : 0;
+                var daily = code == 429 && IsDailyQuotaError(body, errMsg);
+                return new GeminiResponse(null, null, null, elapsedMs, [],
+                    code > 0 ? $"gemini HTTP {code}: {errMsg}" : $"gemini error: {errMsg}",
+                    RateLimited: code == 429, DailyQuotaExhausted: daily, ModelUnavailable: IsModelUnavailable(code));
+            }
 
             TokenUsage? tokens = null;
             decimal? costUsd = null;

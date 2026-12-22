@@ -3,6 +3,7 @@ using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Core.Tasks;
+using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -40,7 +41,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.Branch,
                 subtask.Title,
                 request.Model,
-                request.Effort),
+                request.Effort,
+                await CheckCommandAsync(request).ConfigureAwait(false)),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         // A question answers someone waiting at the screen: it goes ahead of batch work.
         queue.Enqueue(taskId, WorkerPrompts.IsReadOnly(prompt) ? TaskPriority.Interactive : TaskPriority.Batch);
@@ -54,6 +56,21 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
             Report = WorkerStatus.Parse(state.WorkerResult?.FinalMessage).Message,
             ChangedFiles = state.Changes?.Files,
         };
+    }
+
+    /// <summary>
+    /// The compile check of a subtask without a build command of its own (<see cref="CapatazOptions.VerifyOnlyAtEnd"/>),
+    /// from the job's commands; null for a question and for a subtask that does not compile alone. Whether it runs is up
+    /// to <see cref="RepairOptions.WarmCompileCheck"/>, read by the orchestrator.
+    /// </summary>
+    private async Task<string?> CheckCommandAsync(SubtaskRunRequest request)
+    {
+        if (request.Question || !request.Subtask.VerifyAlone || !string.IsNullOrWhiteSpace(request.BuildCommand))
+            return null;
+        var events = await store.ReadAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
+        return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is { } job
+            ? CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand)
+            : null;
     }
 
     private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)

@@ -71,7 +71,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         // Worktrees are gone, the branch stays, the main checkout is untouched.
         Assert.False(Directory.Exists(_factory.Paths.TaskWorktree(created.Id)));
         Assert.False(Directory.Exists(_factory.Paths.VerifyWorktree(created.Id)));
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         Assert.True(await wt.BranchExistsAsync(repo.Path, task.Branch));
         Assert.False(File.Exists(Path.Combine(repo.Path, "FAKE_WORKER.txt")));
 
@@ -135,7 +135,7 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         var task = await _client.WaitForTerminalAsync(created.Id);
         Assert.Equal("cancelled", task.Status);
         Assert.False(Directory.Exists(_factory.Paths.TaskWorktree(created.Id)));
-        Assert.True(await new WorktreeManager(repo.Git).BranchExistsAsync(repo.Path, task.Branch));
+        Assert.True(await new WorktreeManager(repo.Git, Build.Reaper()).BranchExistsAsync(repo.Path, task.Branch));
 
         var again = await _client.PostAsync($"/tasks/{created.Id}/cancel", null);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);

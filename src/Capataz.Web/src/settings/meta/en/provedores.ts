@@ -479,4 +479,6 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Process idle time',
     description: 'How long a warm process stays alive while unused.',
   },
+  'Gemini.FirstTokenTimeoutSeconds': { group: 'Limits', label: 'Wait for the first token', description: 'How long a call waits for the first piece of the answer before trying something else; 0 = no limit of its own.' },
+  'OpenRouter.FirstTokenTimeoutSeconds': { group: 'Limits', label: 'Wait for the first token', description: 'How long a call waits for the first piece of the answer before trying something else; 0 = no limit of its own.' },
 };

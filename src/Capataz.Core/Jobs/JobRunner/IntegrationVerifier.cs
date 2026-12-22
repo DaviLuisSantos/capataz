@@ -12,8 +12,13 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
     /// <param name="priorVerification">
     /// A run of the test command already made (a race winner's); reused when the integration commit is that same commit.
     /// </param>
+    /// <param name="onRejected">
+    /// Awaited as soon as the commit is not accepted as it is, before any repair and any terminal event: whatever else runs on
+    /// that commit must stop there. May be called more than once.
+    /// </param>
     internal async Task<string?> VerifyAsync(
-        JobDelivery delivery, IntegratedCommit integrated, VerifiedCommit? priorVerification, CancellationToken ct, CancellationToken shutdown)
+        JobDelivery delivery, IntegratedCommit integrated, VerifiedCommit? priorVerification, CancellationToken ct, CancellationToken shutdown,
+        Func<Task>? onRejected = null)
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         var (branch, commit) = integrated;
@@ -43,7 +48,10 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
                 verifyCommand = focusedCommand;
             }
         }
-        if (verification?.Cancelled == true || ct.IsCancellationRequested)
+        var cancelled = verification?.Cancelled == true || ct.IsCancellationRequested;
+        if (onRejected is not null && (cancelled || verification is not { Passed: true }))
+            await onRejected().ConfigureAwait(false);
+        if (cancelled)
         {
             await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
             return null;
@@ -102,7 +110,10 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         {
             var ownCommand = TestProtection.OwnTestCommand(testCommand, overlay);
             var own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
-            if (own.Cancelled || ct.IsCancellationRequested)
+            var ownCancelled = own.Cancelled || ct.IsCancellationRequested;
+            if (onRejected is not null && (ownCancelled || !own.Passed))
+                await onRejected().ConfigureAwait(false);
+            if (ownCancelled)
             {
                 await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
                 return null;

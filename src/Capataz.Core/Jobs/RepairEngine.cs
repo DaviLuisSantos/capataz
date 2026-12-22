@@ -315,8 +315,9 @@ public sealed class RepairEngine(
         {
             return null;
         }
-        var command = FixCommands.Resolve(request.RepoPath, repoConfig, o.Repair, request.ChangedFiles);
-        if (command is null)
+        var command = FixCommands.Resolve(request.RepoPath, repoConfig, o.Repair, request.ChangedFiles, out var autoDetected);
+        // The autodetected dotnet format only fixes style; the repository's own command runs for any failure.
+        if (command is null || (autoDetected && !FixCommands.LogAsksForFormat(request.FailureOutputTail)))
             return null;
 
         using var span = CapatazTelemetry.StartRepair(request.JobId, request.SubtaskId, target, 0, 1, FixCommands.WorkerName);

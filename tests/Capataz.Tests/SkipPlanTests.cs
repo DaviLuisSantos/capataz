@@ -85,7 +85,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         Assert.Empty(plan.AddedDependencies);
 
         Assert.NotNull(job.IntegrationBranch);
-        Assert.True(await new WorktreeManager(repo.Git).BranchExistsAsync(repo.Path, job.IntegrationBranch!));
+        Assert.True(await new WorktreeManager(repo.Git, Build.Reaper()).BranchExistsAsync(repo.Path, job.IntegrationBranch!));
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public class SkipPlanTests : IClassFixture<SkipPlanTests.Host>
         var created = await CreateAsync(repo.Path, "fake-a");
         await _client.ReadJobEventsAsync(created.Id);
         var job = await _client.GetJobAsync(created.Id);
-        var git = new WorktreeManager(repo.Git);
+        var git = new WorktreeManager(repo.Git, Build.Reaper());
         var subtaskBranch = JobScheduler.BranchName(created.Id, "main");
         Assert.True(await git.BranchExistsAsync(repo.Path, job.IntegrationBranch!));
         Assert.True(await git.BranchExistsAsync(repo.Path, subtaskBranch));

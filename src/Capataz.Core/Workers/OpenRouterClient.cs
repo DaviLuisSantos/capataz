@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Capataz.Core.Api;
 using Microsoft.Extensions.Options;
@@ -24,7 +26,13 @@ public interface IOpenRouterClient
     string Model { get; }
 
     /// <summary>With <paramref name="model"/>, that one is tried first and then the rest of the list.</summary>
-    Task<OpenRouterResponse> ChatAsync(string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null);
+    /// <param name="onDelta">
+    /// Receives the text of the answer as it streams, never the reasoning. It gets the pieces of one model only: after a
+    /// model that sent some fails, the next one is not passed on.
+    /// </param>
+    Task<OpenRouterResponse> ChatAsync(
+        string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+        Func<string, ValueTask>? onDelta = null);
 }
 
 /// <summary>OpenRouter chat completions client, failing over through the configured (free) models.</summary>
@@ -50,7 +58,8 @@ public sealed partial class OpenRouterClient(
     public string Model => Candidates(null)[0];
 
     public async Task<OpenRouterResponse> ChatAsync(
-        string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+        string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+        Func<string, ValueTask>? onDelta = null)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.OpenRouter;
@@ -82,6 +91,8 @@ public sealed partial class OpenRouterClient(
         string? lastError = null;
         // A daily 429 takes out only the model that got it: others, and the free router, may still answer after it.
         var candidates = Candidates(model).ToList();
+        // Once a model's text was passed on, the text of another would be read as its continuation.
+        var passedOn = false;
 
         foreach (var candidate in candidates)
         {
@@ -112,9 +123,26 @@ public sealed partial class OpenRouterClient(
                     lastModel, started, exhausted: true);
 
             lastModel = candidate;
-            var attempt = await SendAsync(
-                $"{baseUrl}/chat/completions", apiKey, candidate, prompt, jsonSchema,
-                remaining < perAttempt ? remaining : perAttempt, ct).ConfigureAwait(false);
+            Attempt attempt;
+            Func<string, ValueTask>? forward = onDelta is null || passedOn
+                ? null
+                : piece =>
+                {
+                    passedOn = true;
+                    return onDelta(piece);
+                };
+            try
+            {
+                attempt = await SendAsync(
+                    $"{baseUrl}/chat/completions", apiKey, candidate, prompt, jsonSchema,
+                    remaining < perAttempt ? remaining : perAttempt, forward, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+            {
+                // A call given up on (another provider answered first) was sent, and counts like the others.
+                freeQuota.RecordAttempt("openrouter", candidate, 0, rateLimited: false, dailyExhausted: false);
+                throw;
+            }
 
             // Every free-model attempt counts toward the account's daily allowance, including 429s.
             if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
@@ -234,25 +262,27 @@ public sealed partial class OpenRouterClient(
 
     private async Task<Attempt> SendAsync(
         string endpoint, string apiKey, string model, string prompt, string? schema,
-        TimeSpan timeout, CancellationToken ct)
+        TimeSpan timeout, Func<string, ValueTask>? onDelta, CancellationToken ct)
     {
+        var firstTokenSeconds = options.Value.OpenRouter.FirstTokenTimeoutSeconds;
+        using var limits = new StreamLimits(timeout, firstTokenSeconds, _time, ct);
         try
         {
-            var body = ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode);
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(timeout);
-
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+                Content = new StringContent(StreamBody(model, prompt, schema), Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
             req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
 
-            using var resp = await _http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-            var answer = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limits.Token).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
+                return await ReadStreamAsync(resp, model, limits, onDelta).ConfigureAwait(false);
+
+            // An error, or a server that answers in one piece.
+            limits.TokenArrived();
+            var answer = await resp.Content.ReadAsStringAsync(limits.Token).ConfigureAwait(false);
 
             if (resp.IsSuccessStatusCode)
                 return ParseResponse(answer, model);
@@ -263,12 +293,83 @@ public sealed partial class OpenRouterClient(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return Failed($"openrouter timed out after {(int)timeout.TotalSeconds}s ({model})", tryNext: true);
+            return Failed(limits.NoFirstToken
+                ? $"openrouter timed out: no first token in {firstTokenSeconds}s ({model})"
+                : $"openrouter timed out after {(int)timeout.TotalSeconds}s ({model})", tryNext: true);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: ex is HttpRequestException or IOException);
         }
+    }
+
+    private static string StreamBody(string model, string prompt, string? schema)
+    {
+        var body = JsonNode.Parse(ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode))!;
+        body["stream"] = true;
+        // The usage comes in a chunk of its own, right before [DONE].
+        body["stream_options"] = new JsonObject { ["include_usage"] = true };
+        return body.ToJsonString();
+    }
+
+    /// <summary>Puts the deltas of a streamed answer together and reads them as an answer that came in one piece.</summary>
+    private static async Task<Attempt> ReadStreamAsync(
+        HttpResponseMessage response, string model, StreamLimits limits, Func<string, ValueTask>? onDelta)
+    {
+        var content = new StringBuilder();
+        string? answeredBy = null;
+        JsonElement? usage = null;
+        var ended = false;
+        try
+        {
+            await foreach (var data in ServerSentEvents.DataAsync(response, limits.Token).ConfigureAwait(false))
+            {
+                if (data == "[DONE]")
+                {
+                    ended = true;
+                    break;
+                }
+
+                using var doc = JsonDocument.Parse(data);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    continue;
+                // A failure after the headers were sent comes as a chunk, with HTTP 200.
+                if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+                    return ParseResponse(data, model);
+
+                answeredBy ??= GetString(root, "model");
+                if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    usage = u.Clone();
+                if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array
+                    || choices.GetArrayLength() == 0 || choices[0].ValueKind != JsonValueKind.Object)
+                    continue;
+
+                ended |= GetString(choices[0], "finish_reason") is not null;
+                if (!choices[0].TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
+                    continue;
+                var text = GetString(delta, "content");
+                content.Append(text);
+                // A model that reasons first is answering, even though its reasoning is not part of the content.
+                if (!string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(GetString(delta, "reasoning")))
+                    limits.TokenArrived();
+                if (onDelta is not null && !string.IsNullOrEmpty(text))
+                    await onDelta(text).ConfigureAwait(false);
+            }
+        }
+        catch (JsonException)
+        {
+            return Failed($"openrouter returned unreadable JSON ({model})", tryNext: true);
+        }
+
+        if (!ended)
+            return Failed($"openrouter returned an incomplete stream ({model})", tryNext: true);
+        return ParseResponse(JsonSerializer.Serialize(new
+        {
+            model = answeredBy,
+            choices = new[] { new { message = new { role = "assistant", content = content.ToString() } } },
+            usage,
+        }), model);
     }
 
     private static Attempt ParseResponse(string body, string model)
@@ -371,4 +472,57 @@ public static partial class OpenRouterLimits
 
     [GeneratedRegex(@"free-models-per-day|FreeUsageLimitError", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DailyFreeLimit();
+}
+
+/// <summary>The two limits of a streamed attempt: the whole answer, and its first token.</summary>
+internal sealed class StreamLimits : IDisposable
+{
+    private readonly CancellationTokenSource _total;
+    private readonly CancellationTokenSource _firstToken;
+    private readonly CancellationTokenSource _linked;
+
+    /// <param name="firstTokenSeconds">0 = no limit for the first token.</param>
+    public StreamLimits(TimeSpan total, int firstTokenSeconds, TimeProvider time, CancellationToken ct)
+    {
+        _total = new CancellationTokenSource(total);
+        _firstToken = firstTokenSeconds > 0
+            ? new CancellationTokenSource(TimeSpan.FromSeconds(firstTokenSeconds), time)
+            : new CancellationTokenSource();
+        _linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _total.Token, _firstToken.Token);
+    }
+
+    public CancellationToken Token => _linked.Token;
+
+    /// <summary>The attempt was stopped because its first token took too long.</summary>
+    public bool NoFirstToken => _firstToken.IsCancellationRequested;
+
+    /// <summary>The model is answering: from here on only the total limit counts.</summary>
+    public void TokenArrived() => _firstToken.CancelAfter(Timeout.InfiniteTimeSpan);
+
+    public void Dispose()
+    {
+        _linked.Dispose();
+        _firstToken.Dispose();
+        _total.Dispose();
+    }
+}
+
+/// <summary>Server-sent events, as OpenRouter and Gemini stream an answer: one JSON object per <c>data:</c> line.</summary>
+internal static class ServerSentEvents
+{
+    public static bool IsStream(HttpResponseMessage response) => string.Equals(
+        response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The payload of each <c>data:</c> line; comments (keep-alives such as <c>: OPENROUTER PROCESSING</c>) are skipped.</summary>
+    public static async IAsyncEnumerable<string> DataAsync(
+        HttpResponseMessage response, [EnumeratorCancellation] CancellationToken ct)
+    {
+        using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            if (line.StartsWith("data:", StringComparison.Ordinal) && line[5..].Trim() is { Length: > 0 } data)
+                yield return data;
+        }
+    }
 }

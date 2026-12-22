@@ -198,6 +198,32 @@ public class AcpWorkerTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_second_round_prompts_the_session_of_the_first()
+    {
+        using var dir = new TempDir("capataz-acp-resume");
+        var exe = await FakeAcpAgent.CreateAsync(dir.Path);
+        await using var pool = Build.AcpProcessPool();
+        var worker = new AcpWorker("pooled", new AcpWorkerOptions { Executable = exe, Pooled = true }, pool: pool);
+        var kept = new WorkerSettings(KeepSession: true);
+        Task<WorkerResult> Run(WorkerSettings settings) => worker.RunAsync(
+            dir.Path, FakeAcpAgent.Command(), TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask,
+            CancellationToken.None, settings);
+
+        Assert.True(worker.CanResume(kept));
+        var first = await Run(kept);
+        var second = await Run(kept with { ResumeSession = first.SessionId });
+        var unknown = await Run(kept with { ResumeSession = "sess-gone" });
+
+        Assert.Equal("sess-1", first.SessionId);
+        Assert.Equal("sess-1", second.SessionId);
+        // No second session/new: the agent still reports the session of the first round, from the same process.
+        Assert.Equal("sess-1", FakeAcpAgent.Report(second).GetProperty("session").GetString());
+        Assert.Equal(1, pool.ProcessesStarted);
+        Assert.True(unknown.SessionUnusable);
+    }
+
     private static Task<WorkerResult> RunAgentAsync(string exe, string dir, string prompt, AcpWorkerOptions? options = null, WorkerSettings? settings = null)
     {
         var worker = new AcpWorker("fake", options ?? new AcpWorkerOptions { Executable = exe });

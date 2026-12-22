@@ -143,5 +143,9 @@
   "cli-reports.updateApplier.noAnswer": "O servidor não respondeu em {url}/health em {seconds} s (instalado {version}; capataz update --rollback volta).",
   "cli-reports.updateApplier.running": "Capataz {version} rodando (pid {pid}) em {url}",
   "cli-reports.uncommittedSnapshot.statusFailed": "git status falhou em '{repo}': {error}",
-  "cli-reports.uncommittedSnapshot.commandFailed": "git {command} falhou ({code}): {error}"
+  "cli-reports.uncommittedSnapshot.commandFailed": "git {command} falhou ({code}): {error}",
+  "cli-reports.timing.usage": "Uso: capataz stats --timing <jobId> [--json]",
+  "cli-reports.timing.row": "{phase}  {time}  ×{count}",
+  "cli-reports.timing.total": "total     {time}",
+  "cli-reports.timing.overlap": "As fases podem se sobrepor e não somam o total."
 }

@@ -23,8 +23,9 @@ internal sealed class CriticStep(
     /// <param name="priorReview">
     /// A review already made of the same diff: it is recorded and acted on without asking the critic again.
     /// </param>
+    /// <param name="at">The commit to review instead of the branch's tip, for a review that runs while the branch may still move.</param>
     internal async Task<CriticPass?> ReviewAsync(
-        JobDelivery delivery, string branch, CancellationToken ct, CriticReview? priorReview = null)
+        JobDelivery delivery, string branch, CancellationToken ct, CriticReview? priorReview = null, string? at = null)
     {
         var (jobId, job, defaultWorker) = (delivery.JobId, delivery.Job, delivery.DefaultWorker);
         if (priorReview is not null)
@@ -43,8 +44,9 @@ internal sealed class CriticStep(
         string? skipped;
         try
         {
-            var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, branch, ct).ConfigureAwait(false);
-            var modifiedTests = await protection.ModifiedTestsAsync(job, branch, ct).ConfigureAwait(false);
+            var revision = at ?? branch;
+            var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, revision, ct).ConfigureAwait(false);
+            var modifiedTests = await protection.ModifiedTestsAsync(job, revision, ct).ConfigureAwait(false);
             review = await critic.ReviewAsync(
                 new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests), ct).ConfigureAwait(false);
             skipped = review is null ? "the critic gave no review" : null;

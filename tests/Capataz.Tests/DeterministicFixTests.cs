@@ -34,7 +34,7 @@ public sealed class DeterministicFixTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _repo = await TempGitRepo.CreateAsync();
-        _worktrees = new WorktreeManager(_repo.Git);
+        _worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         _paths = new DataPaths(_data.Path);
         var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
@@ -130,15 +130,40 @@ public sealed class DeterministicFixTests : IAsyncLifetime
         var options = new RepairOptions();
         string[] changed = ["src/A.cs", "README.md", "src\\B.cs"];
 
-        Assert.Null(FixCommands.Resolve(dir.Path, null, options, changed)); // no solution, no project
+        Assert.Null(FixCommands.Resolve(dir.Path, null, options, changed, out _)); // no solution, no project
         File.WriteAllText(Path.Combine(dir.Path, "App.sln"), "");
-        Assert.Equal("dotnet format \"App.sln\" --include \"src/A.cs\" \"src/B.cs\"", FixCommands.Resolve(dir.Path, null, options, changed));
-        Assert.Null(FixCommands.Resolve(dir.Path, null, options, ["README.md"]));
-        Assert.Null(FixCommands.Resolve(dir.Path, null, new RepairOptions { AutoDetectFix = false }, changed));
+        Assert.Equal("dotnet format \"App.sln\" --include \"src/A.cs\" \"src/B.cs\"", FixCommands.Resolve(dir.Path, null, options, changed, out _));
+        Assert.Null(FixCommands.Resolve(dir.Path, null, options, ["README.md"], out _));
+        Assert.Null(FixCommands.Resolve(dir.Path, null, new RepairOptions { AutoDetectFix = false }, changed, out _));
         Assert.Equal("npm run lint:fix",
-            FixCommands.Resolve(dir.Path, new RepoConfig(null, null, null, FixCommand: " npm run lint:fix "), options, changed));
+            FixCommands.Resolve(dir.Path, new RepoConfig(null, null, null, FixCommand: " npm run lint:fix "), options, changed, out _));
         File.WriteAllText(Path.Combine(dir.Path, "Other.sln"), "");
-        Assert.Null(FixCommands.Resolve(dir.Path, null, options, changed)); // two solutions: which one is a guess
+        Assert.Null(FixCommands.Resolve(dir.Path, null, options, changed, out _)); // two solutions: which one is a guess
+    }
+
+    [Theory]
+    [InlineData("Foo.cs(12,5): error CS0246: The type or namespace name 'Bar' could not be found", false)]
+    [InlineData("Assert.Equal() Failure: Expected 3, Actual 4", false)]
+    [InlineData("Foo.cs(3,1): error IDE0005: Using directive is unnecessary", true)]
+    [InlineData("Foo.cs(9,1): error SA1028: Code should not contain trailing whitespace", true)]
+    public void Format_runs_only_for_style_diagnostics(string line, bool expected) =>
+        Assert.Equal(expected, FixCommands.LogAsksForFormat([line]));
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_autodetected_format_is_not_tried_on_a_compile_error()
+    {
+        File.WriteAllText(Path.Combine(_repo.Path, "App.sln"), "");
+        var request = Request("job3") with
+        {
+            ChangedFiles = ["A.cs"],
+            FailureOutputTail = ["A.cs(1,1): error CS0246: The type or namespace name 'Bar' could not be found"],
+        };
+
+        var outcome = await Engine(workerFixes: true, o => o.AutoDetectFix = true).RepairAsync(request, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.DoesNotContain(await RepairsAsync("job3"), r => r.Rung == 0);
     }
 
     [Theory]

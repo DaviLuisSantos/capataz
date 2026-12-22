@@ -170,7 +170,7 @@ public class ProtectedFilesTests
         var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
 
         var report = await TestGuard.InspectAsync(
-            new WorktreeManager(repo.Git), repo.Path, repo.InitialCommit, head, _ => false,
+            new WorktreeManager(repo.Git, Build.Reaper()), repo.Path, repo.InitialCommit, head, _ => false,
             CancellationToken.None, ProtectedFiles.For(new ProtectedFilesOptions(), "Add a feature"));
 
         Assert.Equal("ci-changed", Assert.Single(report.Findings).Kind);

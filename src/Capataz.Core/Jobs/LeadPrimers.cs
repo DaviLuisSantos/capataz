@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,8 +12,8 @@ namespace Capataz.Core.Jobs;
 /// prompt prefix (rules, format, repository map of one commit) and set of flags. Planning calls fork it with
 /// <c>--resume &lt;id&gt; --fork-session</c> and send only the job part, so the prefix is read from the prompt cache
 /// (measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22; a fresh call with the same text wrote
-/// 25 487). A primer lives in memory for <see cref="LeadOptions.PrimerTtlMinutes"/>; concurrent jobs wait for the one
-/// being created instead of creating their own.
+/// 25 487). A primer lives in memory for <see cref="LeadOptions.PrimerTtlMinutes"/>. It is created in the background:
+/// no plan waits for it; jobs that arrive before it is ready plan without it and do not start another one.
 /// </summary>
 public sealed class LeadPrimers
 {
@@ -25,11 +26,12 @@ public sealed class LeadPrimers
 
     private sealed class Slot
     {
-        public readonly SemaphoreSlim Gate = new(1, 1);
         public Entry? Entry;
+        public Task? Warming;
     }
 
     private readonly ConcurrentDictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<Entry, StrongBox<int>> _charges = new();
     private readonly TimeProvider _time;
 
     public LeadPrimers(TimeProvider? time = null) => _time = time ?? TimeProvider.System;
@@ -41,40 +43,62 @@ public sealed class LeadPrimers
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 
+    /// <summary>The live primer for <paramref name="key"/>; null without one. Never waits and never creates.</summary>
+    public Entry? TryGet(string key, TimeSpan ttl)
+    {
+        if (!_slots.TryGetValue(key, out var slot)) return null;
+        lock (slot) return Live(slot, ttl);
+    }
+
     /// <summary>
-    /// The live primer for <paramref name="key"/>, creating it with <paramref name="create"/> when missing or older than
-    /// <paramref name="ttl"/>. Created = this call made it (its job carries the primer's cost). A failed creation
-    /// returns null and is retried by the next job.
+    /// Starts <paramref name="create"/> when <paramref name="key"/> has no primer younger than <paramref name="ttl"/>
+    /// and none is being created. The caller does not wait; a failed creation is dropped and retried by the next job.
     /// </summary>
-    public async Task<(Entry? Entry, bool Created)> GetOrCreateAsync(string key, Func<Task<Entry?>> create, TimeSpan ttl)
+    public void WarmInBackground(string key, Func<Task<Entry?>> create, TimeSpan ttl)
     {
         var slot = _slots.GetOrAdd(key, _ => new Slot());
-        await slot.Gate.WaitAsync().ConfigureAwait(false);
-        try
+        lock (slot)
         {
-            if (slot.Entry is { } live && _time.GetUtcNow() - live.CreatedAt < ttl)
-                return (live, false);
+            if (Live(slot, ttl) is not null || slot.Warming is { IsCompleted: false }) return;
             slot.Entry = null;
-            Entry? made;
-            try { made = await create().ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { made = null; }
-            if (made is null) return (null, false);
-            slot.Entry = made with { CreatedAt = _time.GetUtcNow() };
-            return (slot.Entry, true);
-        }
-        finally
-        {
-            slot.Gate.Release();
+            slot.Warming = Task.Run(async () =>
+            {
+                Entry? made;
+                try { made = await create().ConfigureAwait(false); }
+                catch (Exception) { return; } // nobody awaits it: the next job tries again
+                if (made is null) return;
+                lock (slot) slot.Entry = made with { CreatedAt = _time.GetUtcNow() };
+            });
         }
     }
+
+    /// <summary>The last creation started for <paramref name="key"/>; null when there was none.</summary>
+    public Task? Warming(string key)
+    {
+        if (!_slots.TryGetValue(key, out var slot)) return null;
+        lock (slot) return slot.Warming;
+    }
+
+    /// <summary>Completes when the creations in progress end.</summary>
+    public Task WhenIdle() => Task.WhenAll(_slots.Values.Select(slot =>
+    {
+        lock (slot) return slot.Warming ?? Task.CompletedTask;
+    }));
+
+    /// <summary>True only on the first call for a primer: that job's fork carries the primer's cost.</summary>
+    public bool TakeCharge(Entry entry) => Interlocked.Exchange(ref _charges.GetValue(entry, _ => new()).Value, 1) == 0;
 
     /// <summary>Drops a primer whose session the CLI no longer finds.</summary>
     public void Forget(Entry entry)
     {
         foreach (var slot in _slots.Values)
-            if (ReferenceEquals(slot.Entry, entry) || slot.Entry?.SessionId == entry.SessionId)
-                slot.Entry = null;
+            lock (slot)
+                if (ReferenceEquals(slot.Entry, entry) || slot.Entry?.SessionId == entry.SessionId)
+                    slot.Entry = null;
     }
+
+    private Entry? Live(Slot slot, TimeSpan ttl) =>
+        slot.Entry is { } live && _time.GetUtcNow() - live.CreatedAt < ttl ? live : null;
 
     /// <summary>session_id and total_cost_usd of the result line of a primer call; null without a session id.</summary>
     public static Entry? ParseEntry(string output)

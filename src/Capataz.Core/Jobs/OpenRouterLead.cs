@@ -32,7 +32,12 @@ public sealed class OpenRouterLead(IOpenRouterClient openRouter, IOptions<Capata
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
         var timeout = TimeSpan.FromSeconds(Math.Max(5, o.Lead.TimeoutSeconds));
         var requestedModel = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
-        var resp = await openRouter.ChatAsync(prompt, schema, timeout, ct, model: requestedModel).ConfigureAwait(false);
+        // With StreamPlan the plan is read while the model writes it, so root subtasks start before it ends.
+        Func<string, ValueTask>? onDelta = o.Lead.StreamPlan && request.OnLine is { } onLine
+            ? piece => onLine(PlanStreamParser.DeltaLine(piece))
+            : null;
+        var resp = await openRouter.ChatAsync(prompt, schema, timeout, ct, model: requestedModel, onDelta: onDelta)
+            .ConfigureAwait(false);
 
         var usage = new LeadUsage(resp.Tokens, 0m, resp.DurationMs, resp.Model ?? openRouter.Model, false, null, Name);
         if (ct.IsCancellationRequested)

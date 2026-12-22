@@ -36,7 +36,7 @@ public class ContractsTests
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-quiet");
         var paths = new DataPaths(data.Path);
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         var verifier = new JobVerifier(
             new Verifier(wt), wt, null!, Options.Create(new CapatazOptions()), paths);
 

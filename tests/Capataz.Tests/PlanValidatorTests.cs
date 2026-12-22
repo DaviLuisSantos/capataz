@@ -193,6 +193,8 @@ public class PlanValidatorTests
             """{"subtasks":[{"id":"A","title":"t","description":"d","files":["a.cs"],"dependsOn":[],"acceptance":"x","worker":"dsh"}]}""",
             Capataz.Core.CapatazJson.Options)!;
         Assert.Null(plan.Subtasks[0].Decisions);
+        Assert.Null(plan.Subtasks[0].ContextFiles);
+        Assert.Equal(4, PlanSchema.Version);
 
         foreach (var schema in new[] { PlanSchema.For(Workers), PlanSchema.ForStrict(Workers) })
         {
@@ -200,7 +202,19 @@ public class PlanValidatorTests
             var items = doc.RootElement.GetProperty("properties").GetProperty("subtasks").GetProperty("items");
             Assert.True(items.GetProperty("properties").TryGetProperty("decisions", out _));
             Assert.Contains(items.GetProperty("required").EnumerateArray(), e => e.GetString() == "decisions");
+            Assert.Contains(items.GetProperty("required").EnumerateArray(), e => e.GetString() == "contextFiles");
         }
+    }
+
+    [Fact]
+    public void Context_files_that_do_not_exist_or_repeat_files_are_dropped()
+    {
+        var subtask = S("A", ["src/A.cs"]) with { ContextFiles = ["./SRC/a.cs", "src/Missing.cs", "src/B.cs", "src/B.cs"] };
+
+        var r = PlanValidator.Validate(new Plan([subtask]), Workers, fileExists: p => p != "src/Missing.cs");
+
+        Assert.True(r.IsValid, string.Join("; ", r.Errors));
+        Assert.Equal(["src/B.cs"], r.Plan!.Subtasks[0].ContextFiles);
     }
 
     [Fact]

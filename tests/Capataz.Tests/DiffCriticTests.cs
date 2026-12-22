@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -218,6 +219,64 @@ public class DiffCriticTests
     }
 
     [Fact]
+    public async Task Later_parts_are_reviewed_at_the_same_time()
+    {
+        using var dir = new TempDir("capataz-critic-parallel");
+        var ollama = new HeldOllama();
+        var review = FourPartReview(ollama, dir);
+
+        var probe = await ollama.Calls.ReadAsync().AsTask().WaitAsync(TestTimeout);
+        Assert.Equal(0, ollama.Calls.Count); // nothing else starts before the probe answers
+        Answer(probe);
+        var later = new List<HeldCall>();
+        for (var i = 0; i < 3; i++)
+            later.Add(await ollama.Calls.ReadAsync().AsTask().WaitAsync(TestTimeout));
+        Assert.Equal(3, ollama.Peak);
+        foreach (var call in Enumerable.Reverse(later))
+            Answer(call);
+
+        var result = await review.WaitAsync(TestTimeout);
+
+        Assert.Equal(["part 1", "part 2", "part 3", "part 4"], result!.Findings.Select(f => f.Message));
+
+        static void Answer(HeldCall call)
+        {
+            var part = call.Prompt.Split("## Part ")[1][..1];
+            call.Response.SetResult(new OllamaResponse(
+                $$"""{"approved":true,"summary":"","findings":[{"severity":"note","file":"","message":"part {{part}}"}]}""",
+                null, 1, null));
+        }
+    }
+
+    [Fact]
+    public async Task A_provider_that_is_out_costs_one_call()
+    {
+        using var dir = new TempDir("capataz-critic-out");
+        var ollama = new HeldOllama();
+        var review = FourPartReview(ollama, dir);
+
+        var probe = await ollama.Calls.ReadAsync().AsTask().WaitAsync(TestTimeout);
+        probe.Response.SetResult(new OllamaResponse("", null, 1, null));
+
+        Assert.Null(await review.WaitAsync(TestTimeout));
+        Assert.Equal(0, ollama.Calls.Count);
+    }
+
+    /// <summary>A review whose diff takes four parts: each file fits in one and no two fit together.</summary>
+    private static Task<CriticReview?> FourPartReview(IOllamaClient ollama, TempDir dir)
+    {
+        var options = new CapatazOptions();
+        options.Critic.Provider = "ollama";
+        options.Critic.FallbackProvider = "";
+        options.Critic.MaxDiffChars = 200;
+        options.Critic.MaxParallelParts = 3;
+        var diff = string.Concat(Enumerable.Range(1, 4).Select(i =>
+            $"diff --git a/f{i}.cs b/f{i}.cs\n--- a/f{i}.cs\n+++ b/f{i}.cs\n@@ -0,0 +1 @@\n+{new string('x', 100)}\n"));
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options), ollama: ollama);
+        return critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", diff, "dsh"), CancellationToken.None);
+    }
+
+    [Fact]
     public async Task ReviewAsync_supports_registered_acp_worker_provider()
     {
         using var dir = new TempDir("capataz-critic-acp");
@@ -272,6 +331,33 @@ public class DiffCriticTests
         Assert.True(review!.Approved);
         Assert.Equal("agy-gemini", review.Provider);
         Assert.Equal("Looks good", review.Summary);
+    }
+
+    private sealed record HeldCall(string Prompt, TaskCompletionSource<OllamaResponse> Response);
+
+    /// <summary>Each call waits until the test answers it; <see cref="Peak"/> is the most that waited at once.</summary>
+    private sealed class HeldOllama : IOllamaClient
+    {
+        private readonly Channel<HeldCall> _calls = Channel.CreateUnbounded<HeldCall>();
+        private int _inFlight;
+
+        public bool IsEnabled => true;
+        public string Model => "x";
+        public int Peak { get; private set; }
+        public ChannelReader<HeldCall> Calls => _calls.Reader;
+
+        public async Task<OllamaResponse> ChatAsync(
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null, bool? think = null)
+        {
+            var call = new HeldCall(prompt, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            lock (_calls)
+                Peak = Math.Max(Peak, ++_inFlight);
+            _calls.Writer.TryWrite(call);
+            var response = await call.Response.Task;
+            lock (_calls)
+                _inFlight--;
+            return response;
+        }
     }
 
     private sealed class ThrowingOllama : IOllamaClient

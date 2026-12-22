@@ -101,7 +101,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.True(job.Tokens.OutputTokens > 20);
         Assert.Equal(1, Lead.Calls);
 
-        var git = new WorktreeManager(repo.Git);
+        var git = new WorktreeManager(repo.Git, Build.Reaper());
         foreach (var id in new[] { "A", "B", "C" })
             Assert.True(await git.BranchExistsAsync(repo.Path, JobScheduler.BranchName(created.Id, id)), $"branch of {id}");
         var cFiles = await repo.Git.RunCheckedAsync(repo.Path, ["ls-tree", "-r", "--name-only", JobScheduler.BranchName(created.Id, "C")]);
@@ -394,7 +394,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Equal(["A"], job.CompletedSubtasks);
         Assert.Equal(1, _factory.Escalation.Calls);
 
-        var git = new WorktreeManager(repo.Git);
+        var git = new WorktreeManager(repo.Git, Build.Reaper());
         Assert.True(await git.BranchExistsAsync(repo.Path, JobScheduler.BranchName(created.Id, "A")));
         Assert.True(await git.BranchExistsAsync(repo.Path, JobIntegrator.BranchName(created.Id)));
         Assert.Equal(repo.InitialCommit, await git.ResolveCommitAsync(repo.Path, "refs/heads/main"));

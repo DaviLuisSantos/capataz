@@ -71,7 +71,6 @@ public sealed class JobService
         JobRunnerHost host,
         IOptions<CapatazOptions> options,
         IRouter router,
-        RemoteChecker remote,
         IssueReader issueReader,
         IRouteSignals signals,
         ProjectStore projects,
@@ -89,7 +88,7 @@ public sealed class JobService
         selection = new WorkerSelection(workers, catalog, options, signals, bandit, time);
         queries = new JobQueries(store, worktrees);
         validator = new JobRequestValidator(queries, worktrees, options, selection, workspaces, threads);
-        preparer = new JobPreparer(store, worktrees, catalog, options, router, remote, issueReader, projects, time, approvedJobs, selection);
+        preparer = new JobPreparer(store, worktrees, catalog, options, router, issueReader, projects, time, approvedJobs, selection);
         resumer = new JobResumer(store, worktrees, host);
         planExecutor = new JobPlanExecutor(store, worktrees, catalog, host);
     }

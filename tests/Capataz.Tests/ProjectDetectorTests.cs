@@ -61,7 +61,7 @@ public class ProjectDetectorTests
         using var data = new TempDir("capataz-ui");
         using var repo = await TempGitRepo.CreateAsync();
         await File.WriteAllTextAsync(Path.Combine(repo.Path, "go.mod"), "module x");
-        var store = new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient()));
+        var store = new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient(), Build.Reaper()));
 
         var detected = await store.GetProjectAsync(repo.Path, default);
         Assert.Equal(CommandSources.Detected, detected.CommandSource);
@@ -69,7 +69,7 @@ public class ProjectDetectorTests
         Assert.True(detected.Configured);
 
         // The detection was saved: a new store (a new visit) reads it back as saved.
-        var again = await new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient())).GetProjectAsync(repo.Path, default);
+        var again = await new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient(), Build.Reaper())).GetProjectAsync(repo.Path, default);
         Assert.Equal((CommandSources.Saved, "go test ./..."), (again.CommandSource, again.TestCommand));
 
         // What the user saves beats the detection.
@@ -87,7 +87,7 @@ public class ProjectDetectorTests
     {
         using var data = new TempDir("capataz-ui");
         using var repo = await TempGitRepo.CreateAsync();
-        var info = await new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient())).GetProjectAsync(repo.Path, default);
+        var info = await new ProjectStore(new DataPaths(data.Path), new WorktreeManager(new GitClient(), Build.Reaper())).GetProjectAsync(repo.Path, default);
         Assert.Equal(CommandSources.None, info.CommandSource);
         Assert.False(info.Configured);
     }

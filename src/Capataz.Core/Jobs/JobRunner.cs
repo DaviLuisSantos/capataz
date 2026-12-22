@@ -46,6 +46,7 @@ public sealed class JobRunner
     private readonly WorktreeManager worktrees;
     private readonly DirectAnswerer answerer;
     private readonly GitSyncer gitSyncer;
+    private readonly RemoteBehindNotifier behindNotifier;
     private readonly CodexAppServerClient? codexThreads;
     private readonly JobEventLog eventLog;
     private readonly JobEnder ender;
@@ -86,6 +87,7 @@ public sealed class JobRunner
         IWebResearcher webResearcher,
         IWorkerHealth health,
         ToolCallRecorder recorder,
+        RemoteBehindNotifier behindNotifier,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null)
     {
@@ -96,6 +98,7 @@ public sealed class JobRunner
         this.worktrees = worktrees;
         this.answerer = answerer;
         this.gitSyncer = gitSyncer;
+        this.behindNotifier = behindNotifier;
         this.codexThreads = codexThreads;
 
         eventLog = new JobEventLog(store);
@@ -162,6 +165,10 @@ public sealed class JobRunner
                 return;
             }
 
+            // Only a warning on the job: not awaited, so asking the remote delays nothing.
+            if (!job.Chat)
+                _ = behindNotifier?.StartAsync(jobId, job);
+
             // The earlier jobs of the thread: every worker of this job gets them. Built once; not again when given.
             conversation ??= string.IsNullOrWhiteSpace(job.ContinuesFrom)
                 ? null
@@ -217,7 +224,9 @@ public sealed class JobRunner
                 return;
             }
 
-            var repoMap = job.Question ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false) : null;
+            var repoMap = job.Question || options.Value.ContextPacket.Enabled
+                ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false)
+                : null;
             
             // Initialize task list for this job
             await scheduler.InitializeTaskListAsync(jobId, plan, ct).ConfigureAwait(false);

@@ -105,7 +105,7 @@ public sealed class CodexWorkerOptions
 public sealed class CodexWorker(
     CodexWorkerOptions options,
     TimeProvider timeProvider,
-    CodexAppServerClient? appServer = null) : IWorker, IExecutableWorker
+    CodexAppServerClient? appServer = null) : IWorker, IExecutableWorker, IResumableWorker
 {
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;
@@ -117,6 +117,11 @@ public sealed class CodexWorker(
 
     /// <summary>True when runs given a <see cref="WorkerSettings.Session"/> may continue the session's thread.</summary>
     public bool ReusesThreads => options.UseAppServer && options.ReuseThreads && appServer is not null;
+
+    /// <summary>Only a kept thread of an app-server that outlives the run can be continued.</summary>
+    public bool CanResume(WorkerSettings? settings) =>
+        ReusesThreads && options.AppServerIdleSeconds > 0
+        && settings is { ChatMode: false } && !string.IsNullOrWhiteSpace(settings.Session);
 
     /// <summary>The job ended: its kept threads are forgotten.</summary>
     public void EndSession(string session) => appServer?.ForgetSession(session);
@@ -201,14 +206,34 @@ public sealed class CodexWorker(
         CancellationToken cancellationToken,
         WorkerSettings? settings)
     {
+        var keep = settings is { KeepSession: true } && CanResume(settings);
+        var resume = keep ? WorkerValues.Clean(settings!.ResumeSession) : null;
+        string? threadId = null;
+        var lost = false;
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var turn = await appServer!.RunTurnAsync(
             workingDirectory,
             prompt,
             WorkerPrompts.IsReadOnly(prompt),
             options.ReuseThreads || settings?.Session is null ? settings : settings with { Session = null },
-            line => onProgress(new OutputLine(OutputStream.StdOut, line)),
+            line =>
+            {
+                if (keep && threadId is null && (threadId = ThreadOf(line)) is not null
+                    && resume is not null && threadId != resume)
+                {
+                    // The kept thread is gone and the client opened another one, which never saw the request.
+                    lost = true;
+                    run.Cancel();
+                }
+
+                return onProgress(new OutputLine(OutputStream.StdOut, line));
+            },
             timeLimit,
-            cancellationToken).ConfigureAwait(false);
+            run.Token).ConfigureAwait(false);
+
+        if (lost && !cancellationToken.IsCancellationRequested)
+            return new WorkerResult(1, turn.Tokens, null, false, false, turn.Duration,
+                EstimatedCostUsd: EstimateCost(turn.Tokens), SessionUnusable: true);
 
         var exitCode = turn.TimedOut || turn.Cancelled ? -1 : turn.Completed ? 0 : 1;
         return new WorkerResult(
@@ -219,7 +244,26 @@ public sealed class CodexWorker(
             turn.Cancelled,
             turn.Duration,
             EstimatedCostUsd: EstimateCost(turn.Tokens),
-            ErrorTail: turn.Completed || turn.Error is null ? null : Truncate(turn.Error));
+            ErrorTail: turn.Completed || turn.Error is null ? null : Truncate(turn.Error),
+            SessionId: keep && turn.Completed ? threadId : null);
+    }
+
+    /// <summary>The <c>params.threadId</c> of an app-server notification; null when the line has none.</summary>
+    private static string? ThreadOf(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+                && p.TryGetProperty("threadId", out var id) && id.ValueKind == JsonValueKind.String
+                    ? id.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static string Truncate(string text) =>

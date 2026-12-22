@@ -22,7 +22,7 @@ public sealed class StartupCleanupTests : IAsyncLifetime
     [Trait("Category", "Slow")]
     public async Task A_locked_worktree_whose_directory_was_deleted_is_gone_after_cleanup()
     {
-        var worktrees = new WorktreeManager(_repo.Git);
+        var worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         var path = Path.Combine(Path.GetTempPath(), "capataz-stale-" + Guid.NewGuid().ToString("N")[..8]);
         await worktrees.CreateBranchWorktreeAsync(_repo.Path, path, "capataz/stale", _repo.InitialCommit);
         await _repo.Git.RunCheckedAsync(_repo.Path, ["worktree", "lock", path]);
@@ -38,7 +38,7 @@ public sealed class StartupCleanupTests : IAsyncLifetime
     [Fact]
     public async Task Cleanup_with_nothing_stale_changes_nothing()
     {
-        var worktrees = new WorktreeManager(_repo.Git);
+        var worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
 
         Assert.Equal(0, await worktrees.RemoveStaleLocksAsync(_repo.Path));
     }
@@ -67,7 +67,7 @@ public sealed class StartupCleanupTests : IAsyncLifetime
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "local"]);
 
         // No verification command: the verifier and the data paths are never touched.
-        var syncer = new GitSyncer(new WorktreeManager(git), null!, null!, NullLogger<GitSyncer>.Instance);
+        var syncer = new GitSyncer(new WorktreeManager(git, Build.Reaper()), null!, null!, NullLogger<GitSyncer>.Instance);
         var request = new GitSyncRequest(GitSyncRequest.Push, null);
 
         var first = await syncer.RunAsync("job-1", _repo.Path, request, null, CancellationToken.None);

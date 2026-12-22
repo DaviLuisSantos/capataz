@@ -30,7 +30,7 @@ public sealed class IntegrationFastPathTests : IAsyncLifetime
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
-        _wt = new WorktreeManager(_repo.Git);
+        _wt = new WorktreeManager(_repo.Git, Build.Reaper());
         _integrator = new JobIntegrator(_wt, _paths, _store);
     }
 
@@ -70,7 +70,7 @@ public sealed class IntegrationFastPathTests : IAsyncLifetime
         Assert.Equal(subtaskCommit, await GitAsync("rev-parse", outcome.Branch));
         // No merge commit: the single parent is the base commit.
         Assert.Equal(_repo.InitialCommit, await GitAsync("rev-parse", outcome.Branch + "^"));
-        Assert.False(Directory.Exists(_paths.WorktreesDirectory) && Directory.GetDirectories(_paths.WorktreesDirectory).Length > 0);
+        Assert.False(Directory.Exists(_paths.WorktreesDirectory) && Build.WorktreesIn(_paths.WorktreesDirectory).Any());
         Assert.Equal(["integration.started", "integration.merged"],
             (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList());
     }

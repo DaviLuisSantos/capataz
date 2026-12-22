@@ -64,4 +64,6 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'CircuitBreaker.OutOfCreditCooldownSeconds': { group: PAUSE, label: 'Pause for an account without credit', description: 'How long a worker without credit stays out; it doubles while the account remains empty, up to four times.' },
   'CircuitBreaker.QuotaExhaustedMaxSeconds': { group: PAUSE, label: 'Maximum pause for exhausted quota', description: 'Cap on the block of a worker whose quota window has run out.' },
   'CircuitBreaker.QuotaKnownResetMaxSeconds': { group: PAUSE, label: 'Maximum pause with a reported reset', description: 'Cap on the quota block when the provider reports the date it resets.' },
+  'Repair.WarmAttempts': { group: TRIES, label: 'Repair rounds in the same worktree', description: 'How many times the worker fixes a compile error in the still open worktree, before the repair rungs; 0 = none.' },
+  'Repair.WarmCompileCheck': { group: FIX, label: 'Compile for the immediate repair', description: 'Compiles the subtask in its own worktree to decide whether the worker gets another round.' },
 };

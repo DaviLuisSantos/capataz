@@ -18,7 +18,7 @@ public sealed class McpServer(
     private static readonly HashSet<string> WorkerTools = new(StringComparer.Ordinal)
     {
         "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
-        "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_job", "capataz_workers",
+        "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
     };
 
     private string? _mcpClientName;
@@ -198,13 +198,15 @@ public sealed class McpServer(
         string text = toolName switch
         {
             "capataz_create_job" => await ToolCreateJobAsync(args, ct).ConfigureAwait(false),
+            "capataz_create_batch" => await ToolCreateBatchAsync(args, ct).ConfigureAwait(false),
             "capataz_get_job" => JobText(await client.GetJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
             "capataz_list_jobs" => ToText(
                 (await client.ListJobsAsync(OptionalInt(args, "limit") ?? 20, ct).ConfigureAwait(false)).Select(McpJobView.Summary).ToList()),
-            "capataz_diff_job" => await client.GetJobDiffAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false),
+            "capataz_diff_job" => await ToolDiffJobAsync(args, ct).ConfigureAwait(false),
             "capataz_merge_job" => JsonSerializer.Serialize(
                 await client.MergeAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false), CapatazJson.Options),
             "capataz_wait_job" => await ToolWaitJobAsync(args, ct).ConfigureAwait(false),
+            "capataz_wait_all" => await ToolWaitAllAsync(args, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_steer_job" => (await client.SteerAsync(RequiredString(args, "jobId"), OptionalString(args, "subtaskId"), RequiredString(args, "text"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_resume_job" => JobText(await client.ResumeJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
@@ -232,7 +234,38 @@ public sealed class McpServer(
         };
     }
 
-    private async Task<string> ToolCreateJobAsync(JsonElement args, CancellationToken ct)
+    private async Task<string> ToolCreateJobAsync(JsonElement args, CancellationToken ct) =>
+        JobText(await CreateJobAsync(args, ct).ConfigureAwait(false), args);
+
+    private async Task<string> ToolCreateBatchAsync(JsonElement args, CancellationToken ct)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("jobs", out var jobs) || jobs.ValueKind != JsonValueKind.Array
+            || jobs.GetArrayLength() is 0 or > McpTools.MaxBatchJobs)
+            throw new InvalidOperationException($"Argument 'jobs' must have 1 to {McpTools.MaxBatchJobs} items.");
+
+        var created = new List<object>();
+        // One at a time: a repeated item then comes back as the duplicate of the one just created.
+        foreach (var item in jobs.EnumerateArray())
+        {
+            try
+            {
+                if (McpTools.ArgumentError("capataz_create_job", item) is { } error)
+                {
+                    created.Add(new { error });
+                    continue;
+                }
+                var job = await CreateJobAsync(item, ct).ConfigureAwait(false);
+                created.Add(new { jobId = job.Id, job.Status, duplicate = job.Duplicate == true });
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                created.Add(new { error = ex.Message });
+            }
+        }
+        return ToText(new { jobs = created });
+    }
+
+    private async Task<JobState> CreateJobAsync(JsonElement args, CancellationToken ct)
     {
         var sessionId = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
         if (string.IsNullOrWhiteSpace(sessionId))
@@ -257,8 +290,19 @@ public sealed class McpServer(
             Effort: OptionalString(args, "effort"),
             ForceClaude: OptionalBool(args, "forceClaude"),
             Origin: new JobOrigin("mcp", _mcpClientName, sessionId));
-        var job = await client.CreateJobAsync(req, ct).ConfigureAwait(false);
-        return JobText(job, args);
+        return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string> ToolDiffJobAsync(JsonElement args, CancellationToken ct)
+    {
+        var diff = await client.GetJobDiffAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false);
+        if (OptionalStringList(args, "files") is { Count: > 0 } files)
+        {
+            diff = McpDiff.Only(diff, files);
+            if (diff.Length == 0)
+                return "No file of this diff matches 'files'. Call capataz_diff_job with stat: true to see the paths.";
+        }
+        return OptionalBool(args, "stat") == true ? McpDiff.Stat(diff) : diff;
     }
 
     private static string JobText(JobState job, JsonElement args) =>
@@ -283,10 +327,65 @@ public sealed class McpServer(
 
     private async Task<string> ToolWaitJobAsync(JsonElement args, CancellationToken ct)
     {
-        var seconds = Math.Clamp(OptionalInt(args, "timeoutSeconds") ?? McpTools.DefaultWaitSeconds, 1, McpTools.MaxWaitSeconds);
-        var job = await client.WaitJobAsync(RequiredString(args, "jobId"), TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
+        var job = await client.WaitJobAsync(RequiredString(args, "jobId"), WaitTimeout(args), ct).ConfigureAwait(false);
         return JobText(job, args);
     }
+
+    private async Task<string> ToolWaitAllAsync(JsonElement args, CancellationToken ct)
+    {
+        if (OptionalStringList(args, "jobIds") is not { Count: > 0 } jobIds)
+            throw new InvalidOperationException("Argument 'jobIds' must have at least one id.");
+
+        var timeout = WaitTimeout(args);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var waits = jobIds.Distinct().Select(id => WaitOneAsync(id, timeout, stop.Token, ct)).ToList();
+        if (OptionalBool(args, "any") == true)
+        {
+            await Task.WhenAny(waits).ConfigureAwait(false);
+            await stop.CancelAsync().ConfigureAwait(false);
+        }
+        return ToText(new { jobs = await Task.WhenAll(waits).ConfigureAwait(false) });
+    }
+
+    private async Task<object> WaitOneAsync(string jobId, TimeSpan timeout, CancellationToken stop, CancellationToken ct)
+    {
+        try
+        {
+            JobState job;
+            try
+            {
+                job = await client.WaitJobAsync(jobId, timeout, stop).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                // Another job ended first: this one is reported as it is now.
+                job = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
+            }
+            return McpJobView.Waited(job, await StatOfAsync(job, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return new { jobId, error = ex.Message };
+        }
+    }
+
+    /// <summary>The stat of a finished job that left a branch; without it the rest of the answer still holds.</summary>
+    private async Task<string?> StatOfAsync(JobState job, CancellationToken ct)
+    {
+        if (!job.IsTerminal || job.IntegrationBranch is null)
+            return null;
+        try
+        {
+            return McpDiff.Stat(await client.GetJobDiffAsync(job.Id, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is ApiException or HttpRequestException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private static TimeSpan WaitTimeout(JsonElement args) => TimeSpan.FromSeconds(
+        Math.Clamp(OptionalInt(args, "timeoutSeconds") ?? McpTools.DefaultWaitSeconds, 1, McpTools.MaxWaitSeconds));
 
     private async Task<string> ToolRecallAsync(JsonElement args, CancellationToken ct)
     {

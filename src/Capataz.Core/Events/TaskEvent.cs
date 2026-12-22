@@ -43,6 +43,8 @@ public static class EventTypes
     public const string TaskCancelled = "task.cancelled";
     /// <summary>The trajectory rule cancelled a run that was not progressing (<c>Capataz:Trajectory:EarlyEscalate</c>).</summary>
     public const string TrajectoryEscalated = "trajectory.escalated";
+    /// <summary>A worker gets another round in its live worktree because the result does not compile: see <see cref="Events.WarmRepairStarted"/>.</summary>
+    public const string WarmRepairStarted = "task.warm_repair";
     /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
     public const string QuotaRead = "quota.read";
     /// <summary>A free-tier API attempt recorded in the stream "free-quota".</summary>
@@ -72,7 +74,8 @@ public sealed record TaskCreated(
     string? Branch = null,
     string? Title = null,
     string? Model = null,
-    string? Effort = null);
+    string? Effort = null,
+    string? CheckCommand = null);
 
 public sealed record WorktreeCreated(
     string Path,
@@ -109,7 +112,18 @@ public sealed record WorkerFinished(
     // Trajectory signals of the run (tool calls, file changes, errors) and the early-escalation rule's verdict.
     TrajectorySummary? Trajectory = null,
     string? SessionId = null, string? SessionDir = null, string? SessionKey = null, string? ResumedFrom = null,
-    bool SessionCompacted = false);
+    bool SessionCompacted = false)
+{
+    /// <summary>The later run, with the tokens, cost and time of both: a warm repair adds runs to its task.</summary>
+    public static WorkerFinished Accumulate(WorkerFinished? earlier, WorkerFinished later) => earlier is null
+        ? later
+        : later with
+        {
+            Tokens = earlier.Tokens is null ? later.Tokens : later.Tokens is null ? earlier.Tokens : earlier.Tokens.Add(later.Tokens),
+            EstimatedCostUsd = earlier.EstimatedCostUsd is null ? later.EstimatedCostUsd : earlier.EstimatedCostUsd + (later.EstimatedCostUsd ?? 0),
+            DurationMs = earlier.DurationMs + later.DurationMs,
+        };
+}
 
 public sealed record TrajectoryEscalated(string Reason, TrajectorySummary Trajectory);
 
@@ -140,3 +154,5 @@ public sealed record TaskCompleted(bool Approved, bool Verified = true, string? 
 public sealed record TaskFailed(string Reason, FailureCategory Category = FailureCategory.Other);
 
 public sealed record TaskCancelled(string Reason);
+
+public sealed record WarmRepairStarted(int Attempt, string Command, IReadOnlyList<string> FailureTail);

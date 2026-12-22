@@ -210,8 +210,10 @@ public static partial class ServiceCollectionExtensions
                 },
                 webResearcher: sp.GetRequiredService<IWebResearcher>(),
                 health: sp.GetRequiredService<IWorkerHealth>(),
-                recorder: sp.GetRequiredService<ToolCallRecorder>());
+                recorder: sp.GetRequiredService<ToolCallRecorder>(),
+                behindNotifier: sp.GetRequiredService<RemoteBehindNotifier>());
         });
+        services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
@@ -220,7 +222,8 @@ public static partial class ServiceCollectionExtensions
             gemini: sp.GetRequiredService<IGeminiClient>(),
             completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>(),
             openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
-            compatible: name => sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CompatibleProvider(name)));
+            compatible: name => sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CompatibleProvider(name),
+            hedge: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Hedge));
         services.AddSingleton<JobService>(sp => new JobService(
             store: sp.GetRequiredService<IEventStore>(),
             worktrees: sp.GetRequiredService<WorktreeManager>(),
@@ -229,7 +232,6 @@ public static partial class ServiceCollectionExtensions
             host: sp.GetRequiredService<JobRunnerHost>(),
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
             router: sp.GetRequiredService<Capataz.Core.Jobs.IRouter>(),
-            remote: sp.GetRequiredService<RemoteChecker>(),
             issueReader: sp.GetRequiredService<IssueReader>(),
             signals: sp.GetRequiredService<IRouteSignals>(),
             projects: sp.GetRequiredService<ProjectStore>(),

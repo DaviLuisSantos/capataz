@@ -99,6 +99,29 @@
    }
   },
   {
+   "name": "capataz_create_batch",
+   "description": "Create several independent jobs in one call (1 to 8), to run in parallel; then call capataz_wait_all. Returns jobId, status and duplicate for each; an invalid item fails alone, with its error.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "jobs": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "One object per job, each with the arguments of capataz_create_job."
+     }
+    },
+    "required": [
+     "jobs"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+   }
+  },
+  {
    "name": "capataz_get_job",
    "description": "Get the current state of a job without waiting: outcome, reason of a failure, files per subtask and nextStep.",
    "inputSchema": {
@@ -142,13 +165,24 @@
   },
   {
    "name": "capataz_diff_job",
-   "description": "Get the unified git diff of a completed job. Read it before merging.",
+   "description": "Get the unified git diff of a completed job. Read it before merging: stat first, then the files the stat does not explain.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "jobId": {
       "type": "string",
       "description": "Id of the job, as returned by capataz_create_job or capataz_list_jobs."
+     },
+     "stat": {
+      "type": "boolean",
+      "description": "Only the summary: lines added and removed per file."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Only the diff of these files or folders, as the stat names them."
      }
     },
     "required": [
@@ -221,6 +255,37 @@
     },
     "required": [
      "jobId"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false
+   }
+  },
+  {
+   "name": "capataz_wait_all",
+   "description": "Wait for several jobs to finish (or for the timeout). Returns, per job, status, isTerminal, branch, unverified, the diff stat (not the diff) and nextStep.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "jobIds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Ids of the jobs."
+     },
+     "timeoutSeconds": {
+      "type": "integer",
+      "description": "Default 300, at most 3600."
+     },
+     "any": {
+      "type": "boolean",
+      "description": "Return as soon as the first job finishes (default false). Leave finished ids out of the next call."
+     }
+    },
+    "required": [
+     "jobIds"
     ]
    },
    "annotations": {

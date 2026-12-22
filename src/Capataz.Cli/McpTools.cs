@@ -8,6 +8,7 @@ public static class McpTools
 {
     public const int DefaultWaitSeconds = 300;
     public const int MaxWaitSeconds = 3600;
+    public const int MaxBatchJobs = 8;
 
     /// <summary>Sent once, on <c>initialize</c>: when to delegate and how, which no single tool description can say.</summary>
     public const string Instructions =
@@ -16,8 +17,10 @@ public static class McpTools
 
         When to use it: self-contained changes you can specify precisely, especially several independent ones in parallel, or questions about a repository. For an edit of a few lines, do it yourself: writing the request and reviewing the diff costs more.
 
-        Flow: capataz_create_job -> capataz_wait_job -> capataz_diff_job -> capataz_merge_job (or capataz_discard_job). Follow nextStep in each answer.
+        Flow: capataz_create_job -> capataz_wait_job -> capataz_diff_job -> capataz_merge_job (or capataz_discard_job). Follow nextStep in each answer. For several independent changes: capataz_create_batch -> capataz_wait_all.
 
+        - When you already read the code and wrote a specification that names the files, pass skipPlan: true and leave review out (it is off by default).
+        - Read a result in two steps: the stat first (from capataz_wait_all, or capataz_diff_job with stat: true), then the diff of only the files the stat does not explain (capataz_diff_job with files).
         - Always pass testCommand for a change. Without it nothing is tested and the job still ends "completed", with unverified: true.
         - The worker does not see this conversation: name the files, the expected result and what must not change.
         - The worker starts from a commit (baseRef, default HEAD): uncommitted changes are not included.
@@ -59,6 +62,13 @@ public static class McpTools
                 ["effort"] = new { type = "string", @enum = new[] { "low", "medium", "high" }, description = "Reasoning effort of the worker." },
                 ["forceClaude"] = Flag("Ignore the Claude call limits for this job. Only when the user asked for it."),
             }),
+        Tool("capataz_create_batch",
+            $"Create several independent jobs in one call (1 to {MaxBatchJobs}), to run in parallel; then call capataz_wait_all. "
+            + "Returns jobId, status and duplicate for each; an invalid item fails alone, with its error.",
+            Effect.Write, ["jobs"], new()
+            {
+                ["jobs"] = new { type = "array", items = new { type = "object" }, description = "One object per job, each with the arguments of capataz_create_job." },
+            }),
         Tool("capataz_get_job",
             "Get the current state of a job without waiting: outcome, reason of a failure, files per subtask and nextStep.",
             Effect.Read, ["jobId"], new() { ["jobId"] = JobId, ["full"] = Full }),
@@ -66,8 +76,13 @@ public static class McpTools
             "List recent jobs, newest first, with a shortened prompt.",
             Effect.Read, [], new() { ["limit"] = Number("How many jobs (default 20).") }),
         Tool("capataz_diff_job",
-            "Get the unified git diff of a completed job. Read it before merging.",
-            Effect.Read, ["jobId"], new() { ["jobId"] = JobId }),
+            "Get the unified git diff of a completed job. Read it before merging: stat first, then the files the stat does not explain.",
+            Effect.Read, ["jobId"], new()
+            {
+                ["jobId"] = JobId,
+                ["stat"] = Flag("Only the summary: lines added and removed per file."),
+                ["files"] = TextList("Only the diff of these files or folders, as the stat names them."),
+            }),
         Tool("capataz_merge_job",
             "Merge the integration branch of a completed job into the current branch of the repository. Check unverified and the diff first.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
@@ -81,6 +96,15 @@ public static class McpTools
                 ["jobId"] = JobId,
                 ["timeoutSeconds"] = Number($"Default {DefaultWaitSeconds}, at most {MaxWaitSeconds}."),
                 ["full"] = Full,
+            }),
+        Tool("capataz_wait_all",
+            "Wait for several jobs to finish (or for the timeout). Returns, per job, status, isTerminal, branch, unverified, "
+            + "the diff stat (not the diff) and nextStep.",
+            Effect.Read, ["jobIds"], new()
+            {
+                ["jobIds"] = TextList("Ids of the jobs."),
+                ["timeoutSeconds"] = Number($"Default {DefaultWaitSeconds}, at most {MaxWaitSeconds}."),
+                ["any"] = Flag("Return as soon as the first job finishes (default false). Leave finished ids out of the next call."),
             }),
         Tool("capataz_cancel_job",
             "Cancel a running job.",
@@ -193,7 +217,7 @@ public static class McpTools
             {
                 if (!properties.TryGetProperty(arg.Name, out var property))
                     errors.Add($"Unknown argument '{arg.Name}'. Valid: {string.Join(", ", properties.EnumerateObject().Select(p => p.Name))}.");
-                else if (arg.Value.ValueKind != JsonValueKind.Null && !HasType(arg.Value, property.GetProperty("type").GetString()!))
+                else if (arg.Value.ValueKind != JsonValueKind.Null && !HasType(arg.Value, property))
                     errors.Add($"Argument '{arg.Name}' must be of type {property.GetProperty("type").GetString()}.");
             }
         }
@@ -205,12 +229,12 @@ public static class McpTools
         return errors.Count == 0 ? null : string.Join(' ', errors);
     }
 
-    private static bool HasType(JsonElement value, string type) => type switch
+    private static bool HasType(JsonElement value, JsonElement property) => property.GetProperty("type").GetString() switch
     {
         "string" => value.ValueKind == JsonValueKind.String,
         "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
-        "array" => value.ValueKind == JsonValueKind.Array && value.EnumerateArray().All(v => v.ValueKind == JsonValueKind.String),
+        "array" => value.ValueKind == JsonValueKind.Array && value.EnumerateArray().All(v => HasType(v, property.GetProperty("items"))),
         "object" => value.ValueKind == JsonValueKind.Object,
         _ => true,
     };
@@ -220,6 +244,8 @@ public static class McpTools
     private static object Flag(string description) => new { type = "boolean", description };
 
     private static object Number(string description) => new { type = "integer", description };
+
+    private static object TextList(string description) => new { type = "array", items = new { type = "string" }, description };
 
     private static JsonElement Tool(string name, string description, Effect effect, string[] required, Dictionary<string, object> properties) =>
         JsonSerializer.SerializeToElement(new

@@ -15,8 +15,9 @@ internal sealed class LeadSelector(
 
     /// <summary>The lead and the model of an attempt, as the policy routes it; no lead when the policy stops the job.</summary>
     /// <param name="failedLeads">The leads that already failed on their provider in this job.</param>
+    /// <param name="rejected">The leads whose plan was invalid, see <see cref="RejectAsync"/>.</param>
     internal async Task<LeadChoice> ChooseAsync(
-        string jobId, JobCreated job, int attempt, HashSet<string> failedLeads, CancellationToken ct)
+        string jobId, JobCreated job, int attempt, HashSet<string> failedLeads, HashSet<string> rejected, CancellationToken ct)
     {
         var tier = ComplexityTier(options.Value, lead.Name, job.Decision?.Complexity);
         var choice = await policy.ChooseAsync(
@@ -36,11 +37,12 @@ internal sealed class LeadSelector(
             && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
             active = fallbackLead;
 
-        // A lead that failed on the provider (quota, rate limit, auth, infrastructure) or whose circuit is open does not
-        // get the next attempt: the reserve lead takes it, with a model of its own.
+        // A lead that failed on the provider (quota, rate limit, auth, infrastructure), wrote an invalid plan or whose circuit
+        // is open does not get the next attempt: the reserve lead takes it, with a model of its own.
         var planModel = choice.Route.Model;
-        if ((failedLeads.Contains(active.Name) || health?.IsAvailable(active.Name) == false)
-            && await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, failedLeads, active.Name, ct).ConfigureAwait(false) is { } next)
+        var excluded = Union(failedLeads, rejected);
+        if ((excluded.Contains(active.Name) || health?.IsAvailable(active.Name) == false)
+            && await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, excluded, active.Name, ct).ConfigureAwait(false) is { } next)
         {
             active = next;
             planModel = null;
@@ -72,6 +74,22 @@ internal sealed class LeadSelector(
         return await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, failedLeads, active.Name, ct).ConfigureAwait(false) is not null;
     }
 
+    /// <summary>
+    /// Puts <paramref name="active"/>, whose plan did not pass the validation, in <paramref name="rejected"/> when another
+    /// lead that was not tried yet can take the next attempt; with none, the same lead tries again. The provider answered,
+    /// so its health is not touched.
+    /// </summary>
+    internal async Task RejectAsync(
+        string jobId, JobCreated job, ILead active, HashSet<string> failedLeads, HashSet<string> rejected, CancellationToken ct)
+    {
+        if (await NextLeadAsync(jobId, job.ForceClaude, job.Decision?.Complexity, Union(failedLeads, rejected), active.Name, ct)
+            .ConfigureAwait(false) is not null)
+            rejected.Add(active.Name);
+    }
+
+    private static HashSet<string> Union(HashSet<string> failedLeads, HashSet<string> rejected) =>
+        new(failedLeads.Concat(rejected), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>A Claude reserve lead takes over only while the Claude quota and call limits allow it.</summary>
     private Task<bool> ReserveLeadAllowedAsync(string jobId, bool force, CancellationToken ct) =>
         LeadAllowedAsync(fallbackLead?.Name, jobId, force, ct);
@@ -82,7 +100,7 @@ internal sealed class LeadSelector(
 
     /// <summary>
     /// The lead that takes over from <paramref name="current"/>: the reserve, the configured one or the escalation one,
-    /// whichever first has not failed in this job, has no open circuit, is within the budget and is not kept for complex
+    /// whichever first is not in <paramref name="failed"/>, has no open circuit, is within the budget and is not kept for complex
     /// tasks (<see cref="RouterOptions.ComplexOnly"/>); null when none is left.
     /// </summary>
     private async Task<ILead?> NextLeadAsync(

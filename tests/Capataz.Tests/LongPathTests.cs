@@ -13,7 +13,7 @@ public sealed class LongPathTests
         using var data = new TempDir("capataz-long");
         var name = new string('f', 150) + ".txt";
         await File.WriteAllTextAsync(Path.Combine(repo.Path, name), "one\n");
-        var manager = new WorktreeManager(repo.Git);
+        var manager = new WorktreeManager(repo.Git, Build.Reaper());
         var initial = await manager.CommitAllAsync(repo.Path, "long file");
         // The worktree directory itself stays short enough to be a process working directory.
         var worktree = Path.Combine(data.Path, new string('w', 80));

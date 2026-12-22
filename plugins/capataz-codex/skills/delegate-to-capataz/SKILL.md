@@ -11,7 +11,7 @@ back as a branch; the user's checkout does not change until the job is merged.
 ## When to delegate
 
 - A self-contained change you can describe precisely: files, expected result, what must not change.
-- Several independent changes: one job each, created together so they run in parallel.
+- Several independent changes: one job each, created together with `capataz_create_batch` so they run in parallel.
 - A question about a repository that needs wide reading (`question: true`): you get the answer, not the file dumps.
 
 Do it yourself instead when the edit is a few lines: writing the request and reading the diff costs more.
@@ -21,8 +21,14 @@ Do it yourself instead when the edit is a few lines: writing the request and rea
 1. **Commit first.** The worker starts from a commit (`baseRef`, default `HEAD`); uncommitted changes are not included.
 2. `capataz_create_job` with `repoPath` (absolute), `prompt`, `question` and, for a change, `testCommand`.
 3. `capataz_wait_job` until the job ends. Follow `nextStep` in each answer.
-4. `capataz_diff_job`: read the diff before deciding.
+4. `capataz_diff_job` before deciding: `stat: true` first, then the diff of only the files the stat does not explain
+   (`files: [...]`).
 5. `capataz_merge_job`, or `capataz_discard_job` if the result is wrong. Commit pending work before merging.
+
+## Executor mode
+
+When you already read the code and wrote the specification, naming the files, Capataz only has to execute it: pass
+`skipPlan: true` and leave `review` out (it is off by default).
 
 ## Writing the request
 
@@ -36,7 +42,9 @@ The worker does not see this conversation. The prompt must stand alone:
 
 ## Parallel and sequential jobs
 
-- Jobs touching different files run in parallel: create them all, then wait on each.
+- Jobs touching different files run in parallel: `capataz_create_batch` (1 to 8 jobs, each with the arguments of
+  `capataz_create_job`), then `capataz_wait_all`, which returns the diff stat of each instead of the diff. With
+  `any: true` it returns when the first one ends.
 - Jobs touching the same files conflict at merge: chain them with `continuesFrom` instead.
 
 ## Before merging

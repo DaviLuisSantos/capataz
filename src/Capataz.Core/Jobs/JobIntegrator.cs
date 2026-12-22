@@ -51,6 +51,23 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
             }
         }
 
+        if (r.OrderedBranches.Count > 1)
+        {
+            try
+            {
+                if (await MergeAllInMemoryAsync(r, branch, ct).ConfigureAwait(false) is { } merged)
+                {
+                    await _git.RunCheckedAsync(r.RepoPath, ["branch", branch, merged], ct).ConfigureAwait(false);
+                    await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, merged)).ConfigureAwait(false);
+                    return new IntegrationOutcome(IntegrationStatus.Merged, branch, merged, null, []);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return new IntegrationOutcome(IntegrationStatus.Cancelled, branch, null, null, []);
+            }
+        }
+
         var path = Path.Combine(paths.WorktreesDirectory, $"integ-{JobSuffix(r.JobId)}");
         if (Directory.Exists(path))
             await worktrees.RemoveWorktreeAsync(r.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
@@ -69,7 +86,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
                     await AppendAsync(r.JobId, JobEventTypes.IntegrationConflict, new IntegrationConflict(merge, conflicts)).ConfigureAwait(false);
                     return new IntegrationOutcome(IntegrationStatus.Conflict, branch, head, merge, conflicts);
                 }
-                head = await worktrees.CommitMergeAsync(path, $"Merge {merge} into {branch}", ct).ConfigureAwait(false);
+                head = await worktrees.CommitMergeAsync(path, MergeMessage(merge, branch), ct).ConfigureAwait(false);
             }
 
             await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, head)).ConfigureAwait(false);
@@ -83,6 +100,33 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
         {
             await worktrees.RemoveWorktreeAsync(r.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    private static string MergeMessage(string merged, string into) => $"Merge {merged} into {into}";
+
+    /// <summary>
+    /// The head of all the merges made without a worktree, or null when one of them needs it: a conflict (the worktree
+    /// merge goes through the merge drivers and reports it) or a git that cannot do it in memory.
+    /// </summary>
+    private async Task<string?> MergeAllInMemoryAsync(IntegrationRequest r, string branch, CancellationToken ct)
+    {
+        var head = r.BaseCommit;
+        try
+        {
+            foreach (var merge in r.OrderedBranches)
+            {
+                ct.ThrowIfCancellationRequested();
+                var next = await worktrees.MergeInMemoryAsync(r.RepoPath, head, merge, MergeMessage(merge, branch), ct).ConfigureAwait(false);
+                if (next is null)
+                    return null;
+                head = next;
+            }
+        }
+        catch (GitException)
+        {
+            return null;
+        }
+        return head;
     }
 
     private Task AppendAsync<T>(string jobId, string type, T payload) =>

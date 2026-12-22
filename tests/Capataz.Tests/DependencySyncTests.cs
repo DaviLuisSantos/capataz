@@ -34,14 +34,14 @@ public class DependencySyncTests
         Directory.CreateDirectory(Path.Combine(dir.Path, "web"));
         Directory.CreateDirectory(Path.Combine(dir.Path, "tools"));
         File.WriteAllText(Path.Combine(dir.Path, "web", "package-lock.json"), "{}");
-        var sync = new DependencySync(new DependencySyncOptions(), new WorktreeManager(new GitClient()));
+        var sync = new DependencySync(new DependencySyncOptions(), new WorktreeManager(new GitClient(), Build.Reaper()));
 
         var plan = sync.Plan(dir.Path, ["web/package.json", "web/src/a.ts", "tools/package.json", @"web\package.json"]);
 
         var (folder, command) = Assert.Single(plan);
         Assert.Equal("web", folder);
         Assert.StartsWith("npm install --package-lock-only", command);
-        Assert.Empty(new DependencySync(new DependencySyncOptions { Enabled = false }, new WorktreeManager(new GitClient()))
+        Assert.Empty(new DependencySync(new DependencySyncOptions { Enabled = false }, new WorktreeManager(new GitClient(), Build.Reaper()))
             .Plan(dir.Path, ["web/package.json"]));
     }
 

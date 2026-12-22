@@ -40,7 +40,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
-        _wt = new WorktreeManager(_repo.Git);
+        _wt = new WorktreeManager(_repo.Git, Build.Reaper());
     }
 
     public Task DisposeAsync()
@@ -253,6 +253,24 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Empty(health.Failures);
         Assert.Equal(2, lead.Calls);
         Assert.Equal(0, fallback.Calls);
+    }
+
+    [Fact]
+    public async Task A_lead_whose_plan_is_invalid_hands_over_to_the_next_lead()
+    {
+        var health = new RecordingHealth();
+        var readOnly = new Subtask("read-plan", "Read the plan", "Read it", ["A.txt"], [], "plan read", "fake");
+        var lead = new FakeLead("primary").Enqueue(new Plan([readOnly]));
+        var fallback = new FakeLead("reserve").Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), null, leadOverride: lead, fallbackLead: fallback, health: health);
+
+        Assert.Equal(["primary", "reserve"], events.Where(e => e.Type == JobEventTypes.PlanRequested)
+            .Select(e => e.GetPayload<PlanRequested>().Lead));
+        Assert.Equal(2, Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Attempt);
+        Assert.False(string.IsNullOrEmpty(Assert.Single(fallback.Requests).PreviousError));
+        Assert.Empty(health.Failures);
     }
 
     [Fact]

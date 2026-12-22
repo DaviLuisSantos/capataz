@@ -29,7 +29,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _repo = await TempGitRepo.CreateAsync();
-        _worktrees = new WorktreeManager(_repo.Git);
+        _worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         _paths = new DataPaths(_data.Path);
         var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;

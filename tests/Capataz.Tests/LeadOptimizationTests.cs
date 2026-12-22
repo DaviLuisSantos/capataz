@@ -205,12 +205,16 @@ public sealed class LeadOptimizationTests
             TimeoutSeconds = 30,
         });
 
+        // The first job warms the primer in the background; the second one forks it.
         await lead.PlanAsync(new LeadRequest(repo, "job 1", ["dsh"], null, null, RepoMap: "a.cs", SingleShot: true), CancellationToken.None);
+        await lead.PrimersWarmed();
+        await lead.PlanAsync(new LeadRequest(repo, "job 2", ["dsh"], null, null, RepoMap: "a.cs", SingleShot: true), CancellationToken.None);
 
         var lines = File.ReadAllLines(Path.Combine(dir.Path, "args.txt"));
         Assert.All(lines, args => Assert.DoesNotContain("--exclude-dynamic-system-prompt-sections", args));
         // The forked planning call (last line) runs single-shot without tools or max-turns cap.
         var planCall = lines[^1];
+        Assert.Contains("--resume s1 --fork-session", planCall);
         Assert.Contains("--tools ", planCall);
         Assert.DoesNotContain("--disallowedTools", planCall);
         Assert.DoesNotContain("--max-turns", planCall);

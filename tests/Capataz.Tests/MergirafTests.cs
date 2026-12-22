@@ -27,16 +27,16 @@ public class MergirafTests
     [Fact]
     public void Without_Mergiraf_there_is_no_extra_config()
     {
-        var wt = new WorktreeManager(new GitClient());
+        var wt = new WorktreeManager(new GitClient(), Build.Reaper());
         Assert.Empty(wt.MergeDriverConfig());
-        Assert.Empty(new WorktreeManager(new GitClient()) { Mergiraf = "" }.MergeDriverConfig());
+        Assert.Empty(new WorktreeManager(new GitClient(), Build.Reaper()) { Mergiraf = "" }.MergeDriverConfig());
     }
 
     [Fact]
     public void Config_carries_the_driver_and_an_attributes_file_outside_the_repository()
     {
         using var data = new TempDir("capataz-mergiraf");
-        var wt = new WorktreeManager(new GitClient()) { Mergiraf = FakeDriver(data) };
+        var wt = new WorktreeManager(new GitClient(), Build.Reaper()) { Mergiraf = FakeDriver(data) };
         var args = wt.MergeDriverConfig();
 
         Assert.Equal(6, args.Count);
@@ -60,7 +60,7 @@ public class MergirafTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-mergiraf");
-        var wt = new WorktreeManager(repo.Git) { Mergiraf = FakeDriver(data) };
+        var wt = new WorktreeManager(repo.Git, Build.Reaper()) { Mergiraf = FakeDriver(data) };
         await BranchWithFileAsync(wt, repo, data, "capataz/x", "same.cs", "x\n");
         await BranchWithFileAsync(wt, repo, data, "capataz/y", "same.cs", "y\n");
 
@@ -83,7 +83,7 @@ public class MergirafTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-mergiraf");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         await BranchWithFileAsync(wt, repo, data, "capataz/x", "same.cs", "x\n");
         await BranchWithFileAsync(wt, repo, data, "capataz/y", "same.cs", "y\n");
 

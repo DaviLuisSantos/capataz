@@ -32,6 +32,9 @@ public sealed class CriticOptions
     public bool AutoRepairBlocking { get; set; } = false;
     public int TimeoutSeconds { get; set; } = 120;
     public int MaxDiffChars { get; set; } = 24000;
+
+    /// <summary>Parts of a large diff the critic reviews at once.</summary>
+    public int MaxParallelParts { get; set; } = 3;
 }
 
 /// <summary>The golden set (<c>capataz golden</c>): fixed real tasks run now and then to catch quality regressions.</summary>
@@ -45,6 +48,13 @@ public sealed class RepairOptions
 {
     public int Rung1Attempts { get; set; } = 1;
     public int Rung2Attempts { get; set; } = 1;
+
+    /// <summary>Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none.</summary>
+    public int WarmAttempts { get; set; } = 1;
+
+    /// <summary>Compiles a subtask in its live worktree to decide on a warm repair round.</summary>
+    public bool WarmCompileCheck { get; set; } = true;
+
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }
     public bool CrossModelRung1 { get; set; } = true;

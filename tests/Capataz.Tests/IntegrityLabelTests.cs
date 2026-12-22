@@ -20,7 +20,7 @@ public class IntegrityLabelTests
 
         using var repo = await TempGitRepo.CreateAsync();
         using var work = new TempDir("capataz-integ");
-        var worktrees = new WorktreeManager(repo.Git);
+        var worktrees = new WorktreeManager(repo.Git, Build.Reaper());
         var wt = Path.Combine(work.Path, "wt");
         await worktrees.CreateBranchWorktreeAsync(repo.Path, wt, "capataz/integrity", repo.InitialCommit);
 

@@ -24,10 +24,26 @@ internal sealed class JobFinisher(
 
         if (await merger.MergeAsync(delivery, plan, ct, shutdown).ConfigureAwait(false) is not { } integrated)
             return;
-        if (await verifier.VerifyAsync(delivery, integrated, priorVerification, ct, shutdown).ConfigureAwait(false) is not { } commit)
-            return;
+
         var branch = integrated.Branch;
-        if (await reviewer.ReviewAsync(delivery, branch, commit, priorReview, ct, shutdown).ConfigureAwait(false) is not { } reviewed)
+        // The critic and the repro check start with the verification; what they say counts only if this commit is accepted.
+        var speculative = reviewer.StartSpeculative(delivery, integrated, priorReview, ct);
+        ReviewedCommit? reviewed;
+        try
+        {
+            if (await verifier.VerifyAsync(
+                    delivery, integrated, priorVerification, ct, shutdown, speculative is null ? null : speculative.DiscardAsync)
+                    .ConfigureAwait(false) is not { } commit)
+                return;
+            reviewed = await reviewer.ReviewAsync(delivery, branch, commit, priorReview, ct, shutdown, speculative).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when something above throws: the caller then writes the terminal event, and nothing may be written after it.
+            if (speculative is not null)
+                await speculative.DiscardAsync().ConfigureAwait(false);
+        }
+        if (reviewed is null)
             return;
 
         await autoMerger.AutoMergeAsync(jobId, job, branch, result.Completed, reviewed.Held, ct).ConfigureAwait(false);

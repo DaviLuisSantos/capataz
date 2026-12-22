@@ -11,7 +11,7 @@ public class WorktreeManagerTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var notRepo = new TempDir();
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         var sub = Directory.CreateDirectory(Path.Combine(repo.Path, "sub")).FullName;
 
         Assert.Equal(RealPath.Resolve(repo.Path), await wt.GetRepositoryRootAsync(repo.Path), ignoreCase: OperatingSystem.IsWindows());
@@ -41,7 +41,7 @@ public class WorktreeManagerTests
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "many"]);
         var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
         // By its path, so that it is the real process, not the in-process git, that gets interrupted.
-        var wt = new WorktreeManager(new GitClient(Capataz.Core.Processes.ExecutableResolver.Resolve("git")!));
+        var wt = new WorktreeManager(new GitClient(Capataz.Core.Processes.ExecutableResolver.Resolve("git")!), Build.Reaper());
         var registrations = Path.Combine(repo.Path, ".git", "worktrees");
 
         var interrupted = false;
@@ -80,7 +80,7 @@ public class WorktreeManagerTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-wt");
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         var taskPath = Path.Combine(data.Path, "task");
         var verifyPath = Path.Combine(data.Path, "verify");
 

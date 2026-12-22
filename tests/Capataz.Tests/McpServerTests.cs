@@ -355,6 +355,115 @@ public class McpServerTests
         Assert.Contains("\"id\":1", stdout.ToString());
     }
 
+    private const string TwoFileDiff =
+        "diff --git a/src/a.cs b/src/a.cs\n--- a/src/a.cs\n+++ b/src/a.cs\n@@ -1 +1 @@\n-old\n+new\n"
+        + "diff --git a/docs/b.md b/docs/b.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/b.md\n@@ -0,0 +1,2 @@\n+one\n+two\n";
+
+    [Fact]
+    public async Task A_batch_creates_one_job_per_item()
+    {
+        var posts = 0;
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), new StubHandler(req =>
+            req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/jobs"
+                ? JsonResponse(JobJson($"job-{++posts}", "preparing", terminal: false), HttpStatusCode.Accepted)
+                : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await CallAsync(server, "capataz_create_batch", new
+        {
+            jobs = new object[]
+            {
+                new { repoPath = "r", prompt = "one", question = false },
+                new { repoPath = "r", prompt = "two" },
+                new { repoPath = "r", prompt = "three", question = false },
+            },
+        });
+
+        using var result = JsonDocument.Parse(TextOf(response));
+        var jobs = result.RootElement.GetProperty("jobs").EnumerateArray().ToList();
+        Assert.Equal(3, jobs.Count);
+        Assert.Equal("job-1", jobs[0].GetProperty("jobId").GetString());
+        Assert.False(jobs[0].GetProperty("duplicate").GetBoolean());
+        Assert.Contains("question", jobs[1].GetProperty("error").GetString());
+        Assert.Equal("job-2", jobs[2].GetProperty("jobId").GetString());
+        Assert.Equal(2, posts);
+    }
+
+    [Fact]
+    public async Task Wait_all_returns_the_stat_and_not_the_diff()
+    {
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), new StubHandler(req =>
+            req.RequestUri!.AbsolutePath switch
+            {
+                "/jobs/job-1" => JsonResponse(JobJson("job-1", "completed", terminal: true)),
+                "/jobs/job-2" => JsonResponse(JobJson("job-2", "completed", terminal: true)),
+                "/jobs/job-1/diff" or "/jobs/job-2/diff" => JsonResponse(TwoFileDiff),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            }));
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var text = TextOf(await CallAsync(server, "capataz_wait_all", new { jobIds = new[] { "job-1", "job-2" } }));
+
+        Assert.DoesNotContain("diff --git", text);
+        using var result = JsonDocument.Parse(text);
+        var jobs = result.RootElement.GetProperty("jobs").EnumerateArray().ToList();
+        Assert.Equal(2, jobs.Count);
+        Assert.Contains("src/a.cs | +1 -1", jobs[0].GetProperty("stat").GetString());
+        Assert.Contains("docs/b.md | +2 -0", jobs[0].GetProperty("stat").GetString());
+        Assert.True(jobs[1].GetProperty("isTerminal").GetBoolean());
+        Assert.NotNull(jobs[1].GetProperty("nextStep").GetString());
+    }
+
+    [Fact]
+    public async Task Wait_any_returns_when_the_first_job_ends()
+    {
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), new HangingEventsHandler(req =>
+            req.RequestUri!.AbsolutePath switch
+            {
+                "/jobs/job-1" => JsonResponse(JobJson("job-1", "completed", terminal: true)),
+                "/jobs/job-2" => JsonResponse(JobJson("job-2", "running", terminal: false)),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            }));
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var response = await CallAsync(server, "capataz_wait_all", new { jobIds = new[] { "job-2", "job-1" }, any = true, timeoutSeconds = 3600 })
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        using var result = JsonDocument.Parse(TextOf(response));
+        var jobs = result.RootElement.GetProperty("jobs").EnumerateArray().ToList();
+        Assert.False(jobs[0].GetProperty("isTerminal").GetBoolean());
+        Assert.True(jobs[1].GetProperty("isTerminal").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Diff_with_stat_returns_only_the_summary()
+    {
+        using var client = new CapatazClient(new Uri("http://localhost:5317/"), new StubHandler(req =>
+            req.RequestUri!.AbsolutePath == "/jobs/job-1/diff" ? JsonResponse(TwoFileDiff) : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        var server = new McpServer(client, new StringReader(""), new StringWriter());
+
+        var stat = TextOf(await CallAsync(server, "capataz_diff_job", new { jobId = "job-1", stat = true }));
+        var one = TextOf(await CallAsync(server, "capataz_diff_job", new { jobId = "job-1", files = new[] { "docs" } }));
+
+        Assert.DoesNotContain("@@", stat);
+        Assert.Contains("2 file(s) changed, 3 insertion(s)(+), 1 deletion(s)(-)", stat);
+        Assert.StartsWith("diff --git a/docs/b.md", one);
+        Assert.DoesNotContain("src/a.cs", one);
+    }
+
+    private sealed class HangingEventsHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal))
+                return fn(request);
+            // The job never ends: only a cancelled wait leaves this request.
+            var never = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var registration = cancellationToken.Register(() => never.TrySetCanceled(cancellationToken));
+            return await never.Task;
+        }
+    }
+
     private static string JobJson(string id, string status, bool terminal) =>
         JsonSerializer.Serialize(FakeCapatazHandler.Job(id, status switch
         {

@@ -1,3 +1,4 @@
+using System.Text;
 using Capataz.Core.Api;
 using Capataz.Core.Jobs;
 
@@ -67,6 +68,19 @@ public static class McpJobView
         job.DurationMs,
     };
 
+    /// <summary>One job of <c>capataz_wait_all</c>: the stat of the change in place of its diff.</summary>
+    public static object Waited(JobState job, string? stat) => new
+    {
+        JobId = job.Id,
+        job.Status,
+        job.IsTerminal,
+        Branch = job.IntegrationBranch,
+        job.Unverified,
+        Stat = stat,
+        job.Answer,
+        NextStep = NextStep(job),
+    };
+
     public static object Summary(JobSummary job) => new
     {
         job.Id,
@@ -127,4 +141,143 @@ public static class McpJobView
 
     private static string? Cut(string? text, int max) =>
         text is null || text.Length <= max ? text : string.Concat(text.AsSpan(0, max), "…");
+}
+
+/// <summary>Reads the unified diff the server returns, so a client can ask for its summary or for some of its files.</summary>
+public static class McpDiff
+{
+    private const int MaxStat = 2000;
+    private const string Header = "diff --git ";
+
+    private sealed record DiffFile(string Path, string? OldPath, int Added, int Removed, bool Binary);
+
+    /// <summary>Lines added and removed per file, like <c>git diff --stat</c>, in at most 2000 characters.</summary>
+    public static string Stat(string diff)
+    {
+        var files = Sections(diff).Select(Read).ToList();
+        var total = $" {files.Count} file(s) changed, {files.Sum(f => f.Added)} insertion(s)(+), {files.Sum(f => f.Removed)} deletion(s)(-)";
+        // Room kept for the total and for the line that counts the files left out.
+        var room = MaxStat - total.Length - 50;
+        var text = new StringBuilder();
+        var shown = 0;
+        foreach (var file in files)
+        {
+            var line = file.Binary ? $" {file.Path} | Bin" : $" {file.Path} | +{file.Added} -{file.Removed}";
+            if (text.Length + line.Length + 1 > room)
+                break;
+            text.Append(line).Append('\n');
+            shown++;
+        }
+        if (shown < files.Count)
+            text.Append($" … {files.Count - shown} more file(s) not shown\n");
+        return text.Append(total).ToString();
+    }
+
+    /// <summary>The parts of the diff about these files or folders; empty when none is in it.</summary>
+    public static string Only(string diff, IReadOnlyList<string> paths)
+    {
+        var wanted = paths.Select(p => p.Replace('\\', '/').TrimEnd('/'))
+            .Select(p => p.StartsWith("./", StringComparison.Ordinal) ? p[2..] : p)
+            .ToList();
+        bool Wanted(string? path) =>
+            path is not null && wanted.Any(w => path == w || path.StartsWith(w + "/", StringComparison.Ordinal));
+
+        return string.Concat(Sections(diff).Where(section =>
+        {
+            var file = Read(section);
+            return Wanted(file.Path) || Wanted(file.OldPath);
+        }));
+    }
+
+    private static IEnumerable<string> Sections(string diff)
+    {
+        int Next(int from)
+        {
+            var at = diff.IndexOf("\n" + Header, from, StringComparison.Ordinal);
+            return at < 0 ? -1 : at + 1;
+        }
+
+        var start = diff.StartsWith(Header, StringComparison.Ordinal) ? 0 : Next(0);
+        while (start >= 0)
+        {
+            var next = Next(start);
+            yield return next < 0 ? diff[start..] : diff[start..next];
+            start = next;
+        }
+    }
+
+    private static DiffFile Read(string section)
+    {
+        var lines = section.Split('\n');
+        string? oldPath = null, path = null;
+        int added = 0, removed = 0;
+        bool hunk = false, binary = false;
+        foreach (var line in lines.Skip(1))
+        {
+            if (hunk)
+            {
+                if (line.StartsWith('+'))
+                    added++;
+                else if (line.StartsWith('-'))
+                    removed++;
+            }
+            else if (line.StartsWith("@@", StringComparison.Ordinal))
+                hunk = true;
+            else if (line.StartsWith("--- ", StringComparison.Ordinal))
+                oldPath ??= Side(line[4..]);
+            else if (line.StartsWith("+++ ", StringComparison.Ordinal))
+                path = Side(line[4..]);
+            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
+                oldPath = Unquote(line["rename from ".Length..].TrimEnd('\r'));
+            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
+                path = Unquote(line["rename to ".Length..].TrimEnd('\r'));
+            else if (line.StartsWith("Binary files ", StringComparison.Ordinal) || line.StartsWith("GIT binary patch", StringComparison.Ordinal))
+                binary = true;
+        }
+        path ??= oldPath ?? FromHeader(lines[0].TrimEnd('\r'));
+        return new DiffFile(path, oldPath, added, removed, binary);
+    }
+
+    /// <summary>The path of a <c>---</c> or <c>+++</c> line; null for <c>/dev/null</c>.</summary>
+    private static string? Side(string value)
+    {
+        var path = Unquote(value.TrimEnd('\r', '\t'));
+        return path == "/dev/null" ? null : WithoutPrefix(path);
+    }
+
+    /// <summary>For a section with no <c>---</c> line (binary, mode or empty file), where both sides of the header are the same path.</summary>
+    private static string FromHeader(string header)
+    {
+        var sides = header[Header.Length..];
+        return WithoutPrefix(Unquote(sides[((sides.Length + 1) / 2)..]));
+    }
+
+    private static string WithoutPrefix(string path) =>
+        path.StartsWith("a/", StringComparison.Ordinal) || path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
+
+    /// <summary>Git quotes a path with accents or control characters, one octal escape per UTF-8 byte.</summary>
+    private static string Unquote(string path)
+    {
+        if (path.Length < 2 || path[0] != '"' || path[^1] != '"')
+            return path;
+        var inner = path[1..^1];
+        var bytes = new List<byte>();
+        for (var i = 0; i < inner.Length; i++)
+        {
+            if (inner[i] != '\\' || i + 1 == inner.Length)
+            {
+                bytes.AddRange(Encoding.UTF8.GetBytes(inner.Substring(i, 1)));
+                continue;
+            }
+            var next = inner[++i];
+            if (next is >= '0' and <= '7' && i + 2 < inner.Length)
+            {
+                bytes.Add(Convert.ToByte(inner.Substring(i, 3), 8));
+                i += 2;
+            }
+            else
+                bytes.Add(next switch { 't' => (byte)'\t', 'n' => (byte)'\n', 'r' => (byte)'\r', _ => (byte)next });
+        }
+        return Encoding.UTF8.GetString([.. bytes]);
+    }
 }

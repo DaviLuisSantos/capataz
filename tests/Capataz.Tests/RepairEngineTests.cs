@@ -34,7 +34,7 @@ public class RepairEngineTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _repo = await TempGitRepo.CreateAsync();
-        _worktrees = new WorktreeManager(_repo.Git);
+        _worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         _paths = new DataPaths(_data.Path);
         var dbOptions = new DbContextOptionsBuilder<CapatazDbContext>()
             .UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options;
@@ -94,7 +94,7 @@ public class RepairEngineTests : IAsyncLifetime
     private async Task AssertNoWorktreesLeftAsync()
     {
         Assert.Empty(Directory.GetDirectories(_paths.WorktreesDirectory).Where(d => Path.GetFileName(d).StartsWith("repair-", StringComparison.Ordinal)));
-        Assert.Empty(Directory.GetDirectories(_paths.VerifyDirectory));
+        Assert.Empty(Build.WorktreesIn(_paths.VerifyDirectory));
         Assert.True(await _worktrees.BranchExistsAsync(_repo.Path, Branch));
     }
 

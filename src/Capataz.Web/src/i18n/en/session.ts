@@ -576,6 +576,7 @@ export default {
   'session.event.reviewSkipped': 'skipped: {why}',
   'session.event.reviewApproved': 'approved',
   'session.event.reviewFindings': '{n} finding(s)',
+  'session.event.warmRepair': '{sub} fixing in place: {command} failed',
   'session.event.repairStarted': '{target} with {worker}',
   'session.event.repaired': 'repaired',
   'session.event.notFixed': 'did not fix it',

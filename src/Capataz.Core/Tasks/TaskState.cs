@@ -29,6 +29,8 @@ public sealed class TaskState
     public string? Model { get; init; }
     public string? Effort { get; init; }
     public string? TestCommand { get; init; }
+    /// <summary>Compile check run in the live worktree before the task ends; null = none.</summary>
+    public string? CheckCommand { get; init; }
     public int TimeoutSeconds { get; init; }
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }
@@ -36,6 +38,7 @@ public sealed class TaskState
     public string? WorktreePath { get; internal set; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; internal set; }
+    /// <summary>The last run of the worker, with the tokens, cost and time of every run (a warm repair adds runs).</summary>
     public WorkerFinished? WorkerResult { get; internal set; }
     public ChangesCommitted? Changes { get; internal set; }
     public VerifyFinished? Verification { get; internal set; }
@@ -95,6 +98,7 @@ public static class TaskProjection
                 Model = c.Model,
                 Effort = c.Effort,
                 TestCommand = c.TestCommand,
+                CheckCommand = c.CheckCommand,
                 TimeoutSeconds = c.TimeoutSeconds,
                 BaseRef = c.BaseRef,
                 BaseCommit = c.BaseCommit,
@@ -124,7 +128,7 @@ public static class TaskProjection
                 state.Status = CapatazTaskStatus.Running;
                 break;
             case EventTypes.WorkerFinished:
-                state.WorkerResult = e.GetPayload<WorkerFinished>();
+                state.WorkerResult = WorkerFinished.Accumulate(state.WorkerResult, e.GetPayload<WorkerFinished>());
                 break;
             case EventTypes.ChangesCommitted:
                 state.Changes = e.GetPayload<ChangesCommitted>();

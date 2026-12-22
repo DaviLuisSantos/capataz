@@ -1,10 +1,11 @@
+using System.Text.RegularExpressions;
 using Capataz.Core.Processes;
 using Capataz.Core.Config;
 
 namespace Capataz.Core.Jobs;
 
 /// <summary>The command that may fix a failed build or test without a model: the repository's own, else a known one.</summary>
-public static class FixCommands
+public static partial class FixCommands
 {
     /// <summary>The name the fix command's repair attempts are recorded with.</summary>
     public const string WorkerName = "fix";
@@ -13,13 +14,22 @@ public static class FixCommands
 
     public static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
+    [GeneratedRegex(@"\b(IDE|SA|CA)\d{4}\b|\bwhitespace\b|\bformatting\b|dotnet\s+format", RegexOptions.IgnoreCase)]
+    private static partial Regex FormatDiagnostic();
+
+    /// <summary>Whether the failure output is of a kind <c>dotnet format</c> can fix: style or analyzer diagnostics.</summary>
+    public static bool LogAsksForFormat(IReadOnlyList<string> failureTail) => failureTail.Any(FormatDiagnostic().IsMatch);
+
     /// <summary>
     /// <c>fixCommand</c> of <c>.capataz.json</c>; without one and with <see cref="RepairOptions.AutoDetectFix"/>,
     /// <c>dotnet format</c> over the changed C# files when the repository's root holds exactly one solution, or else
-    /// exactly one project. Null when there is nothing to run.
+    /// exactly one project. Null when there is nothing to run. <paramref name="autoDetected"/> tells that the command
+    /// is that <c>dotnet format</c> and not the repository's own.
     /// </summary>
-    public static string? Resolve(string repoPath, RepoConfig? config, RepairOptions options, IReadOnlyList<string> changedFiles)
+    public static string? Resolve(
+        string repoPath, RepoConfig? config, RepairOptions options, IReadOnlyList<string> changedFiles, out bool autoDetected)
     {
+        autoDetected = false;
         if (!string.IsNullOrWhiteSpace(config?.FixCommand))
             return config.FixCommand.Trim();
         if (!options.AutoDetectFix || !Directory.Exists(repoPath))
@@ -37,8 +47,9 @@ public static class FixCommands
         var target = solutions.Count == 1
             ? solutions[0]
             : solutions.Count == 0 && Directory.EnumerateFiles(repoPath, "*.csproj").ToList() is [var project] ? project : null;
-        return target is null
-            ? null
-            : $"dotnet format \"{Path.GetFileName(target)}\" --include {string.Join(' ', files.Select(f => $"\"{f}\""))}";
+        if (target is null)
+            return null;
+        autoDetected = true;
+        return $"dotnet format \"{Path.GetFileName(target)}\" --include {string.Join(' ', files.Select(f => $"\"{f}\""))}";
     }
 }

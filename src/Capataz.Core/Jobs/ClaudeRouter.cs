@@ -22,7 +22,8 @@ public sealed class ClaudeRouter(
     IGeminiClient gemini,
     TextCompletionRegistry completions,
     string? openRouterModel = null,
-    Func<string, OpenAiCompatibleOptions?>? compatible = null) : IRouter
+    Func<string, OpenAiCompatibleOptions?>? compatible = null,
+    HedgeOptions? hedge = null /* null = one provider at a time */) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -59,47 +60,75 @@ public sealed class ClaudeRouter(
             return Rules(candidates, $"router failed: {e.Message}", null, request.Prompt, signalled);
         }
 
-        // The providers are tried in order; the first valid decision wins and every call made is recorded.
+        // The providers are tried in order, a slow one with the next beside it; the first valid decision wins and every
+        // call made is recorded.
         var providers = options.EffectiveProviders;
+        var clocks = new Stopwatch?[providers.Count];
+        var finished = new ProviderCall?[providers.Count];
         var attempts = new List<RouteAttempt>();
         LeadUsage? carried = null;
-        for (var i = 0; i < providers.Count; i++)
+
+        async Task<ProviderCall> CallAsync(int i, CancellationToken token)
         {
-            var provider = providers[i];
-            var clock = Stopwatch.StartNew();
+            var clock = clocks[i] = Stopwatch.StartNew();
             RouteDecision? decision;
             LeadUsage? usage;
             string error;
             try
             {
-                (decision, usage, error) = await RunProviderAsync(provider, i, request, prompt, candidates, ct).ConfigureAwait(false);
+                (decision, usage, error) = await RunProviderAsync(providers[i], i, request, prompt, candidates, token).ConfigureAwait(false);
             }
-            catch (Exception e) when (!ct.IsCancellationRequested)
+            catch (Exception e) when (!token.IsCancellationRequested)
             {
                 (decision, usage, error) = (null, null, $"router failed: {e.Message}");
             }
+            return finished[i] = new ProviderCall(i, decision, usage, error, usage?.DurationMs ?? clock.ElapsedMilliseconds);
+        }
 
-            attempts.Add(new RouteAttempt(provider, usage?.Model, usage?.DurationMs ?? clock.ElapsedMilliseconds,
-                usage?.CostUsd, decision is null ? error : null));
-            if (decision is not null)
+        while (attempts.Count < providers.Count)
+        {
+            var first = attempts.Count;
+            var together = Enumerable.Range(first, HedgeSize(providers, first))
+                .Select(i => (Func<CancellationToken, Task<ProviderCall>>)(token => CallAsync(i, token)))
+                .ToList();
+            var call = await Hedge.RunAsync(together, Hedge.DelayOf(hedge), c => c.Decision is not null, TimeProvider.System, ct)
+                .ConfigureAwait(false);
+
+            for (var i = first; i < first + together.Count && clocks[i] is { } clock; i++)
             {
-                try
+                if (i == call.Index || finished[i] is { Decision: null })
                 {
-                    decision = decision with
-                    {
-                        Source = provider == "claude" ? Source : provider,
-                        Reason = i > 0 && string.IsNullOrWhiteSpace(decision.Reason) ? RouteReasons.RouterFallback : decision.Reason,
-                    };
-                    var final = await FinalizeAsync(decision, request, usage ?? carried, ct).ConfigureAwait(false);
-                    return final with { Attempts = attempts.ToArray() };
+                    var own = finished[i]!;
+                    attempts.Add(new RouteAttempt(providers[i], own.Usage?.Model, own.DurationMs, own.Usage?.CostUsd,
+                        own.Decision is null ? own.Error : null));
+                    if (own.Decision is null)
+                        carried ??= own.Usage;
                 }
-                catch (Exception e) when (!ct.IsCancellationRequested)
+                else
                 {
-                    attempts[^1] = attempts[^1] with { Error = $"router failed: {e.Message}" };
+                    attempts.Add(new RouteAttempt(providers[i], null, clock.ElapsedMilliseconds, null,
+                        "cancelled: another provider answered first"));
                 }
             }
 
-            carried ??= usage;
+            if (call.Decision is not { } decided)
+                continue;
+            var provider = providers[call.Index];
+            try
+            {
+                var decision = decided with
+                {
+                    Source = provider == "claude" ? Source : provider,
+                    Reason = call.Index > 0 && string.IsNullOrWhiteSpace(decided.Reason) ? RouteReasons.RouterFallback : decided.Reason,
+                };
+                var final = await FinalizeAsync(decision, request, call.Usage ?? carried, ct).ConfigureAwait(false);
+                return final with { Attempts = attempts.ToArray() };
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                attempts[call.Index] = attempts[call.Index] with { Error = $"router failed: {e.Message}" };
+                carried ??= call.Usage;
+            }
         }
 
         var reason = attempts.Count == 0
@@ -107,6 +136,19 @@ public sealed class ClaudeRouter(
             : string.Join("; ", attempts.Select(Describe));
         return Rules(candidates, reason, carried, request.Prompt, signalled)
             with { Attempts = attempts.Count == 0 ? null : attempts.ToArray() };
+    }
+
+    private sealed record ProviderCall(int Index, RouteDecision? Decision, LeadUsage? Usage, string Error, long DurationMs);
+
+    /// <summary>
+    /// How many providers, from <paramref name="first"/> on, may run beside each other. A paid one is never called for
+    /// speed when the router starts on a free one: it waits its turn, alone.
+    /// </summary>
+    private static int HedgeSize(IReadOnlyList<string> providers, int first)
+    {
+        if (Hedge.IsPaid(providers[0]))
+            return providers.Count - first;
+        return Math.Max(1, providers.Skip(first).TakeWhile(p => !Hedge.IsPaid(p)).Count());
     }
 
     /// <summary>The error of a failed attempt, led by the provider unless the text already names it.</summary>

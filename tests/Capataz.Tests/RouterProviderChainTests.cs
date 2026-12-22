@@ -25,7 +25,7 @@ public sealed class RouterProviderChainTests
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
             string? model = null, bool googleSearch = false, string? thinkingLevel = null,
-            IReadOnlyList<string>? failover = null)
+            IReadOnlyList<string>? failover = null, Func<string, ValueTask>? onDelta = null)
         {
             Calls++;
             return Task.FromResult(Handler?.Invoke() ?? new GeminiResponse(null, null, null, 15, [], "no handler"));
@@ -40,7 +40,8 @@ public sealed class RouterProviderChainTests
         public int Calls { get; private set; }
 
         public Task<OpenRouterResponse> ChatAsync(
-            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+            Func<string, ValueTask>? onDelta = null)
         {
             Calls++;
             return Task.FromResult(Handler?.Invoke() ?? new OpenRouterResponse(null, null, 12, null, "no handler", false));

@@ -32,20 +32,25 @@ public sealed class ClaudeLead(
         var workDir = RealPath.Resolve(request.RepoPath);
 
         // Primer (Lead:Primer): the stable prefix lives in a session of its own; this call forks it, so the prefix is
-        // read from the prompt cache instead of written again.
+        // read from the prompt cache instead of written again. A plan never waits for it: without a live primer it runs
+        // whole and the primer is warmed in the background for the next ones.
         LeadPrimers.Entry? primer = null;
-        var createdPrimer = false;
         if (options.Primer && !skipPrimer && !request.OutOfTurns && !string.IsNullOrWhiteSpace(request.RepoMap))
         {
             var prefix = LeadPrompt.StablePrefix(request);
-            (primer, createdPrimer) = await _primers.GetOrCreateAsync(
-                LeadPrimers.Key(exe, args, prefix),
-                () => CreatePrimerAsync(exe, args, prefix, workDir, ct),
-                TimeSpan.FromMinutes(Math.Max(1, options.PrimerTtlMinutes))).ConfigureAwait(false);
+            var key = LeadPrimers.Key(exe, args, prefix);
+            var ttl = TimeSpan.FromMinutes(Math.Max(1, options.PrimerTtlMinutes));
+            primer = _primers.TryGet(key, ttl);
             if (primer is not null)
             {
                 args.AddRange(["--resume", primer.SessionId, "--fork-session"]);
                 stdin = LeadPrompt.JobPart(request);
+            }
+            else
+            {
+                var primerArgs = args.ToList(); // a copy: args still changes below
+                // Not the job's token: the primer serves later jobs (CreatePrimerAsync has its own timeout).
+                _primers.WarmInBackground(key, () => CreatePrimerAsync(exe, primerArgs, prefix, workDir, CancellationToken.None), ttl);
             }
         }
         args.Add("--no-session-persistence");
@@ -88,14 +93,17 @@ public sealed class ClaudeLead(
                 _primers.Forget(primer);
                 return await PlanAsync(request, ct, skipPrimer: true).ConfigureAwait(false);
             }
-            // total_cost_usd of a forked session includes the primer's cost: it is charged once, to the job that made it.
-            if (!createdPrimer && parsed.Usage.CostUsd is { } total)
+            // total_cost_usd of a forked session includes the primer's cost: it is charged once, to the first fork.
+            if (parsed.Usage.CostUsd is { } total && !_primers.TakeCharge(primer))
                 parsed = parsed with { Usage = parsed.Usage with { CostUsd = Math.Max(0m, total - primer.CostUsd) } };
         }
         return WithQuota(parsed, quota);
     }
 
     private readonly LeadPrimers _primers = new();
+
+    /// <summary>Completes when the primers being warmed in the background are ready (or failed).</summary>
+    public Task PrimersWarmed() => _primers.WhenIdle();
 
     private List<string> BaseArgs(LeadRequest request, string? model)
     {

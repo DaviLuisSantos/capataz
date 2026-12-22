@@ -36,6 +36,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
    against the integrated result (see below). Without it the job skips the final verification and repair and
    ends `completed` with `unverified: true` ("concluído sem verificação" in the Web UI).
+   With `VerifyOnlyAtEnd` (the default) a subtask does not run `buildCommand` as its verification; it may still get a
+   compile check (see "Warm repair" below).
 5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
    running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
    Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
@@ -94,7 +96,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:MaxBudgetUsd` | `2.00` | `--max-budget-usd` of one planning call (null or 0 = no cap). Plans cost US$ 0.05 to 0.50 on Sonnet, so it only stops a runaway call |
 | `Capataz:Lead:ReusePlans` | `true` | Reuses the plan of an earlier job with the same request, repository, base commit, schema version, allowed workers and lead model (`plan.created` with `reusedFrom`) |
 | `Capataz:Lead:ReusePlanDays` | `7` | How far back a plan can be reused from |
-| `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. The job that creates the primer pays for it; a lost session falls back to a plain call |
+| `Capataz:Lead:Primer` | `false` | Claude lead only: send the stable part of the prompt (rules, format, repository map) once in a persisted primer session per commit and flags, and fork it (`--resume <id> --fork-session`) for each plan, so the prefix is read from the prompt cache. Measured on 10/12/2026: a fork read 49 056 cached tokens and wrote 22, while a fresh call with the same text wrote 25 487. A plan never waits for the primer: while none is ready it is created in the background and the plan runs as a plain call. The first plan that forks the primer records its cost; a lost session falls back to a plain call |
 | `Capataz:Lead:PrimerTtlMinutes` | `50` | How long a primer is reused; keep it under the prompt-cache lifetime |
 | `Capataz:Lead:Provider` | `claude` | `claude`, `codex`, `dsh` or `gemini` |
 | `Capataz:Lead:Fallback` | `codex` | Lead used when the budget refuses the Claude call (or when Gemini key is unavailable); unset = no fallback |
@@ -145,6 +147,30 @@ verified as usual. If verification passes, or there is no command to run, the su
 the Web UI). If verification fails or nothing changed, the subtask fails with `max_steps: ...` and goes through the
 repair and escalation ladder below; partial work stays on the branch.
 
+**Context packet.** The worker prompt of a change carries the files it needs, so that the worker starts editing instead
+of reading: the files the subtask creates or edits, then the ones the lead listed in `contextFiles`, read at the base
+commit and with line numbers, then the repository map lines of their folders. A file changed by a subtask it depends on is
+only named, since its copy would be stale; what does not fit is listed by name. A repair, a question and a worker whose
+window is too small for it get no packet. See `Capataz:ContextPacket` in `docs/config.md`.
+
+**Warm repair.** A subtask whose check fails goes back to the **same worker in the same worktree** before the repair
+ladder: `task.warm_repair` (attempt, command, output tail), a new run with the request, the last 60 output lines and
+"fix only what the output shows", a new commit, the test guard again and the check again. A worker that can resume its
+session (`IResumableWorker`) gets only the failure, in that session. `Repair:WarmAttempts` (default `1`, `0` turns it off)
+limits the rounds; there is none after a step limit, a failed dependency install or a check that timed out, nor with
+less than 30 s of the worker's time left. `worker.started` / `worker.finished` are written once per round, each with its
+own tokens and cost. What is checked:
+
+- With a verification command, that command. When it still fails after the last round, the subtask fails and goes through
+  the repair ladder below, as without warm repair.
+- Without one (`VerifyOnlyAtEnd`), a compile check, when `Repair:WarmCompileCheck` is on and the subtask has
+  `verifyAlone`: `buildCommand`, else what `testCommand` gives (`dotnet test X` -> `dotnet build X`, `cargo test` ->
+  `cargo check`, npm/pnpm/yarn -> the `typecheck` script of the root `package.json`; any other command has no check). It
+  never rejects a subtask: when it still fails, the subtask is delivered unverified and the integration decides.
+
+A round that changes nothing, times out or fails leaves the earlier commit as the result. A round that skips a test or
+weakens one fails the subtask, with or without a verification command.
+
 **Resume.** A job that is running when the server stops is marked `failed` (`interrupted`). `POST /jobs/{id}/resume`
 (`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
 reuses the saved plan (no new lead call) and keeps every subtask whose branch still points at its commit; the rest
@@ -185,7 +211,11 @@ review anything: **the tests are the judge**.
    (`job.verify.started` / `job.verify.finished`). When it fails at the dependency install (npm/pnpm/yarn install or the
    `dotnet restore` it runs first), the same install is tried at `baseCommit`, install only: if the base fails too, the
    job ends with reason `the base commit already fails the dependency install` (`failureKind: "needs_human"`), with no
-   repair and no replan.
+   repair and no replan. The critic's review and the repro check, when the job has them, start at the same time on the same
+   commit (`Capataz:SpeculativeReview`, default `true`; the repro check waits when `MaxConcurrentVerifications` is `1`).
+   If the commit is not accepted they are cancelled before the repair or the end of the job (`critic.finished` with
+   `skipped: "cancelled"`) and run again on the repaired commit. A repair of what the critic blocks still happens only
+   after the verification.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no

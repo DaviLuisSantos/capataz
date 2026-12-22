@@ -143,5 +143,9 @@
   "cli-reports.updateApplier.noAnswer": "The server did not answer at {url}/health within {seconds} s (installed {version}; capataz update --rollback goes back).",
   "cli-reports.updateApplier.running": "Capataz {version} running (pid {pid}) at {url}",
   "cli-reports.uncommittedSnapshot.statusFailed": "git status failed in '{repo}': {error}",
-  "cli-reports.uncommittedSnapshot.commandFailed": "git {command} failed ({code}): {error}"
+  "cli-reports.uncommittedSnapshot.commandFailed": "git {command} failed ({code}): {error}",
+  "cli-reports.timing.usage": "Usage: capataz stats --timing <jobId> [--json]",
+  "cli-reports.timing.row": "{phase}  {time}  ×{count}",
+  "cli-reports.timing.total": "total     {time}",
+  "cli-reports.timing.overlap": "Phases may overlap and do not add up to the total."
 }

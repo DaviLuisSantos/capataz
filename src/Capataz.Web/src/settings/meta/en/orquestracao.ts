@@ -101,4 +101,12 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Lead.DshPrice.PeakMultiplier': { group: COSTS, label: 'Dsh: peak multiplier', description: "Factor applied to the Dsh planner's price during peak hours." },
   'Lead.DshPrice.PeakWindowsUtc': { group: COSTS, label: 'Dsh: peak hours (UTC)', description: "The Dsh planner's peak time ranges, in HH:mm-HH:mm format in UTC." },
   'Lead.DshPrice.PeakDays': { group: COSTS, label: 'Dsh: peak days', description: "Days on which the Dsh planner's peak hours apply." },
+  'Critic.MaxParallelParts': { group: CRITIC, label: 'Parts reviewed in parallel', description: 'How many parts of a large diff the Critic reviews at once.' },
+  'SpeculativeReview': { group: CRITIC, label: 'Review during verification', description: 'Runs the Critic and the repro check alongside the integration verification instead of after it.' },
+  'Lead.LexicalSingleShot': { group: EXPLORE, label: 'Plan from a word search', description: 'The plan comes from one call without tools, with the files that a search for the words of the request points to.' },
+  'ContextPacket.Enabled': { group: EXPLORE, label: 'Send the files to the subtask', description: 'Puts the contents of the files the subtask will change into the worker prompt.' },
+  'ContextPacket.MaxChars': { group: EXPLORE, label: 'Maximum size of the file packet', description: 'How many characters of files, in total, go into the prompt of a subtask.' },
+  'ContextPacket.MaxFileChars': { group: EXPLORE, label: 'Maximum characters per file', description: 'How many characters of each file go into the packet.' },
+  'Hedge.Enabled': { group: COSTS, label: 'Second call when slow', description: 'When a model call is slow, starts another and keeps the first good answer.' },
+  'Hedge.AfterSeconds': { group: COSTS, label: 'Wait before the second call', description: 'Seconds without an answer before the second call starts.' },
 };

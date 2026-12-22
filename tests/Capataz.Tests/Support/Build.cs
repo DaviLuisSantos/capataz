@@ -25,6 +25,12 @@ namespace Capataz.Tests.Support;
 /// <summary>The orchestration classes with what a test does not care about filled in.</summary>
 internal static class Build
 {
+    public static WorktreeReaper Reaper() => new(Microsoft.Extensions.Logging.Abstractions.NullLogger<WorktreeReaper>.Instance);
+
+    /// <summary>The folders in <paramref name="directory"/>, without the trash of the discarded worktrees.</summary>
+    public static IEnumerable<string> WorktreesIn(string directory) =>
+        Directory.GetDirectories(directory).Where(d => Path.GetFileName(d) != WorktreeReaper.TrashFolder);
+
     public static JobScheduler JobScheduler(
         ISubtaskRunner runner,
         IEventStore store,
@@ -101,7 +107,8 @@ internal static class Build
         ToolCallRecorder? recorder = null,
         IMemorySearch? memorySearch = null,
         IEpisodeStore? episodes = null,
-        IWorkspaceStore? workspaces = null) =>
+        IWorkspaceStore? workspaces = null,
+        RemoteBehindNotifier? behindNotifier = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -134,7 +141,8 @@ internal static class Build
             resolveLead: resolveLead,
             webResearcher: webResearcher!,
             health: health!,
-            recorder: recorder!);
+            recorder: recorder!,
+            behindNotifier: behindNotifier!);
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

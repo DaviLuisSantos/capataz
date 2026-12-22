@@ -358,6 +358,8 @@ export function describeEvent(e: JobEvent): LogLine | null {
       return mk(t('session.tag.review'), r.approved ? 'ok' : 'warn',
         r.approved ? t('session.event.reviewApproved') : t('session.event.reviewFindings', { n: (r.findings || []).length }));
     }
+    case 'task.warm_repair': return mk(t('session.tag.repair'), 'warn', t('session.event.warmRepair', { sub, command: clip(p.command, 60) }).trim());
+    case 'job.remote_behind': return mk(t('session.tag.sync'), 'warn', t('session.shared.behind', { upstream: p.upstream || '' }));
     case 'repair.started': return mk(t('session.tag.repair'), 'warn',
       t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
     case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired') : t('session.event.notFixed'));

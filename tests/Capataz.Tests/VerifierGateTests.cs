@@ -14,7 +14,7 @@ public class VerifierGateTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-gate");
-        var verifier = new Verifier(new WorktreeManager(repo.Git)) { MaxConcurrentRuns = maxConcurrentRuns };
+        var verifier = new Verifier(new WorktreeManager(repo.Git, Build.Reaper())) { MaxConcurrentRuns = maxConcurrentRuns };
         var clock = Stopwatch.StartNew();
         var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(i => verifier.VerifyAsync(
             repo.Path, repo.InitialCommit, Path.Combine(data.Path, $"v{i}"), SlowPass,
@@ -28,7 +28,7 @@ public class VerifierGateTests
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-gate");
-        var verifier = new Verifier(new WorktreeManager(repo.Git)) { MaxConcurrentRuns = 1 };
+        var verifier = new Verifier(new WorktreeManager(repo.Git, Build.Reaper())) { MaxConcurrentRuns = 1 };
 
         // Each run gets 10 s; queued behind two ~2 s runs, the third still passes.
         var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(i => verifier.VerifyAsync(

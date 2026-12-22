@@ -16,8 +16,14 @@ public sealed class GeminiWorker(
     HttpClient? http = null,
     TimeProvider? time = null,
     Func<string, string?>? environment = null,
-    IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault
+    IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault, IResumableWorker
 {
+    // The worker is not told when a task ends, so kept conversations are bounded by number and age.
+    private const int MaxKeptConversations = 16;
+    private static readonly TimeSpan KeptConversationLifetime = TimeSpan.FromMinutes(30);
+    private sealed record Conversation(List<object> Contents, string RootDir, string Model, DateTimeOffset At);
+    private readonly Dictionary<string, Conversation> _kept = new(StringComparer.Ordinal);
+
     private const int MaxTurns = 25;
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
@@ -27,6 +33,9 @@ public sealed class GeminiWorker(
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
 
     public string Name => "gemini";
+
+    public bool CanResume(WorkerSettings? settings) => settings is { KeepSession: true, ChatMode: false };
+
     public string? DefaultModel
     {
         get
@@ -82,7 +91,15 @@ public sealed class GeminiWorker(
         if (requestedModel is not null && o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(requestedModel, o.FreeModels))
             return Fail($"gemini model '{requestedModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
 
-        var primaryModel = requestedModel ?? (settings?.ChatMode == true ? DefaultChatModel : null)
+        var keep = CanResume(settings);
+        var resume = keep ? WorkerValues.Clean(settings!.ResumeSession) : null;
+        var rootDir = Path.GetFullPath(workingDirectory);
+        Conversation? earlier = null;
+        if (resume is not null && (earlier = Take(resume, rootDir)) is null)
+            return new WorkerResult(1, null, null, false, false, Elapsed(started), SessionUnusable: true);
+
+        // A resumed conversation stays on the model that answered it.
+        var primaryModel = earlier?.Model ?? requestedModel ?? (settings?.ChatMode == true ? DefaultChatModel : null)
             ?? DefaultModel ?? "gemini-4-hydrogen";
         if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(primaryModel, o.FreeModels))
             return Fail($"gemini model '{primaryModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
@@ -93,7 +110,6 @@ public sealed class GeminiWorker(
         var thinkingLevel = ThinkingLevel(settings?.Effort);
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
-        var rootDir = Path.GetFullPath(workingDirectory);
         // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
         var chat = settings?.ChatMode == true;
         var stream = settings?.StreamText == true;
@@ -103,7 +119,7 @@ public sealed class GeminiWorker(
         timeoutCts.CancelAfter(effectiveLimit);
         var ct = timeoutCts.Token;
 
-        var contents = new List<object>
+        var contents = earlier?.Contents ?? new List<object>
         {
             new
             {
@@ -125,6 +141,8 @@ public sealed class GeminiWorker(
                 }
             }
         };
+        if (earlier is not null)
+            contents.Add(new { role = "user", parts = new object[] { new { text = prompt } } });
 
         long totalIn = 0;
         long totalOut = 0;
@@ -340,7 +358,16 @@ public sealed class GeminiWorker(
 
                 if (functionCalls.Count == 0)
                 {
-                    return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started));
+                    string? sessionId = null;
+                    if (keep)
+                    {
+                        if (modelParts.Count == 0) modelParts.Add(new { text = "Done." });
+                        contents.Add(new { role = "model", parts = modelParts });
+                        sessionId = resume ?? Guid.NewGuid().ToString("N");
+                        Keep(sessionId, new Conversation(contents, rootDir, model, _time.GetUtcNow()));
+                    }
+                    return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        SessionId: sessionId);
                 }
 
                 contents.Add(new { role = "model", parts = modelParts });
@@ -387,6 +414,31 @@ public sealed class GeminiWorker(
             var err = $"Gemini worker error: {ex.Message}";
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 ErrorTail: err, FailureReason: err);
+        }
+    }
+
+    /// <summary>Removes and returns the conversation; null when it is unknown, expired or of another folder.</summary>
+    private Conversation? Take(string sessionId, string rootDir)
+    {
+        lock (_kept)
+        {
+            return _kept.Remove(sessionId, out var kept) && kept.RootDir == rootDir
+                && _time.GetUtcNow() - kept.At < KeptConversationLifetime
+                    ? kept
+                    : null;
+        }
+    }
+
+    private void Keep(string sessionId, Conversation conversation)
+    {
+        lock (_kept)
+        {
+            foreach (var (id, old) in _kept.ToList())
+                if (conversation.At - old.At >= KeptConversationLifetime)
+                    _kept.Remove(id);
+            while (_kept.Count >= MaxKeptConversations)
+                _kept.Remove(_kept.MinBy(e => e.Value.At).Key);
+            _kept[sessionId] = conversation;
         }
     }
 

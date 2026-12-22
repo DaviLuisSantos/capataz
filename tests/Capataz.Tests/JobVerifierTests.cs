@@ -33,7 +33,7 @@ public class JobVerifierTests : IAsyncLifetime
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
-        _wt = new WorktreeManager(_repo.Git);
+        _wt = new WorktreeManager(_repo.Git, Build.Reaper());
     }
 
     public Task DisposeAsync()
@@ -161,8 +161,8 @@ public class JobVerifierTests : IAsyncLifetime
         var commit = (await _repo.Git.RunAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).StdOut.Trim();
 
         var verifier = new JobVerifier(
-            new Verifier(new WorktreeManager(_repo.Git)),
-            new WorktreeManager(_repo.Git),
+            new Verifier(new WorktreeManager(_repo.Git, Build.Reaper())),
+            new WorktreeManager(_repo.Git, Build.Reaper()),
             _store,
             LegacyOptions(),
             _paths);
@@ -196,7 +196,7 @@ public class JobVerifierTests : IAsyncLifetime
 
     private JobVerifier CreateVerifier(CapatazOptions? options = null)
     {
-        var worktrees = new WorktreeManager(_repo.Git);
+        var worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         return new JobVerifier(new Verifier(worktrees), worktrees, _store, Options.Create(options ?? new CapatazOptions()), _paths);
     }
 
@@ -293,8 +293,8 @@ public class JobVerifierTests : IAsyncLifetime
         var commit = (await _repo.Git.RunAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).StdOut.Trim();
 
         var verifier = new JobVerifier(
-            new Verifier(new WorktreeManager(_repo.Git)),
-            new WorktreeManager(_repo.Git),
+            new Verifier(new WorktreeManager(_repo.Git, Build.Reaper())),
+            new WorktreeManager(_repo.Git, Build.Reaper()),
             _store,
             LegacyOptions(),
             _paths);
@@ -319,7 +319,7 @@ public class JobVerifierTests : IAsyncLifetime
         await _repo.Git.RunCheckedAsync(_repo.Path, ["mv", "Foo.cs", "Foo.md"], CancellationToken.None);
         await _repo.Git.RunCheckedAsync(_repo.Path, ["commit", "-m", "Rename"], CancellationToken.None);
         var commit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"], CancellationToken.None)).Trim();
-        var worktrees = new WorktreeManager(_repo.Git);
+        var worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         var verifier = new JobVerifier(new Verifier(worktrees), worktrees, _store, LegacyOptions(), _paths);
 
         // Without a project `dotnet test` fails, so passing would mean it was skipped.

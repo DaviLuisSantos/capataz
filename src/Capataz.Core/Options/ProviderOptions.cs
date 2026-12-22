@@ -88,6 +88,9 @@ public sealed class GeminiOptions
     public string ResearchModel { get; set; } = "gemini-4-hydrogen";
     public int TimeoutSeconds { get; set; } = 120;
 
+    /// <summary>Seconds a call waits for the first token before trying something else.</summary>
+    public int FirstTokenTimeoutSeconds { get; set; } = 15;
+
     /// <summary>Modelo do worker numa conversa (chat) sem modelo pedido; vazio = o mesmo de Model.</summary>
     public string? ChatModel { get; set; } = "gemini-3.5-flash-lite";
 
@@ -172,6 +175,9 @@ public sealed class OpenRouterOptions
     public string? CriticModel { get; set; }
     public int MaxRequestsPerMinute { get; set; } = 20;
     public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>Seconds a call waits for the first token before trying something else.</summary>
+    public int FirstTokenTimeoutSeconds { get; set; } = 15;
 
     /// <summary>Daily free-request allowance for the account (1.000 RPD on a free OpenRouter account).</summary>
     public int DailyFreeLimit { get; set; } = 1000;

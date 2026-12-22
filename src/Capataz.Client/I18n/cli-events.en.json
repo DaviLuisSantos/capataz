@@ -37,6 +37,7 @@
   "cli-events.event.jobVerifyStarted": "verifying integration: {command}",
   "cli-events.event.integrationTestsPassed": "integration tests passed",
   "cli-events.event.integrationTestsFailed": "integration tests failed (exit {code})",
+  "cli-events.event.warmRepair": "same worker fixes its change in place, attempt {attempt}: {command} failed",
   "cli-events.event.repairStarted": "repair rung {rung} attempt {attempt} on {target} with {worker} ({trigger})",
   "cli-events.event.repairSucceeded": "repair rung {rung} succeeded{cost}",
   "cli-events.event.repairFailed": "repair rung {rung} failed{cost}",

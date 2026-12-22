@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -17,7 +18,9 @@ internal sealed class ReproStep(
     /// </summary>
     internal async Task<string?> ReproAsync(string jobId, JobCreated job, string commit, CancellationToken ct)
     {
+        var watch = Stopwatch.StartNew();
         var repro = await CheckReproAsync(jobId, job, commit, ct).ConfigureAwait(false);
+        repro = repro with { ElapsedMs = watch.ElapsedMilliseconds };
         if (ct.IsCancellationRequested)
             return null;
         await eventLog.AppendAsync(jobId, JobEventTypes.JobRepro, repro).ConfigureAwait(false);

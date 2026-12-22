@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 
 namespace Capataz.Cli;
 
@@ -111,6 +112,10 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("cancelled", ("reason", Str(p, "reason")));
             case EventTypes.TrajectoryEscalated:
                 return Event("escalatingEarly", ("reason", Str(p, "reason")));
+            case EventTypes.WarmRepairStarted:
+                return Event("warmRepair", ("attempt", Int(p, "attempt")), ("command", Str(p, "command")));
+            case JobEventTypes.JobRemoteBehind:
+                return Reports.BehindMessage(new RemoteBehind(Str(p, "upstream"), Str(p, "remoteCommit")));
             case JobEventTypes.IntegrationStarted:
                 return Event("integrationStarted", ("n", Count(p, "branches")), ("branch", Str(p, "branch")));
             case JobEventTypes.IntegrationMerged:

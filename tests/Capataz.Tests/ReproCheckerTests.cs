@@ -70,7 +70,7 @@ public class ReproCheckerTests : IAsyncLifetime
         var options = new CapatazOptions();
         options.Repair.JobVerifyTimeoutSeconds = timeoutSeconds;
         var paths = new DataPaths(_data.Path);
-        var worktrees = new WorktreeManager(_repo.Git);
+        var worktrees = new WorktreeManager(_repo.Git, Build.Reaper());
         var verifier = new JobVerifier(new Verifier(worktrees), worktrees, null!, Options.Create(options), paths);
         return new ReproChecker(worktrees, verifier, paths);
     }
@@ -168,6 +168,35 @@ public class ReproCheckerTests : IAsyncLifetime
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CheckAsync(final, AlwaysFails, ct: cts.Token));
+    }
+
+    // Only echoes "dotnet test", so the output tail shows the command that ran without starting dotnet.
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_repro_runs_only_the_tests_the_fix_brought()
+    {
+        await WriteAsync("tests/X/FooTests.cs", "// new\n");
+        var final = await CommitAsync("fix with tests");
+        var command = OperatingSystem.IsWindows() ? "echo dotnet test&& exit /b 1" : "echo dotnet test && exit 1";
+
+        var result = await CheckAsync(final, command);
+
+        Assert.Equal(ReproOutcomes.Reproduced, result.Outcome);
+        Assert.Contains(result.OutputTail, l => l.Contains("--filter") && l.Contains("FullyQualifiedName~FooTests"));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_filter_that_runs_no_test_falls_back_to_the_whole_command()
+    {
+        await WriteAsync("tests/X/FooTests.cs", "// new\n");
+        var final = await CommitAsync("fix with tests");
+
+        var result = await CheckAsync(final, "echo dotnet test");
+
+        Assert.Equal(ReproOutcomes.NotReproduced, result.Outcome);
+        Assert.Contains(result.OutputTail, l => l.Contains("dotnet test"));
+        Assert.DoesNotContain(result.OutputTail, l => l.Contains("--filter"));
     }
 
     [Theory]

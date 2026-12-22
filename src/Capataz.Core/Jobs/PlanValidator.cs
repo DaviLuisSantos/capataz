@@ -118,11 +118,24 @@ public static partial class PlanValidator
         }
 
         var result = new Plan(
-            subtasks.Select(s => s with { DependsOn = deps[s.Id].OrderBy(d => IndexOf(subtasks, d)).ToList() }).ToList(),
+            subtasks.Select(s => s with
+            {
+                DependsOn = deps[s.Id].OrderBy(d => IndexOf(subtasks, d)).ToList(),
+                ContextFiles = UsefulContextFiles(s, fileExists),
+            }).ToList(),
             plan.Summary,
             plan.Atomic);
         return new(true, result, [], added);
     }
+
+    // Context files are a hint: one that does not exist, or that the subtask already edits, is left out without an error.
+    private static IReadOnlyList<string>? UsefulContextFiles(Subtask s, Func<string, bool>? fileExists) =>
+        s.ContextFiles?
+            .Where(f => !string.IsNullOrWhiteSpace(f) && !s.Files.Any(own => Overlaps(own, f))
+                        && (fileExists is null || fileExists(f)))
+            .DistinctBy(NormalizePath)
+            .Take(PlanSchema.MaxContextFiles)
+            .ToList();
 
     /// <summary>
     /// The errors of one subtask that can be told without the rest of the plan: empty fields, a reserved id, a worker that

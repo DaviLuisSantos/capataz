@@ -37,7 +37,8 @@ public sealed class RepoMemoryProvidersTests
         public int Calls { get; private set; }
 
         public Task<OpenRouterResponse> ChatAsync(
-            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+            Func<string, ValueTask>? onDelta = null)
         {
             Calls++;
             return Task.FromResult(content is null

@@ -44,6 +44,18 @@ public sealed class BriefPromptTests
     }
 
     [Fact]
+    public void The_packet_is_placed_after_the_file_list()
+    {
+        var p = SubtaskPrompt.Build(Req(Sub()) with { ContextPacket = "### src/a.cs\n1| class A;" });
+        var files = p.IndexOf("## Files to create or edit", StringComparison.Ordinal);
+        var packet = p.IndexOf("## Files already read for you", StringComparison.Ordinal);
+        var verification = p.IndexOf("## Verification command", StringComparison.Ordinal);
+        Assert.True(files >= 0 && files < packet && packet < verification);
+        Assert.Contains("1| class A;", p);
+        Assert.DoesNotContain("Files already read for you", SubtaskPrompt.Build(Req(Sub())));
+    }
+
+    [Fact]
     public void Lead_prefix_carries_the_effort_rules_before_the_dynamic_header()
     {
         var p = LeadPrompt.Build(new LeadRequest("r", "do it", ["dsh"], null, null));

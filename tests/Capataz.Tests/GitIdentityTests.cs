@@ -26,7 +26,7 @@ public class GitIdentityTests
     {
         using var repo = await OwnedRepoAsync();
         using var data = new TempDir();
-        var wt = new WorktreeManager(repo.Git);
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
         var (a, b) = (Path.Combine(data.Path, "a"), Path.Combine(data.Path, "b"));
         await wt.CreateBranchWorktreeAsync(repo.Path, a, "job/a", repo.InitialCommit);
         await wt.CreateBranchWorktreeAsync(repo.Path, b, "job/b", repo.InitialCommit);

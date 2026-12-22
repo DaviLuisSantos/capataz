@@ -7,7 +7,7 @@ namespace Capataz.Tests;
 
 public class ProjectStoreTests
 {
-    private static ProjectStore NewStore(TempDir data) => new(new DataPaths(data.Path), new WorktreeManager(new GitClient()));
+    private static ProjectStore NewStore(TempDir data) => new(new DataPaths(data.Path), new WorktreeManager(new GitClient(), Build.Reaper()));
 
     [Fact]
     public async Task ProjectStore_remembers_last_and_recent_folders_most_recent_first_without_duplicates()

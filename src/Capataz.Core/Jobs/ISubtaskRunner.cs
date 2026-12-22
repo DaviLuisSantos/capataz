@@ -31,7 +31,8 @@ public sealed record SubtaskRunRequest(
     string? Handoff = null,
     string? DependencyReports = null,
     string? ProjectContext = null,
-    bool Chat = false);
+    bool Chat = false,
+    string? ContextPacket = null);
 
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,

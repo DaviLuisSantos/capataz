@@ -44,7 +44,7 @@ public class VerifierOverlayTests : IDisposable
 
     private Task<VerificationResult> VerifyAsync(bool warmPool, string commit, TestOverlay? overlay)
     {
-        var verifier = new Verifier(new WorktreeManager(_repo.Git))
+        var verifier = new Verifier(new WorktreeManager(_repo.Git, Build.Reaper()))
         {
             WarmPool = warmPool,
             PoolRoot = Path.Combine(_data.Path, "pool"),

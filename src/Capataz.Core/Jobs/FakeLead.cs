@@ -111,13 +111,12 @@ public sealed class FakeLead(string name = "fake-lead") : ILead
                 : new LeadResult(null, "FakeLead has no queued response.", Usage());
     }
 
-    /// <summary>The plan as a lead writes it: in the schema's order (summary, atomic, subtasks).</summary>
+    /// <summary>The plan as a lead writes it: in the schema's order (atomic, summary, subtasks).</summary>
     public static string SchemaOrderJson(Plan plan)
     {
-        var root = new JsonObject();
+        var root = new JsonObject { ["atomic"] = plan.Atomic };
         if (plan.Summary is not null)
             root["summary"] = plan.Summary;
-        root["atomic"] = plan.Atomic;
         root["subtasks"] = JsonSerializer.SerializeToNode(plan.Subtasks, CapatazJson.Options);
         return root.ToJsonString();
     }

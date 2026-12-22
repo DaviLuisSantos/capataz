@@ -67,7 +67,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Hub = new TaskEventHub();
         Store = new SqliteEventStore(_services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Hub, time);
         var git = new GitClient();
-        Worktrees = new WorktreeManager(git);
+        Worktrees = new WorktreeManager(git, Build.Reaper());
         var registry = _registry = new WorkerRegistry(workerOptions.Select(o => (IWorker)new FakeWorker(o)).Concat(customWorkers ?? []));
         Queue = new TaskQueue();
         Options = new CapatazOptions();

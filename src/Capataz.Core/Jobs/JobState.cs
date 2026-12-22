@@ -195,6 +195,7 @@ public static class JobProjection
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
         var planOnly = created.PlanOnly;
+        var behind = created.Behind;
         Plan? plan = null;
         IReadOnlyList<AddedDependency> added = [];
         IReadOnlyList<LeadUsage> attempts = [];
@@ -305,6 +306,13 @@ public static class JobProjection
             if (e.Type == JobEventTypes.WaveReviewed)
             {
                 waveReviews.Add(e.GetPayload<WaveReviewed>());
+                continue;
+            }
+
+            // Fills Behind only: it may arrive at any point of the log and never changes the status.
+            if (e.Type == JobEventTypes.JobRemoteBehind)
+            {
+                behind = e.GetPayload<RemoteBehind>();
                 continue;
             }
 
@@ -592,7 +600,7 @@ public static class JobProjection
             NoChanges = noChanges,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             ContextCut = created.ContextCut,
-            Behind = created.Behind,
+            Behind = behind,
             Routes = routes,
             Plan = plan,
             Review = created.Review,
@@ -658,7 +666,10 @@ public static class JobProjection
                 var wf = e.GetPayload<WorkerFinished>();
                 update(subtaskId, s => s with
                 {
-                    Tokens = wf.Tokens, CostUsd = wf.EstimatedCostUsd, DurationMs = wf.DurationMs,
+                    // A warm repair adds runs to the subtask: all of them count.
+                    Tokens = s.Tokens is null ? wf.Tokens : wf.Tokens is null ? s.Tokens : s.Tokens.Add(wf.Tokens),
+                    CostUsd = s.CostUsd is null ? wf.EstimatedCostUsd : s.CostUsd + (wf.EstimatedCostUsd ?? 0m),
+                    DurationMs = (s.DurationMs ?? 0) + wf.DurationMs,
                 });
                 break;
 

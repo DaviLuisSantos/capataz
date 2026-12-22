@@ -78,6 +78,63 @@ public class CodexWorkerArgsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_second_round_continues_the_thread_of_the_first()
+    {
+        using var dir = new TempDir("capataz-codex-resume");
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "appserver.mjs"), """
+            import readline from 'node:readline';
+            import fs from 'node:fs';
+            import path from 'node:path';
+            import { fileURLToPath } from 'node:url';
+            const dir = path.dirname(fileURLToPath(import.meta.url));
+            const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+            let threads = 0;
+            readline.createInterface({ input: process.stdin }).on('line', (line) => {
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') out({ id: msg.id, result: {} });
+              else if (msg.method === 'thread/start') {
+                fs.appendFileSync(path.join(dir, 'threads.txt'), 'x\n');
+                out({ id: msg.id, result: { thread: { id: 'thread-' + (++threads) } } });
+              } else if (msg.method === 'turn/start') {
+                const threadId = msg.params.threadId;
+                out({ id: msg.id, result: { turn: { id: 'turn' } } });
+                out({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', status: 'completed' } } });
+              } else if (msg.id !== undefined) out({ id: msg.id, result: {} });
+            });
+            """);
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-codex.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nnode \"%~dp0appserver.mjs\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-codex.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\nexec node \"$(dirname \"$0\")/appserver.mjs\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        await using var client = new CodexAppServerClient(exe, TimeSpan.FromMinutes(5), handshakeTimeout: TimeSpan.FromMinutes(2));
+        var worker = Build.CodexWorker(new CodexWorkerOptions { UseAppServer = true }, appServer: client);
+        var kept = new WorkerSettings(Session: "job-1", KeepSession: true);
+        Task<WorkerResult> Run(string prompt, WorkerSettings settings) => worker.RunAsync(
+            dir.Path, prompt, TimeSpan.FromSeconds(60), _ => ValueTask.CompletedTask, CancellationToken.None, settings);
+
+        Assert.True(worker.CanResume(kept));
+        var first = await Run("Fix it", kept);
+        var second = await Run("The build failed", kept with { ResumeSession = first.SessionId });
+
+        Assert.Equal("thread-1", first.SessionId);
+        Assert.Equal("thread-1", second.SessionId);
+        Assert.Single(await File.ReadAllLinesAsync(Path.Combine(dir.Path, "threads.txt")));
+
+        client.ForgetSession("job-1");
+        var lost = await Run("The build failed", kept with { ResumeSession = first.SessionId });
+        Assert.True(lost.SessionUnusable);
+    }
+
+    [Fact]
     public void A_session_does_not_change_the_exec_arguments()
     {
         Assert.Equal(

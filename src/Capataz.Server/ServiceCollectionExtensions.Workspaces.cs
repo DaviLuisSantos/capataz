@@ -38,6 +38,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<RepoMemoryConsolidator>();
         services.AddSingleton(new IssueReader());
         services.AddSingleton(sp => new RemoteChecker(sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IRemoteChecker>(sp => sp.GetRequiredService<RemoteChecker>());
         services.AddSingleton<ProjectStore>();
         services.AddSingleton(FolderPickers.Create());
     }

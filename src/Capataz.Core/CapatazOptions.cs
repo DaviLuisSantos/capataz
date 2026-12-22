@@ -159,6 +159,15 @@ public sealed class CapatazOptions
 
     public CriticOptions Critic { get; set; } = new();
 
+    /// <summary>Runs the critic and the repro check alongside the integration verification instead of after it.</summary>
+    public bool SpeculativeReview { get; set; } = true;
+
+    /// <summary>Files put into a subtask's prompt (see <see cref="ContextPacketOptions"/>).</summary>
+    public ContextPacketOptions ContextPacket { get; set; } = new();
+
+    /// <summary>Second model call for slow answers (see <see cref="HedgeOptions"/>).</summary>
+    public HedgeOptions Hedge { get; set; } = new();
+
     public RaceOptions Race { get; set; } = new();
 
     public DuelOptions Duel { get; set; } = new();

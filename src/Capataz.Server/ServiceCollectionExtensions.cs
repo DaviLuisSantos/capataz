@@ -57,7 +57,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<ConcurrencyMonitor>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
         services.AddSingleton(new GitClient());
-        services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>())
+        services.AddSingleton<WorktreeReaper>();
+        services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>(), sp.GetRequiredService<WorktreeReaper>())
         {
             Mergiraf = WorktreeManager.ResolveMergiraf(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Mergiraf),
         });
@@ -76,6 +77,8 @@ public static partial class ServiceCollectionExtensions
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Capataz-Update");
             return new Capataz.Cli.Install.ReleaseFeed(http);
         });
+        // First, so it is the last to stop: what the others discard on the way down is still deleted.
+        services.AddHostedService<WorktreeReaperHostedService>();
         services.AddHostedService<InitializerHostedService>();
         services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
@@ -121,6 +124,39 @@ internal sealed class InitializerHostedService(CapatazInitializer initializer) :
     public Task StartAsync(CancellationToken cancellationToken) => initializer.InitializeAsync(cancellationToken);
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Deletes at startup the discarded worktrees a previous run left; at shutdown, waits a little for the pending ones.</summary>
+internal sealed class WorktreeReaperHostedService(WorktreeReaper reaper, DataPaths paths) : IHostedService
+{
+    private static readonly TimeSpan DrainLimit = TimeSpan.FromSeconds(5);
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Every folder that holds worktrees has a trash of its own.
+        reaper.SweepLeftovers(paths.WorktreesDirectory);
+        reaper.SweepLeftovers(paths.VerifyDirectory);
+        reaper.SweepLeftovers(Path.Combine(paths.Root, "qworktrees"));
+        var pool = Path.Combine(paths.VerifyDirectory, "verify-pool");
+        if (Directory.Exists(pool))
+        {
+            foreach (var repository in Directory.GetDirectories(pool))
+                reaper.SweepLeftovers(repository);
+        }
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await reaper.DrainAsync().WaitAsync(DrainLimit, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // The next startup sweeps what is left.
+        }
+    }
 }
 
 /// <summary>The task concurrency decided at startup: the initial limit of the process slots.</summary>

@@ -19,7 +19,6 @@ internal sealed class JobPreparer(
     IWorkerCatalog catalog,
     IOptions<CapatazOptions> options,
     IRouter router,
-    RemoteChecker remote,
     IssueReader issueReader,
     ProjectStore projects,
     TimeProvider time,
@@ -32,8 +31,8 @@ internal sealed class JobPreparer(
     private const string AdvisorBandit = "bandit";
 
     /// <summary>
-    /// Everything that may be slow before a job can start: the conversation, the remote, the cited issues and the
-    /// signals (read at the same time), then the routing. Throws <see cref="JobValidationException"/> when the request
+    /// Everything that may be slow before a job can start: the conversation, the cited issues and the signals (read at
+    /// the same time), then the routing. Throws <see cref="JobValidationException"/> when the request
     /// cannot be carried out after all.
     /// </summary>
     internal async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct, string? jobId = null)
@@ -95,15 +94,12 @@ internal sealed class JobPreparer(
             cited = IssueReader.References(sameFolder?.Prompt);
 
         // What the earlier jobs of the thread said (the router reads it, and the job records whether it had to be cut),
-        // whether the remote is ahead (only a warning recorded on the job), the cited issues and the signals of the
-        // advice: none depends on another, so they are read at the same time.
+        // the cited issues and the signals of the advice: none depends on another, so they are read at the same time.
         var conversationTask = ConversationBuilder.BuildAsync(store, previous?.Id, settings.ContextMaxChars, ct);
-        var behindTask = chat || remote is null ? Task.FromResult<RemoteBehind?>(null) : remote.CheckAsync(repoRoot, ct);
         var issuesTask = chat || issueReader is null ? Task.FromResult<string?>(null) : issueReader.ReadAsync(repoRoot, cited, ct);
         var signalsTask = !chat && (advising || settings.Router.WorkerByRules || settings.Duel.Enabled) ? selection.ReadSignalsAsync(repoRoot, ct) : Task.FromResult(RouteSignals.Empty);
-        await Task.WhenAll(conversationTask, behindTask, issuesTask, signalsTask).ConfigureAwait(false);
+        await Task.WhenAll(conversationTask, issuesTask, signalsTask).ConfigureAwait(false);
         var conversation = await conversationTask.ConfigureAwait(false);
-        var behind = await behindTask.ConfigureAwait(false);
         var issues = await issuesTask.ConfigureAwait(false);
         var read = await signalsTask.ConfigureAwait(false);
 
@@ -422,7 +418,6 @@ internal sealed class JobPreparer(
             Question: question,
             Decision: decision,
             ContextCut: conversation?.Cut ?? false,
-            Behind: behind,
             Issues: issues,
             Advice: advice,
             Review: request.Review == true,

@@ -178,11 +178,11 @@ public class RealAcceptanceTests(ITestOutputHelper output)
         Assert.Equal(JobStatus.Cancelled, job.Status);
 
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < deadline && (AlivePids(during).Any() || Directory.EnumerateDirectories(factory.Paths.WorktreesDirectory).Any()))
+        while (DateTime.UtcNow < deadline && (AlivePids(during).Any() || Build.WorktreesIn(factory.Paths.WorktreesDirectory).Any()))
             await Task.Delay(500);
 
         Assert.Empty(AlivePids(during));
-        Assert.Empty(Directory.EnumerateDirectories(factory.Paths.WorktreesDirectory));
+        Assert.Empty(Build.WorktreesIn(factory.Paths.WorktreesDirectory));
     }
 
     private void Report(string name, JobState job, TimeSpan elapsed, MemorySampler sampler)

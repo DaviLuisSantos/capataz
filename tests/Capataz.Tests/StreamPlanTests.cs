@@ -1,6 +1,11 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
@@ -79,6 +84,74 @@ public sealed class StreamPlanTests
 
         Assert.Equal(plan.Subtasks.Select(s => (s.Id, s.Description, string.Join(',', s.DependsOn), string.Join(',', s.Files))),
             closed.Select(s => (s.Id, s.Description, string.Join(',', s.DependsOn), string.Join(',', s.Files))));
+    }
+
+    [Fact]
+    public void Raw_json_fragments_close_the_subtasks_like_stream_lines()
+    {
+        var plan = new Plan([S("a"), S("b", dependsOn: ["a"])], "sum", false);
+        var json = FakeLead.SchemaOrderJson(plan);
+        var parser = new PlanStreamParser();
+
+        var closed = json.Chunk(7).SelectMany(piece => parser.FeedJson(new string(piece))).ToList();
+
+        Assert.Equal(["a", "b"], closed.Select(s => s.Id));
+        Assert.False(parser.Atomic);
+        Assert.Equal(1, parser.Documents);
+    }
+
+    private sealed class SseHandler(IEnumerable<object> chunks) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    string.Concat(chunks.Select(c => $"data: {JsonSerializer.Serialize(c)}\n\n")), Encoding.UTF8, "text/event-stream"),
+            });
+    }
+
+    [Theory]
+    [InlineData("openrouter", true)]
+    [InlineData("gemini", true)]
+    [InlineData("openrouter", false)]
+    public async Task A_rest_lead_passes_its_text_to_the_picker_only_with_StreamPlan(string name, bool streamPlan)
+    {
+        var pieces = FakeLead.SchemaOrderJson(new Plan([S("a"), S("b")], "sum", false)).Chunk(9).Select(c => new string(c)).ToList();
+        var options = new CapatazOptions();
+        options.Lead.StreamPlan = streamPlan;
+        options.OpenRouter.Enabled = options.Gemini.Enabled = true;
+        ILead lead;
+        if (name == "gemini")
+        {
+            // The thought is not part of the plan: passed on, it would break the JSON.
+            object Chunk(object part, string? finish) =>
+                new { candidates = new[] { new { content = new { parts = new[] { part } }, finishReason = finish } } };
+            var http = new HttpClient(new SseHandler(
+                [Chunk(new { text = "thinking \"{", thought = true }, null), .. pieces.Select(p => Chunk(new { text = p }, null)),
+                    Chunk(new { text = "" }, "STOP")]));
+            lead = new GeminiLead(Build.GeminiClient(Options.Create(options), http, environment: _ => "key"), Options.Create(options));
+        }
+        else
+        {
+            object Chunk(object delta, string? finish) => new { choices = new[] { new { delta, finish_reason = finish } } };
+            var http = new HttpClient(new SseHandler(
+                [Chunk(new { reasoning = "thinking \"{" }, null), .. pieces.Select(p => Chunk(new { content = p }, null)),
+                    Chunk(new { content = "" }, "stop")]));
+            lead = new OpenRouterLead(Build.OpenRouterClient(Options.Create(options), http, environment: _ => "key"), Options.Create(options));
+        }
+        var picker = new EarlySubtaskPicker(["fake"]);
+        var picked = new List<string>();
+
+        var result = await lead.PlanAsync(
+            new LeadRequest(".", "do it", ["fake"], null, null, OnLine: line =>
+            {
+                picked.AddRange(picker.Feed(line).Select(s => s.Id));
+                return ValueTask.CompletedTask;
+            }),
+            CancellationToken.None);
+
+        Assert.True(result.Plan is not null, result.Error);
+        Assert.Equal(streamPlan ? ["a", "b"] : [], picked);
     }
 
     [Fact]

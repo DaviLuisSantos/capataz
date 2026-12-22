@@ -121,10 +121,12 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
 
     /// <summary>
     /// Runs the command in the verify worktree, narrowing to <paramref name="narrowed"/> when present. A narrowed run that
-    /// passes without showing a test ran falls back to the full command or reports a clean compile, per options.
+    /// passes without showing a test ran falls back to the full command or reports a clean compile, per options;
+    /// with <paramref name="alwaysFallBack"/> it always runs the full command.
     /// </summary>
     private async Task<(VerificationResult Result, string EffectiveCommand)> RunFocusedAsync(
-        string repoPath, string commit, string verifyPath, string effectiveCommand, string? narrowed, TestOverlay? overlay, CancellationToken ct)
+        string repoPath, string commit, string verifyPath, string effectiveCommand, string? narrowed, TestOverlay? overlay, CancellationToken ct,
+        bool alwaysFallBack = false)
     {
         var repair = options.Value.Repair;
         var commandToRun = narrowed ?? effectiveCommand;
@@ -144,7 +146,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         string? note = null;
         if (narrowed is not null && result.Passed && !testsRan)
         {
-            if (options.Value.FocusedIntegrationFallbackToFull)
+            if (alwaysFallBack || options.Value.FocusedIntegrationFallbackToFull)
             {
                 result = await verifier.VerifyAsync(
                     repoPath, commit, verifyPath, effectiveCommand,
@@ -228,15 +230,24 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
 
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
     /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
+    /// <param name="focusFiles">
+    /// Optional test files the run is about: with FocusedIntegration on, the command is narrowed to them (the docs-only and
+    /// web-only rules do not apply), and a narrowed pass that shows no test ran always runs the complete command.
+    /// </param>
     public async Task<VerificationResult> VerifyQuietAsync(
-        string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null, string? baseCommit = null)
+        string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null,
+        string? baseCommit = null, IReadOnlyList<string>? focusFiles = null)
     {
-        var (effectiveCommand, narrowed, docsOnly) = await ResolveCommandAsync(repoPath, commit, command, baseCommit, overlay, ct).ConfigureAwait(false);
+        var focusing = focusFiles is { Count: > 0 } && options.Value.FocusedIntegration;
+        var (effectiveCommand, narrowed, docsOnly) = focusing
+            ? (command, TestImpact.Narrow(command, focusFiles!), false)
+            : await ResolveCommandAsync(repoPath, commit, command, baseCommit, overlay, ct).ConfigureAwait(false);
         if (docsOnly)
             return new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]);
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
-        var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct).ConfigureAwait(false);
+        var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct, alwaysFallBack: focusing)
+            .ConfigureAwait(false);
         return result;
     }
 }

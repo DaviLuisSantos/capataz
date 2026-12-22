@@ -55,7 +55,8 @@ public sealed partial class ReproChecker(WorktreeManager worktrees, JobVerifier 
                         "The new tests do not compile on the base commit.");
             }
 
-            var test = await verifier.VerifyQuietAsync(jobId, repo, synthetic, testCommand, "repro", ct).ConfigureAwait(false);
+            var test = await verifier.VerifyQuietAsync(jobId, repo, synthetic, testCommand, "repro", ct, focusFiles: testFiles)
+                .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (test.TimedOut)
                 return new ReproChecked(ReproOutcomes.Error, testFiles, synthetic, test.OutputTail, "The tests timed out.");

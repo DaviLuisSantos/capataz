@@ -9,7 +9,7 @@ public sealed record CommitInfo(string Commit, IReadOnlyList<string> Files);
 public sealed record MergeResult(bool Succeeded, string? HeadCommit, string? ConflictBranch, IReadOnlyList<string> ConflictFiles);
 
 /// <summary>Creates, commits in and removes git worktrees for tasks.</summary>
-public sealed class WorktreeManager(GitClient git)
+public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
 {
     // Commits made by Capataz carry the identity of the repository's owner and never wait on a signing prompt.
     private async Task<string[]> CommitConfigAsync(string worktree, CancellationToken ct) =>
@@ -246,6 +246,28 @@ public sealed class WorktreeManager(GitClient git)
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
 
+    /// <summary>
+    /// The commit that <see cref="StartMergeAsync"/> plus <see cref="CommitMergeAsync"/> would write on
+    /// <paramref name="head"/>, built with <c>git merge-tree --write-tree</c>: no worktree, no branch moved. Null on a
+    /// conflict. No Mergiraf here: a conflict is for the worktree merge to settle or report.
+    /// </summary>
+    public async Task<string?> MergeInMemoryAsync(string repo, string head, string branch, string message, CancellationToken ct)
+    {
+        var tip = await ResolveCommitAsync(repo, branch, ct).ConfigureAwait(false)
+            ?? throw new GitException($"git merge {branch} failed: not a commit");
+        var merge = await git.RunAsync(repo, ["merge-tree", "--write-tree", head, tip], ct).ConfigureAwait(false);
+        if (merge.ExitCode == 1)
+            return null;
+        if (!merge.Success)
+            throw new GitException($"git merge-tree {head} {branch} failed ({merge.ExitCode}): {merge.StdErr.Trim()}");
+        var tree = merge.StdOut.Split('\n')[0].Trim();
+        // Like "merge --no-ff" followed by "commit --allow-empty": a branch already in head adds no second parent.
+        string[] parents = await IsAncestorAsync(repo, tip, head, ct).ConfigureAwait(false) ? ["-p", head] : ["-p", head, "-p", tip];
+        var commit = await git.RunCheckedAsync(
+            repo, [.. await CommitConfigAsync(repo, ct).ConfigureAwait(false), "commit-tree", tree, .. parents, "-m", message], ct).ConfigureAwait(false);
+        return commit.Trim();
+    }
+
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>
     public async Task<CommitInfo?> CommitAllAsync(string worktree, string message, CancellationToken ct = default)
     {
@@ -291,7 +313,10 @@ public sealed class WorktreeManager(GitClient git)
         if (Directory.Exists(path))
         {
             var admin = FindAdminDirectory(path);
-            await DeleteDirectoryAsync(path).ConfigureAwait(false);
+            // Renamed away and deleted in the background; a folder that cannot be renamed (something still open inside it,
+            // on Windows) is deleted here.
+            if (!reaper.TryDiscard(path))
+                await DeleteDirectoryAsync(path).ConfigureAwait(false);
             // The registration of this worktree goes away right now; `git worktree prune` is the slow part (it walks
             // every worktree of the repository) and only runs when the last one is more than a minute old.
             TryDeleteAdminDirectory(admin);
@@ -494,7 +519,7 @@ public sealed class WorktreeManager(GitClient git)
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
         git.RunCheckedAsync(worktreePath, ["reset", "--hard", "--quiet", commit], ct);
 
-    private static async Task DeleteDirectoryAsync(string path)
+    internal static async Task DeleteDirectoryAsync(string path)
     {
         for (var attempt = 0; ; attempt++)
         {

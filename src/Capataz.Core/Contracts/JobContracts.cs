@@ -21,7 +21,8 @@ public sealed record Subtask(
     string Acceptance,
     string Worker,
     bool VerifyAlone = true,
-    IReadOnlyList<string>? Decisions = null);
+    IReadOnlyList<string>? Decisions = null,
+    IReadOnlyList<string>? ContextFiles = null);
 
 /// <summary>
 /// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only

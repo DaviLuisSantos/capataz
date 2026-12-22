@@ -1087,7 +1087,17 @@ public sealed class CliRunner(
         // A bare date for --to means "through that day".
         if (to is { } end && args.Get("to") is { Length: <= 10 })
             to = end.AddDays(1);
-        if (args.Has("repairs"))
+        if (args.Has("timing"))
+        {
+            if (args.Positionals.Count != 1)
+                return Usage(Texts.T("cli-reports.timing.usage"));
+            var timing = await client.GetTimingAsync(args.Positionals[0], ct).ConfigureAwait(false);
+            if (args.Has("json"))
+                stdout.WriteLine(JsonSerializer.Serialize(timing, CapatazJson.Options));
+            else
+                Reports.WriteTiming(stdout, timing);
+        }
+        else if (args.Has("repairs"))
         {
             var arms = await client.GetRepairStatsAsync(ct).ConfigureAwait(false);
             stdout.WriteLine(Texts.T("cli-run.repairs.header"));

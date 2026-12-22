@@ -21,6 +21,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
 
     private readonly CapatazFactory _factory = new();
     private readonly FakeRouter _router = new();
+    private Func<Task> _beforeWorker = () => Task.CompletedTask;
     private WebApplicationFactory<Program>? _host;
     private TempGitRepo _repo = null!;
 
@@ -80,6 +81,20 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Holds a worker until <paramref name="ready"/> completes.</summary>
+    private sealed class Gated(IWorker inner, Func<Task> ready) : IWorker
+    {
+        public string Name => inner.Name;
+
+        public async Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            await ready();
+            return await inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings);
+        }
+    }
+
     /// <summary>The server with the router on and fake "dsh" and "codex" workers.</summary>
     private HttpClient Start(bool fakeRouter = true, params IWorker[] extraWorkers)
     {
@@ -95,7 +110,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
             if (fakeRouter)
                 services.AddSingleton<IRouter>(_router);
             foreach (var worker in new[] { Fake("dsh"), Fake("codex") }.Concat(extraWorkers))
-                services.AddSingleton(worker);
+                services.AddSingleton<IWorker>(new Gated(worker, () => _beforeWorker()));
         }));
         return _host.CreateClient();
     }
@@ -195,6 +210,12 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         // The first call answers; the later ones change nothing and give no answer, so they fail.
         var client = Start(extraWorkers: new ScriptedAnswers("claude", new string('x', 500), ""));
         _host!.Services.GetRequiredService<IOptions<CapatazOptions>>().Value.ContextMaxChars = 100;
+        // The jobs do not wait for the remote check, and a finished one records nothing: no worker ends before it.
+        _beforeWorker = async () =>
+        {
+            foreach (var job in (await client.GetFromJsonAsync<List<JobSummary>>("/jobs", CapatazJson.Options))!)
+                await client.WaitForJobAsync(job.Id, j => j.Behind is not null);
+        };
         _router.Handler = _ => Route("claude", question: true);
         var first = await RunAsync(client, new { repoPath = behind.Local.Path, prompt = "What is pending?" });
         Assert.False(first.ContextCut);

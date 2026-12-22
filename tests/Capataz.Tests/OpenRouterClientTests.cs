@@ -195,6 +195,78 @@ public sealed class OpenRouterClientTests
         Assert.Equal("object", schema.GetProperty("schema").GetProperty("type").GetString());
     }
 
+    /// <summary>Sends one keep-alive comment and then nothing, until the request is cancelled.</summary>
+    private sealed class KeepAliveStream(TaskCompletionSource silent) : MemoryStream(": OPENROUTER PROCESSING\n\n"u8.ToArray())
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (await base.ReadAsync(buffer, cancellationToken) is var read and > 0)
+                return read;
+            silent.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    private static HttpResponseMessage Sse(Stream stream) => new(HttpStatusCode.OK)
+    {
+        Content = new StreamContent(stream) { Headers = { ContentType = new("text/event-stream") } },
+    };
+
+    [Fact]
+    public async Task A_model_that_sends_no_token_gives_way_to_the_next()
+    {
+        var silent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var time = new ManualTimers();
+        var sent = new List<string>();
+        var client = Client(
+            m => Sse(m == First
+                ? new KeepAliveStream(silent)
+                : new MemoryStream(Encoding.UTF8.GetBytes("""
+                    : OPENROUTER PROCESSING
+
+                    data: {"model":"vendor/second:free","choices":[{"delta":{"role":"assistant","content":"{\"ok\":"}}]}
+
+                    data: {"model":"vendor/second:free","choices":[{"delta":{"content":"true}"},"finish_reason":"stop"}]}
+
+                    data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7}}
+
+                    data: [DONE]
+
+                    """))),
+            sent, time);
+
+        var chat = Chat(client);
+        await silent.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        time.Advance(TimeSpan.FromSeconds(15));
+        var response = await chat.WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(new[] { First, Second }, sent);
+        Assert.Null(response.Error);
+        Assert.Equal("{\"ok\":true}", response.Content);
+        Assert.Equal(Second, response.Model);
+        Assert.Equal(new TokenUsage(11, 0, 0, 7, 0), response.Tokens);
+    }
+
+    [Fact]
+    public async Task The_text_of_only_one_model_is_passed_on_as_it_streams()
+    {
+        // The first model breaks off in the middle of its answer: the text of the second must not continue it.
+        var client = Client(m => Sse(new MemoryStream(Encoding.UTF8.GetBytes(m == First
+            ? "data: {\"choices\":[{\"delta\":{\"reasoning\":\"hmm\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n"
+            : "data: {\"choices\":[{\"delta\":{\"content\":\"whole\"},\"finish_reason\":\"stop\"}]}\n\n"))));
+        var pieces = new List<string>();
+
+        var response = await client.ChatAsync("hello", null, TimeSpan.FromSeconds(30), CancellationToken.None, onDelta: piece =>
+        {
+            pieces.Add(piece);
+            return ValueTask.CompletedTask;
+        });
+
+        Assert.Equal("whole", response.Content);
+        Assert.Equal(["half"], pieces);
+    }
+
     [Fact]
     public async Task Rate_limited_model_fails_over_to_the_next_one()
     {

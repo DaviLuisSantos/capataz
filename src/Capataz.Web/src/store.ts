@@ -479,6 +479,7 @@ const TYPES = [
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'memory.injected', 'memory.feedback', 'memory.consolidated',
+  'job.remote_behind', 'task.warm_repair',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 

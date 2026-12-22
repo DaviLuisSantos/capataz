@@ -16,6 +16,9 @@ public static class LeadPrompt
     public const string OutOfTurnsInstruction =
         "You ran out of turns on the previous attempt. Do not explore any further and call no tools: produce the plan now from what you already know and the repository map, naming the files you are confident about.";
 
+    /// <summary>Title of the files found by <see cref="LexicalPrefetch"/>, which the request did not name.</summary>
+    public const string LikelyFilesHeader = "## Likely relevant files (found by searching the repository for words of the request)";
+
     public static string Build(LeadRequest request) => StablePrefix(request) + JobPart(request);
 
     /// <summary>
@@ -48,13 +51,15 @@ public static class LeadPrompt
         sb.AppendLine("- When the job asks for tests, the description lists the behaviours to cover by file (normal case, errors, limits, empty input), most important first: pure rules (calculation, parsing, dates, validation, errors) before screens, then the components with the most states. The acceptance requires each one. A test that would still pass with that behaviour broken does not count. The limit of 1 to 3 tests above does not apply to such a job.");
         sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
         sb.AppendLine("- Fill \"decisions\" of each subtask with the design decisions already taken (names, signatures, approach, what to reuse), so the worker does not have to decide them; use an empty list when there are none.");
+        sb.AppendLine($"- \"contextFiles\" of each subtask: up to {PlanSchema.MaxContextFiles} existing files the worker needs to READ and will not edit (the ones you read to decide). Never repeat a path of \"files\"; use an empty list when there are none.");
         sb.AppendLine("- \"files\" is a closed list: the worker edits only those files and must stop and say so if it needs another one.");
         sb.AppendLine("- Chained work (each step needs the result of the previous one) goes into ONE subtask. Parallelize only across disjoint sets of files.");
         sb.AppendLine("- Effort rules: a small request is 1 subtask; a medium one, 2 to 3; a large one, up to 6. Never split work only to parallelize what is sequential.");
         sb.AppendLine("- Never create read-only exploration or \"read the plan\" subtasks. Every subtask must produce concrete file changes; exploration belongs to planning, not to a subtask.");
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
 
-        // 2. Format.
+        // 2. Format. The order lets a plan read while it is written (PlanStreamParser) start subtasks early.
+        sb.AppendLine("- Write \"atomic\" first. Write the subtasks with no \"dependsOn\" before the others.");
         sb.AppendLine("- Answer only with the JSON object that matches the required schema.");
         sb.AppendLine();
 
@@ -102,7 +107,9 @@ public static class LeadPrompt
             sb.AppendLine("- Each step must leave the project compiling once its dependencies are merged, with its own tests when it adds behaviour. Add new types and members before the code that uses them.");
             sb.AppendLine("- In each description, spell out what to do so that no design decision is left to the worker: the files, the types and signatures, the behaviour, and an existing file to follow as an example.");
         }
-        else if (!request.ExecutesPlan && !string.IsNullOrWhiteSpace(request.ReferencedFiles))
+        // Files the search found alone say nothing about the size of the job.
+        else if (!request.ExecutesPlan && !string.IsNullOrWhiteSpace(request.ReferencedFiles)
+            && !request.ReferencedFiles.StartsWith(LikelyFilesHeader, StringComparison.Ordinal))
         {
             sb.AppendLine("- When the request implements multiple items from the referenced files across more than 5 files, do NOT bundle everything into one atomic subtask. Split into parallel waves of 1 to 6 files per subtask over disjoint file sets so workers finish fast without timing out.");
             sb.AppendLine("- Sharing a stylesheet (such as styles.css), a store, or a registration/wiring file does NOT make the whole job atomic: put shared contracts/types in a first small subtask and shared wiring/styles in a final integration subtask with dependsOn.");
@@ -148,7 +155,7 @@ public static class LeadPrompt
             sb.AppendLine();
         }
 
-        // 6c. Repository files explicitly cited in the request (crucial for tool-less REST leads like OpenRouter/Gemini).
+        // 6c. Repository files cited in the request or likely for it (crucial for tool-less REST leads like OpenRouter/Gemini).
         if (!string.IsNullOrWhiteSpace(request.ReferencedFiles))
         {
             sb.AppendLine(request.ReferencedFiles.TrimEnd());

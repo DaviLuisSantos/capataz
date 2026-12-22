@@ -11,8 +11,8 @@ public interface IWebResearcher
 }
 
 /// <summary>
-/// Uses Gemini + Google Search grounding before planning when a request references external APIs, SDKs, packages,
-/// versions or explicitly asks for online research. Never fails the job if unavailable or inconclusive.
+/// Uses Gemini + Google Search grounding before planning when a request explicitly asks for online research or cites
+/// a URL, and Google Search is enabled. Never fails the job if unavailable or inconclusive.
 /// </summary>
 public sealed partial class GeminiWebResearcher(IGeminiClient gemini, IOptions<CapatazOptions> options) : IWebResearcher
 {
@@ -28,7 +28,7 @@ public sealed partial class GeminiWebResearcher(IGeminiClient gemini, IOptions<C
     public async Task<string?> ResearchAsync(string prompt, CancellationToken ct)
     {
         var o = options.Value;
-        if (!o.Lead.WebResearch || !gemini.IsAvailable || !NeedsExternalResearch(prompt))
+        if (!o.Lead.WebResearch || !o.Lead.GeminiGoogleSearch || !gemini.IsAvailable || !NeedsExternalResearch(prompt))
             return null;
 
         var researchPrompt = BuildPrompt(prompt);
@@ -87,7 +87,7 @@ public sealed partial class GeminiWebResearcher(IGeminiClient gemini, IOptions<C
     private static partial Regex ExternalUrlRegex();
 
     [GeneratedRegex(
-        @"\b(docs?|documentation|documenta\w*|pesquis\w*|search|sdk|api|nuget|npm|pypi|crate|package|library|biblioteca|latest|version|vers[aã]o|upgrade|migrat\w*|migra\w*|deprecat\w*|breaking\s+change|rfc|cve|oauth|webhook|gemini|openai|anthropic|claude\s+api|deepseek|ollama|stripe|aws|azure|gcp|firebase|supabase|cloudflare|docker|kubernetes|github\s+actions|postgres|sqlite|ef\s+core|asp\.net|react|next\.js|vite|tailwind|playwright)\b",
+        @"\b(pesquis\w*|busque|procure\s+na\s+(web|internet)|search\s+(the\s+)?(web|online|internet)|look\s+up|consult\w*\s+(a\s+|the\s+)?doc\w*|vers[aã]o\s+mais\s+recente|latest\s+version|release\s+notes|changelog|breaking\s+change|cve-\d{4})\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex ExternalCueRegex();
 }

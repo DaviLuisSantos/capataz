@@ -18,7 +18,8 @@ namespace Capataz.Core.Orchestration;
 /// <summary>
 /// Runs one task end to end: worktree → worker (edits only) → commit → verify in a clean worktree → cleanup.
 /// A read-only task stops after the worker: its answer is the result, and it runs in the repository's shared worktree
-/// when that one is free. Every step is recorded as a durable event.
+/// when that one is free. A change that fails its check may go back to the same worker, in the same worktree, before the
+/// task ends (<see cref="RepairOptions.WarmAttempts"/>). Every step is recorded as a durable event.
 /// </summary>
 public sealed class TaskOrchestrator(
     IEventStore store,
@@ -36,7 +37,10 @@ public sealed class TaskOrchestrator(
     WorkerSteeringRegistry steeringRegistry,
     ToolCallRecorder recorder)
 {
-    /// <summary>Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up.</summary>
+    /// <summary>
+    /// Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up; with less
+    /// than this left, a failed check gets no warm repair round.
+    /// </summary>
     private static readonly TimeSpan MinRestartLimit = TimeSpan.FromSeconds(30);
 
     public async Task RunAsync(string taskId, CancellationToken cancellationToken, CancellationToken shutdownToken)
@@ -105,6 +109,20 @@ public sealed class TaskOrchestrator(
 
     private sealed record Terminal(string Type, object Payload);
 
+    /// <summary>One run of the worker; <paramref name="StuckReason"/> is why the stuck or trajectory rule stopped it.</summary>
+    private sealed record WorkerRun(WorkerResult Result, string? StuckReason);
+
+    /// <summary>A command that ran and rejected the commit, with the end of its output.</summary>
+    private sealed record FailedCheck(string Command, IReadOnlyList<string> Tail);
+
+    /// <summary>
+    /// What a run of the worker left. <paramref name="Terminal"/> ends the task if no other round follows;
+    /// <paramref name="Commit"/> is null when the run delivered nothing, else its files are those of every round so far;
+    /// <paramref name="Failure"/> is set when another round could fix what the check showed.
+    /// </summary>
+    private sealed record Delivery(
+        Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null);
+
     private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     /// <summary>
@@ -166,6 +184,96 @@ public sealed class TaskOrchestrator(
             }
         }
 
+        var readOnly = WorkerPrompts.IsReadOnly(state.Prompt);
+        var repair = options?.Value.Repair ?? new RepairOptions();
+        var checkCommand = repair.WarmCompileCheck ? WorkerValues.Clean(state.CheckCommand) : null;
+        var warmAttempts = readOnly || (string.IsNullOrWhiteSpace(state.TestCommand) && checkCommand is null)
+            ? 0
+            : Math.Max(0, repair.WarmAttempts);
+
+        var settings = SettingsFor(worker, state);
+        var keepsSession = false;
+        if (warmAttempts > 0 && worker is IResumableWorker resumable)
+        {
+            var kept = (settings ?? new WorkerSettings()) with { KeepSession = true };
+            keepsSession = resumable.CanResume(kept);
+            if (keepsSession)
+                settings = kept;
+        }
+
+        // What the worker started from is the merged head when dependencies were merged, else the base commit.
+        var guardBase = headCommit ?? state.BaseCommit;
+        var corrections = new List<string>();
+        // Time the worker used, over every round; the checks have their own limit.
+        var workerClock = new System.Diagnostics.Stopwatch();
+
+        async Task<WorkerRun> RunRoundAsync(string prompt, WorkerSettings? roundSettings)
+        {
+            var limit = workerClock.Elapsed == TimeSpan.Zero ? timeout : Max(timeout - workerClock.Elapsed, MinRestartLimit);
+            workerClock.Start();
+            try
+            {
+                return await RunWorkerAsync(
+                    state, worker, worktreePath, prompt, limit, roundSettings, corrections, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                workerClock.Stop();
+            }
+        }
+
+        bool CanRepairWarm(int attempt, WorkerRun last) =>
+            attempt <= warmAttempts && !last.Result.StepLimitHit && timeout - workerClock.Elapsed >= MinRestartLimit;
+
+        var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
+        // The compile check only decides on a warm round: without one to give, it does not run.
+        var delivery = await DeliverAsync(
+            state, run, worktreePath, guardBase, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
+            cancellationToken).ConfigureAwait(false);
+
+        for (var attempt = 1; delivery.Failure is { } failure && CanRepairWarm(attempt, run); attempt++)
+        {
+            await AppendAsync(taskId, EventTypes.WarmRepairStarted,
+                new WarmRepairStarted(attempt, failure.Command, failure.Tail)).ConfigureAwait(false);
+
+            var request = WorkerSteering.WithCorrections(state.Prompt, corrections);
+            WorkerRun next;
+            try
+            {
+                var session = keepsSession ? WorkerValues.Clean(run.Result.SessionId) : null;
+                next = await RunRoundAsync(
+                    WarmRepairPrompt.Build(request, failure.Tail, resumed: session is not null),
+                    session is null ? settings : settings! with { ResumeSession = session }).ConfigureAwait(false);
+                // The session was gone before the worker began: the same round starts over with the whole request.
+                if (session is not null && next.Result.SessionUnusable)
+                    next = await RunRoundAsync(WarmRepairPrompt.Build(request, failure.Tail, resumed: false), settings).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The earlier round's commit is still what the task delivers.
+                logger.LogWarning(ex, "Task {TaskId}: the warm repair round failed", taskId);
+                break;
+            }
+
+            var repaired = await DeliverAsync(
+                state, next, worktreePath, guardBase, repoConfig, checkCommand, timeout, delivery, cancellationToken).ConfigureAwait(false);
+            // A round that delivered nothing (no change, timeout, refusal) leaves the task as the earlier one did.
+            if (repaired.Commit is null)
+                break;
+            (run, delivery) = (next, repaired);
+        }
+        return delivery.Terminal;
+    }
+
+    /// <summary>
+    /// Runs the worker once on <paramref name="basePrompt"/>, restarting it when a correction asks, and records the start,
+    /// the result and the worker's health. <paramref name="corrections"/> gets every correction sent meanwhile.
+    /// </summary>
+    private async Task<WorkerRun> RunWorkerAsync(
+        TaskState state, IWorker worker, string worktreePath, string basePrompt, TimeSpan timeout, WorkerSettings? settings,
+        List<string> corrections, CancellationToken cancellationToken)
+    {
+        var taskId = state.Id;
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(state.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
         WorkerResult result;
@@ -184,7 +292,6 @@ public sealed class TaskOrchestrator(
         // A correction (/corrigir) goes to the worker's running session when the worker accepts it; otherwise the run is
         // cancelled and starts again in the same worktree, keeping its changes, with the corrections added to the prompt.
         var steering = steeringRegistry?.Open(taskId);
-        var settings = SettingsFor(worker, state);
         if (steering is not null)
             settings = (settings ?? new WorkerSettings()) with { Steering = steering };
         var runClock = System.Diagnostics.Stopwatch.StartNew();
@@ -196,7 +303,7 @@ public sealed class TaskOrchestrator(
             while (true)
             {
                 using var runCts = CancellationTokenSource.CreateLinkedTokenSource(stuckCts.Token);
-                var prompt = steering is null ? state.Prompt : WorkerSteering.WithCorrections(state.Prompt, steering.BeginRun(runCts));
+                var prompt = steering is null ? basePrompt : WorkerSteering.WithCorrections(basePrompt, steering.BeginRun(runCts));
                 // One recorded run per execution of the worker, restarts included; Dispose closes what stayed running.
                 using var calls = recorder?.Begin(state.JobId, taskId, state.SubtaskId, ToolCallSource.Worker, worker.Name);
                 try
@@ -264,7 +371,10 @@ public sealed class TaskOrchestrator(
         finally
         {
             if (steering is not null)
+            {
                 steeringRegistry!.Close(taskId, steering);
+                corrections.AddRange(steering.All);
+            }
         }
         if (earlier is not null)
             result = Accumulate(earlier, result);
@@ -303,11 +413,27 @@ public sealed class TaskOrchestrator(
             await AppendAsync(taskId, EventTypes.TrajectoryEscalated, new TrajectoryEscalated(stuckReason, trajectorySummary)).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (stuckReason is not null)
-            return Failed($"{WorkerFailures.Stuck}: {stuckReason}");
+        return new WorkerRun(result, stuckReason);
+    }
+
+    /// <summary>
+    /// Turns a finished run into what the task delivers: commit, dependency sync, test guard and check.
+    /// </summary>
+    /// <param name="guardBase">Commit the worker started from, the reference of the test guard.</param>
+    /// <param name="checkCommand">Compile check of a task without a test command; it never rejects the task.</param>
+    /// <param name="previous">The delivery of the round this run repairs; null for the first run.</param>
+    private async Task<Delivery> DeliverAsync(
+        TaskState state, WorkerRun round, string worktreePath, string guardBase, RepoConfig? repoConfig, string? checkCommand,
+        TimeSpan timeout, Delivery? previous, CancellationToken cancellationToken)
+    {
+        var taskId = state.Id;
+        var result = round.Result;
+        if (round.StuckReason is not null)
+            return new Delivery(Failed($"{WorkerFailures.Stuck}: {round.StuckReason}"));
         if (result.TimedOut)
         {
-            if (!WorkerPrompts.IsReadOnly(state.Prompt))
+            // In a warm round the earlier commit stands; half a fix is not added to it.
+            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt))
             {
                 var partialCommit = await worktrees.CommitAllAsync(
                     worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
@@ -315,11 +441,12 @@ public sealed class TaskOrchestrator(
                 {
                     await AppendAsync(taskId, EventTypes.ChangesCommitted,
                         new ChangesCommitted(partialCommit.Commit, partialCommit.Files)).ConfigureAwait(false);
-                    return Failed(
-                        $"{WorkerFailures.MaxSteps}: worker timed out after {state.TimeoutSeconds}s with partial changes ({partialCommit.Files.Count} file(s)); continuing from partial work.");
+                    return new Delivery(Failed(
+                        $"{WorkerFailures.MaxSteps}: worker timed out after {state.TimeoutSeconds}s with partial changes ({partialCommit.Files.Count} file(s)); continuing from partial work."),
+                        partialCommit);
                 }
             }
-            return Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed.");
+            return new Delivery(Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed."));
         }
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
         if (result.FailureReason is not null)
@@ -327,14 +454,14 @@ public sealed class TaskOrchestrator(
             var failureReason = WorkerFailures.IsPermissionDenial(result.FailureReason)
                 ? $"{WorkerFailures.Denied}: {result.FailureReason}"
                 : result.FailureReason;
-            return Failed(failureReason);
+            return new Delivery(Failed(failureReason));
         }
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
-            return ReadOnlyOutcome(result);
+            return new Delivery(ReadOnlyOutcome(result));
 
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<string>? syncedFiles = null;
+        var syncedFiles = previous?.SyncedFiles;
         if (commit is not null && dependencySync is not null)
         {
             // The worker cannot run the package manager; regenerate lockfiles for changed manifests before verifying.
@@ -347,38 +474,31 @@ public sealed class TaskOrchestrator(
                     run.Directory, run.Command, run.Succeeded, run.ExitCode, run.TimedOut, run.DurationMs, run.OutputTail)).ConfigureAwait(false);
             }
             commit = sync.Commit;
-            syncedFiles = sync.SyncedFiles;
+            syncedFiles = Union(syncedFiles, sync.SyncedFiles);
         }
         var report = WorkerStatus.Parse(result.FinalMessage);
         if (commit is null)
-        {
-            if (result.StepLimitHit)
-                return StepLimitFailure(report.Message);
-            if (result.ExitCode != 0)
-                return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
-            // The worker said why it changed nothing (a question, work already done, missing context): its message is
-            // the answer, with nothing to repair or escalate.
-            if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
-                return new Terminal(EventTypes.TaskCompleted,
-                    new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
-            // A change task that touched nothing without saying why failed, even with a message: it goes to the
-            // no_changes repair.
-            return string.IsNullOrWhiteSpace(report.Message)
-                ? Failed(WithErrorTail("Worker finished without changing any file.", result))
-                : Failed(WithErrorTail($"Worker finished without changing any file: {Summarize(report.Message)}", result));
-        }
+            return new Delivery(NoChangesOutcome(result, report));
+        // The files of a warm round join those of the rounds before: the task delivers them all.
+        if (previous?.Commit is { } earlier)
+            commit = commit with { Files = Union(earlier.Files, commit.Files)! };
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
         // At the step limit the partial work is delivered with a warning, unless verification rejects it.
         var warning = result.StepLimitHit ? WorkerFailures.StepLimitWarning : null;
 
-        // No command: nothing to verify; the task is approved without verification.
-        if (string.IsNullOrWhiteSpace(state.TestCommand))
-            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
+        Delivery Ends(Terminal terminal, FailedCheck? failure = null) => new(terminal, commit, syncedFiles, failure);
+
+        // No test command: the task is approved without verification. A compile check may still send the work back to
+        // the worker, but never rejects it: the integration decides.
+        var tested = !string.IsNullOrWhiteSpace(state.TestCommand);
+        var command = tested ? state.TestCommand! : checkCommand;
+        var unverified = new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
+        if (command is null)
+            return Ends(unverified);
 
         // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed, nor by
         // touching CI configuration or a lockfile on its own (the lockfiles the dependency sync wrote are exempt).
-        // What the worker started from is the merged head when dependencies were merged, else the base commit.
         TestOverlay? overlay = null;
         IReadOnlyList<string> modifiedTests = [];
         var testGuard = options?.Value.TestGuard ?? true;
@@ -388,14 +508,17 @@ public sealed class TaskOrchestrator(
             : null;
         if (testGuard || protect is not null)
         {
-            var guardBase = headCommit ?? state.BaseCommit;
             var guard = await TestGuard.InspectAsync(
                 worktrees, state.RepoPath, guardBase, commit.Commit,
                 testGuard ? Jobs.TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, cancellationToken,
                 protect).ConfigureAwait(false);
             overlay = guard.Overlay(guardBase);
             modifiedTests = [.. guard.ModifiedTests, .. guard.DeletedTests];
-            if (overlay is not null || guard.Tampered)
+            // Without a test command, what the first run did to the tests is judged at the integration, as is the rest.
+            if (!tested && previous is null && guard.Tampered)
+                return Ends(unverified);
+            // The compile check restores nothing: it builds the commit as it is.
+            if (guard.Tampered || (tested && overlay is not null))
             {
                 await AppendAsync(taskId, EventTypes.TestsGuarded, new TestsGuarded(
                     overlay?.RestorePaths ?? Array.Empty<string>(),
@@ -403,19 +526,27 @@ public sealed class TaskOrchestrator(
             }
             // No tests run: the failure goes straight to the repair.
             if (guard.Tampered)
-                return Failed(TestGuard.Describe(guard));
+                return Ends(Failed(TestGuard.Describe(guard)));
         }
 
         // Documentation does not change what a plain dotnet build or test does. The diff is from the base, not from the
         // last commit, so merged dependencies and commits the worker made itself count too.
-        if (overlay is null && Jobs.JobVerifier.IsPlainDotnetCommand(state.TestCommand)
+        if ((overlay is null || !tested) && Jobs.JobVerifier.IsPlainDotnetCommand(command)
             && Jobs.JobVerifier.IsDocsOnlyChange(await worktrees.ChangedFilesAsync(
                 state.RepoPath, state.BaseCommit, commit.Commit, cancellationToken).ConfigureAwait(false)))
         {
-            await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(state.TestCommand, commit.Commit)).ConfigureAwait(false);
+            if (!tested)
+                return Ends(unverified);
+            await AppendAsync(taskId, EventTypes.VerifyStarted, new VerifyStarted(command, commit.Commit)).ConfigureAwait(false);
             await AppendAsync(taskId, EventTypes.VerifyFinished, new VerifyFinished(
-                true, 0, false, 0, [$"Skipped '{state.TestCommand}': docs-only change."])).ConfigureAwait(false);
-            return new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, true, warning, Partial: report.Partial));
+                true, 0, false, 0, [$"Skipped '{command}': docs-only change."])).ConfigureAwait(false);
+            return Ends(new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, true, warning, Partial: report.Partial)));
+        }
+
+        if (!tested)
+        {
+            var (check, _) = await VerifyAsync(state, command, commit.Commit, timeout, null, cancellationToken).ConfigureAwait(false);
+            return Ends(unverified, FixableFailure(command, check));
         }
 
         // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
@@ -423,18 +554,54 @@ public sealed class TaskOrchestrator(
         IReadOnlyList<string> gateFiles = modifiedTests.Count == 0
             ? commit.Files
             : commit.Files.Where(f => !modifiedTests.Contains(f, StringComparer.Ordinal)).ToList();
-        var narrowed = options?.Value.FastGate == true ? TestImpact.Narrow(state.TestCommand, gateFiles) : null;
-        var (passed, testsRan) = await VerifyAsync(
-            state, narrowed ?? state.TestCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
+        var narrowed = options?.Value.FastGate == true ? TestImpact.Narrow(command, gateFiles) : null;
+        var ran = narrowed ?? command;
+        var (verification, testsRan) = await VerifyAsync(state, ran, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
         // The filter matched no test, so the pass says nothing: the complete command decides.
-        if (narrowed is not null && passed && !testsRan)
-            (passed, _) = await VerifyAsync(state, state.TestCommand, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
+        if (narrowed is not null && verification.Passed && !testsRan)
+        {
+            ran = command;
+            (verification, _) = await VerifyAsync(state, ran, commit.Commit, timeout, overlay, cancellationToken).ConfigureAwait(false);
+        }
+        var passed = verification.Passed;
         // A rejected partial work stays on the branch, so a repair can continue from it.
         if (!passed && result.StepLimitHit)
-            return StepLimitFailure(report.Message);
-        return new Terminal(EventTypes.TaskCompleted,
-            new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null));
+            return Ends(StepLimitFailure(report.Message));
+        return Ends(
+            new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
+            FixableFailure(ran, verification));
     }
+
+    /// <summary>
+    /// The failure to send back to the worker; null when the command passed, or when it did not get to judge the code
+    /// (the dependency install failed, or the time ran out).
+    /// </summary>
+    private static FailedCheck? FixableFailure(string command, VerificationResult verification) =>
+        verification.Passed || verification.TimedOut || verification.InstallFailed
+            ? null
+            : new FailedCheck(command, verification.OutputTail);
+
+    /// <summary>How a change task whose worker touched no file ends.</summary>
+    private static Terminal NoChangesOutcome(WorkerResult result, WorkerReport report)
+    {
+        if (result.StepLimitHit)
+            return StepLimitFailure(report.Message);
+        if (result.ExitCode != 0)
+            return Failed(WithErrorTail($"Worker exited with code {result.ExitCode} without changing any file.", result));
+        // The worker said why it changed nothing (a question, work already done, missing context): its message is
+        // the answer, with nothing to repair or escalate.
+        if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
+            return new Terminal(EventTypes.TaskCompleted,
+                new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
+        // A change task that touched nothing without saying why failed, even with a message: it goes to the
+        // no_changes repair.
+        return string.IsNullOrWhiteSpace(report.Message)
+            ? Failed(WithErrorTail("Worker finished without changing any file.", result))
+            : Failed(WithErrorTail($"Worker finished without changing any file: {Summarize(report.Message)}", result));
+    }
+
+    private static IReadOnlyList<string>? Union(IReadOnlyList<string>? earlier, IReadOnlyList<string>? later) =>
+        earlier is null ? later : later is null ? earlier : [.. earlier.Union(later, StringComparer.Ordinal)];
 
     private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
@@ -523,7 +690,7 @@ public sealed class TaskOrchestrator(
     /// Verifies the commit in a clean worktree, recording the start and the result. TestsRan: the output showed at least
     /// one test (see <see cref="TestImpact.ShowsTestsRan"/>).
     /// </summary>
-    private async Task<(bool Passed, bool TestsRan)> VerifyAsync(
+    private async Task<(VerificationResult Result, bool TestsRan)> VerifyAsync(
         TaskState state, string command, string commit, TimeSpan timeout, TestOverlay? overlay, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
@@ -552,7 +719,7 @@ public sealed class TaskOrchestrator(
             verification.TimedOut,
             (long)verification.Duration.TotalMilliseconds,
             verification.OutputTail)).ConfigureAwait(false);
-        return (verification.Passed, Volatile.Read(ref testsRan));
+        return (verification, Volatile.Read(ref testsRan));
     }
 
     private Task AppendAsync<T>(string taskId, string type, T payload)

@@ -63,6 +63,8 @@ public static class JobEventTypes
     public const string ApprovalDecided = "approval.decided";
     /// <summary>MCP servers left out of a run: see <see cref="Events.McpSkipped"/>.</summary>
     public const string McpSkipped = "mcp.skipped";
+    /// <summary>The upstream has commits the checkout of the job lacks: payload <see cref="RemoteBehind"/>.</summary>
+    public const string JobRemoteBehind = "job.remote_behind";
 
     /// <summary>A worker claimed a subtask from the shared task list.</summary>
     public const string SubtaskClaimed = "subtask.claimed";
@@ -310,7 +312,7 @@ public static class ReproOutcomes
 }
 
 public sealed record ReproChecked(string Outcome, IReadOnlyList<string> TestFiles, string? SyntheticCommit,
-    IReadOnlyList<string> OutputTail, string Message);
+    IReadOnlyList<string> OutputTail, string Message, long? ElapsedMs = null);
 
 /// <summary>What the automatic merge did, written before job.completed. Status is one of the merge statuses.</summary>
 public sealed record JobAutoMerged(string Status, string Branch, string? Commit, string? Message);

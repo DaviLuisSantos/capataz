@@ -9,14 +9,19 @@ namespace Capataz.Core.Workers;
 /// Normalizes <c>session/update</c> tool calls into <see cref="WorkerActivityParser"/> lines, enforces
 /// worktree boundaries on <c>session/request_permission</c> and serves <c>fs/read_text_file</c> and
 /// <c>fs/write_text_file</c> confined to the worktree. With <see cref="AcpWorkerOptions.Pooled"/> the agent process
-/// is kept alive between runs by an <see cref="AcpProcessPool"/> (one <c>session/new</c> per run).
+/// is kept alive between runs by an <see cref="AcpProcessPool"/> (one <c>session/new</c> per run, except a run that
+/// resumes the session an earlier one kept).
 /// <c>readableOutside</c> lists the folders and files outside the worktree the agent may read, never write.
 /// </summary>
 public sealed class AcpWorker(
     string name, AcpWorkerOptions options, TimeProvider? time = null, AcpProcessPool? pool = null,
     IReadOnlyList<string>? readableOutside = null)
-    : IWorker, IExecutableWorker, IWorkerDefaults
+    : IWorker, IExecutableWorker, IWorkerDefaults, IResumableWorker
 {
+    /// <summary>A session lives in its process, so only a pooled worker can continue one.</summary>
+    public bool CanResume(WorkerSettings? settings) =>
+        options.Pooled && settings is { KeepSession: true, ChatMode: false };
+
     public string? DefaultModel => options.Model;
     // ACP has no standard effort/reasoning parameter (only session/set_model), so WorkerSettings.Effort is ignored here.
     public string? DefaultEffort => null;
@@ -53,6 +58,9 @@ public sealed class AcpWorker(
         var readOnly = WorkerPrompts.IsReadOnly(prompt) || settings?.ChatMode == true;
         var model = (settings?.Model ?? options.Model) is { } m && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
         var pooled = options.Pooled;
+        var resume = settings is { KeepSession: true, ChatMode: false } ? WorkerValues.Clean(settings.ResumeSession) : null;
+        WorkerResult Unusable() =>
+            new(1, null, null, false, false, _time.GetElapsedTime(started), SessionUnusable: true);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -77,7 +85,14 @@ public sealed class AcpWorker(
                     state.Reset();
                     try
                     {
-                        if (pooled)
+                        if (resume is not null)
+                        {
+                            lease = pooled ? Pool().TryAcquireSession(Name, options, resume, realWorkDir) : null;
+                            if (lease is null)
+                                return Unusable();
+                            connection = lease.Connection;
+                        }
+                        else if (pooled)
                         {
                             lease = await Pool().AcquireAsync(Name, options, linked.Token).ConfigureAwait(false);
                             connection = lease.Connection;
@@ -91,8 +106,14 @@ public sealed class AcpWorker(
                         session = new AcpSession(
                             connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering,
                             settings?.McpServers, readableOutside);
-                        await session.ExecuteAsync(prompt, model).ConfigureAwait(false);
+                        await session.ExecuteAsync(prompt, model, resume).ConfigureAwait(false);
                         break;
+                    }
+                    catch (AcpConnectionLostException) when (resume is not null && !linked.IsCancellationRequested)
+                    {
+                        // The session died with its process: the caller starts over with the whole request.
+                        lease!.Invalidate();
+                        return Unusable();
                     }
                     catch (AcpConnectionLostException) when (lease is { Reused: true } && attempt == 0 && !linked.IsCancellationRequested)
                     {
@@ -141,6 +162,13 @@ public sealed class AcpWorker(
                 : keep && !healthy ? -1 // interrupted run whose agent stopped cleanly after session/cancel
                 : connection?.ExitCode ?? -1;
             var msg = state.FinalMessage.ToString().Trim();
+            string? keptSession = null;
+            if (healthy && lease is not null && settings is { KeepSession: true, ChatMode: false }
+                && session?.SessionId is { } id)
+            {
+                lease.Connection.KeptSessions[id] = realWorkDir;
+                keptSession = id;
+            }
             return WithQuotaFailure(new WorkerResult(
                 exitCode,
                 state.Tokens,
@@ -149,7 +177,8 @@ public sealed class AcpWorker(
                 cancelled,
                 elapsed,
                 FailureReason: state.FailureReason(msg.Length > 0),
-                ErrorTail: errText));
+                ErrorTail: errText,
+                SessionId: keptSession));
         }
         finally
         {
@@ -296,8 +325,16 @@ public sealed class AcpWorker(
             }
         }
 
-        public async Task ExecuteAsync(string prompt, string? model)
+        /// <param name="resume">A session this process already holds: only the prompt is sent to it.</param>
+        public async Task ExecuteAsync(string prompt, string? model, string? resume = null)
         {
+            if (resume is not null)
+            {
+                _sessionId = resume;
+                await ConverseAsync(resume, prompt).ConfigureAwait(false);
+                return;
+            }
+
             // 1. initialize (once per process)
             if (!connection.Initialized)
             {
@@ -392,8 +429,13 @@ public sealed class AcpWorker(
                     throw new AcpConnectionLostException("ACP agent exited before answering session/set_model.");
             }
 
-            // 3. session/prompt; a correction sent meanwhile cancels it (session/cancel) and is sent as the next prompt
-            // in the same session.
+            await ConverseAsync(sessionId, prompt).ConfigureAwait(false);
+        }
+
+        // 3. session/prompt; a correction sent meanwhile cancels it (session/cancel) and is sent as the next prompt
+        // in the same session.
+        private async Task ConverseAsync(string sessionId, string prompt)
+        {
             var promptId = await SendPromptAsync(sessionId, prompt).ConfigureAwait(false);
             steering?.Accept(SteerMethods.SessionCancel);
             while (true)

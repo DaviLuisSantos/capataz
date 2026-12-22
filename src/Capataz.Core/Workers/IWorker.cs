@@ -93,6 +93,9 @@ public sealed record WorkerResult(
 /// <summary>Worker que guarda a sessão de uma execução e sabe retomá-la.</summary>
 public interface ISessionWorker { bool ResumesSessions { get; } }
 
+/// <summary>Worker that can continue the conversation of a run it just made with the given settings.</summary>
+public interface IResumableWorker { bool CanResume(WorkerSettings? settings); }
+
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
 {

@@ -23,7 +23,10 @@ public sealed class AcpProcessPool(
     /// <summary>How many agent processes this pool has started so far (a reused process is not counted again).</summary>
     public int ProcessesStarted => Volatile.Read(ref _started);
 
-    /// <summary>Takes an idle process of the worker, or starts one. The process is exclusive until the lease is disposed.</summary>
+    /// <summary>
+    /// Takes an idle process of the worker, or starts one. The process is exclusive until the lease is disposed. A
+    /// process that keeps no session is preferred, so the ones that do stay free for their next round.
+    /// </summary>
     public Task<AcpLease> AcquireAsync(string name, AcpWorkerOptions o, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -36,8 +39,10 @@ public sealed class AcpProcessPool(
             {
                 while (list.Count > 0 && connection is null)
                 {
-                    var candidate = list[^1];
-                    list.RemoveAt(list.Count - 1);
+                    var index = list.FindLastIndex(c => c.KeptSessions.Count == 0);
+                    if (index < 0) index = list.Count - 1;
+                    var candidate = list[index];
+                    list.RemoveAt(index);
                     candidate.CancelIdleTimer();
                     if (candidate.IsAlive)
                         connection = candidate;
@@ -57,6 +62,28 @@ public sealed class AcpProcessPool(
         var started = AcpConnection.Start(exe, o, Path.GetTempPath(), name);
         Interlocked.Increment(ref _started);
         return Task.FromResult(new AcpLease(this, name, o, started, reused: false));
+    }
+
+    /// <summary>
+    /// Takes the idle process that keeps <paramref name="sessionId"/> for <paramref name="cwd"/>; null when it died,
+    /// expired or is serving another run.
+    /// </summary>
+    internal AcpLease? TryAcquireSession(string name, AcpWorkerOptions o, string sessionId, string cwd)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_idle.TryGetValue(name, out var list))
+                return null;
+            var index = list.FindLastIndex(c =>
+                c.IsAlive && c.KeptSessions.TryGetValue(sessionId, out var kept) && kept == cwd);
+            if (index < 0)
+                return null;
+            var connection = list[index];
+            list.RemoveAt(index);
+            connection.CancelIdleTimer();
+            return new AcpLease(this, name, o, connection, reused: true);
+        }
     }
 
     internal void Release(string name, AcpWorkerOptions o, AcpConnection connection, bool healthy)
@@ -194,6 +221,9 @@ internal sealed class AcpConnection
 
     /// <summary>Set once the <c>initialize</c> handshake succeeded; a reused process skips it.</summary>
     public bool Initialized { get; set; }
+
+    /// <summary>Sessions a later run may prompt again, with the folder of each. Changed only under a lease.</summary>
+    public Dictionary<string, string> KeptSessions { get; } = new(StringComparer.Ordinal);
 
     public bool IsAlive
     {

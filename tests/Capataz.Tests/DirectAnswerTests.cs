@@ -84,7 +84,7 @@ public class DirectAnswerTests : IClassFixture<DirectAnswerTests.Host>
         ];
         Assert.DoesNotContain(frames, f => forbidden.Contains(f.Event));
         // The question worktree is per repository; the other tests of the class leave theirs.
-        Assert.Empty(Directory.EnumerateFileSystemEntries(_factory.Paths.WorktreesDirectory));
+        Assert.Empty(Build.WorktreesIn(_factory.Paths.WorktreesDirectory));
         Assert.False(Directory.Exists(_factory.Paths.QuestionWorktree(job.RepoPath)));
         Assert.Equal("", await GitAsync(repo, "branch", "--list", "capataz/*"));
         Assert.Equal(repo.InitialCommit, await GitAsync(repo, "rev-parse", "HEAD"));

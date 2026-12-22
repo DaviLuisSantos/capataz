@@ -1,6 +1,6 @@
 {
   "name": "capataz",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Delegate coding jobs to Capataz: workers edit in isolated git worktrees, the result is tested and comes back as a branch to review and merge.",
   "author": {
     "name": "Davi Luis",

@@ -146,7 +146,8 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
             var sameWorker = string.Equals(worker, created.Worker, StringComparison.OrdinalIgnoreCase);
             var model = ran?.Model ?? (sameWorker ? created.Model : null);
             var effort = ran?.Effort ?? (sameWorker ? created.Effort : null);
-            var result = threw ? null : finished?.GetPayload<WorkerFinished>();
+            var result = threw ? null : task.Where(e => e.Type == EventTypes.WorkerFinished)
+                .Aggregate((WorkerFinished?)null, (sum, e) => WorkerFinished.Accumulate(sum, e.GetPayload<WorkerFinished>()));
             runs.Add(new Run(ArmStatistics.RepoKey(created.RepoPath), worker, model, effort, question, succeeded,
                 result?.DurationMs, result?.EstimatedCostUsd, end.OccurredAt, created.Prompt));
         }

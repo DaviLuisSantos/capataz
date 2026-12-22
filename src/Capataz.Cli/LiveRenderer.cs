@@ -46,7 +46,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         EventTypes.TaskCreated, EventTypes.WorktreeCreated, EventTypes.WorkerStarted, EventTypes.WorkerFinished,
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
-        JobEventTypes.RepairStarted, JobEventTypes.CriticStarted,
+        JobEventTypes.RepairStarted, JobEventTypes.CriticStarted, EventTypes.WarmRepairStarted,
+        JobEventTypes.JobRemoteBehind, // the delivery warnings show it at the end
         JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskFailed,
         // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.
         JobEventTypes.MemoryInjected, JobEventTypes.MemoryFeedback, JobEventTypes.MemoryConsolidated,

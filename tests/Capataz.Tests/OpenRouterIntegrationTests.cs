@@ -23,7 +23,8 @@ public sealed class OpenRouterIntegrationTests
         public List<(string Prompt, string? Schema, string? Model)> Calls { get; } = [];
 
         public Task<OpenRouterResponse> ChatAsync(
-            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+            string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+            Func<string, ValueTask>? onDelta = null)
         {
             Calls.Add((prompt, jsonSchema, model));
             return Task.FromResult(Handler?.Invoke(prompt, jsonSchema)

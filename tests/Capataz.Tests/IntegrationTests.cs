@@ -32,7 +32,7 @@ public sealed class IntegrationTests : IAsyncLifetime
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
-        _wt = new WorktreeManager(_repo.Git);
+        _wt = new WorktreeManager(_repo.Git, Build.Reaper());
         _integrator = new JobIntegrator(_wt, _paths, _store);
     }
 
@@ -91,7 +91,7 @@ public sealed class IntegrationTests : IAsyncLifetime
         Assert.Equal("main", await GitAsync("rev-parse", "--abbrev-ref", "HEAD"));
         Assert.True(await _wt.BranchExistsAsync(_repo.Path, a));
         Assert.True(await _wt.BranchExistsAsync(_repo.Path, b));
-        Assert.Empty(Directory.GetDirectories(_paths.WorktreesDirectory));
+        Assert.Empty(Build.WorktreesIn(_paths.WorktreesDirectory));
         Assert.Equal(["integration.started", "integration.merged"], await EventTypesAsync(jobId));
     }
 
@@ -111,7 +111,46 @@ public sealed class IntegrationTests : IAsyncLifetime
         Assert.Equal(["same.txt"], outcome.ConflictFiles);
         Assert.Equal(outcome.Commit, await GitAsync("rev-parse", outcome.Branch));
         Assert.Equal("x", await GitAsync("show", $"{outcome.Branch}:same.txt"));
-        Assert.Empty(Directory.GetDirectories(_paths.WorktreesDirectory));
+        Assert.Empty(Build.WorktreesIn(_paths.WorktreesDirectory));
+        Assert.Equal(["integration.started", "integration.conflict"], await EventTypesAsync(jobId));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Clean_branches_are_integrated_without_a_worktree()
+    {
+        var jobId = NewJobId();
+        var a = await BranchWithFileAsync("capataz/m-a", "a.txt", "a\n");
+        var b = await BranchWithFileAsync("capataz/m-b", "b.txt", "b\n");
+        // A file where the integration worktree would go: any "git worktree add" there fails.
+        Directory.CreateDirectory(_paths.WorktreesDirectory);
+        var blocker = Path.Combine(_paths.WorktreesDirectory, $"integ-{jobId[^8..]}");
+        await File.WriteAllTextAsync(blocker, "");
+
+        var outcome = await _integrator.IntegrateAsync(Request(jobId, a, b), CancellationToken.None);
+
+        Assert.Equal(IntegrationStatus.Merged, outcome.Status);
+        Assert.Equal(outcome.Commit, await GitAsync("rev-parse", outcome.Branch));
+        Assert.Equal("a", await GitAsync("show", $"{outcome.Branch}:a.txt"));
+        Assert.Equal("b", await GitAsync("show", $"{outcome.Branch}:b.txt"));
+        Assert.True(File.Exists(blocker));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_conflict_is_reported_as_before()
+    {
+        var jobId = NewJobId();
+        var x = await BranchWithFileAsync("capataz/n-x", "same.txt", "x\n");
+        var y = await BranchWithFileAsync("capataz/n-y", "same.txt", "y\n");
+
+        var outcome = await _integrator.IntegrateAsync(Request(jobId, x, y), CancellationToken.None);
+
+        Assert.Equal(IntegrationStatus.Conflict, outcome.Status);
+        Assert.Equal(y, outcome.ConflictBranch);
+        Assert.Equal(["same.txt"], outcome.ConflictFiles);
+        Assert.Equal(outcome.Commit, await GitAsync("rev-parse", outcome.Branch));
+        Assert.Empty(Build.WorktreesIn(_paths.WorktreesDirectory));
         Assert.Equal(["integration.started", "integration.conflict"], await EventTypesAsync(jobId));
     }
 
@@ -136,7 +175,7 @@ public sealed class IntegrationTests : IAsyncLifetime
         var outcome = await _integrator.IntegrateAsync(Request(jobId, a), cts.Token);
 
         Assert.Equal(IntegrationStatus.Cancelled, outcome.Status);
-        Assert.Empty(Directory.GetDirectories(_paths.WorktreesDirectory));
+        Assert.Empty(Build.WorktreesIn(_paths.WorktreesDirectory));
         Assert.Equal(await GitAsync("rev-parse", "main"), _repo.InitialCommit);
     }
 

@@ -39,7 +39,7 @@ public sealed class GeminiIntegrationTests
         public Task<GeminiResponse> GenerateAsync(
             string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
             string? model = null, bool googleSearch = false, string? thinkingLevel = null,
-            IReadOnlyList<string>? failover = null)
+            IReadOnlyList<string>? failover = null, Func<string, ValueTask>? onDelta = null)
         {
             Calls.Add((prompt, jsonSchema, model, googleSearch));
             LastTimeout = timeout;
@@ -106,10 +106,11 @@ public sealed class GeminiIntegrationTests
         await client.GenerateAsync("hi", schema, TimeSpan.FromSeconds(5), CancellationToken.None, thinkingLevel: level);
 
         using var doc = JsonDocument.Parse(body!);
-        var hasConfig = doc.RootElement.TryGetProperty("generationConfig", out var config);
-        Assert.Equal(level is not null || schema is not null, hasConfig);
-        if (level is not null)
-            Assert.Equal(level, config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+        var config = doc.RootElement.GetProperty("generationConfig");
+        var thinking = config.GetProperty("thinkingConfig");
+        // The summaries show that a model that thinks first is alive (see FirstTokenTimeoutSeconds).
+        Assert.True(thinking.GetProperty("includeThoughts").GetBoolean());
+        Assert.Equal(level, thinking.TryGetProperty("thinkingLevel", out var sent) ? sent.GetString() : null);
         if (schema is not null)
             Assert.True(config.TryGetProperty("responseJsonSchema", out _));
     }
@@ -192,7 +193,7 @@ public sealed class GeminiIntegrationTests
 
         Assert.Null(resp.Error);
         Assert.Equal("{\"ok\":true}", resp.Content);
-        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent", capturedUrl);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse", capturedUrl);
         Assert.DoesNotContain("secret-key-123", capturedUrl!);
         Assert.Equal("secret-key-123", capturedKeyHeader);
 
@@ -213,6 +214,33 @@ public sealed class GeminiIntegrationTests
         Assert.Equal("application/json", genCfg.GetProperty("responseMimeType").GetString());
         Assert.Equal(JsonValueKind.Object, genCfg.GetProperty("responseJsonSchema").ValueKind);
         Assert.True(sent.RootElement.GetProperty("tools")[0].TryGetProperty("googleSearch", out _));
+    }
+
+    [Fact]
+    public async Task GeminiClient_puts_a_streamed_answer_together()
+    {
+        const string stream = """
+            data: {"candidates":[{"content":{"parts":[{"text":"thinking","thought":true}]}}],"usageMetadata":{"promptTokenCount":10}}
+
+            data: {"candidates":[{"content":{"parts":[{"text":"{\"ok\":"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}
+
+            data: {"candidates":[{"content":{"parts":[{"text":"true}"}]},"finishReason":"STOP","groundingMetadata":{"groundingChunks":[{"web":{"title":"Docs","uri":"https://ai.google.dev/docs"}}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":3}}
+
+            """;
+        var client = Build.GeminiClient(
+            Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
+            new HttpClient(new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(stream, Encoding.UTF8, "text/event-stream"),
+            }))),
+            TimeProvider.System, _ => "key");
+
+        var resp = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Null(resp.Error);
+        Assert.Equal("{\"ok\":true}", resp.Content);
+        Assert.Equal(new TokenUsage(10, 0, 0, 8, 3), resp.Tokens);
+        Assert.Equal("https://ai.google.dev/docs", Assert.Single(resp.Sources).Uri);
     }
 
     [Fact]
@@ -651,7 +679,7 @@ public sealed class GeminiIntegrationTests
     [Fact]
     public async Task GeminiWebResearcher_triggers_on_external_cues_skips_internal_refactors_and_keeps_stable_prefix()
     {
-        Assert.True(GeminiWebResearcher.NeedsExternalResearch("Integrate latest Gemini generateContent API docs"));
+        Assert.True(GeminiWebResearcher.NeedsExternalResearch("Search the web for the Gemini generateContent docs"));
         Assert.True(GeminiWebResearcher.NeedsExternalResearch("Check https://example.com/spec and add webhook header"));
         Assert.False(GeminiWebResearcher.NeedsExternalResearch("Rename private helper ParseTokens inside JsonHelper.cs"));
 
@@ -681,7 +709,7 @@ public sealed class GeminiIntegrationTests
         Assert.Null(await researcher.ResearchAsync("Rename private method Foo to Bar in Worker.cs", CancellationToken.None));
         Assert.Empty(gemini.Calls);
 
-        var notes = await researcher.ResearchAsync("Update Google Gemini SDK authentication header", CancellationToken.None);
+        var notes = await researcher.ResearchAsync("Look up the Google Gemini SDK authentication header and update it", CancellationToken.None);
         Assert.NotNull(notes);
         Assert.Contains("External web research", notes);
         Assert.Contains("x-goog-api-key", notes);
@@ -692,6 +720,27 @@ public sealed class GeminiIntegrationTests
         var reqWith = reqWithout with { WebResearch = notes };
         Assert.Equal(LeadPrompt.StablePrefix(reqWithout), LeadPrompt.StablePrefix(reqWith));
         Assert.Contains("External web research", LeadPrompt.JobPart(reqWith));
+    }
+
+    [Theory]
+    [InlineData("Adicione um endpoint na API do ASP.NET que lê do SQLite", false)]
+    [InlineData("Atualize o pacote react para a versão nova", false)]
+    [InlineData("Pesquise como o SDK novo do Stripe faz webhooks e implemente", true)]
+    [InlineData("Siga https://example.com/guia para configurar", true)]
+    public void Research_is_needed_only_when_asked(string prompt, bool expected) =>
+        Assert.Equal(expected, GeminiWebResearcher.NeedsExternalResearch(prompt));
+
+    [Fact]
+    public async Task Research_is_skipped_when_google_search_is_off()
+    {
+        var gemini = new FakeGeminiClient();
+        var opts = Options.Create(new CapatazOptions
+        {
+            Lead = new LeadOptions { WebResearch = true, GeminiGoogleSearch = false },
+        });
+
+        Assert.Null(await new GeminiWebResearcher(gemini, opts).ResearchAsync("Pesquise a API nova", CancellationToken.None));
+        Assert.Empty(gemini.Calls);
     }
 
     [Fact]

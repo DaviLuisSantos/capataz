@@ -523,4 +523,6 @@ export const META: Record<string, PartialMeta> = {
     label: 'Tempo ocioso dos processos',
     description: 'Por quanto tempo um processo aquecido fica vivo sem uso.',
   },
+  'Gemini.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
+  'OpenRouter.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
 };

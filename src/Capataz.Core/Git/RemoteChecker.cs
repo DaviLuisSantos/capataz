@@ -6,11 +6,17 @@ namespace Capataz.Core.Git;
 /// <summary>The remote commit of <paramref name="Upstream"/> that the local branch does not contain.</summary>
 public sealed record RemoteBehind(string Upstream, string RemoteCommit);
 
+/// <summary>Tells whether the checkout is behind its remote (see <see cref="RemoteChecker"/>).</summary>
+public interface IRemoteChecker
+{
+    Task<RemoteBehind?> CheckAsync(string repo, CancellationToken ct);
+}
+
 /// <summary>
 /// Tells whether the upstream of the current branch has commits the checkout lacks, using <c>ls-remote</c>
 /// (never fetching). It is only a warning: anything that goes wrong means "no warning".
 /// </summary>
-public sealed class RemoteChecker(TimeProvider time, string executable = "git", TimeSpan? limit = null)
+public sealed class RemoteChecker(TimeProvider time, string executable = "git", TimeSpan? limit = null) : IRemoteChecker
 {
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
 

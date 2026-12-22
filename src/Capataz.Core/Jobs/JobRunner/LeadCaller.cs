@@ -49,8 +49,11 @@ internal sealed class LeadCaller(
             };
         }
 
+        // Only the first attempt goes without tools: a retry can look for what was missing.
         var singleShot = outOfTurns
-            || (attempt == 1 && !string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot);
+            || (attempt == 1
+                && ((!string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot)
+                    || (inputs.HasLikelyFiles && options.Value.Lead.LexicalSingleShot)));
         try
         {
             return await active.PlanAsync(
@@ -96,7 +99,9 @@ internal sealed class LeadCaller(
         var activities = new WorkerActivityParser();
         return line =>
         {
-            if (quietDeltas && line.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
+            // The pieces of a REST lead's answer are not output of their own: they are only for PlanStreamParser.
+            if (line.StartsWith(PlanStreamParser.DeltaLineStart, StringComparison.Ordinal)
+                || quietDeltas && line.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
                 return ValueTask.CompletedTask;
             try
             {
@@ -121,6 +126,7 @@ internal sealed class LeadCaller(
 /// <param name="Directory">The checkout the lead reads.</param>
 /// <param name="Prompt">The request followed by the earlier <paramref name="Context"/>.</param>
 /// <param name="Signals">The quota and history of the workers.</param>
+/// <param name="HasLikelyFiles">The search of the request (<see cref="LexicalPrefetch"/>) found files.</param>
 internal sealed record LeadInputs(
     string Directory, string Prompt, string? Context, IReadOnlyList<string> Workers, string? Signals, string? RepoMap, string? Memory,
-    string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean);
+    string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean, bool HasLikelyFiles);

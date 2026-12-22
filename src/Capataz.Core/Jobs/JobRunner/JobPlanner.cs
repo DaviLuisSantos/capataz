@@ -11,6 +11,9 @@ internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
     LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IOptions<CapatazOptions> options)
 {
+    /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
+    private const int MaxLikelyFiles = 8;
+
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
     /// <param name="early">
     /// Receives the subtasks started while the plan was streamed and kept by the final plan (see
@@ -43,7 +46,7 @@ internal sealed class JobPlanner(
 
         if (job.SkipPlan)
         {
-            var plan = SyntheticPlan(job);
+            var plan = SyntheticPlan(job, await ContextFilesAsync(job, ct).ConfigureAwait(false));
             await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], [])).ConfigureAwait(false);
             return plan;
         }
@@ -82,10 +85,11 @@ internal sealed class JobPlanner(
         var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
             ? await preparation.ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
             : null;
-        var referencedFiles = await ReferencedFilesReader.ReadAsync(checkout.Directory, leadPrompt, ct: ct, sourceRoot: job.RepoPath).ConfigureAwait(false);
+        var likelyFiles = await LexicalPrefetch.RankAsync(checkout.Directory, job.Prompt, MaxLikelyFiles, ct).ConfigureAwait(false);
+        var referencedFiles = await ReferencedFilesAsync(checkout.Directory, leadPrompt, job.RepoPath, likelyFiles, ct).ConfigureAwait(false);
         var inputs = new LeadInputs(
             checkout.Directory, leadPrompt, context, workers, workerSignals, repoMap, memoryTask.Result, webResearchTask.Result,
-            explorerHandoff, referencedFiles, lean);
+            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0);
 
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
         var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly;
@@ -98,9 +102,11 @@ internal sealed class JobPlanner(
         var maxAttempts = JobRunner.MaxPlanAttempts;
         // Leads out for this job: each one that failed on its provider hands the plan to the next that has not.
         var failedLeads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Leads whose plan was invalid while another one was left to try.
+        var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var (chosen, planModel, choice) = await selector.ChooseAsync(jobId, job, attempt, failedLeads, ct).ConfigureAwait(false);
+            var (chosen, planModel, choice) = await selector.ChooseAsync(jobId, job, attempt, failedLeads, rejected, ct).ConfigureAwait(false);
             if (chosen is not { } active)
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
@@ -148,6 +154,8 @@ internal sealed class JobPlanner(
             }
             await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
             previousError = string.Join("; ", validation.Errors);
+            if (attempt < maxAttempts)
+                await selector.RejectAsync(jobId, job, active, failedLeads, rejected, ct).ConfigureAwait(false);
         }
 
         var reason = previousError ?? "no valid plan";
@@ -167,14 +175,42 @@ internal sealed class JobPlanner(
         return race;
     }
 
+    /// <summary>
+    /// The files the request cites, then those of <paramref name="likely"/> it does not, under their own title, all within
+    /// the budget of <see cref="ReferencedFilesReader"/>.
+    /// </summary>
+    private static async Task<string?> ReferencedFilesAsync(
+        string directory, string prompt, string sourceRoot, IReadOnlyList<string> likely, CancellationToken ct)
+    {
+        var cited = await ReferencedFilesReader.ReadAsync(directory, prompt, ct: ct, sourceRoot: sourceRoot).ConfigureAwait(false);
+        var others = likely.Where(path => cited?.Contains($"### {path}\n", StringComparison.OrdinalIgnoreCase) != true);
+        var found = await ReferencedFilesReader.ReadAsync(
+            directory, string.Join('\n', others), ReferencedFilesReader.DefaultMaxTotalChars - (cited?.Length ?? 0), ct: ct)
+            .ConfigureAwait(false);
+        if (found is null)
+            return cited;
+        // The reader's title says the request named the files: only its file sections are kept.
+        var block = LeadPrompt.LikelyFilesHeader + found[found.IndexOf("\n### ", StringComparison.Ordinal)..];
+        return cited is null ? block : $"{cited}\n\n{block}";
+    }
+
+    /// <summary>Without a lead to name them, the files the worker should read come from a search of the repository.</summary>
+    private async Task<IReadOnlyList<string>?> ContextFilesAsync(JobCreated job, CancellationToken ct)
+    {
+        if (job.Question || !options.Value.ContextPacket.Enabled)
+            return null;
+        var files = await LexicalPrefetch.RankAsync(job.RepoPath, job.Prompt, MaxLikelyFiles, ct).ConfigureAwait(false);
+        return files.Count > 0 ? files : null;
+    }
+
     /// <summary>The single-subtask plan used when the user skips the lead.</summary>
-    private static Plan SyntheticPlan(JobCreated job)
+    private static Plan SyntheticPlan(JobCreated job, IReadOnlyList<string>? contextFiles)
     {
         var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
         return new Plan([
             new Subtask("main", title, job.Prompt, [], [],
-                "The request is done and the build and tests pass.", job.AllowedWorkers[0]),
+                "The request is done and the build and tests pass.", job.AllowedWorkers[0], ContextFiles: contextFiles),
         ]);
     }
 }

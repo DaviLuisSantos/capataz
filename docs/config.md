@@ -84,6 +84,25 @@ capataz config show --json          # raw JSON from GET /config/effective
 
 Secrets are shown as `***` when defined and are never returned in clear.
 
+## Speed
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Critic:MaxParallelParts` | int | Parts of a large diff the critic reviews at once (default: `3`). |
+| `Capataz:SpeculativeReview` | bool | Runs the critic and the repro check alongside the integration verification instead of after it (default: `true`). |
+| `Capataz:ContextPacket:Enabled` | bool | Puts the contents of the files a subtask touches into its prompt (default: `true`). |
+| `Capataz:ContextPacket:MaxChars` | int | Maximum characters of the whole context packet (default: `32000`). |
+| `Capataz:ContextPacket:MaxFileChars` | int | Maximum characters read from one file of the context packet (default: `12000`). |
+| `Capataz:Repair:WarmAttempts` | int | Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none (default: `1`). |
+| `Capataz:Repair:WarmCompileCheck` | bool | Compiles a subtask in its live worktree to decide on a warm repair round (default: `true`). |
+| `Capataz:OpenRouter:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
+| `Capataz:Gemini:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
+| `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). |
+| `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |
+| `Capataz:Lead:LexicalSingleShot` | bool | Plans in one call without tools, with the files a lexical search of the request points to (default: `false`). |
+| `Capataz:Lead:WebResearch` | bool | Web research with Gemini Google Search before planning (default: `false`). It only runs when the request asks for it and the Gemini search (`Lead:GeminiGoogleSearch`) is on. |
+| `Capataz:Lead:GeminiGoogleSearch` | bool | Google Search for the Gemini lead (default: `true`; off in `base.json`). The pre-plan research of `Lead:WebResearch` also needs it on, and only runs when the request asks for it. |
+
 ## Free-tier routing (Free-First)
 
 Capataz prefers free APIs (OpenRouter `:free`, Gemini AI Studio free tier) for simple tasks and shifts medium tasks to the

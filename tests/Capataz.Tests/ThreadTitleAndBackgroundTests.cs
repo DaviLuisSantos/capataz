@@ -46,7 +46,8 @@ public class ThreadTitleAndBackgroundTests
         public FakeOpenRouterClient(Func<string, string?, TimeSpan, CancellationToken, Task<OpenRouterResponse>> handler)
             => _handler = handler;
 
-        public Task<OpenRouterResponse> ChatAsync(string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null)
+        public Task<OpenRouterResponse> ChatAsync(string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
+            Func<string, ValueTask>? onDelta = null)
             => _handler(prompt, jsonSchema, timeout, ct);
     }
 
