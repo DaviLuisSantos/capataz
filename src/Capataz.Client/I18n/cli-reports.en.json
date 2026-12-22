@@ -18,7 +18,7 @@
   "cli-reports.reports.statusUnverified": "unverified",
   "cli-reports.reports.listWarning": "[warning: {warning}] ",
   "cli-reports.reports.job": "Job {id}: {status}",
-  "cli-reports.reports.untested": "  WARNING:   nothing was tested (no test command)",
+  "cli-reports.reports.untested": "  WARNING:   not verified (no test command, or the visual result was not checked)",
   "cli-reports.reports.warning": "  WARNING:   {warning}",
   "cli-reports.reports.repo": "  repo:      {value}",
   "cli-reports.reports.prompt": "  prompt:    {value}",

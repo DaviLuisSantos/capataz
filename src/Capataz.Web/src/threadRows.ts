@@ -353,7 +353,7 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
     j.question || j.noChanges ? t('session.thread.answerIncomplete') : t('session.thread.reviewTheDiff')), END);
   if (j.noChanges && !j.question) add(notice('noChanges', 'muted', t('session.thread.noFilesChanged')), END);
   if (j.status === 'completed' && j.unverified) add(notice('unverified', 'warn', t('session.thread.unverified'),
-    j.testCommand ? undefined : t('session.thread.noTestCommand')), END);
+    t(j.testCommand ? 'session.thread.visualUnverified' : 'session.thread.noTestCommand')), END);
 
   const mergedAt = lastIndex(events, (e) => e.type === 'job.merged');
   if (j.merged || mergedAt >= 0) {

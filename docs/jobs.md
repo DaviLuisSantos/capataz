@@ -287,6 +287,30 @@ A job whose `integration` or `final` stages still fail ends as `job.failed` with
 findings. When a stage needed a repair, `integrationCommit` of the completed job is the repaired commit; a repair of the
 `final` stages does not run the earlier stages or the review again.
 
+## Visual critic
+
+A kind with a visual rubric (`motion`) also has a model look at what was rendered. The end of such a job runs in this
+order: test command, `integration` stages, visual critic, diff critic, `final` stages, auto-merge. A `code` job skips the
+visual step and writes no `visual.*` event.
+
+The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
+most, a frame per scene first) and sent with the request, the rubric and the commit's `DESIGN.md`, when there is one, to a
+provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
+`visual.finished`; with no provider available, only `visual.finished`.
+
+A `blocking` finding gets one repair (none with `Capataz:Checks:MaxRepairRounds` `0`), and the `integration` stages then
+decide on the repaired commit; the visual critic is not asked again. When the repair fails or changes nothing, the job
+ends as `job.failed` with `failureKind: "needs_human"` and the findings.
+
+A visual review never fails a job by not happening. The job completes with `unverified: true`, even with a passing
+`testCommand`, when:
+
+- there was no review: the critic is disabled, no available provider takes images, there were no stills, the contact
+  sheet could not be built, or the provider failed (`visual.finished` says why in `skipped`);
+- no `geometry` stage passed: the approval of a model alone verifies nothing.
+
+This flag does not by itself hold the auto-merge of the project.
+
 ## Repository memory
 
 The lead and every subtask get the same "Repository memory" block, chosen once per job from what earlier jobs learned

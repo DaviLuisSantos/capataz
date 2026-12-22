@@ -72,6 +72,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<MediaProbe>();
         services.AddSingleton<ContactSheet>();
         services.AddSingleton<CheckPipeline>();
+        services.AddSingleton<IVisualCritic, VisualCritic>();
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
             workers: sp.GetRequiredService<WorkerRegistry>(),
@@ -228,7 +229,10 @@ public static partial class ServiceCollectionExtensions
                 checks: sp.GetRequiredService<CheckPipeline>(),
                 probe: sp.GetRequiredService<MediaProbe>(),
                 artifacts: sp.GetRequiredService<ArtifactStore>(),
-                stageRunner: sp.GetRequiredService<IStageRunner>());
+                stageRunner: sp.GetRequiredService<IStageRunner>(),
+                visualCritic: sp.GetRequiredService<IVisualCritic>(),
+                kinds: sp.GetRequiredService<IKindRegistry>(),
+                sheet: sp.GetRequiredService<ContactSheet>());
         });
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();

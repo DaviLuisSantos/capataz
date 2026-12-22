@@ -18,6 +18,9 @@ public static class McpJobView
     public const string UnverifiedNotice =
         "NOT VERIFIED: no testCommand was given, so no tests were run on this result. Read the diff (capataz_diff_job) and run the tests yourself before relying on it.";
 
+    public const string VisualUnverifiedNotice =
+        "NOT VERIFIED: the visual result could not be checked (no review, or no geometry check). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
+
     public static object Job(JobState job) => new
     {
         job.Id,
@@ -127,15 +130,18 @@ public static class McpJobView
             JobStatus.Planned => "Review the plan, then run it with capataz_execute_plan.",
             JobStatus.Failed when job.EscalatedTo is { } next => $"Retried automatically as job {next}: follow that one with capataz_wait_job.",
             JobStatus.Failed => "Read reason and the reason of each subtask before trying again; repeating the same request usually fails the same way.",
-            JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? UnverifiedNotice : null,
+            JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? Notice(job) : null,
             JobStatus.Completed when job.Question =>
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
             JobStatus.Completed when job.NoChanges => "The worker changed no file: there is nothing to merge.",
-            JobStatus.Completed when job.Unverified => UnverifiedNotice,
+            JobStatus.Completed when job.Unverified => Notice(job),
             JobStatus.Completed => "Review it with capataz_diff_job, then capataz_merge_job or capataz_discard_job.",
             _ => null,
         };
     }
+
+    private static string Notice(JobState job) =>
+        string.IsNullOrWhiteSpace(job.TestCommand) ? UnverifiedNotice : VisualUnverifiedNotice;
 
     private static bool? True(bool value) => value ? true : null;
 

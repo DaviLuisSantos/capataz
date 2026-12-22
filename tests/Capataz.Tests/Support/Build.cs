@@ -78,6 +78,30 @@ internal static class Build
             ArtifactCollector(paths, store, options), store, options);
     }
 
+    /// <summary>Without <paramref name="completions"/> no provider takes images, so no model is ever called.</summary>
+    public static VisualCritic VisualCritic(
+        IOptions<CapatazOptions>? options = null,
+        TextCompletionRegistry? completions = null) =>
+        new(completions ?? new TextCompletionRegistry([]), options ?? Options.Create(new CapatazOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<VisualCritic>.Instance);
+
+    public static VisualStep VisualStep(
+        IEventStore store,
+        DataPaths paths,
+        WorktreeManager worktrees,
+        CheckStep checks,
+        Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair,
+        IOptions<CapatazOptions>? options = null,
+        IVisualCritic? critic = null,
+        IKindRegistry? kinds = null,
+        ContactSheet? sheet = null,
+        IStageRunner? runner = null)
+    {
+        options ??= Options.Create(new CapatazOptions());
+        return new(critic ?? VisualCritic(options), checks, kinds ?? new KindRegistry(), sheet ?? ContactSheet(options),
+            ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, repair, options);
+    }
+
     public static JobScheduler JobScheduler(
         ISubtaskRunner runner,
         IEventStore store,
@@ -159,7 +183,10 @@ internal static class Build
         CheckPipeline? checks = null,
         MediaProbe? probe = null,
         ArtifactStore? artifacts = null,
-        IStageRunner? stageRunner = null) =>
+        IStageRunner? stageRunner = null,
+        IVisualCritic? visualCritic = null,
+        IKindRegistry? kinds = null,
+        ContactSheet? sheet = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -197,7 +224,10 @@ internal static class Build
             checks: checks ?? CheckPipeline(store, paths, worktrees, options, runner: stageRunner),
             probe: probe ?? MediaProbe(options),
             artifacts: artifacts ?? ArtifactStore(paths, store, options),
-            stageRunner: stageRunner ?? StageRunner(worktrees, paths));
+            stageRunner: stageRunner ?? StageRunner(worktrees, paths),
+            visualCritic: visualCritic ?? VisualCritic(options),
+            kinds: kinds ?? new KindRegistry(),
+            sheet: sheet ?? ContactSheet(options));
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

@@ -135,7 +135,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         meta={[files.length ? tn('job.shared.files', files.length) : null, time, cost].filter(Boolean).join(' · ')}>
         {partialNote}
         {stepWarning}
-        {j.unverified && <p class="fbox-text t-warn">{t('job.final.untested')}</p>}
+        {j.unverified && <p class="fbox-text t-warn">{t(j.testCommand ? 'job.final.visualUnverified' : 'job.final.untested')}</p>}
         <p class="fbox-text">{merged ? t('job.final.branchMerged') : t('job.final.branchUntouched')}</p>
         {held && <p class="fbox-text t-warn">{t('job.final.autoMergeHeld', { reason: held.text })}</p>}
         {held?.next && <p class="fbox-text">{held.next}</p>}

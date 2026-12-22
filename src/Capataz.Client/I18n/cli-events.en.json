@@ -202,7 +202,7 @@
   "cli-events.session.uncommitted": "Warning: {count} uncommitted change(s) are NOT visible to the workers (commit first, or use 'capataz run --include-uncommitted').",
   "cli-events.session.lostStream": "Lost the event stream; check with /status {id}.",
   "cli-events.session.escalated": "Escalated to the planned job {id}",
-  "cli-events.session.unverified": "Warning: completed WITHOUT verification: there was no test command, so nothing was tested.",
+  "cli-events.session.unverified": "Warning: completed WITHOUT verification: there was no test command, or the visual result could not be checked.",
   "cli-events.session.partial": "Warning: delivered PARTIALLY, missing: {left}",
   "cli-events.session.contextCut": "Warning: the earlier conversation was too long and was cut: the workers saw only the most recent part.",
   "cli-events.session.reason": "reason: {reason}",

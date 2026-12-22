@@ -447,6 +447,7 @@ export default {
   'session.thread.noFilesChanged': 'Nenhum arquivo foi alterado.',
   'session.thread.unverified': 'Concluído sem verificação',
   'session.thread.noTestCommand': 'Nada foi testado: este projeto não tem comando de teste.',
+  'session.thread.visualUnverified': 'O visual não foi verificado: faltou o crítico visual ou a checagem de geometria.',
   'session.thread.autoMergeSkipped': 'Merge automático não feito.',
   'session.thread.discarded': 'Branches descartadas',
   'session.thread.discardedDetail': 'As alterações deste pedido foram apagadas; sua branch não foi tocada.',

@@ -50,6 +50,7 @@ export default {
   'job.final.delivered': 'Entregue',
   'job.final.deliveredLabel': 'Pedido entregue',
   'job.final.untested': 'Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.',
+  'job.final.visualUnverified': 'O visual não foi verificado: faltou o crítico visual ou a checagem de geometria. Confira as prévias antes de juntar.',
   'job.final.branchMerged': 'Sua branch recebeu este pedido.',
   'job.final.branchUntouched': 'Sua branch não foi tocada. O Merge junta este pedido a ela.',
   'job.final.autoMergeHeld': 'Merge automático não feito. {reason}',

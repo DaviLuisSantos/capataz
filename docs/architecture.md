@@ -17,6 +17,19 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 Um tipo que duas camadas precisam, contra a direção acima, vai para `Contracts`. Os nomes dos tipos e os nomes das
 propriedades fazem parte do formato dos eventos gravados: mover de namespace é seguro, renomear não.
 
+# Imagens nas chamadas de texto
+
+`TextCompletionRequest.Images` leva arquivos (`CompletionImage`: caminho e MIME) junto do prompt, e só vale para o
+provider com `ITextCompletion.AcceptsImages` (o padrão é `false`). Sem imagens, o pedido é o mesmo de uma chamada de texto.
+
+- `claude`: a CLI recebe os caminhos no prompt e a ferramenta `Read` para abri-los.
+- `codex`: `-i` em `codex exec`; um pedido com imagens não usa o app-server.
+- `gemini`: os arquivos seguem no corpo do pedido.
+- `openrouter` e compatíveis com OpenAI: só quando o modelo está em `VisionModels`.
+- `ollama`: não aceita; a chamada volta como não executada.
+
+Quem usa é o crítico visual (`IVisualCritic`, em `Jobs`; ver `docs/jobs.md`).
+
 # Costuras da verificação em estágios
 
 `Kinds` diz quais estágios um job tem (`IStageSource`) e `CheckPipeline`, em `Jobs`, os roda. Processo externo só passa por
