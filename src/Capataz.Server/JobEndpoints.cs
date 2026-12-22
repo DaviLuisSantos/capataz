@@ -35,7 +35,23 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/subtasks/{subtaskId}/advice", AdviceAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/steer", SteerAsync);
         jobs.MapPost("/{id}/steer", SteerLatestAsync);
+        app.MapPost("/chat/warmup", Warmup);
         return app;
+    }
+
+    /// <summary>The body of <c>POST /chat/warmup</c>: what identifies the first message of a new chat conversation.</summary>
+    public sealed record WarmupRequest(
+        string? WorkspaceId = null, string? RepoPath = null, List<string>? McpServers = null, string? Model = null, string? Effort = null);
+
+    /// <summary>
+    /// Starts the Claude process of the next first chat message ahead of time. Answers 202 at once, whatever happens
+    /// afterwards: nothing is created or recorded, and a process that cannot start is not reported.
+    /// </summary>
+    private static IResult Warmup([FromBody] WarmupRequest? body, DirectAnswerer answerer)
+    {
+        body ??= new WarmupRequest();
+        answerer.Warm(new DirectAnswerer.ChatWarmRequest(body.WorkspaceId, body.RepoPath, body.McpServers, body.Model, body.Effort));
+        return Results.Accepted();
     }
 
     /// <summary>The body of <c>POST /jobs/{id}/subtasks/{subtaskId}/steer</c>.</summary>

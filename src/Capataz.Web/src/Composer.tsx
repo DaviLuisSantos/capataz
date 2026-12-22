@@ -12,6 +12,7 @@ import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
 import { workspaces, threadMetaMap, openWorkspaceHub, uploadWorkspaceFile } from './workspaces';
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
+import { warmChat } from './warmup';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
 
@@ -159,6 +160,10 @@ export function Composer({
   const wsId = thread ? threadMetaMap.value[thread.rootId]?.workspaceId ?? null : draft?.workspaceId ?? null;
   const workspace = wsId ? workspaces.value.find((w) => w.workspace.id === wsId)?.workspace ?? null : null;
   const saveTo = wsId ?? thread?.last.workspaceId ?? null;
+  // The first message of a new conversation waits for the CLI to start: the server starts it ahead of time, when the
+  // conversation opens and when the text gets focus (warmChat sends at most once a minute per combination).
+  const warm = () => { if (isChat && !thread) warmChat({ workspaceId: wsId, mcpServers: options.mcpServers, model: options.model, effort: options.effort }); };
+  useEffect(warm, [k, isChat, !!thread, wsId, options.model, options.effort, options.mcpServers?.join('\u0000')]);
   const saveInProject = async (a: DraftAttachment) => {
     if (!saveTo) return;
     setSaving(a); setRefused([]);
@@ -330,7 +335,7 @@ export function Composer({
         )}
         <label class="sr-only" for={`ta-${k}`}>{t('session.composer.request')}</label>
         <textarea id={`ta-${k}`} ref={ta} rows={1} value={value} placeholder={placeholder} spellcheck={false}
-          aria-expanded={open} onKeyDown={onKey} onFocus={() => askRemote(true)} onPaste={onPaste}
+          aria-expanded={open} onKeyDown={onKey} onFocus={() => { askRemote(true); warm(); }} onPaste={onPaste}
           onInput={(e) => { setSlashOff(false); setIdx(0); onValue(e.currentTarget.value); }} />
         <div class="composer-row">
           <div class="composer-controls">
