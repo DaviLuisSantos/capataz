@@ -1,9 +1,13 @@
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workspaces;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -37,6 +41,7 @@ public static class WorkspaceEndpoints
         ws.MapPost("/{id}/instructions/revert", RevertInstructionsAsync);
         ws.MapPost("/{id}/files", UploadFileAsync);
         ws.MapGet("/{id}/files/{itemId}", GetContextFileAsync);
+        ws.MapGet("/{id}/files/{itemId}/raw", GetRawFileAsync);
         ws.MapPut("/{id}/files/{itemId}", UpdateContextFileAsync);
 
         var threads = app.MapGroup("/threads");
@@ -220,6 +225,52 @@ public static class WorkspaceEndpoints
     }
 
     /// <summary>
+    /// Returns the bytes of a binary attachment with the same protective headers as artifacts. Missing items, text
+    /// files and stored names that escape the workspace directory all yield 404.
+    /// </summary>
+    private static async Task<IResult> GetRawFileAsync(
+        IWorkspaceStore store, WorkspaceFileStore fileStore, HttpResponse response, string id, string itemId, CancellationToken ct = default)
+    {
+        var detail = await store.GetAsync(id, ct);
+        if (detail is null)
+            return Results.NotFound();
+
+        var item = detail.ContextItems.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.OrdinalIgnoreCase));
+        if (item is null || !string.Equals(item.Kind, WorkspaceContextKinds.File, StringComparison.OrdinalIgnoreCase))
+            return Results.NotFound();
+
+        string? path;
+        try
+        {
+            path = fileStore.BinaryPath(id, item.Value);
+        }
+        catch (ArgumentException)
+        {
+            return Results.NotFound();
+        }
+        if (path is null)
+            return Results.NotFound();
+
+        var head = new byte[4096];
+        int read;
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            read = await stream.ReadAsync(head, ct);
+        }
+        catch (IOException)
+        {
+            return Results.NotFound();
+        }
+
+        var mime = MimeSniffer.Detect(head.AsSpan(0, read), item.Label);
+        foreach (var (name, value) in ArtifactEndpoints.ContentHeaders(mime, item.Label))
+            response.Headers[name] = value;
+
+        return TypedResults.PhysicalFile(path, mime, enableRangeProcessing: true);
+    }
+
+    /// <summary>
     /// Replaces the content of an uploaded file. A stale <c>expectedHash</c> yields 409 and nothing is written;
     /// missing items, items that are not files and escaping stored names yield 404.
     /// </summary>
@@ -330,12 +381,81 @@ public static class WorkspaceEndpoints
     // ==================== UPLOADED FILES ====================
 
     private static async Task<IResult> UploadFileAsync(
-        IWorkspaceStore store, WorkspaceFileStore fileStore, string id, WorkspaceFileUpload request, CancellationToken ct = default)
+        HttpRequest request, IWorkspaceStore store, WorkspaceFileStore fileStore, IOptions<CapatazOptions> options,
+        string id, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.FileName))
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["fileName"] = ["O nome do arquivo é obrigatório."] });
-        if (request.Content is null)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["content"] = ["O conteúdo do arquivo é obrigatório."] });
+        // Room for the multipart boundaries and the small text fields around the file.
+        const long EnvelopeMarginBytes = 64 * 1024;
+        if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodyLimit)
+            bodyLimit.MaxRequestBodySize = options.Value.Workspaces.MaxUploadedBinaryBytes + EnvelopeMarginBytes;
+
+        string fileName;
+        string? textContent = null;
+        IFormFile? binaryFile = null;
+        bool? pinned;
+
+        if (request.HasFormContentType)
+        {
+            IFormCollection form;
+            try
+            {
+                form = await request.ReadFormAsync(ct);
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [ex.Message] });
+            }
+
+            var file = form.Files.GetFile("file");
+            if (file is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["file"] = ["A parte 'file' é obrigatória."] });
+
+            pinned = null;
+            if (form.TryGetValue("pinned", out var pinnedValues) && pinnedValues.Count > 0 && !string.IsNullOrWhiteSpace(pinnedValues[0]))
+            {
+                if (!bool.TryParse(pinnedValues[0], out var parsedPinned))
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["pinned"] = ["O campo pinned deve ser true ou false."] });
+                pinned = parsedPinned;
+            }
+
+            fileName = file.FileName;
+            if (string.IsNullOrWhiteSpace(fileName))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["fileName"] = ["O nome do arquivo é obrigatório."] });
+
+            if (WorkspaceFileStore.IsBinaryName(fileName))
+            {
+                binaryFile = file;
+            }
+            else
+            {
+                await using var stream = file.OpenReadStream();
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                textContent = await reader.ReadToEndAsync(ct);
+            }
+        }
+        else
+        {
+            WorkspaceFileUpload? upload;
+            try
+            {
+                upload = await request.ReadFromJsonAsync<WorkspaceFileUpload>(ct);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["JSON inválido."] });
+            }
+            if (upload is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["O corpo da requisição é obrigatório."] });
+
+            if (string.IsNullOrWhiteSpace(upload.FileName))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["fileName"] = ["O nome do arquivo é obrigatório."] });
+            if (upload.Content is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["content"] = ["O conteúdo do arquivo é obrigatório."] });
+
+            fileName = upload.FileName;
+            textContent = upload.Content;
+            pinned = upload.Pinned;
+        }
 
         var detail = await store.GetAsync(id, ct);
         if (detail is null)
@@ -344,7 +464,15 @@ public static class WorkspaceEndpoints
         string storedName;
         try
         {
-            storedName = await fileStore.SaveTextFileAsync(id, request.FileName, request.Content, ct);
+            if (binaryFile is not null)
+            {
+                await using var stream = binaryFile.OpenReadStream();
+                storedName = await fileStore.SaveFileAsync(id, fileName, stream, ct);
+            }
+            else
+            {
+                storedName = await fileStore.SaveTextFileAsync(id, fileName, textContent!, ct);
+            }
         }
         catch (ArgumentException ex)
         {
@@ -352,7 +480,7 @@ public static class WorkspaceEndpoints
         }
 
         var item = await store.AddContextItemAsync(id, new WorkspaceContextItemCreate(
-            WorkspaceContextKinds.File, request.FileName, storedName, request.Pinned ?? false), ct);
+            WorkspaceContextKinds.File, fileName, storedName, pinned ?? false), ct);
         return item is not null
             ? Results.Created($"/workspaces/{id}/context/{item.Id}", item)
             : Results.NotFound();

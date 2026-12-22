@@ -105,6 +105,30 @@ The files a job delivered.
 WebP, MP4, WebM, PDF, WAV and MP3 are sent `inline`; every other type is an `attachment`. The file name goes in
 `filename*=UTF-8''`.
 
+### Workspace files
+
+Files attached to a workspace as context items, stored under `<data>/workspace-files/{workspaceId}/`.
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/workspaces/{id}/files` | `201` + context item. JSON `{ fileName, content, pinned? }` for text files, or `multipart/form-data` with one file part named `file` and an optional `pinned` field. `400` validation problem, `404` unknown workspace |
+| `GET` | `/workspaces/{id}/files/{itemId}` | `{ id, label, content, hash }` for notes and text files; `404` for binary files, missing items or unknown workspaces |
+| `GET` | `/workspaces/{id}/files/{itemId}/raw` | The bytes of a binary attachment, with `Range` support; `404` for text files, missing items or unknown workspaces |
+| `PUT` | `/workspaces/{id}/files/{itemId}` | Body `{ content, expectedHash }`; `200 { id, label, hash }`, `409` when the file changed, `404` for missing items |
+| `DELETE` | `/workspaces/{id}/context/{itemId}` | `204`; deleting a file item also removes its file from disk |
+
+Text extensions: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.xml`, `.sql`, `.cs`, `.ts`, `.js`, `.py`, `.svg`.
+Binary extensions: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`, `.wav`, `.mp3`, `.m4a`, `.ogg`, `.mp4`, `.webm`, `.ttf`, `.otf`, `.woff2`.
+A binary upload must match the media type sniffed from its first bytes (for example, an `.mp4` whose brand is QuickTime is
+refused), and a binary name in the JSON body is rejected as an unsupported text extension. In a multipart upload a text part is
+read as UTF-8. Limits: `Capataz:Workspaces:MaxUploadedFileBytes` per text file and `MaxWorkspaceFilesBytes` per workspace;
+`MaxUploadedBinaryBytes` per binary file (also the request body limit of the upload endpoint, plus a small margin for the
+multipart envelope) and `MaxWorkspaceBinaryBytes` per workspace.
+
+`GET /workspaces/{id}/files/{itemId}/raw` sends the same protective headers as `GET /artifacts/{id}`:
+`X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. PNG, JPEG, WebP, MP4, WebM, PDF, WAV and MP3 are
+sent `inline`; every other type is an `attachment`, with the label in `filename*=UTF-8''`.
+
 ### MCP tools
 
 `capataz mcp` offers the job lifecycle as tools. Besides one tool per operation:
