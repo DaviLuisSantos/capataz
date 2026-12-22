@@ -44,7 +44,8 @@ copiar `src/Capataz.Web/node_modules` (`copyDirectories`): 26 tarefas, p50 de **
 de 5 mil arquivos e 79 MB. O disco não tem clonagem por bloco (`clonedFiles: 0`), então é cópia arquivo a arquivo. O
 mesmo volume levou de 11 a 28 s em outras ocasiões e de 55 a 118 s em 22/12, com várias tarefas começando juntas.
 
-## Pendente
+## Rodada com a v3
 
-A rodada B3 com o binário da v3. Só ela responde se `Repair:WarmCompileCheck` (ligado) ajuda ou disputa as 2 vagas de
-verificação, e se vale ligar `Lead:LexicalSingleShot` e `Lead:StreamPlan` (desligados). Nenhum job rodou na v3 até aqui.
+Feita em 22/12/2026: `rodada-v3.md`. Não respondeu se `Repair:WarmCompileCheck` ajuda nem se vale ligar
+`Lead:LexicalSingleShot` e `Lead:StreamPlan`; os padrões ficam como estão. O documento diz o que falta para medir de
+novo.
