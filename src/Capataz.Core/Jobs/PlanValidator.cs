@@ -79,7 +79,7 @@ public static partial class PlanValidator
         if (errors.Count > 0)
             return new(false, plan, errors, []);
 
-        var contract = kind is { RequiresContract: true } ? kind.ContractFiles : null;
+        var contract = kind?.ContractOf(subtasks.Count);
         string? owner = null;
         if (contract is not null)
         {

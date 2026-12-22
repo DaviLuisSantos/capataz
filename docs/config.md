@@ -144,6 +144,26 @@ The review of what a delivery looks like, on jobs that render something: a model
 | `Capataz:OpenRouter:VisionModels` | string[] | OpenRouter models that accept images; empty = no images on OpenRouter. |
 | `Capataz:OpenAiCompatible:<name>:VisionModels` | string[] | Models of that provider that accept images; empty = no images on it. |
 
+## Tools by kind of delivery (`Kinds`)
+
+What the workers of a `motion` or `document` job may use besides its files. Jobs of code are not affected.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Kinds:<Motion\|Document>:CommandPolicy` | string | `allowlist`: only the commands listed; `open`: any command (default: `allowlist`). |
+| `Capataz:Kinds:<Motion\|Document>:Commands` | string[] | Beginnings of the commands a worker may run; empty = none (the default). |
+| `Capataz:Kinds:<Motion\|Document>:McpServers` | string[] | MCP servers a worker may receive, among those the workspace or the job uses; empty = none (the default). |
+
+By default a worker runs nothing: Capataz runs the checks and sends the findings back. To let it measure and list things,
+use for example `ffprobe`, `npx hyperframes lint` and `npx remotion compositions`. A listed command is still refused with a
+pipe, a redirect, a variable or a path outside the working folder. The list is a guard rail, not a sandbox, and only the
+`gemini` worker enforces it by itself: `claude` never runs commands (its CLI also lets through commands that are not on the
+list), and the others only read the rule in the prompt.
+
+A server that is not `Trusted` asks you before each use; without an answer in 10 minutes the use is refused and the subtask
+goes on. The run that gets one runs no commands, and a worker with network access does not get it. `mcp.skipped` says which
+servers were left out and why.
+
 ## Speed
 
 | Key | Type | Meaning |

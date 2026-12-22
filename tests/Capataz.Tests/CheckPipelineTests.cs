@@ -22,7 +22,8 @@ public class CheckPipelineTests : IDisposable
     internal sealed class FakeSource(params CheckStage[] stages) : IStageSource
     {
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) =>
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
             Task.FromResult<IReadOnlyList<CheckStage>>(stages);
     }
 

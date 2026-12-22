@@ -1,9 +1,11 @@
 using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
+using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Kinds;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
@@ -59,6 +61,7 @@ public sealed class JobRunner
     private readonly JobPlanner planner;
     private readonly JobFinisher finisher;
     private readonly RaceFinisher raceFinisher;
+    private readonly IStageRunner stageRunner;
 
     public JobRunner(
         ILead lead,
@@ -112,6 +115,7 @@ public sealed class JobRunner
         this.gitSyncer = gitSyncer;
         this.behindNotifier = behindNotifier;
         this.codexThreads = codexThreads;
+        this.stageRunner = stageRunner;
 
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
@@ -222,7 +226,7 @@ public sealed class JobRunner
 
             // A command whose program cannot be found would fail every verification after the lead and the workers were
             // paid for: the job stops here instead.
-            if (CommandNotFoundReason(job) is { } missing)
+            if (await CommandNotFoundReasonAsync(job, ct).ConfigureAwait(false) is { } missing)
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(missing, completed, CommandNotFound, null, FailureCategoryClassifier.Classify(missing))).ConfigureAwait(false);
                 return;
@@ -303,10 +307,10 @@ public sealed class JobRunner
 
     /// <summary>
     /// Why the job's test or build command cannot start (its program is not on PATH nor in the repository), or a program a
-    /// motion job's stages need is missing; null when all can, when the check is off, or for a job that verifies nothing (a
+    /// motion or document job's stages need is missing; null when all can, when the check is off, or for a job that verifies nothing (a
     /// question, a plan only).
     /// </summary>
-    private string? CommandNotFoundReason(JobCreated job)
+    private async Task<string?> CommandNotFoundReasonAsync(JobCreated job, CancellationToken ct)
     {
         if (!options.Value.ValidateCommands || job.Question || job.PlanOnly)
             return null;
@@ -318,6 +322,15 @@ public sealed class JobRunner
                 return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {command})";
         }
 
+        if (JobKinds.Normalize(job.Kind) == JobKinds.Document)
+        {
+            var files = await stageRunner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
+            var (engine, _, _) = await DocumentEngines.DetectAsync(files, LoadConfig(job.RepoPath),
+                (path, token) => stageRunner.ReadFileAsync(job.RepoPath, job.BaseCommit, path, token), ct).ConfigureAwait(false);
+            return Processes.ExecutableResolver.Resolve(engine.Program) is null
+                ? $"render command cannot run: '{engine.Program}' was not found on PATH; {engine.InstallHint}"
+                : null;
+        }
         if (JobKinds.Normalize(job.Kind) != JobKinds.Motion)
             return null;
         var media = options.Value.Media;
@@ -327,6 +340,18 @@ public sealed class JobRunner
                 return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {program})";
         }
         return null;
+    }
+
+    private static RepoConfig? LoadConfig(string repo)
+    {
+        try
+        {
+            return RepoConfig.Load(repo);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
     }
 
     private async Task SyncAsync(string jobId, JobCreated job, CancellationToken ct)

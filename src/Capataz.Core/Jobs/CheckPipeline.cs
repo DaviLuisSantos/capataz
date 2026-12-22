@@ -81,7 +81,8 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         }
 
         var stages = await source.StagesAsync(kind, repo,
-            (path, token) => runner.ReadFileAsync(job.RepoPath, commit, path, token), ct).ConfigureAwait(false);
+            (path, token) => runner.ReadFileAsync(job.RepoPath, commit, path, token), ct,
+            token => runner.ListFilesAsync(job.RepoPath, commit, token)).ConfigureAwait(false);
         return stages.Where(s => s.When == when).ToList();
     }
 

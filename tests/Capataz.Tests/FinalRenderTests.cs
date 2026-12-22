@@ -123,7 +123,8 @@ public class FinalRenderTests : IDisposable
     private sealed class OneStage(CheckStage stage) : IStageSource
     {
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) =>
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
             Task.FromResult<IReadOnlyList<CheckStage>>([stage]);
     }
 

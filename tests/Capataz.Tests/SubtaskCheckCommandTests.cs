@@ -54,7 +54,8 @@ public class SubtaskCheckCommandTests
     private sealed class FakeSource(IReadOnlyList<CheckStage> stages) : IStageSource
     {
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) => Task.FromResult(stages);
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) => Task.FromResult(stages);
     }
 
     /// <summary>Listing the stages runs none of them.</summary>

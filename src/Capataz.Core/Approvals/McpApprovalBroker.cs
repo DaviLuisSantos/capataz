@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Approvals;
 
@@ -59,6 +60,10 @@ public sealed class McpApprovalBroker(IEventStore store, TimeProvider time)
         _jobByToken[token] = jobId;
         return new McpApprovalRun(token, () => _jobByToken.TryRemove(new KeyValuePair<string, string>(token, jobId)));
     }
+
+    /// <summary>What a worker needs to send the requests of <paramref name="run"/> here.</summary>
+    public McpApprovalEndpoint EndpointFor(McpApprovalRun run, string jobId, int port) =>
+        new($"http://127.0.0.1:{port}{Path}", run.Token, token => Adopt(token, jobId));
 
     public bool IsKnown(string token) => _jobByToken.ContainsKey(token);
 

@@ -114,7 +114,8 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     private sealed class PassingStages : IStageSource, IStageRunner
     {
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) =>
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
             Task.FromResult<IReadOnlyList<CheckStage>>([new("lint", "lint", "integration")]);
 
         public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,

@@ -41,7 +41,7 @@ public sealed class DirectAnswerer(
     ToolCallRecorder recorder,
     McpApprovalBroker approvals,
     MemoryRecall recall,
-    McpReachability reachability)
+    JobMcp jobMcp)
 {
     /// <summary>The subtask id of the run in the job's events.</summary>
     public const string SubtaskId = "answer";
@@ -112,18 +112,9 @@ public sealed class DirectAnswerer(
             || (health is not null && !health.IsAvailable(worker.Name)))
             return false;
 
-        var resolved = await ResolveMcpServersAsync(request.McpServers, request.WorkspaceId, ct).ConfigureAwait(false);
-        if (resolved is not null)
-        {
-            var usable = McpAccess.Usable(catalog.Get(worker.Name).Mcp, resolved);
-            IReadOnlyList<ResolvedMcpServer> reachable = usable;
-            if (usable.Count > 0)
-            {
-                var checks = await Task.WhenAll(usable.Select(s => reachability.IsReachableAsync(s, ct))).ConfigureAwait(false);
-                reachable = [.. usable.Where((_, i) => checks[i])];
-            }
-            resolved = reachable.Count == 0 ? null : reachable;
-        }
+        var found = await jobMcp.ResolveAsync(request.McpServers, request.WorkspaceId, ct).ConfigureAwait(false);
+        var usable = (await jobMcp.SelectAsync(worker.Name, found, ct).ConfigureAwait(false)).Servers;
+        IReadOnlyList<ResolvedMcpServer>? resolved = usable.Count == 0 ? null : usable;
         // Servers that ask the user: the process starts with a secret no job owns (a request made with it is refused)
         // and the first message adopts it, as the next turn of a live conversation does.
         McpApprovalEndpoint? approval = null;
@@ -140,45 +131,6 @@ public sealed class DirectAnswerer(
         var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
             McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true);
         return worker.Warm(request.WorkspaceId ?? "", dir, settings);
-    }
-
-    private Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(JobCreated job, CancellationToken ct) =>
-        ResolveMcpServersAsync(job.McpServers, job.WorkspaceId, ct);
-
-    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(
-        IReadOnlyList<string>? chosen, string? workspaceId, CancellationToken ct)
-    {
-        // A list chosen for the turn wins even when empty ([] turns every MCP off); null inherits the workspace.
-        IReadOnlyList<string>? names = chosen;
-        if (names is null)
-        {
-            if (string.IsNullOrWhiteSpace(workspaceId) || _workspaces is null)
-                return null;
-            var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
-            names = detail?.Workspace.McpServers;
-        }
-        if (names is null || names.Count == 0)
-            return null;
-        var resolved = new List<ResolvedMcpServer>();
-        foreach (var name in names)
-        {
-            if (string.IsNullOrWhiteSpace(name)
-                || !options.Value.McpServers.TryGetValue(name.Trim(), out var cfg)
-                || cfg is null
-                || string.Equals(name.Trim(), McpAccess.ApprovalServer, StringComparison.OrdinalIgnoreCase))
-                continue;
-            resolved.Add(new ResolvedMcpServer(
-                name.Trim(),
-                string.IsNullOrWhiteSpace(cfg.Type) ? "http" : cfg.Type.Trim(),
-                cfg.Url,
-                cfg.Headers is { Count: > 0 } headers ? new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase) : null,
-                cfg.Command,
-                cfg.Args is { Count: > 0 } args ? args.ToList() : null,
-                cfg.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase) : null,
-                cfg.ReadTools is { Count: > 0 } read ? read.ToList() : null,
-                cfg.Trusted));
-        }
-        return resolved.Count == 0 ? null : resolved;
     }
 
     private sealed record Snapshot(string Head, string Status);
@@ -221,34 +173,24 @@ public sealed class DirectAnswerer(
         var taskId = Guid.CreateVersion7().ToString("N");
         var timeout = options.Value.SubtaskTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
-        // Only runs that read get MCP servers: a chat and a question about the folder. Jobs that change files have none.
-        var resolvedMcp = job.Chat || job.Question ? await ResolveMcpServersAsync(job, ct).ConfigureAwait(false) : null;
-        if (resolvedMcp is not null)
+        // The servers of a chat and of a question about the folder; a job that changes files gets its own by kind (JobMcp).
+        IReadOnlyList<ResolvedMcpServer>? resolvedMcp = null;
+        if (job.Chat || job.Question)
         {
-            // A worker that cannot ask the user only gets the trusted servers.
-            var usable = McpAccess.Usable(catalog.Get(worker.Name).Mcp, resolvedMcp);
-            if (usable.Count < resolvedMcp.Count)
-                await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
-                    new McpSkipped(worker.Name, [.. resolvedMcp.Except(usable).Select(s => s.Name)]),
-                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-            // A server whose host does not answer is left out: the worker would wait for its connection timeout.
-            IReadOnlyList<ResolvedMcpServer> reachable = usable;
-            if (usable.Count > 0)
+            var found = await jobMcp.ResolveAsync(job.McpServers, job.WorkspaceId, ct).ConfigureAwait(false);
+            var selection = await jobMcp.SelectAsync(worker.Name, found, ct).ConfigureAwait(false);
+            foreach (var skipped in new[] { selection.Unsupported, selection.Unreachable })
             {
-                var checks = await Task.WhenAll(usable.Select(s => reachability.IsReachableAsync(s, ct))).ConfigureAwait(false);
-                reachable = [.. usable.Where((_, i) => checks[i])];
-                if (reachable.Count < usable.Count)
-                    await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
-                        new McpSkipped(worker.Name, [.. usable.Where((_, i) => !checks[i]).Select(s => s.Name)]),
+                if (skipped.Count > 0)
+                    await store.AppendAsync(jobId, JobEventTypes.McpSkipped, new McpSkipped(worker.Name, skipped),
                         new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
             }
-            resolvedMcp = reachable.Count == 0 ? null : reachable;
+            resolvedMcp = selection.Servers.Count == 0 ? null : selection.Servers;
         }
         // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
         using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;
         var approval = approvalRun is null ? null
-            : new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}", approvalRun.Token,
-                token => approvals!.Adopt(token, jobId));
+            : approvals!.EndpointFor(approvalRun, jobId, options.Value.Port);
         if (approvalRun is not null)
             timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
         var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);

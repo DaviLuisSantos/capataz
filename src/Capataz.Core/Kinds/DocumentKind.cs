@@ -1,0 +1,41 @@
+using Capataz.Core.Artifacts;
+using Capataz.Core.Contracts;
+
+namespace Capataz.Core.Kinds;
+
+/// <summary>The built-in <c>document</c> kind: a PDF written in Typst or Marp. Its checks depend on the engine: see <see cref="KindStageSource"/>.</summary>
+internal static class DocumentKind
+{
+    public const string PagesStage = "pages", PagesGlob = "out/.capataz/pages/**", PdfGlob = "out/**/*.pdf";
+
+    public static KindDefinition Definition { get; } = new(JobKinds.Document, LeadRules, WorkerRules,
+        ["DESIGN.md", "theme.typ", "theme.css"],
+        [new(PdfGlob, ArtifactRoles.Final), new(PagesGlob, ArtifactRoles.Preview)],
+        [], Rubric, ContractWhenSplit: true);
+
+    private const string LeadRules = """
+        This is a document delivered as a PDF. Where these rules differ from the general ones above, these win.
+        - The source is one entry file in the root of the repository: main.typ for Typst (reports, letters, papers) or main.md starting with a "marp: true" front matter for Marp (slides). Keep the engine and the entry file the repository already has; .capataz.json may name it in "engine".
+        - A short document is one subtask.
+        - A long one starts with the contract, a first subtask with no dependsOn and the only one that lists contract files in "files": DESIGN.md (fonts, sizes, colors, margins, tone) and the theme (theme.typ, or theme.css with "/* @theme name */" on its first line). Then one subtask per part, each owning exactly one file. The last subtask writes the entry file, which brings the parts together, and depends on all of them.
+        - Marp reads a single file: split a slide deck only when the parts are data or images.
+        - The worker does not see these rules: its description gives the format of every file it writes.
+        """;
+
+    private const string WorkerRules = """
+        - Read DESIGN.md and the theme, when they exist, before writing anything, and take fonts, sizes and colors from them.
+        - Write the content the request asks for, in its language, with no placeholder text; never make up data, sources or quotes.
+        - Every image and data file the document uses is in the repository and referenced by a relative path.
+        - Do not compile the document: the checks run afterwards and come back to you as findings.
+        """;
+
+    private const string Rubric = """
+        The images are pages of the document, in order. Name the page (p1, p2...) as the scene of a finding; the time does not apply.
+        1. overflow: no text, table or figure is cut off or runs past the margin or over another element.
+        2. fill: no page is almost empty, except a cover, a divider or the last one.
+        3. hierarchy: titles of the same level look the same, and levels are told apart.
+        4. contrast: all text reads against its background.
+        5. figures: figures and tables are readable at this size of page.
+        6. content: the document covers what the request listed. Pages may have been left out of the sheet: do not fail what they could hold.
+        """;
+}

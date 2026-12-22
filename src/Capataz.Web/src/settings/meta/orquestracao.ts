@@ -10,6 +10,7 @@ const REPRO = 'Teste de reprodução';
 const RACE = 'Corrida';
 const COSTS = 'Custos e limites';
 const VISUAL = 'Crítico visual';
+const KINDS = 'Ferramentas por tipo de entrega';
 
 const primer = { path: 'Lead.Primer' };
 const reuse = { path: 'Lead.ReusePlans' };
@@ -86,6 +87,14 @@ export const META: Record<string, PartialMeta> = {
   'VisualCritic.Model': { group: VISUAL, tier: 'advanced', control: 'text', label: 'Modelo do Crítico visual', description: 'Modelo usado na revisão visual; vazio, vale o padrão do provedor.', dependsOn: visual },
   'VisualCritic.MaxImagePx': { group: VISUAL, tier: 'expert', control: 'number', label: 'Tamanho máximo da imagem', description: 'Maior lado, em pixels, da imagem enviada ao modelo.', min: 256, step: 64, unit: 'px', dependsOn: visual },
   'VisualCritic.TimeoutSeconds': { group: VISUAL, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo máximo do Crítico visual', description: 'Quanto tempo uma revisão visual pode levar.', min: 15, step: 15, dependsOn: visual },
+
+  // Ferramentas por tipo de entrega
+  'Kinds.Motion.CommandPolicy': { group: KINDS, tier: 'advanced', control: 'segmented', label: 'Comandos do worker em vídeo', description: 'Se o worker roda só os comandos da lista ou qualquer um.', choiceLabels: { allowlist: 'Só os da lista', open: 'Qualquer um' } },
+  'Kinds.Motion.Commands': { group: KINDS, tier: 'advanced', control: 'list', label: 'Comandos permitidos em vídeo', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Motion.CommandPolicy', equals: 'allowlist' } },
+  'Kinds.Motion.McpServers': { group: KINDS, tier: 'advanced', control: 'list', label: 'Servidores MCP em vídeo', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
+  'Kinds.Document.CommandPolicy': { group: KINDS, tier: 'advanced', control: 'segmented', label: 'Comandos do worker em documento', description: 'Se o worker roda só os comandos da lista ou qualquer um.', choiceLabels: { allowlist: 'Só os da lista', open: 'Qualquer um' } },
+  'Kinds.Document.Commands': { group: KINDS, tier: 'advanced', control: 'list', label: 'Comandos permitidos em documento', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Document.CommandPolicy', equals: 'allowlist' } },
+  'Kinds.Document.McpServers': { group: KINDS, tier: 'advanced', control: 'list', label: 'Servidores MCP em documento', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, tier: 'essential', control: 'switch', label: 'Permitir consulta ao Advisor', description: 'O Advisor é um modelo mais forte que o worker pode consultar, sob demanda, quando fica em dúvida.' },

@@ -48,6 +48,10 @@ public static class WorkerValues
 /// </param>
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
+/// <param name="Commands">
+/// The commands the run may execute; null = whatever the worker allows by itself. Enforced by the workers that run the
+/// commands themselves (gemini); the others only read it in the prompt.
+/// </param>
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
@@ -55,7 +59,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     string? ResumeSession = null,   // id da sessão a retomar (fork); null = sessão nova
     bool KeepSession = false,       // a execução deve guardar a sessão e devolver o id
     bool StreamText = false,        // o texto da resposta deve sair em pedaços, enquanto é escrito
-    string? WarmKey = null);        // workspace cujo processo pré-aquecido a primeira mensagem pode usar (não entra nos argumentos)
+    string? WarmKey = null,         // workspace cujo processo pré-aquecido a primeira mensagem pode usar (não entra nos argumentos)
+    CommandPolicy? Commands = null);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(

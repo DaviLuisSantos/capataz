@@ -78,7 +78,7 @@ public sealed class JobScheduler(
         var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
         var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
-        var contractFiles = kind.RequiresContract ? kind.ContractFiles : null;
+        var contractFiles = kind.ContractOf(plan.Subtasks.Count);
         var contractOwner = contractFiles is null ? null : ContractPlan.Owner(plan, contractFiles);
 
         // Initialize the task list from the plan
@@ -228,7 +228,7 @@ public sealed class JobScheduler(
                         Memory: memory,
                         DependencyReports: DependencyReportsFor(s, byId, reports),
                         ProjectContext: projectContext,
-                        WorkerRules: kind.WorkerRules,
+                        WorkerRules: RulesOf(kind),
                         ContractFiles: contractFiles,
                         ContractOwner: contractOwner == s.Id);
                     var count = plan.Subtasks.Count;
@@ -334,12 +334,17 @@ public sealed class JobScheduler(
             ReproTest: job.ReproTest,
             Memory: memory,
             ProjectContext: projectContext,
-            WorkerRules: kind.WorkerRules,
-            ContractFiles: kind.RequiresContract ? kind.ContractFiles : null);
+            WorkerRules: RulesOf(kind),
+            ContractFiles: kind.ContractOf(1));
         // Only roots start early: nothing they read is stale.
         handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, new HashSet<string>(), cts.Token);
         return handle;
     }
+
+    /// <summary>The rules of the kind plus what its workers may run.</summary>
+    private string? RulesOf(KindDefinition kind) => JobMcp.PolicyOf(_options.Kinds.For(kind.Name)) is { } commands
+        ? string.IsNullOrWhiteSpace(kind.WorkerRules) ? commands.PromptRule : $"{kind.WorkerRules.TrimEnd()}\n{commands.PromptRule}"
+        : kind.WorkerRules;
 
     public const string NeedsHuman = "needs_human";
     public const string BudgetExceeded = "budget_exceeded";

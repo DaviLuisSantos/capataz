@@ -186,7 +186,8 @@ public class VisualStepTests : IDisposable
     private sealed class GeometryOnly : IStageSource
     {
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) =>
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
             Task.FromResult<IReadOnlyList<CheckStage>>([new("geometry", "check", "integration")]);
     }
 

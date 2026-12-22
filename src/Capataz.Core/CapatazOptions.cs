@@ -170,6 +170,7 @@ public sealed class CapatazOptions
 
     /// <summary>Jobs on folders without git (see <see cref="PlainFolderOptions"/>).</summary>
     public PlainFolderOptions PlainFolders { get; set; } = new();
+    public KindSetOptions Kinds { get; set; } = new();
 
     /// <summary>The media tools and limits used to inspect rendered files (see <see cref="MediaOptions"/>).</summary>
     public MediaOptions Media { get; set; } = new();

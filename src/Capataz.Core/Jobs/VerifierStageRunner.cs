@@ -61,5 +61,9 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         throw new GitException($"git show {commit}:{relative} failed ({shown.ExitCode}): {shown.StdErr.Trim()}");
     }
 
+    public async Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
+        (await _git.RunCheckedAsync(repo, ["ls-tree", "-r", "-z", "--name-only", commit], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
     private static bool IsMarker(string line) => line.Trim() == OutputMarker;
 }

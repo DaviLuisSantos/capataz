@@ -18,6 +18,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     IStageRunner runner, IEventStore store, Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options)
 {
     private const string StillsStage = "stills";
+    private const string PagesStage = "pages";
+    private const string PageReason = "page";
     private const string GeometryStage = "geometry";
     private const string VisualStage = "visual";
     private const string ContractFile = "DESIGN.md";
@@ -138,7 +140,9 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     /// <summary>The images the accepted round kept; one without meta comes with an empty scene.</summary>
     private async Task<IReadOnlyList<VisualFrame>> StillsAsync(string jobId, IReadOnlyList<CheckFinished> stages, CancellationToken ct)
     {
-        var ids = stages.Where(s => s.Stage == StillsStage).SelectMany(s => s.Artifacts ?? []).ToList();
+        // The pages of a document come in order and carry no time.
+        var pages = stages.FirstOrDefault(s => s.Stage == PagesStage)?.Artifacts ?? [];
+        var ids = stages.Where(s => s.Stage is StillsStage or PagesStage).SelectMany(s => s.Artifacts ?? []).ToList();
         if (ids.Count == 0)
             return [];
 
@@ -152,10 +156,16 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         {
             if (stored.TryGetValue(id, out var artifact) && artifact.Mime.StartsWith("image/", StringComparison.Ordinal)
                 && artifacts.PathOf(artifact.Sha256) is { } path)
-                stills.Add(new VisualFrame(path, Sample(artifact.Meta)));
+                stills.Add(new VisualFrame(path, PageSample(pages, id) ?? Sample(artifact.Meta)));
         }
 
         return stills;
+    }
+
+    private static FrameSample? PageSample(IReadOnlyList<string> pages, string id)
+    {
+        var index = pages.ToList().IndexOf(id);
+        return index < 0 ? null : new FrameSample(index, 0, $"p{index + 1}", PageReason);
     }
 
     private static FrameSample Sample(IReadOnlyDictionary<string, string>? meta) =>
@@ -181,7 +191,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     }
 
     private static string Label(FrameSample sample, int index) =>
-        sample.SceneId.Length > 0
+        sample.Reason == PageReason ? sample.SceneId
+        : sample.SceneId.Length > 0
             ? string.Create(CultureInfo.InvariantCulture, $"{sample.SceneId} · {sample.Seconds:0.###}s")
             : $"#{index + 1}";
 

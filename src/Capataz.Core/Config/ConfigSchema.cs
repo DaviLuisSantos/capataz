@@ -586,6 +586,8 @@ public static class ConfigSchema
                 return [.. VisualCriticProviderChoices
                     .Concat(DictionaryKeys(["OpenAiCompatible"], new CapatazOptions().OpenAiCompatible))
                     .Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (path.StartsWith("Kinds.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".CommandPolicy", StringComparison.OrdinalIgnoreCase))
+                return [KindOptions.Allowlist, KindOptions.Open];
             if (string.Equals(path, "Router.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Router.Fallback", StringComparison.OrdinalIgnoreCase))
                 return [.. ProviderChoices];

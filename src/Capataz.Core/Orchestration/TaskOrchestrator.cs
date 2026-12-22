@@ -1,9 +1,11 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Approvals;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
@@ -35,7 +37,9 @@ public sealed class TaskOrchestrator(
     IWorkerHealth health,
     IOptions<CapatazOptions> options,
     WorkerSteeringRegistry steeringRegistry,
-    ToolCallRecorder recorder)
+    ToolCallRecorder recorder,
+    JobMcp jobMcp,
+    McpApprovalBroker approvals)
 {
     /// <summary>
     /// Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up; with less
@@ -212,6 +216,19 @@ public sealed class TaskOrchestrator(
             : Math.Max(0, repair.WarmAttempts);
 
         var settings = SettingsFor(worker, state);
+        var tools = readOnly ? JobTools.Unrestricted : await jobMcp.ToolsAsync(state.JobId, worker.Name, cancellationToken).ConfigureAwait(false);
+        await ReportSkippedAsync(state.JobId, worker.Name, tools).ConfigureAwait(false);
+        // Valid only until the task ends. The time the user takes to answer counts against the limit of the run.
+        using var approvalRun = tools.Mcp.Servers.Any(s => !s.Trusted) ? approvals.Begin(state.JobId!) : null;
+        if (approvalRun is not null && timeout.TotalSeconds < McpApprovalBroker.RunTimeoutSeconds)
+            timeout = TimeSpan.FromSeconds(McpApprovalBroker.RunTimeoutSeconds);
+        if (tools.Commands is not null || tools.Mcp.Servers.Count > 0)
+            settings = (settings ?? new WorkerSettings()) with
+            {
+                Commands = tools.Commands,
+                McpServers = tools.Mcp.Servers.Count > 0 ? tools.Mcp.Servers : null,
+                McpApproval = approvalRun is null ? null : approvals.EndpointFor(approvalRun, state.JobId!, options.Value.Port),
+            };
         var keepsSession = false;
         using var sessions = new TaskSessions(worker as IResumableWorker);
         if (warmAttempts > 0 && worker is IResumableWorker resumable)
@@ -289,6 +306,19 @@ public sealed class TaskOrchestrator(
         return delivery.Terminal;
     }
 
+    private async Task ReportSkippedAsync(string? jobId, string worker, JobTools tools)
+    {
+        foreach (var (servers, reason) in new[]
+        {
+            (tools.Networked, "worker_has_network"), (tools.Mcp.Unsupported, "needs_approval"), (tools.Mcp.Unreachable, "unreachable"),
+        })
+        {
+            if (servers.Count > 0)
+                await store.AppendAsync(jobId!, JobEventTypes.McpSkipped, new McpSkipped(worker, servers, reason),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>
     /// Runs the worker once on <paramref name="basePrompt"/>, restarting it when a correction asks, and records the start,
     /// the result and the worker's health. <paramref name="corrections"/> gets every correction sent meanwhile.
@@ -303,6 +333,16 @@ public sealed class TaskOrchestrator(
         WorkerResult result;
         var activities = new WorkerActivityParser();
         var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();
+        // A run that waits for the user's approval is silent, not stuck.
+        if (settings?.McpApproval is not null && stuckOptions.MaxIdleSeconds > 0)
+            stuckOptions = new StuckDetectionOptions
+            {
+                Enabled = stuckOptions.Enabled,
+                RepeatToolThreshold = stuckOptions.RepeatToolThreshold,
+                RepeatOutputThreshold = stuckOptions.RepeatOutputThreshold,
+                PingPongWindow = stuckOptions.PingPongWindow,
+                MaxIdleSeconds = stuckOptions.MaxIdleSeconds + (int)McpApprovalBroker.WaitLimit.TotalSeconds,
+            };
         var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
         var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time);
         using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

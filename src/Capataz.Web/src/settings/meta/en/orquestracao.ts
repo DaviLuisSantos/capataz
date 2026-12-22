@@ -9,6 +9,7 @@ const REPRO = 'Reproduction test';
 const RACE = 'Race';
 const COSTS = 'Costs and limits';
 const VISUAL = 'Visual critic';
+const KINDS = 'Tools by kind of delivery';
 
 export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
   // Planning
@@ -71,6 +72,14 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'VisualCritic.Model': { group: VISUAL, label: 'Visual critic model', description: "Model used for the visual review; empty uses the provider's default." },
   'VisualCritic.MaxImagePx': { group: VISUAL, label: 'Maximum image size', description: 'Longest side, in pixels, of the image sent to the model.' },
   'VisualCritic.TimeoutSeconds': { group: VISUAL, label: 'Maximum visual critic time', description: 'How long one visual review can take.' },
+
+  // Tools by kind of delivery
+  'Kinds.Motion.CommandPolicy': { group: KINDS, label: 'Worker commands in video jobs', description: 'Whether the worker runs only the listed commands or any command.' },
+  'Kinds.Motion.Commands': { group: KINDS, label: 'Allowed commands in video jobs', description: 'Beginnings of the commands the worker may run, such as ffprobe; when empty, it runs none.' },
+  'Kinds.Motion.McpServers': { group: KINDS, label: 'MCP servers in video jobs', description: 'Servers the worker may use, among those the project already uses; when empty, none.' },
+  'Kinds.Document.CommandPolicy': { group: KINDS, label: 'Worker commands in document jobs', description: 'Whether the worker runs only the listed commands or any command.' },
+  'Kinds.Document.Commands': { group: KINDS, label: 'Allowed commands in document jobs', description: 'Beginnings of the commands the worker may run, such as ffprobe; when empty, it runs none.' },
+  'Kinds.Document.McpServers': { group: KINDS, label: 'MCP servers in document jobs', description: 'Servers the worker may use, among those the project already uses; when empty, none.' },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, label: 'Allow consulting the Advisor', description: 'The Advisor is a stronger model that the worker can consult, on demand, when in doubt.' },

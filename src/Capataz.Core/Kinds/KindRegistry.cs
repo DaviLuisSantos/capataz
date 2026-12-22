@@ -14,6 +14,7 @@ public sealed class KindRegistry : IKindRegistry
         {
             JobKinds.Code => CodeKind.Definition,
             JobKinds.Motion => MotionKind.Definition,
+            JobKinds.Document => DocumentKind.Definition,
             _ => new KindDefinition(name, null, null, [], [], [], null),
         };
 

@@ -91,7 +91,8 @@ public static partial class ServiceCollectionExtensions
             hub: sp.GetRequiredService<TaskEventHub>(),
             catalog: sp.GetRequiredService<IWorkerCatalog>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
-            recall: sp.GetRequiredService<MemoryRecall>()));
+            recall: sp.GetRequiredService<MemoryRecall>(),
+            jobMcp: sp.GetRequiredService<JobMcp>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>(sp => new JobVerifier(
             sp.GetRequiredService<Verifier>(),
@@ -129,6 +130,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();
         services.AddSingleton(sp => new McpReachability(sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<JobMcp>();
         services.AddSingleton<DirectAnswerer>(sp => new DirectAnswerer(
             store: sp.GetRequiredService<IEventStore>(),
             hub: sp.GetRequiredService<TaskEventHub>(),
@@ -147,7 +149,7 @@ public static partial class ServiceCollectionExtensions
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
             approvals: sp.GetRequiredService<McpApprovalBroker>(),
             recall: sp.GetRequiredService<MemoryRecall>(),
-            reachability: sp.GetRequiredService<McpReachability>()));
+            jobMcp: sp.GetRequiredService<JobMcp>()));
         services.AddSingleton<GitSyncer>();
         services.AddSingleton(sp => new DiffCritic(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),

@@ -441,8 +441,11 @@ public sealed record ApprovalRequested(string ApprovalId, string Server, string 
 
 public sealed record ApprovalDecided(string ApprovalId, string Server, string Tool, bool Allowed, string? Reason = null);
 
-/// <summary>The servers <paramref name="Worker"/> did not receive because it cannot ask the user before using them.</summary>
-public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers);
+/// <summary>The servers <paramref name="Worker"/> did not receive.</summary>
+/// <param name="Reason">
+/// needs_approval (it cannot ask the user before using them), unreachable or worker_has_network; null in a direct answer.
+/// </param>
+public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers, string? Reason = null);
 
 /// <summary>A worker claimed a subtask from the shared task list.</summary>
 public sealed record SubtaskClaimed(string SubtaskId, string WorkerName);

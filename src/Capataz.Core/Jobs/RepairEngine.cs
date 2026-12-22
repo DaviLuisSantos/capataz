@@ -46,7 +46,8 @@ public sealed class RepairEngine(
     TaskEventHub hub,
     IWorkerCatalog catalog,
     ToolCallRecorder recorder,
-    MemoryRecall recall) : IRepairEngine
+    MemoryRecall recall,
+    JobMcp jobMcp) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -557,6 +558,7 @@ public sealed class RepairEngine(
             // A repair changes files: the trajectory rule applies as on the subtask path (escalating only when it is on).
             var trajectory = new TrajectoryTracker(o.Trajectory, readOnly: false, _clock);
             using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var commands = await jobMcp.CommandsAsync(request.JobId, ct).ConfigureAwait(false);
             using var idleTimer = detector is not null && o.StuckDetection.MaxIdleSeconds > 0
                 ? new Timer(_ =>
                 {
@@ -602,7 +604,9 @@ public sealed class RepairEngine(
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                         },
                         stuckCts.Token,
-                        route.Model is null && route.Effort is null ? null : new WorkerSettings(route.Model, route.Effort)).ConfigureAwait(false);
+                        route.Model is null && route.Effort is null && commands is null
+                            ? null
+                            : new WorkerSettings(route.Model, route.Effort, Commands: commands)).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested
                     && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))

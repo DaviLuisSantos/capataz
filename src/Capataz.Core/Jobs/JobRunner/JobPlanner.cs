@@ -98,7 +98,7 @@ internal sealed class JobPlanner(
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
         // A kind with a contract needs the whole plan first: it says which subtask owns the contract.
         var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly
-            && !kind.RequiresContract;
+            && !kind.RequiresContract && !kind.ContractWhenSplit;
 
         var attempts = new List<LeadUsage>();
         string? previousError = null;

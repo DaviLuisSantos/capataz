@@ -119,7 +119,10 @@ public sealed class GeminiWorker(
         // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
         var chat = settings?.ChatMode == true;
         var stream = settings?.StreamText == true;
-        var tools = chat ? ReadOnlyToolDeclarations : ToolDeclarations;
+        var commands = settings?.Commands;
+        var tools = chat ? ReadOnlyToolDeclarations
+            : commands is { Prefixes.Count: 0 } ? ToolDeclarations[..^1] // run_command is the last one
+            : ToolDeclarations;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(effectiveLimit);
@@ -386,7 +389,7 @@ public sealed class GeminiWorker(
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
                     var result = chat && fnName is not ("read_file" or "list_files")
                         ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
-                        : await ExecuteToolAsync(rootDir, fnName, fnArgs, ct).ConfigureAwait(false);
+                        : await ExecuteToolAsync(rootDir, fnName, fnArgs, commands, ct).ConfigureAwait(false);
                     await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
                     responseParts.Add(new
                     {
@@ -582,6 +585,7 @@ public sealed class GeminiWorker(
                  || result.StartsWith("Unknown tool", StringComparison.Ordinal)
                  || result.StartsWith("File not found", StringComparison.Ordinal)
                  || result.StartsWith("Failed to start", StringComparison.Ordinal)
+                 || result.StartsWith("command not allowed", StringComparison.Ordinal)
                  || result == "command is required.")
         {
             var line = result.Split('\n', 2)[0].Trim();
@@ -597,7 +601,7 @@ public sealed class GeminiWorker(
         });
     }
 
-    private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CancellationToken ct)
+    private static async Task<string> ExecuteToolAsync(string rootDir, string name, JsonElement args, CommandPolicy? commands, CancellationToken ct)
     {
         try
         {
@@ -607,7 +611,7 @@ public sealed class GeminiWorker(
                 "write_file" => WriteFileTool(rootDir, args),
                 "edit_file" => EditFileTool(rootDir, args),
                 "list_files" => ListFilesTool(rootDir, args),
-                "run_command" => await RunCommandToolAsync(rootDir, args, ct).ConfigureAwait(false),
+                "run_command" => await RunCommandToolAsync(rootDir, args, commands, ct).ConfigureAwait(false),
                 _ => $"Unknown tool '{name}'."
             };
         }
@@ -705,11 +709,13 @@ public sealed class GeminiWorker(
             .SkipLast(1)
             .Any(segment => IgnoredDirectories.Contains(segment, StringComparer.OrdinalIgnoreCase));
 
-    private static async Task<string> RunCommandToolAsync(string rootDir, JsonElement args, CancellationToken ct)
+    private static async Task<string> RunCommandToolAsync(string rootDir, JsonElement args, CommandPolicy? commands, CancellationToken ct)
     {
         var command = Str(args, "command");
         if (string.IsNullOrWhiteSpace(command))
             return "command is required.";
+        if (commands?.Allows(command) == false)
+            return commands.Refusal;
 
         var isWindows = OperatingSystem.IsWindows();
         var psi = new ProcessStartInfo

@@ -14,6 +14,10 @@ public interface IStageRunner
         Func<string, CancellationToken, Task>? afterRun, CancellationToken ct);
 
     Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct);
+
+    /// <summary>The paths of the commit, relative and with forward slashes.</summary>
+    Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
 }
 
 /// <summary><paramref name="Passed"/>: no blocking stage failed.</summary>

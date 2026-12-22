@@ -9,7 +9,8 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Kinds;
 
 /// <summary>
-/// The stages of a motion job come from the engine and the timeline of its commit; the other kinds declare theirs.
+/// The stages of a motion job come from the engine and the timeline of its commit, and those of a document from its entry
+/// file; the other kinds declare theirs.
 /// </summary>
 public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSource
 {
@@ -17,8 +18,11 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
     private const string DefaultEntry = "src/index.ts";
 
     public async Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
-        Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct)
+        Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null)
     {
+        if (kind.Name == JobKinds.Document)
+            return await DocumentStagesAsync(repo, readFile, listFiles, ct);
         if (kind.Name != JobKinds.Motion) return kind.Checks;
 
         var checks = options.Value.Checks;
@@ -52,6 +56,20 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
 
         return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height),
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
+    }
+
+    private static async Task<IReadOnlyList<CheckStage>> DocumentStagesAsync(RepoConfig? repo,
+        Func<string, CancellationToken, Task<string?>> readFile,
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles, CancellationToken ct)
+    {
+        var files = listFiles is null ? [] : await listFiles(ct);
+        var project = await DocumentEngines.DetectAsync(files, repo, readFile, ct);
+        if (project.Entry is not { } entry) return Setup(project.Problem!);
+
+        // The name goes into a shell command.
+        if (!Regex.IsMatch(entry, @"^[\p{L}\p{Nd}_][\p{L}\p{Nd} ._-]*\z"))
+            return Setup("the name of the document takes only letters, digits, spaces, dots, hyphens and underscores");
+        return project.Engine.Stages(entry, files.Contains(MarpEngine.ThemeFile));
     }
 
     private static bool IsDraft(string timelineJson)

@@ -1,4 +1,5 @@
 using Capataz.Core.Api;
+using Capataz.Core.Approvals;
 using Capataz.Server;
 using Microsoft.EntityFrameworkCore;
 using Capataz.Core;
@@ -288,7 +289,8 @@ internal static class Build
             hub: hub!,
             catalog: catalog!,
             recorder: recorder!,
-            recall: recall ?? MemoryRecall(store, options));
+            recall: recall ?? MemoryRecall(store, options),
+            jobMcp: JobMcp(store, options));
 
     /// <summary>
     /// The memory recall of a test: over <paramref name="memory"/> and <paramref name="search"/> when given; without a
@@ -723,7 +725,8 @@ internal static class Build
         IWorkerHealth? health = null,
         IOptions<CapatazOptions>? options = null,
         WorkerSteeringRegistry? steeringRegistry = null,
-        ToolCallRecorder? recorder = null) =>
+        ToolCallRecorder? recorder = null,
+        JobMcp? jobMcp = null) =>
         new(
             store: store,
             hub: hub,
@@ -738,7 +741,16 @@ internal static class Build
             health: health!,
             options: options!,
             steeringRegistry: steeringRegistry!,
-            recorder: recorder!);
+            recorder: recorder!,
+            jobMcp: jobMcp ?? JobMcp(store, options),
+            approvals: new McpApprovalBroker(store, time));
+
+    /// <summary>The tools of a job: without a workspace store and a catalog, enough for jobs whose kind lists no server.</summary>
+    public static JobMcp JobMcp(
+        IEventStore store, IOptions<CapatazOptions>? options = null, IWorkspaceStore? workspaces = null,
+        IWorkerCatalog? catalog = null) =>
+        new(store, options ?? Options.Create(new CapatazOptions()), workspaces!, catalog!,
+            new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)));
 
     public static TaskRunner TaskRunner(
         TaskQueue queue,
