@@ -39,13 +39,14 @@ public sealed partial class CommandPolicy(IReadOnlyList<string> prefixes)
 
     /// <summary>The line of the prompt that tells the worker about the policy.</summary>
     public string PromptRule => Prefixes.Count == 0
-        ? "- Do not run shell commands."
-        : $"- If you have a shell, the only commands you may run begin with: {string.Join(", ", Prefixes)}. One plain command at a time: no pipes, redirects, variables or paths outside the working folder.";
+        ? "- Do not run shell commands, except to list, search and read files inside the working folder if you have no other tool for that."
+        : $"- If you have a shell, besides listing, searching and reading files inside the working folder, the only commands you may run begin with: {string.Join(", ", Prefixes)}. One plain command at a time: no pipes, redirects, variables or paths outside the working folder.";
 
-    [GeneratedRegex(@"[;&|<>`$(){}\x00]")]
+    // PowerShell also reads typographic quotes (U+2018 to U+201F) as quotes.
+    [GeneratedRegex(@"[;&|<>`$(){}\x00\u2018-\u201F]")]
     private static partial Regex ShellSyntax();
 
-    // A rooted path or a URL, a drive (v:0 is a stream), the home folder, and a parent folder.
-    [GeneratedRegex(@"(?:^|[\s""'=,:])[/\\~]|(?:^|[^A-Za-z0-9])[A-Za-z]:(?![0-9])|(?:^|[\s""'=,:/\\])\.\.(?:$|[\s""',:/\\])")]
+    // A rooted path or a URL, a drive (v:0 is a stream), the home folder, and a parent folder; also glued to a short option.
+    [GeneratedRegex(@"(?:^|[\s""'=,:])[/\\~]|(?:^|[^A-Za-z0-9])[A-Za-z]:(?![0-9])|(?:^|[\s""'=,:/\\])\.\.(?:$|[\s""',:/\\])|(?:^|[\s""'])-[A-Za-z](?:[/\\~]|\.\.)")]
     private static partial Regex OutsidePath();
 }

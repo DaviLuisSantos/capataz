@@ -11,6 +11,7 @@ using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -47,7 +48,8 @@ public sealed class RepairEngine(
     IWorkerCatalog catalog,
     ToolCallRecorder recorder,
     MemoryRecall recall,
-    JobMcp jobMcp) : IRepairEngine
+    JobMcp jobMcp,
+    IWorkspaceStore workspaces) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -58,6 +60,13 @@ public sealed class RepairEngine(
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy;
+
+    private async Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(string jobId, CancellationToken ct)
+    {
+        var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
+        var job = events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
+        return await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct).ConfigureAwait(false);
+    }
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
@@ -529,6 +538,10 @@ public sealed class RepairEngine(
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
+            var attachments = await AttachmentsAsync(request.JobId, ct).ConfigureAwait(false);
+            WorkspaceAttachments.CopyInto(worktree, attachments);
+            if (WorkspaceAttachments.WorktreeNote(attachments) is { } note)
+                prompt += $"\n\n{note}\n";
             // The repository's own setup (files to copy, install command) the worker expects in its worktree.
             RepoConfig? repoConfig;
             try
@@ -651,6 +664,7 @@ public sealed class RepairEngine(
             // A repair stopped by the step limit still gets its partial work committed and verified: it may be enough,
             // and if not, the next attempt continues from it (or, after a cross-family reset, only reads its diff).
 
+            WorkspaceAttachments.CopyRequested(worktree);
             string commit;
             IReadOnlyList<string>? syncedFiles = null;
             if (conflicts.Count > 0)

@@ -16,6 +16,30 @@ public class CheckFindingsTests
         Assert.Equal(new CheckFinding("blocking", "overlap", "m"), finding);
     }
 
+    /// <summary>Cut from a report of hyperframes 0.10.63: the findings are in one section per kind of check.</summary>
+    [Fact]
+    public void The_report_of_hyperframes_is_read_section_by_section()
+    {
+        var findings = CheckFindings.Parse("""
+            {"ok":false,"strict":true,
+             "lint":{"ok":true,"findings":[{"code":"nested","severity":"warning","message":"m1","selector":"#a",
+               "sourceFile":"C:\\w\\stage-1\\index.html","bbox":{"x":0,"y":0,"width":0,"height":0}}]},
+             "layout":{"ok":false,"findings":[{"code":"text_box_overflow","severity":"error","time":3.8,"selector":"span.headline",
+               "message":"Text extends outside its box.","rect":{"left":775.48,"top":438.29,"right":1144.52,"bottom":529.29,"width":369.04,"height":91},
+               "fixHint":"Increase the height to 148px."}]},
+             "audio":{"findings":[{"code":"audio_none","severity":"info","message":"m3","sourceFile":"index.html","time":0}]},
+             "snapshots":{"enabled":false}}
+            """);
+
+        Assert.Equal(
+        [
+            new CheckFinding("warning", "nested", "m1", "index.html", "#a"),
+            new CheckFinding("blocking", "text_box_overflow", "Text extends outside its box. Increase the height to 148px.",
+                null, "span.headline", 3.8, 775, 438, 369, 91),
+            new CheckFinding("note", "audio_none", "m3", "index.html", TimeSeconds: 0),
+        ], findings);
+    }
+
     [Fact]
     public void An_unknown_severity_becomes_a_note()
     {

@@ -36,6 +36,9 @@ public class CommandPolicyTests
     [InlineData("ffprobe C:\\secret.wav")]
     [InlineData("ffprobe -i=/etc/passwd")]
     [InlineData("ffprobe ~/secret.wav")]
+    [InlineData("ffprobe .\u2018\u2019./secret.wav")]
+    [InlineData("ffprobe -o../secret.wav")]
+    [InlineData("ffprobe -o/tmp/secret.wav")]
     [InlineData("ffprobe https://example.test/?q=1")]
     public void A_command_the_shell_would_extend_or_that_leaves_the_folder_is_refused_whatever_the_prefix(string command) =>
         Assert.False(Policy.Allows(command));

@@ -15,6 +15,9 @@ public static class WorkspaceAttachments
     /// <summary>Where a worktree gets them, relative to its root.</summary>
     public const string Folder = ".capataz/anexos";
 
+    /// <summary>Where a worker says, in <see cref="Folder"/>, which attachments go into the project.</summary>
+    public const string CopyList = "copiar.txt";
+
     public static string FilesRoot(DataPaths paths, string workspaceId) => Path.Combine(paths.Root, "workspace-files", workspaceId);
 
     public static async Task<IReadOnlyList<WorkspaceAttachment>> ListAsync(
@@ -59,6 +62,51 @@ public static class WorkspaceAttachments
             File.Copy(attachment.Path, Path.Combine(folder, attachment.Name), overwrite: true);
     }
 
+    /// <summary>
+    /// Copies into the project the attachments the worker listed in <see cref="CopyList"/>: most workers write only text, so
+    /// they cannot copy an image or a font. A line that names no attachment or leaves the worktree is ignored.
+    /// </summary>
+    public static void CopyRequested(string worktree)
+    {
+        var root = Path.GetFullPath(worktree);
+        var folder = Path.Combine(root, Folder);
+        var list = Path.Combine(folder, CopyList);
+        if (!File.Exists(list))
+            return;
+        foreach (var line in File.ReadAllLines(list))
+        {
+            if (line.Split("->", StringSplitOptions.TrimEntries) is not [var name, var target]
+                || name.Length == 0 || Path.GetFileName(name) != name || name is CopyList or ".gitignore"
+                || target.Length == 0 || target.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || target.Contains(':'))
+                continue;
+            var source = Path.Combine(folder, name);
+            var destination = Path.GetFullPath(target.EndsWith('/') ? target + name : target, root);
+            if (!File.Exists(source) || !StaysInside(root, destination))
+                continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(source, destination, overwrite: true);
+        }
+    }
+
+    /// <summary>Inside the worktree, outside <c>.git</c> and <c>.capataz</c>, and reached through no link.</summary>
+    private static bool StaysInside(string root, string path)
+    {
+        var parts = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar);
+        // Windows drops dots and spaces at the end of a name, so ".git." is .git.
+        if (Path.IsPathRooted(parts[0]) || parts[0].TrimEnd('.', ' ').ToLowerInvariant() is "" or ".git" or ".capataz")
+            return false;
+        var current = root;
+        foreach (var part in parts)
+        {
+            current = Path.Combine(current, part);
+            if (Directory.Exists(current) && (part == parts[^1] && current == path || IsLink(current)) || File.Exists(current) && IsLink(current))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+
     /// <summary>What the lead and the workers of a job read about them; null when there are none.</summary>
     public static string? WorktreeNote(IReadOnlyList<WorkspaceAttachment> attachments)
     {
@@ -66,7 +114,8 @@ public static class WorkspaceAttachments
             return null;
         var sb = new StringBuilder();
         sb.AppendLine($"Files the user attached, in {Folder}/ of each worker's worktree. Git ignores that folder and nothing outside the "
-            + "worker sees it: a file the delivery uses has to be copied into the project and referenced from there.");
+            + "worker sees it. For a file the delivery uses, write {Folder}/{CopyList} with one line per file, \"name -> path in the project\" "
+            + "(for example \"logo.png -> assets/logo.png\"), and reference it by that path: Capataz copies it when you finish.");
         foreach (var attachment in attachments)
             sb.AppendLine($"- {Folder}/{attachment.Name}");
         return sb.ToString().TrimEnd();

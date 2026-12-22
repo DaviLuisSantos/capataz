@@ -143,11 +143,17 @@ public class WorkspaceBinaryFilesTests
         var attachments = await WorkspaceAttachments.ListAsync(workspaces, harness.Paths, workspace, default);
         WorkspaceAttachments.CopyInto(repo.Path, attachments);
         await File.WriteAllTextAsync(Path.Combine(repo.Path, "novo.txt"), "x");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, WorkspaceAttachments.Folder, WorkspaceAttachments.CopyList),
+            "logo.png -> assets/logo.png\nlogo.png -> ../fora.png\nlogo.png -> .git/hooks/x\n../../novo.txt -> b.txt\nnada.png -> c.png\n");
+        WorkspaceAttachments.CopyRequested(repo.Path);
         var commit = await harness.Worktrees.CommitAllAsync(repo.Path, "mudança");
 
         Assert.Equal(["logo.png", "logo-2.png"], attachments.Select(a => a.Name));
         Assert.All(attachments, a => Assert.True(File.Exists(Path.Combine(repo.Path, WorkspaceAttachments.Folder, a.Name))));
         Assert.Contains(".capataz/anexos/logo-2.png", WorkspaceAttachments.WorktreeNote(attachments));
-        Assert.Equal(["novo.txt"], commit!.Files);
+        Assert.Equal(["assets/logo.png", "novo.txt"], commit!.Files.Order());
+        Assert.Equal(PngBytes, await File.ReadAllBytesAsync(Path.Combine(repo.Path, "assets", "logo.png")));
+        Assert.False(File.Exists(Path.Combine(repo.Path, "..", "fora.png")));
+        Assert.False(File.Exists(Path.Combine(repo.Path, ".git", "hooks", "x")));
     }
 }

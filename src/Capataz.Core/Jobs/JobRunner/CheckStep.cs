@@ -25,8 +25,9 @@ public sealed class CheckStep(CheckPipeline pipeline, Func<RepairRequest, Cancel
 
                 // The pipeline stops at the blocking stage that failed: it is the last one.
                 var failed = run.Stages[^1];
-                var blocking = failed.Findings.Where(f => f.Severity == "blocking").ToList();
-                var tail = blocking.Count > 0 ? CheckFindings.Format(blocking) : failed.OutputTail;
+                // A strict check also fails on its warnings, so the repair gets them too, after what blocks.
+                var found = failed.Findings.Where(f => f.Severity is "blocking" or "warning").OrderBy(f => f.Severity == "warning").ToList();
+                var tail = found.Count > 0 ? CheckFindings.Format(found) : failed.OutputTail;
                 var failure = new CheckStepResult(null, false, "checks failed and could not be repaired", tail);
                 if (round >= options.Value.Checks.MaxRepairRounds)
                     return failure;

@@ -63,6 +63,10 @@ public static class CheckFindings
                 {
                     Add(list, findings);
                 }
+                else if (Sections(root) is { Count: > 0 } sections)
+                {
+                    sections.ForEach(section => Add(section, findings));
+                }
                 else if (Property(root, "message") is not null || Property(root, "rule") is not null
                     || Property(root, "severity") is not null)
                 {
@@ -89,20 +93,47 @@ public static class CheckFindings
     private static void Add(JsonElement list, List<CheckFinding> findings) =>
         findings.AddRange(list.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object).Select(Read));
 
+    /// <summary>The lists of a report with one section per kind of check, as in <c>hyperframes check --json</c>.</summary>
+    private static List<JsonElement> Sections(JsonElement root) => root.EnumerateObject()
+        .Where(p => p.Value.ValueKind == JsonValueKind.Object)
+        .Select(p => Property(p.Value, "findings"))
+        .OfType<JsonElement>()
+        .Where(list => list.ValueKind == JsonValueKind.Array)
+        .ToList();
+
+    // The second name of each field is the one hyperframes uses.
     private static CheckFinding Read(JsonElement item)
     {
-        var severity = Text(item, "severity")?.ToLowerInvariant();
+        var message = Text(item, "message") ?? "";
+        if (Text(item, "fixHint") is { Length: > 0 } hint)
+        {
+            message = $"{message} {hint}".Trim();
+        }
+
+        var file = Text(item, "file") ?? Text(item, "sourceFile");
+        var box = item;
+        if (Property(item, "rect") is { ValueKind: JsonValueKind.Object } rect)
+        {
+            box = rect;
+        }
+
         return new CheckFinding(
-            severity is "blocking" or "warning" ? severity : "note",
-            Text(item, "rule") ?? "",
-            Text(item, "message") ?? "",
-            Text(item, "file"),
+            Text(item, "severity")?.ToLowerInvariant() switch
+            {
+                "blocking" or "error" => "blocking",
+                "warning" => "warning",
+                _ => "note",
+            },
+            Text(item, "rule") ?? Text(item, "code") ?? "",
+            message,
+            // A full path is in the worktree of the check, which is gone when somebody reads the finding.
+            file is not null && Path.IsPathRooted(file) ? Path.GetFileName(file) : file,
             Text(item, "selector"),
-            Number(item, "timeSeconds"),
-            Integer(item, "x"),
-            Integer(item, "y"),
-            Integer(item, "width"),
-            Integer(item, "height"));
+            Number(item, "timeSeconds") ?? Number(item, "time"),
+            Integer(box, "x") ?? Integer(box, "left"),
+            Integer(box, "y") ?? Integer(box, "top"),
+            Integer(box, "width"),
+            Integer(box, "height"));
     }
 
     private static JsonElement? Property(JsonElement item, string name)

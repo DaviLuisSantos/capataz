@@ -292,7 +292,8 @@ internal static class Build
             catalog: catalog!,
             recorder: recorder!,
             recall: recall ?? MemoryRecall(store, options),
-            jobMcp: JobMcp(store, options));
+            jobMcp: JobMcp(store, options),
+            workspaces: null!);
 
     /// <summary>
     /// The memory recall of a test: over <paramref name="memory"/> and <paramref name="search"/> when given; without a

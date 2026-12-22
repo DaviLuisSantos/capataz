@@ -28,7 +28,7 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
         for (var i = 0; i < images.Count; i++)
         {
             arguments.AddRange(["-i", Path.GetFullPath(images[i].Path)]);
-            graph.Append($"[{i}:v]scale={cell}:{cell}:force_original_aspect_ratio=decrease,setsar=1,")
+            graph.Append($"[{i}:v]scale={cell}:{cell}:force_original_aspect_ratio=decrease,pad={cell}:{cell}:(ow-iw)/2:(oh-ih)/2,setsar=1,")
                 .Append($"drawtext={font}expansion=none:text='{Clean(images[i].Label)}':x=8:y=8:fontsize={Math.Max(10, cell / 18)}")
                 .Append($":fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4[v{i}];");
         }

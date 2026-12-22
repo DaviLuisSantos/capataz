@@ -40,6 +40,17 @@ public sealed class FramePlanTests
     }
 
     [Fact]
+    public void A_sheet_with_more_scenes_than_room_covers_the_whole_piece()
+    {
+        var pages = Enumerable.Range(0, 30).Select(i => new FrameSample(i, 0, $"p{i + 1}", "page")).ToList();
+
+        var frames = FramePlan.Sheet(pages, 9).Select(s => s.Frame).ToList();
+
+        Assert.Equal(9, frames.Count);
+        Assert.True(frames[^1] >= 27, string.Join(",", frames));
+    }
+
+    [Fact]
     public void A_timeline_with_overlapping_scenes_is_rejected()
     {
         const string json = """

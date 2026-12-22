@@ -330,8 +330,12 @@ public sealed class JobRunner
         if (JobKinds.Normalize(job.Kind) == JobKinds.Document)
         {
             var files = await stageRunner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
-            var (engine, _, _) = await DocumentEngines.DetectAsync(files, LoadConfig(job.RepoPath),
+            var config = LoadConfig(job.RepoPath);
+            var (engine, entry, _) = await DocumentEngines.DetectAsync(files, config,
                 (path, token) => stageRunner.ReadFileAsync(job.RepoPath, job.BaseCommit, path, token), ct).ConfigureAwait(false);
+            // An empty repository does not say the engine yet: the job may write either.
+            if (entry is null && string.IsNullOrWhiteSpace(config?.Engine))
+                return null;
             return Processes.ExecutableResolver.Resolve(engine.Program) is null
                 ? $"render command cannot run: '{engine.Program}' was not found on PATH; {engine.InstallHint}"
                 : null;

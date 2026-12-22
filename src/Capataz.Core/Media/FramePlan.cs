@@ -62,10 +62,11 @@ public static class FramePlan
         if (count <= 0)
             return [];
 
-        var perScene = samples
+        // With more scenes (or pages) than room, the ones shown are spread over the whole piece.
+        var perScene = Spread(samples
             .GroupBy(s => s.SceneId)
             .Select(g => g.FirstOrDefault(s => s.Reason == "middle") ?? g.ElementAt(g.Count() / 2))
-            .Take(count)
+            .ToList(), count)
             .ToList();
         var cuts = Spread(samples.Where(s => s.Reason == "cut" && !perScene.Contains(s)).ToList(), count - perScene.Count);
         return perScene.Concat(cuts).OrderBy(s => s.Frame).ToList();

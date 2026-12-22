@@ -503,6 +503,7 @@ public sealed class TaskOrchestrator(
             // In a warm round the earlier commit stands; half a fix is not added to it.
             if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt))
             {
+                WorkspaceAttachments.CopyRequested(worktreePath);
                 var partialCommit = await worktrees.CommitAllAsync(
                     worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
                 if (partialCommit is not null)
@@ -528,6 +529,7 @@ public sealed class TaskOrchestrator(
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return new Delivery(ReadOnlyOutcome(result));
 
+        WorkspaceAttachments.CopyRequested(worktreePath);
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
         var syncedFiles = previous?.SyncedFiles;
         // The contract belongs to one subtask: what another one did to it is undone before anything builds on the commit.
