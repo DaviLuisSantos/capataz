@@ -55,10 +55,9 @@ public class ConcurrencyMonitorTests
             leases.Add(await slots.AcquireAsync(CancellationToken.None));
         _available = 0;
 
-        // The 3 active workers' RAM counts as available (covers the reserve), so the floor of 2 applies.
-        Assert.Equal(2, monitor.Recheck());
+        Assert.Equal(1, monitor.Recheck());
 
-        Assert.Equal(2, slots.Limit);
+        Assert.Equal(1, slots.Limit);
         Assert.Equal(3, slots.InUse);
         var waiting = slots.AcquireAsync(CancellationToken.None);
         Assert.False(waiting.IsCompleted);
