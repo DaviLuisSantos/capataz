@@ -16,6 +16,7 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();
     private readonly Dictionary<string, ClaudeLiveProcess> _idle = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, WarmEntry> _warm = new(StringComparer.Ordinal);
     private int _started;
     private bool _disposed;
 
@@ -45,6 +46,145 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
         // Another configuration (MCP servers, model, folder) or a dead process: the run starts its own.
         found.Dispose();
         return null;
+    }
+
+    /// <summary>How long a warmed process (see <see cref="Warm"/>) waits for the first message before it is killed.</summary>
+    public static readonly TimeSpan WarmIdle = TimeSpan.FromSeconds(120);
+
+    /// <summary>How many processes wait, started or starting, for the first message of a new conversation.</summary>
+    public int WarmCount
+    {
+        get { lock (_gate) return _warm.Count; }
+    }
+
+    private sealed class WarmEntry(string fingerprint)
+    {
+        public string Fingerprint { get; } = fingerprint;
+        public ClaudeLiveProcess? Process { get; set; }
+        public CancellationTokenSource? Timer { get; set; }
+    }
+
+    /// <summary>
+    /// Starts, without sending any prompt, the process the first message of a new conversation of
+    /// <paramref name="workspaceKey"/> would start, and keeps it for <paramref name="idle"/>. One process per workspace: a
+    /// request with another fingerprint replaces the one kept, a repeated one does nothing. A failure to start is
+    /// swallowed (the first message then starts its own process). True when this call started a process.
+    /// </summary>
+    public bool Warm(string workspaceKey, string fingerprint, Func<ClaudeLiveProcess> start, TimeSpan idle)
+    {
+        if (idle <= TimeSpan.Zero)
+            return false;
+        var entry = new WarmEntry(fingerprint);
+        ClaudeLiveProcess? replaced = null;
+        lock (_gate)
+        {
+            if (_disposed)
+                return false;
+            if (_warm.TryGetValue(workspaceKey, out var current))
+            {
+                if (current.Fingerprint == fingerprint)
+                    return false;
+                replaced = Detach(current);
+            }
+            _warm[workspaceKey] = entry;
+        }
+        replaced?.Dispose();
+
+        ClaudeLiveProcess process;
+        try
+        {
+            process = start();
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (_warm.TryGetValue(workspaceKey, out var cur) && ReferenceEquals(cur, entry))
+                    _warm.Remove(workspaceKey);
+            }
+            return false;
+        }
+
+        var cts = new CancellationTokenSource();
+        var keep = false;
+        lock (_gate)
+        {
+            // Taken, replaced or disposed while it was starting: nobody waits for this process any more.
+            if (!_disposed && _warm.TryGetValue(workspaceKey, out var cur) && ReferenceEquals(cur, entry))
+            {
+                entry.Process = process;
+                entry.Timer = cts;
+                keep = true;
+            }
+        }
+        if (!keep)
+        {
+            cts.Dispose();
+            process.Dispose();
+            return false;
+        }
+        _ = ExpireWarmAsync(workspaceKey, entry, idle, cts);
+        return true;
+    }
+
+    /// <summary>
+    /// The warmed process of <paramref name="workspaceKey"/> for the first message of a conversation, when it is alive
+    /// and was started the same way. Whatever is kept for the workspace is used up by this call: another fingerprint
+    /// (or a dead process) is killed and the caller starts its own.
+    /// </summary>
+    public ClaudeLiveProcess? TakeWarm(string? workspaceKey, string fingerprint)
+    {
+        WarmEntry? found;
+        ClaudeLiveProcess? process;
+        lock (_gate)
+        {
+            if (_disposed || !_warm.Remove(workspaceKey ?? "", out found))
+                return null;
+            process = Detach(found);
+        }
+        if (process is null)
+            return null;
+        if (process.IsAlive && found.Fingerprint == fingerprint)
+            return process;
+        process.Dispose();
+        return null;
+    }
+
+    /// <summary>Stops the timer of an entry that left the dictionary; returns its process, null while it still starts.</summary>
+    private static ClaudeLiveProcess? Detach(WarmEntry entry)
+    {
+        try { entry.Timer?.Cancel(); } catch (ObjectDisposedException) { /* already expired */ }
+        var process = entry.Process;
+        entry.Process = null;
+        return process;
+    }
+
+    private async Task ExpireWarmAsync(string key, WarmEntry entry, TimeSpan idle, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(idle, _time, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+
+        ClaudeLiveProcess? expired = null;
+        lock (_gate)
+        {
+            if (_warm.TryGetValue(key, out var current) && ReferenceEquals(current, entry))
+            {
+                _warm.Remove(key);
+                expired = entry.Process;
+                entry.Process = null;
+            }
+        }
+        expired?.Dispose();
     }
 
     public ClaudeLiveProcess Start(ProcessStartInfo psi, string fingerprint, string? configPath, string? approvalToken)
@@ -116,6 +256,12 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
             _disposed = true;
             all = [.. _idle.Values];
             _idle.Clear();
+            foreach (var entry in _warm.Values)
+            {
+                if (Detach(entry) is { } warmed)
+                    all.Add(warmed);
+            }
+            _warm.Clear();
         }
         foreach (var p in all)
             p.Dispose();
@@ -126,8 +272,8 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
 /// <summary>One <c>claude</c> process that reads its messages from stdin, with a rolling tail of its stderr.</summary>
 public sealed class ClaudeLiveProcess
 {
-    private readonly Process _process;
-    private readonly IDisposable _tracked;
+    private readonly Process? _process;
+    private readonly IDisposable? _tracked;
     private readonly string? _configPath;
     private readonly Queue<string> _errTail = new();
     private readonly Task _stderrPump;
@@ -146,6 +292,15 @@ public sealed class ClaudeLiveProcess
         _stderrPump = Task.Run(PumpStderrAsync, CancellationToken.None);
     }
 
+    private ClaudeLiveProcess(string fingerprint)
+    {
+        Fingerprint = fingerprint;
+        _stderrPump = Task.CompletedTask;
+    }
+
+    /// <summary>A handle with no operating-system process behind it: alive until disposed. For tests of the pool.</summary>
+    public static ClaudeLiveProcess Detached(string fingerprint) => new(fingerprint);
+
     /// <summary>What the process was started with; a run with other arguments cannot use it.</summary>
     public string Fingerprint { get; }
 
@@ -159,6 +314,8 @@ public sealed class ClaudeLiveProcess
     {
         get
         {
+            if (_process is null)
+                return Volatile.Read(ref _disposed) == 0;
             try { return !_process.HasExited; }
             catch { return false; }
         }
@@ -201,7 +358,7 @@ public sealed class ClaudeLiveProcess
     {
         try
         {
-            await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+            await _process!.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
             await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             return true;
         }
@@ -221,7 +378,7 @@ public sealed class ClaudeLiveProcess
     /// </summary>
     public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
     {
-        var read = _pendingRead ??= _process.StandardOutput.ReadLineAsync(CancellationToken.None).AsTask();
+        var read = _pendingRead ??= _process!.StandardOutput.ReadLineAsync(CancellationToken.None).AsTask();
         var line = await read.WaitAsync(ct).ConfigureAwait(false);
         _pendingRead = null;
         return line;
@@ -243,12 +400,12 @@ public sealed class ClaudeLiveProcess
         _stderrSink = null;
         try
         {
-            if (!_process.HasExited)
+            if (_process is { HasExited: false })
                 _process.Kill(entireProcessTree: true);
         }
         catch { /* ignore */ }
-        _tracked.Dispose();
-        try { _process.Dispose(); } catch { /* ignore */ }
+        _tracked?.Dispose();
+        try { _process?.Dispose(); } catch { /* ignore */ }
         if (_configPath is not null)
         {
             try { File.Delete(_configPath); } catch (IOException) { /* best effort */ } catch (UnauthorizedAccessException) { /* best effort */ }
@@ -259,7 +416,7 @@ public sealed class ClaudeLiveProcess
     {
         try
         {
-            while (await _process.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
+            while (await _process!.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
             {
                 lock (_errTail)
                 {

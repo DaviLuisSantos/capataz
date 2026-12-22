@@ -54,7 +54,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     McpApprovalEndpoint? McpApproval = null,
     string? ResumeSession = null,   // id da sessão a retomar (fork); null = sessão nova
     bool KeepSession = false,       // a execução deve guardar a sessão e devolver o id
-    bool StreamText = false);       // o texto da resposta deve sair em pedaços, enquanto é escrito
+    bool StreamText = false,        // o texto da resposta deve sair em pedaços, enquanto é escrito
+    string? WarmKey = null);        // workspace cujo processo pré-aquecido a primeira mensagem pode usar (não entra nos argumentos)
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(

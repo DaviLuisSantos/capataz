@@ -2,6 +2,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Stats;
@@ -15,7 +16,7 @@ namespace Capataz.Core.Stats;
 /// <see cref="HistorySignal"/> counts are weighted by age (<see cref="RouterOptions.HalfLifeDays"/>) and read only the
 /// last <see cref="RouterOptions.HistoryDays"/> days.
 /// </summary>
-public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time)
+public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> options, TimeProvider time, ILogger<WorkerHistory> logger)
     : IWorkerHistory, IArmStatsSource
 {
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(1);
@@ -38,6 +39,15 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
 
     // Replaced as a whole; concurrent callers may at worst read the log twice.
     private volatile Snapshot? _cache;
+
+    private readonly object _refreshGate = new();
+    private Task _refresh = Task.CompletedTask;
+
+    /// <summary>The renewal running in the background; already completed when none is.</summary>
+    public Task PendingRefresh
+    {
+        get { lock (_refreshGate) return _refresh; }
+    }
 
     public async Task<IReadOnlyList<HistorySignal>> GetAsync(string repoPath, CancellationToken ct)
     {
@@ -95,14 +105,50 @@ public sealed class WorkerHistory(IEventStore store, IOptions<CapatazOptions> op
     private async Task<IReadOnlyList<Run>> RunsAsync(CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        if (_cache is { } cached && now - cached.At < CacheLifetime)
+        var cached = _cache;
+        if (cached is not null && now - cached.At < CacheLifetime)
             return cached.Runs;
 
+        // An old value is answered at once while one background read renews it; only without any value is the read awaited.
+        if (cached is not null)
+        {
+            StartRefresh();
+            return cached.Runs;
+        }
+
+        return await LoadAsync(now, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<Run>> LoadAsync(DateTimeOffset now, CancellationToken ct)
+    {
         // A task may have started before the window it finished in, so everything is read and the end is what counts.
         var events = await store.ReadByTypesAsync(EventTypesRead, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         var runs = Collect(events);
         _cache = new Snapshot(now, runs);
         return runs;
+    }
+
+    private void StartRefresh()
+    {
+        lock (_refreshGate)
+        {
+            if (!_refresh.IsCompleted)
+                return;
+            _refresh = Task.Run(RefreshAsync);
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await LoadAsync(time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The previous value stays; the next call after the lifetime tries again.
+            logger.LogWarning(ex, "Could not renew the worker history; keeping the previous one");
+        }
     }
 
     private static List<Run> Collect(IReadOnlyList<TaskEvent> events)

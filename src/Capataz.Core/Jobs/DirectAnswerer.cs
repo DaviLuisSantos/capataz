@@ -80,15 +80,81 @@ public sealed class DirectAnswerer(
         return dir;
     }
 
-    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(JobCreated job, CancellationToken ct)
+    /// <summary>What identifies the first message of a new chat conversation: see <see cref="Warm"/>.</summary>
+    public sealed record ChatWarmRequest(
+        string? WorkspaceId, string? RepoPath, IReadOnlyList<string>? McpServers, string? Model, string? Effort);
+
+    /// <summary>
+    /// Asks for the <c>claude</c> process of the next first chat message to be started now, without waiting for it. It
+    /// creates no job, writes no event and sends no prompt; any failure is only logged and the message starts its own process.
+    /// </summary>
+    public void Warm(ChatWarmRequest request) =>
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await WarmAsync(request, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Could not warm the chat process");
+            }
+        });
+
+    /// <summary>
+    /// Starts the process as the first turn would (same servers, model, effort and folder). False when nothing was
+    /// started: no Claude worker, a server that asks the user (its approval secret belongs to a run), or a process already kept.
+    /// </summary>
+    public async Task<bool> WarmAsync(ChatWarmRequest request, CancellationToken ct)
+    {
+        if (workers.Find("claude") is not ClaudeWorker worker
+            || !catalog.Get(worker.Name).Enabled
+            || (health is not null && !health.IsAvailable(worker.Name)))
+            return false;
+
+        var resolved = await ResolveMcpServersAsync(request.McpServers, request.WorkspaceId, ct).ConfigureAwait(false);
+        if (resolved is not null)
+        {
+            var usable = McpAccess.Usable(catalog.Get(worker.Name).Mcp, resolved);
+            IReadOnlyList<ResolvedMcpServer> reachable = usable;
+            if (usable.Count > 0)
+            {
+                var checks = await Task.WhenAll(usable.Select(s => reachability.IsReachableAsync(s, ct))).ConfigureAwait(false);
+                reachable = [.. usable.Where((_, i) => checks[i])];
+            }
+            resolved = reachable.Count == 0 ? null : reachable;
+        }
+        // Servers that ask the user: the process starts with a secret no job owns (a request made with it is refused)
+        // and the first message adopts it, as the next turn of a live conversation does.
+        McpApprovalEndpoint? approval = null;
+        if (resolved?.Any(s => !s.Trusted) == true)
+        {
+            if (approvals is null)
+                return false;
+            approval = new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}",
+                Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+                token => approvals.Adopt(token, ""));
+        }
+
+        var dir = !string.IsNullOrWhiteSpace(request.RepoPath) ? request.RepoPath : ChatWorkDir(request.WorkspaceId);
+        var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
+            McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true);
+        return worker.Warm(request.WorkspaceId ?? "", dir, settings);
+    }
+
+    private Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(JobCreated job, CancellationToken ct) =>
+        ResolveMcpServersAsync(job.McpServers, job.WorkspaceId, ct);
+
+    private async Task<IReadOnlyList<ResolvedMcpServer>?> ResolveMcpServersAsync(
+        IReadOnlyList<string>? chosen, string? workspaceId, CancellationToken ct)
     {
         // A list chosen for the turn wins even when empty ([] turns every MCP off); null inherits the workspace.
-        IReadOnlyList<string>? names = job.McpServers;
+        IReadOnlyList<string>? names = chosen;
         if (names is null)
         {
-            if (string.IsNullOrWhiteSpace(job.WorkspaceId) || _workspaces is null)
+            if (string.IsNullOrWhiteSpace(workspaceId) || _workspaces is null)
                 return null;
-            var detail = await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false);
+            var detail = await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
             names = detail?.Workspace.McpServers;
         }
         if (names is null || names.Count == 0)
@@ -240,7 +306,7 @@ public sealed class DirectAnswerer(
             try
             {
                 var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, approval,
-                    sessionKey, resumeSession).ConfigureAwait(false);
+                    sessionKey, resumeSession, job.WorkspaceId ?? "").ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
                 return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
@@ -439,7 +505,7 @@ public sealed class DirectAnswerer(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
         IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false, McpApprovalEndpoint? approval = null,
-        string? sessionKey = null, string? resumeSession = null)
+        string? sessionKey = null, string? resumeSession = null, string? warmKey = null)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         // A conversation with no model asked for may take another one than the rest of the worker's runs.
@@ -489,7 +555,7 @@ public sealed class DirectAnswerer(
                 },
                 ct,
                 new WorkerSettings(model, route.Effort,McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
-                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true)).ConfigureAwait(false);
+                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(

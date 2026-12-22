@@ -1,3 +1,4 @@
+using Capataz.Core.Events;
 using Capataz.Core.Verification;
 
 namespace Capataz.Core.Jobs;
@@ -32,6 +33,10 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         // The race winner's tip, integrated as is, was already tested with this command: without an overlay.
         var verifyCommand = testCommand;
         VerificationResult? verification = null;
+        // With restored tests, the branch's own tests run at the same time as the main verification, in their own directory.
+        OwnRun? ownRun = null;
+        try
+        {
         if (tamper is null)
         {
             if (priorVerification is { Result.Passed: true } prior
@@ -42,11 +47,19 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             }
             else
             {
-                var (verified, focusedCommand) = await verifier.VerifyWithCommandAsync(
-                    jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+                var mainRun = verifier.VerifyWithCommandAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit);
+                if (overlay is not null)
+                    ownRun = OwnRun.Start(verifier, jobId, job, commit, TestProtection.OwnTestCommand(testCommand, overlay), ct);
+                var (verified, focusedCommand) = await mainRun.ConfigureAwait(false);
                 verification = verified;
                 verifyCommand = focusedCommand;
             }
+        }
+        // Only a passing main verification keeps the own-tests run; otherwise its result is discarded.
+        if (ownRun is not null && verification is not { Passed: true })
+        {
+            await ownRun.DiscardAsync().ConfigureAwait(false);
+            ownRun = null;
         }
         var cancelled = verification?.Cancelled == true || ct.IsCancellationRequested;
         if (onRejected is not null && (cancelled || verification is not { Passed: true }))
@@ -108,8 +121,22 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         // Whatever was accepted with restored tests must also hold with the branch's own tests.
         if (overlay is not null)
         {
-            var ownCommand = TestProtection.OwnTestCommand(testCommand, overlay);
-            var own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+            VerificationResult own;
+            if (ownRun is not null)
+            {
+                // Already running since the main verification started; its events go after the main pair.
+                var (ownResult, startedCommand) = await ownRun.Result.ConfigureAwait(false);
+                await ownRun.DiscardAsync().ConfigureAwait(false);
+                ownRun = null;
+                own = ownResult;
+                if (!own.Cancelled && !ct.IsCancellationRequested)
+                    await verifier.AppendVerificationAsync(jobId, commit, startedCommand, own).ConfigureAwait(false);
+            }
+            else
+            {
+                var ownCommand = TestProtection.OwnTestCommand(testCommand, overlay);
+                own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+            }
             var ownCancelled = own.Cancelled || ct.IsCancellationRequested;
             if (onRejected is not null && (ownCancelled || !own.Passed))
                 await onRejected().ConfigureAwait(false);
@@ -128,5 +155,48 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         }
 
         return commit;
+        }
+        finally
+        {
+            // No verification keeps running after the method returns.
+            if (ownRun is not null)
+                await ownRun.DiscardAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The verification of the branch's own tests, started next to the main one and cancellable apart from it.</summary>
+    private sealed class OwnRun
+    {
+        private readonly CancellationTokenSource _cts;
+
+        private OwnRun(CancellationTokenSource cts, Task<(VerificationResult Result, string StartedCommand)> task)
+        {
+            _cts = cts;
+            Result = task;
+        }
+
+        internal Task<(VerificationResult Result, string StartedCommand)> Result { get; }
+
+        internal static OwnRun Start(JobVerifier verifier, string jobId, JobCreated job, string commit, string ownCommand, CancellationToken ct)
+        {
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var task = verifier.VerifyQuietWithCommandAsync(jobId, job.RepoPath, commit, ownCommand, "own", cts.Token, null, job.BaseCommit);
+            return new OwnRun(cts, task);
+        }
+
+        /// <summary>Cancels the run and waits for it to end; its result and any failure are dropped.</summary>
+        internal async Task DiscardAsync()
+        {
+            await _cts.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await Result.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Discarded: whatever it ended with does not matter.
+            }
+            _cts.Dispose();
+        }
     }
 }

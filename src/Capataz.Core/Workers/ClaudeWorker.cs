@@ -247,6 +247,70 @@ public sealed class ClaudeWorker(
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
     }
 
+    /// <summary>How a live process is started: the arguments of a run plus <c>--input-format stream-json</c>.</summary>
+    private System.Diagnostics.ProcessStartInfo LiveStartInfo(string exe, string workingDirectory, WorkerSettings settings, string? configPath)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = workingDirectory };
+        foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly: true, configPath))
+            psi.ArgumentList.Add(arg);
+        psi.ArgumentList.Add("--input-format");
+        psi.ArgumentList.Add("stream-json");
+        foreach (var (key, value) in ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix))
+        {
+            if (value is null) psi.Environment.Remove(key);
+            else psi.Environment[key] = value;
+        }
+        return psi;
+    }
+
+    /// <summary>
+    /// Starts, without a prompt, the process the first chat message of a new conversation would start with
+    /// <paramref name="settings"/> in <paramref name="workingDirectory"/>, and parks it under
+    /// <paramref name="workspaceKey"/> for <see cref="ClaudeLiveSessions.WarmIdle"/>. With servers that ask the user,
+    /// <see cref="WorkerSettings.McpApproval"/> carries a secret no job owns yet. Never throws; true when a process was started.
+    /// </summary>
+    public bool Warm(string workspaceKey, string workingDirectory, WorkerSettings settings)
+    {
+        try
+        {
+            if (!options.LiveSessions || !options.ResumeSessions)
+                return false;
+            var exe = ExecutableResolver.Resolve(options.Executable);
+            if (exe is null)
+                return false;
+            workingDirectory = RealPath.Resolve(workingDirectory);
+            settings = settings with { ChatMode = true, KeepSession = true, ResumeSession = null };
+            if (!UsesLiveSession(exe, settings))
+                return false;
+            var baseArgs = BuildArguments(options, workingDirectory, settings, readOnly: true,
+                settings.McpServers is { Count: > 0 } ? "mcp" : null);
+            var fingerprint = LiveFingerprint(exe, workingDirectory, baseArgs, settings);
+            return live.Warm(workspaceKey, fingerprint, () =>
+            {
+                string? configPath = null;
+                try
+                {
+                    if (settings.McpServers is { Count: > 0 } servers)
+                    {
+                        configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
+                        File.WriteAllText(configPath, BuildMcpConfigJson(servers, settings.McpApproval));
+                    }
+                    // The secret belongs to no job yet: the first message adopts it, as the next turn of a conversation does.
+                    return live.Start(LiveStartInfo(exe, workingDirectory, settings, configPath), fingerprint, configPath, settings.McpApproval?.Token);
+                }
+                catch
+                {
+                    if (configPath is not null) { try { File.Delete(configPath); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+                    throw;
+                }
+            }, ClaudeLiveSessions.WarmIdle);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async Task<WorkerResult> RunLiveAsync(
         string exe, string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
         WorkerSettings settings, CancellationToken cancellationToken)
@@ -257,6 +321,9 @@ public sealed class ClaudeWorker(
             settings.McpServers is { Count: > 0 } ? "mcp" : null);
         var fingerprint = LiveFingerprint(exe, workingDirectory, baseArgs, settings);
         var process = live.Take(settings.ResumeSession, fingerprint);
+        // The first message of a conversation may find the process warmed for it; a later one resumes a session.
+        if (process is null && string.IsNullOrWhiteSpace(settings.ResumeSession))
+            process = live.TakeWarm(settings.WarmKey, fingerprint);
         var reused = process is not null;
         if (process is null)
         {
@@ -266,16 +333,7 @@ public sealed class ClaudeWorker(
                 configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
                 await File.WriteAllTextAsync(configPath, BuildMcpConfigJson(servers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
             }
-            var psi = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = workingDirectory };
-            foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly: true, configPath))
-                psi.ArgumentList.Add(arg);
-            psi.ArgumentList.Add("--input-format");
-            psi.ArgumentList.Add("stream-json");
-            foreach (var (key, value) in ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix))
-            {
-                if (value is null) psi.Environment.Remove(key);
-                else psi.Environment[key] = value;
-            }
+            var psi = LiveStartInfo(exe, workingDirectory, settings, configPath);
             try
             {
                 process = live.Start(psi, fingerprint, configPath, settings.McpApproval?.Token);

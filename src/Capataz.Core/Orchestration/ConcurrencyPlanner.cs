@@ -6,13 +6,19 @@ namespace Capataz.Core.Orchestration;
 public static class ConcurrencyPlanner
 {
     public static int Decide(int configured, bool auto, long? availableBytes, long reserveMb, long perWorkerMb)
+        => DecideWithFloor(configured, auto, availableBytes, reserveMb, perWorkerMb, availableBytes);
+
+    // freeBytes is the RAM really free now: what the floor of two workers is decided on.
+    private static int DecideWithFloor(int configured, bool auto, long? availableBytes, long reserveMb, long perWorkerMb, long? freeBytes)
     {
         if (!auto || availableBytes is null)
             return Math.Max(1, configured);
 
         var availableMb = availableBytes.Value / (1024 * 1024);
         var fit = (availableMb - reserveMb) / Math.Max(1, perWorkerMb);
-        return (int)Math.Max(1, Math.Min(configured, fit));
+        // With at least the reserve really free, two workers are allowed (up to configured) even if RAM does not cover them.
+        var floor = (freeBytes ?? 0) / (1024 * 1024) >= reserveMb ? Math.Min(configured, 2) : 1;
+        return (int)Math.Max(1, Math.Min(configured, Math.Max(floor, fit)));
     }
 
     /// <summary>
@@ -20,7 +26,7 @@ public static class ConcurrencyPlanner
     /// available, so they do not lower the limit by themselves.
     /// </summary>
     public static int DecideRunning(int configured, bool auto, long? availableBytes, long reserveMb, long perWorkerMb, int inUse)
-        => Decide(configured, auto, availableBytes + inUse * perWorkerMb * 1024 * 1024, reserveMb, perWorkerMb);
+        => DecideWithFloor(configured, auto, availableBytes + inUse * perWorkerMb * 1024 * 1024, reserveMb, perWorkerMb, availableBytes);
 
     /// <summary>Free physical memory in bytes, or null when it cannot be read on this platform.</summary>
     public static long? AvailableMemoryBytes() => SystemMemoryBytes().AvailableBytes;

@@ -65,7 +65,7 @@ public sealed class CapatazOptions
     public long ConcurrencyReserveMb { get; set; } = 2048;
 
     /// <summary>RAM (MB) assumed per concurrent worker when AutoConcurrency is on.</summary>
-    public long ConcurrencyPerWorkerMb { get; set; } = 1536;
+    public long ConcurrencyPerWorkerMb { get; set; } = 768;
 
     /// <summary>Loopback port the server listens on.</summary>
     public int Port { get; set; } = 5317;

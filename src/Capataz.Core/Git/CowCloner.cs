@@ -38,6 +38,7 @@ public static class CowCloner
 
         var ctx = new Context(CanTryClone(source, destination));
         CloneTree(root, destination, ctx);
+        CopyPending(ctx);
 
         var method = ctx.Cloned == 0 ? "copy" : ctx.Cloned == ctx.Files ? "clone" : "mixed";
         return new DirectoryCloneStats(label, method, ctx.Files, ctx.Cloned, ctx.Bytes, Elapsed(clock, started), ctx.Skipped);
@@ -76,6 +77,29 @@ public static class CowCloner
         public int Cloned;
         public long Bytes;
         public int Skipped;
+        public readonly List<(string Source, string Target)> Pending = [];
+    }
+
+    /// <summary>
+    /// Copies the files no clone took, several at a time: a dependency folder is thousands of small files, and one by
+    /// one the copy is what a new worktree waits for. Every directory already exists when this runs.
+    /// </summary>
+    private static void CopyPending(Context ctx)
+    {
+        if (ctx.Pending.Count == 0)
+            return;
+        try
+        {
+            Parallel.ForEach(
+                ctx.Pending,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8) },
+                file => File.Copy(file.Source, file.Target, overwrite: true));
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count > 0)
+        {
+            // Callers handle the copy's own exception (IOException, UnauthorizedAccessException), as before.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions[0]).Throw();
+        }
     }
 
     private static void CloneTree(DirectoryInfo src, string dst, Context ctx)
@@ -108,7 +132,7 @@ public static class CowCloner
                 // A failed clone means this filesystem will not do it: stop trying for the rest of the tree.
                 ctx.TryClone = false;
             }
-            File.Copy(file.FullName, target, overwrite: true);
+            ctx.Pending.Add((file.FullName, target));
         }
     }
 
