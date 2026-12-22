@@ -3,6 +3,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
+using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Tests.Support;
@@ -30,11 +31,16 @@ public class CheckPipelineTests : IDisposable
     {
         public List<string> Ran { get; } = [];
 
-        public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+        /// <summary>When set, the folder handed to the stage's collection.</summary>
+        public string? Worktree { get; init; }
+
+        public async Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
             Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
         {
             Ran.Add(stage.Id);
-            return Task.FromResult(answer(commit, stage));
+            if (Worktree is not null && afterRun is not null)
+                await afterRun(Worktree, ct);
+            return answer(commit, stage);
         }
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
@@ -97,6 +103,25 @@ public class CheckPipelineTests : IDisposable
         var stage = Assert.Single(run.Stages);
         Assert.True(stage.Passed);
         Assert.Equal("contrast", Assert.Single(stage.Findings).Rule);
+    }
+
+    [Fact]
+    public async Task The_stills_stage_stores_seconds_and_scene_in_the_meta()
+    {
+        var worktree = Path.Combine(_data.Path, "worktree");
+        Directory.CreateDirectory(Path.Combine(worktree, "frames"));
+        File.WriteAllText(Path.Combine(worktree, "frames", "element-042.jpeg"), "still");
+        var frames = new StageFrames([new FrameSample(42, 1.4, "intro", "middle")], 1920, 1080);
+        var runner = new FakeRunner((_, _) => Exit(0)) { Worktree = worktree };
+        var (pipeline, store) = await NewPipelineAsync(_data.Path,
+            new FakeSource(new CheckStage("stills", "stills", "integration", Collect: ["frames/**"], Frames: frames)), runner);
+
+        await pipeline.RunAsync("job", Job(_data.Path, "motion"), "integration", "c1", CancellationToken.None);
+
+        var events = await store.ReadJobAsync("job", 0, CancellationToken.None);
+        var meta = events.Single(e => e.Type == JobEventTypes.ArtifactStored).GetPayload<ArtifactStored>().Meta!;
+        Assert.Equal(("42", "1.4", "intro", "middle"), (meta["frame"], meta["seconds"], meta["scene"], meta["reason"]));
+        Assert.Equal(("1920", "1080"), (meta["width"], meta["height"]));
     }
 
     [Fact]

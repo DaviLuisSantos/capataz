@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Completions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -47,6 +48,17 @@ public interface IGeminiClient
         string? thinkingLevel = null,
         IReadOnlyList<string>? failover = null,
         Func<string, ValueTask>? onDelta = null);
+
+    /// <summary><see cref="GenerateAsync"/> with image files after the prompt; models that take no image are left out.</summary>
+    Task<GeminiResponse> GenerateWithImagesAsync(
+        string prompt,
+        IReadOnlyList<CompletionImage> images,
+        string? jsonSchema,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? model = null,
+        string? thinkingLevel = null) =>
+        Task.FromResult(new GeminiResponse(null, null, null, 0, [], "this gemini client takes no images"));
 }
 
 public sealed class GeminiClient(
@@ -102,7 +114,7 @@ public sealed class GeminiClient(
 
     public string? CriticEffort => Clean(options.Value.Gemini.CriticEffort);
 
-    public async Task<GeminiResponse> GenerateAsync(
+    public Task<GeminiResponse> GenerateAsync(
         string prompt,
         string? jsonSchema,
         TimeSpan timeout,
@@ -111,7 +123,30 @@ public sealed class GeminiClient(
         bool googleSearch = false,
         string? thinkingLevel = null,
         IReadOnlyList<string>? failover = null,
-        Func<string, ValueTask>? onDelta = null)
+        Func<string, ValueTask>? onDelta = null) =>
+        RunAsync(prompt, null, jsonSchema, timeout, ct, model, googleSearch, thinkingLevel, failover, onDelta);
+
+    public Task<GeminiResponse> GenerateWithImagesAsync(
+        string prompt,
+        IReadOnlyList<CompletionImage> images,
+        string? jsonSchema,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? model = null,
+        string? thinkingLevel = null) =>
+        RunAsync(prompt, images, jsonSchema, timeout, ct, model, false, thinkingLevel, null, null);
+
+    private async Task<GeminiResponse> RunAsync(
+        string prompt,
+        IReadOnlyList<CompletionImage>? images,
+        string? jsonSchema,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? model,
+        bool googleSearch,
+        string? thinkingLevel,
+        IReadOnlyList<string>? failover,
+        Func<string, ValueTask>? onDelta)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.Gemini;
@@ -132,7 +167,23 @@ public sealed class GeminiClient(
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
                 $"gemini model '{effectiveModel}' is blocked while Gemini:FreeTierOnly is enabled");
 
-        var candidates = BuildCandidates(effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch, failover);
+        var hasImages = images is { Count: > 0 };
+        var candidates = BuildCandidates(
+            effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch || hasImages, failover);
+        IReadOnlyList<InlineImage>? inline = null;
+        if (hasImages)
+        {
+            // The failover list already left them out; the model asked for may be one too.
+            candidates.RemoveAll(m => m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase));
+            if (candidates.Count == 0)
+                return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                    $"gemini model '{effectiveModel}' takes no images");
+
+            var (read, readError) = await InlineImage.ReadAsync(images!, ct).ConfigureAwait(false);
+            if (readError is not null)
+                return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini {readError}");
+            inline = read;
+        }
         var estimatedInputTokens = Math.Max(1, prompt.Length / 4);
         var effectiveTimeout = timeout > TimeSpan.Zero
             ? timeout
@@ -173,7 +224,7 @@ public sealed class GeminiClient(
                     return onDelta(piece);
                 };
             var attempt = await SendSingleAsync(
-                baseUrl, apiKey, o, candidate, prompt, jsonSchema, googleSearch, thinkingLevel,
+                baseUrl, apiKey, o, candidate, prompt, inline, jsonSchema, googleSearch, thinkingLevel,
                 estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, forward, ct).ConfigureAwait(false)
                 with { Model = candidate };
 
@@ -218,6 +269,7 @@ public sealed class GeminiClient(
         GeminiOptions o,
         string effectiveModel,
         string prompt,
+        IReadOnlyList<InlineImage>? images,
         string? jsonSchema,
         bool googleSearch,
         string? thinkingLevel,
@@ -230,6 +282,9 @@ public sealed class GeminiClient(
         using var limits = new StreamLimits(effectiveTimeout, o.FirstTokenTimeoutSeconds, _time, ct);
         try
         {
+            var parts = new List<object> { new { text = prompt } };
+            foreach (var image in images ?? [])
+                parts.Add(new { inlineData = new { mimeType = image.Mime, data = image.Data } });
             var payload = new Dictionary<string, object?>
             {
                 ["contents"] = new[]
@@ -237,7 +292,7 @@ public sealed class GeminiClient(
                     new
                     {
                         role = "user",
-                        parts = new[] { new { text = prompt } },
+                        parts,
                     },
                 },
             };

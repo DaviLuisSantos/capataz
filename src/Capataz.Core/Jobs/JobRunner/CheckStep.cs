@@ -21,7 +21,7 @@ public sealed class CheckStep(CheckPipeline pipeline, Func<RepairRequest, Cancel
                 if (run.Cancelled)
                     return cancelled;
                 if (run.Passed)
-                    return new CheckStepResult(commit, false, null, []);
+                    return new CheckStepResult(commit, false, null, [], run.Stages.Count > 0 ? run.Stages : null);
 
                 // The pipeline stops at the blocking stage that failed: it is the last one.
                 var failed = run.Stages[^1];

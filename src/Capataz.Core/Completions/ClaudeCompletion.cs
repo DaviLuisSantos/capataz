@@ -5,30 +5,40 @@ using Capataz.Core.Workers;
 
 namespace Capataz.Core.Completions;
 
-/// <summary>`claude -p` without tools.</summary>
+/// <summary>`claude -p` without tools; with images, only the Read tool, to open them.</summary>
 public sealed class ClaudeCompletion(string executable) : ITextCompletion
 {
     public string Name => "claude";
 
     public bool IsAvailable => ExecutableResolver.Resolve(executable) is not null;
 
-    public static IReadOnlyList<string> Arguments(string schema, string? model)
+    public bool AcceptsImages => true;
+
+    public static IReadOnlyList<string> Arguments(string schema, string? model, IReadOnlyList<CompletionImage>? images = null)
     {
         List<string> args = ["-p", "--output-format", "json"];
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
-        args.AddRange(["--json-schema", schema, "--tools", "", "--safe-mode", "--no-session-persistence"]);
+        args.AddRange(["--json-schema", schema, "--tools", images is { Count: > 0 } ? "Read" : ""]);
+        foreach (var folder in (images ?? []).Select(i => Path.GetDirectoryName(Path.GetFullPath(i.Path))!).Distinct())
+            args.AddRange(["--add-dir", folder]);
+        args.AddRange(["--safe-mode", "--no-session-persistence"]);
         return args;
     }
 
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
+        var images = request.Images ?? [];
+        if (images.FirstOrDefault(i => !File.Exists(i.Path)) is { } absent)
+            return TextCompletionResult.Skipped($"image '{absent.Path}' was not found");
+
         var exe = CliCompletion.Resolve(request, executable, out var missing);
         if (exe is null)
             return TextCompletionResult.Skipped(missing);
 
         var stdout = new StringBuilder();
         var run = await CliCompletion.RunAsync(
-            exe, Arguments(request.JsonSchema, request.Model), CliCompletion.Folder(request), request.Prompt,
+            exe, Arguments(request.JsonSchema, request.Model, images), CliCompletion.Folder(request),
+            WithImages(request.Prompt, images),
             line => stdout.AppendLine(line), request.Timeout, ct,
             ClaudeEnvironment.Overrides(stablePrefix: request.StablePrefix)).ConfigureAwait(false);
 
@@ -37,6 +47,12 @@ public sealed class ClaudeCompletion(string executable) : ITextCompletion
             ? result with { Success = false, Json = null, Raw = null, Error = interrupted }
             : result;
     }
+
+    private static string WithImages(string prompt, IReadOnlyList<CompletionImage> images) =>
+        images.Count == 0
+            ? prompt
+            : $"{prompt}\n\nRead these image files with the Read tool before answering:\n"
+                + string.Join('\n', images.Select(i => Path.GetFullPath(i.Path)));
 
     /// <summary>Reads the result envelope; the usage is kept even when the answer cannot be.</summary>
     public static TextCompletionResult Parse(string output, int exitCode, string? model, long durationMs)

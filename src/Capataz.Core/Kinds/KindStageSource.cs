@@ -49,7 +49,7 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         if (!Regex.IsMatch(composition, @"^[\p{L}\p{Nd}][\p{L}\p{Nd}-]*\z"))
             return Setup("timeline.json is invalid: composition takes only letters, digits and hyphens");
 
-        return engine.Stages(new MotionProject(composition, DefaultEntry),
+        return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height),
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
     }
 

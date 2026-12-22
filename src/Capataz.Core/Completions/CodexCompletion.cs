@@ -5,7 +5,7 @@ namespace Capataz.Core.Completions;
 
 /// <summary>
 /// Codex in the read-only sandbox: a turn on the shared `codex app-server` when there is one, otherwise (or with
-/// <see cref="TextCompletionRequest.OwnProcess"/>) one `codex exec`.
+/// <see cref="TextCompletionRequest.OwnProcess"/> or images) one `codex exec`.
 /// </summary>
 public sealed class CodexCompletion(
     string executable, ModelPrice? price, TimeProvider time, CodexAppServerClient? appServer = null) : ITextCompletion
@@ -14,22 +14,35 @@ public sealed class CodexCompletion(
 
     public bool IsAvailable => appServer is not null || ExecutableResolver.Resolve(executable) is not null;
 
-    public static IReadOnlyList<string> Arguments(string schemaPath, string outputPath, string folder, string? model)
+    public bool AcceptsImages => true;
+
+    public static IReadOnlyList<string> Arguments(
+        string schemaPath, string outputPath, string folder, string? model, IReadOnlyList<CompletionImage>? images = null)
     {
-        List<string> args =
+        List<string> args = ["exec"];
+        // -i takes several values: it comes first so that an option ends it, never the final "-".
+        foreach (var image in images ?? [])
+            args.AddRange(["-i", image.Path]);
+        args.AddRange(
         [
-            "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
+            "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
             "--output-schema", schemaPath, "-o", outputPath, "-C", folder,
-        ];
+        ]);
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["-m", model]);
         args.Add("-");
         return args;
     }
 
-    public Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct) =>
-        appServer is not null && !request.OwnProcess
+    public Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
+    {
+        var images = request.Images ?? [];
+        if (images.FirstOrDefault(i => !File.Exists(i.Path)) is { } absent)
+            return Task.FromResult(TextCompletionResult.Skipped($"image '{absent.Path}' was not found"));
+
+        return appServer is not null && !request.OwnProcess && images.Count == 0
             ? TurnAsync(appServer, request, ct)
             : ExecAsync(request, ct);
+    }
 
     private async Task<TextCompletionResult> TurnAsync(
         CodexAppServerClient client, TextCompletionRequest request, CancellationToken ct)
@@ -59,7 +72,7 @@ public sealed class CodexCompletion(
             var folder = CliCompletion.Folder(request);
             var acc = new CodexRunAccumulator();
             var run = await CliCompletion.RunAsync(
-                exe, Arguments(schemaPath, outputPath, folder, request.Model), folder, request.Prompt,
+                exe, Arguments(schemaPath, outputPath, folder, request.Model, request.Images), folder, request.Prompt,
                 acc.Add, request.Timeout, ct).ConfigureAwait(false);
 
             var error = CliCompletion.Interrupted(run.TimedOut, run.Cancelled, request.Timeout)

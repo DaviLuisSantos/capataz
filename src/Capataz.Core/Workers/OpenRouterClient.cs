@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Capataz.Core.Api;
+using Capataz.Core.Completions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -33,6 +34,18 @@ public interface IOpenRouterClient
     Task<OpenRouterResponse> ChatAsync(
         string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
         Func<string, ValueTask>? onDelta = null);
+
+    /// <summary>There are models in <see cref="OpenRouterOptions.VisionModels"/>.</summary>
+    bool AcceptsImages => false;
+
+    /// <summary>
+    /// <see cref="ChatAsync"/> with image files, on the vision models only: <paramref name="model"/> is tried first when
+    /// it is one of them.
+    /// </summary>
+    Task<OpenRouterResponse> ChatWithImagesAsync(
+        string prompt, IReadOnlyList<CompletionImage> images, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
+        string? model = null) =>
+        Task.FromResult(new OpenRouterResponse(null, null, 0, null, "this openrouter client takes no images", false));
 }
 
 /// <summary>OpenRouter chat completions client, failing over through the configured (free) models.</summary>
@@ -57,9 +70,21 @@ public sealed partial class OpenRouterClient(
 
     public string Model => Candidates(null)[0];
 
-    public async Task<OpenRouterResponse> ChatAsync(
+    public bool AcceptsImages => ChatCompletionsProtocol.VisionCandidates(options.Value.OpenRouter.VisionModels, null).Count > 0;
+
+    public Task<OpenRouterResponse> ChatAsync(
         string prompt, string? jsonSchema, TimeSpan timeout, CancellationToken ct, string? model = null,
-        Func<string, ValueTask>? onDelta = null)
+        Func<string, ValueTask>? onDelta = null) =>
+        RunAsync(prompt, null, jsonSchema, timeout, ct, model, onDelta);
+
+    public Task<OpenRouterResponse> ChatWithImagesAsync(
+        string prompt, IReadOnlyList<CompletionImage> images, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
+        string? model = null) =>
+        RunAsync(prompt, images, jsonSchema, timeout, ct, model, null);
+
+    private async Task<OpenRouterResponse> RunAsync(
+        string prompt, IReadOnlyList<CompletionImage>? images, string? jsonSchema, TimeSpan timeout, CancellationToken ct,
+        string? model, Func<string, ValueTask>? onDelta)
     {
         var started = _time.GetTimestamp();
         var o = options.Value.OpenRouter;
@@ -91,6 +116,18 @@ public sealed partial class OpenRouterClient(
         string? lastError = null;
         // A daily 429 takes out only the model that got it: others, and the free router, may still answer after it.
         var candidates = Candidates(model).ToList();
+        IReadOnlyList<InlineImage>? inline = null;
+        if (images is { Count: > 0 })
+        {
+            candidates = ChatCompletionsProtocol.VisionCandidates(o.VisionModels, model);
+            if (candidates.Count == 0)
+                return Failure("openrouter has no vision model configured", null, started);
+
+            var (read, readError) = await InlineImage.ReadAsync(images, ct).ConfigureAwait(false);
+            if (readError is not null)
+                return Failure($"openrouter {readError}", null, started);
+            inline = read;
+        }
         // Once a model's text was passed on, the text of another would be read as its continuation.
         var passedOn = false;
 
@@ -134,7 +171,7 @@ public sealed partial class OpenRouterClient(
             try
             {
                 attempt = await SendAsync(
-                    $"{baseUrl}/chat/completions", apiKey, candidate, prompt, jsonSchema,
+                    $"{baseUrl}/chat/completions", apiKey, candidate, prompt, inline, jsonSchema,
                     remaining < perAttempt ? remaining : perAttempt, forward, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
@@ -261,7 +298,7 @@ public sealed partial class OpenRouterClient(
     }
 
     private async Task<Attempt> SendAsync(
-        string endpoint, string apiKey, string model, string prompt, string? schema,
+        string endpoint, string apiKey, string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema,
         TimeSpan timeout, Func<string, ValueTask>? onDelta, CancellationToken ct)
     {
         var firstTokenSeconds = options.Value.OpenRouter.FirstTokenTimeoutSeconds;
@@ -270,7 +307,7 @@ public sealed partial class OpenRouterClient(
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(StreamBody(model, prompt, schema), Encoding.UTF8, "application/json"),
+                Content = new StringContent(StreamBody(model, prompt, images, schema), Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
@@ -303,9 +340,10 @@ public sealed partial class OpenRouterClient(
         }
     }
 
-    private static string StreamBody(string model, string prompt, string? schema)
+    private static string StreamBody(string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema)
     {
-        var body = JsonNode.Parse(ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode))!;
+        var body = JsonNode.Parse(
+            ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode, images))!;
         body["stream"] = true;
         // The usage comes in a chunk of its own, right before [DONE].
         body["stream_options"] = new JsonObject { ["include_usage"] = true };

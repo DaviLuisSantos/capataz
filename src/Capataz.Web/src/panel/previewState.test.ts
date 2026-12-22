@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { panelTabs } from '../panel';
-import { groupArtifacts, kindBody, type Artifact } from './previewState';
+import { boxOf, countBySeverity, findingsFor, groupArtifacts, kindBody, type Artifact } from './previewState';
 
 const art = (name: string, role: string, version = 1, seconds?: string): Artifact => ({
   id: `${name}-${version}`, name, role, mime: 'image/png', size: 1, version, meta: seconds ? { seconds } : null,
@@ -21,6 +21,30 @@ describe('preview', () => {
     expect(g.finals.map((x) => [x.name, x.versions.map((v) => v.version)])).toEqual([['out.mp4', [2, 1]]]);
     expect(g.previews.map((x) => x.name)).toEqual(['a.png', 'b.png']);
     expect(g.intermediates.map((x) => x.name)).toEqual(['log.txt']);
+  });
+
+  const check = (findings: object[]) => [{ stage: 's', passed: false, exitCode: 1, timedOut: false, elapsedMs: 1, outputTail: [],
+    findings: findings.map((f) => ({ severity: 'warning', rule: 'r', message: 'm', ...f })) }];
+  const critic = (findings: object[]) => ({ review: { approved: false, summary: '', provider: 'p', durationMs: 1,
+    findings: findings.map((f) => ({ severity: 'blocking', file: 'contrast', message: 'm', ...f })) } });
+
+  it('findings of the same time and scene are joined with their origin', () => {
+    const found = findingsFor({ seconds: '1.4', scene: 'intro' }, check([{ timeSeconds: 1.5 }]),
+      critic([{ timeSeconds: 1.4, scene: 'intro' }, { timeSeconds: 1.4, scene: 'outro' }]));
+    expect(found.map((f) => [f.origin, f.label])).toEqual([['check', 'r'], ['critic', 'contrast']]);
+    expect(countBySeverity(found)).toEqual({ blocking: 1, warning: 1, note: 0 });
+  });
+
+  it('a finding outside the time window is left out', () => {
+    expect(findingsFor({ seconds: '1.4' }, check([{ timeSeconds: 1.6 }, {}]), critic([{ timeSeconds: 1.2 }]))).toEqual([]);
+    expect(findingsFor(null, check([{ timeSeconds: 0 }]), null)).toEqual([]);
+  });
+
+  it('a box is a fraction of the composition size', () => {
+    const f = { x: 192, y: 540, width: 960, height: 270 };
+    expect(boxOf(f, { width: '1920', height: '1080' })).toEqual({ left: 0.1, top: 0.5, width: 0.5, height: 0.25 });
+    expect(boxOf(f, {})).toBeNull();
+    expect(boxOf({}, { width: '1920', height: '1080' })).toBeNull();
   });
 
   it('leaves the kind out of the request body when it is code', () => {

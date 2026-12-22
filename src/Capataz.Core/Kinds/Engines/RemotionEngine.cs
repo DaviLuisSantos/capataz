@@ -20,7 +20,8 @@ public sealed class RemotionEngine(int? renderTimeoutSeconds = null) : IMotionEn
             new("lint", "npx tsc --noEmit", "subtask"),
             new("stills",
                 $"npx remotion render {project.Composition} out/.capataz/frames --sequence --frames={frames} --scale={size} --image-format=jpeg",
-                "integration", Collect: ["out/.capataz/frames/**"]),
+                "integration", Collect: ["out/.capataz/frames/**"],
+                Frames: new StageFrames(samples, project.Width, project.Height)),
             new("render", $"npx remotion render {project.Composition} out/video.mp4", "final",
                 Collect: ["out/**/*.mp4", "out/**/*.webm"], TimeoutSeconds: renderTimeoutSeconds),
         ];

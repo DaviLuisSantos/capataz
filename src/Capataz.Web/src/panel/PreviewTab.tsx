@@ -1,9 +1,13 @@
 import { useState } from 'preact/hooks';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 import type { PanelState } from '../panel';
+import { jobData } from '../store';
 import type { Thread } from '../types';
 import { Icon } from '../ui';
-import { artifacts, artifactUrl, groupArtifacts, type Artifact, type ArtifactGroup } from './previewState';
+import {
+  artifacts, artifactUrl, boxOf, countBySeverity, findingsFor, groupArtifacts,
+  type Artifact, type ArtifactGroup, type FrameFinding, type Severity,
+} from './previewState';
 
 function Media({ a }: { a: Artifact }) {
   const src = artifactUrl(a.id);
@@ -15,12 +19,65 @@ function Media({ a }: { a: Artifact }) {
   return null;
 }
 
-function Item({ group }: { group: ArtifactGroup }) {
-  const [picked, setPicked] = useState('');
-  const a = group.versions.find((v) => v.id === picked) ?? group.versions[0];
+const SEVERITIES: Severity[] = ['blocking', 'warning', 'note'];
+
+/** The frame with a numbered box on each finding that has one; the list carries the same numbers. */
+function Marked({ a, findings }: { a: Artifact; findings: FrameFinding[] }) {
+  const percent = (n: number) => `${n * 100}%`;
   return (
-    <figure style={{ margin: '0 0 12px', minWidth: 0 }}>
+    <div class="frame-marked">
       <Media a={a} />
+      {findings.map((f, i) => {
+        const box = boxOf(f, a.meta);
+        return box && (
+          <span key={i} class={`frame-box ${f.severity}`} aria-hidden="true"
+            style={{ left: percent(box.left), top: percent(box.top), width: percent(box.width), height: percent(box.height) }}>
+            <b>{i + 1}</b>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function Findings({ findings }: { findings: FrameFinding[] }) {
+  return (
+    <ol class="critic-list frame-list">
+      {findings.map((f, i) => (
+        <li key={i} class="critic-item">
+          <span class={`critic-badge ${f.severity}`}>{i + 1}</span>
+          <div>
+            <code class="mono">{f.label}</code>
+            <div>{f.message}</div>
+            <div class="muted">{t(f.origin === 'check' ? 'job.previewTab.fromCheck' : 'job.previewTab.fromCritic')}</div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Item({ group, findingsOf }: { group: ArtifactGroup; findingsOf: (a: Artifact) => FrameFinding[] }) {
+  const [picked, setPicked] = useState('');
+  const [open, setOpen] = useState(false);
+  const a = group.versions.find((v) => v.id === picked) ?? group.versions[0];
+  // Checks and critic look at the newest frames: an older version of the file has no findings.
+  const findings = a === group.versions[0] ? findingsOf(a) : [];
+  const shown = open && findings.length > 0;
+  const counts = countBySeverity(findings);
+  return (
+    <figure class={shown ? 'frame-item open' : 'frame-item'}>
+      <div class="frame-view">
+        {shown ? <Marked a={a} findings={findings} /> : <Media a={a} />}
+        {shown && <Findings findings={findings} />}
+      </div>
+      {findings.length > 0 && (
+        <button type="button" class="frame-seal" aria-expanded={shown} onClick={() => setOpen(!open)}>
+          {SEVERITIES.filter((s) => counts[s] > 0).map((s) => (
+            <span key={s} class={`critic-badge ${s}`}>{tn(`job.previewTab.${s}`, counts[s])}</span>
+          ))}
+        </button>
+      )}
       <figcaption style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
         <span class="mono" title={a.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.name}</span>
         {a.meta?.seconds && <span class="muted">{t('job.previewTab.at', { seconds: a.meta.seconds })}</span>}
@@ -41,16 +98,26 @@ function Item({ group }: { group: ArtifactGroup }) {
 export function PreviewTab({ thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
   const jobId = state.jobId ?? thread?.jobs.at(-1)?.id;
   const list = (jobId ? artifacts.value[jobId] : undefined) ?? [];
+  const job = jobId ? jobData.value[jobId]?.j : null;
+  const [only, setOnly] = useState(false);
   if (!list.length) return <p class="muted">{t('job.previewTab.empty')}</p>;
   const { finals, previews, intermediates } = groupArtifacts(list);
-  const items = (groups: ArtifactGroup[]) => groups.map((g) => <Item key={`${jobId}/${g.name}`} group={g} />);
+  const findingsOf = (a: Artifact) => (a.mime.startsWith('image/') ? findingsFor(a.meta, job?.checks, job?.visual) : []);
+  const items = (groups: ArtifactGroup[]) => groups.map((g) => <Item key={`${jobId}/${g.name}`} group={g} findingsOf={findingsOf} />);
+  const flagged = previews.filter((g) => findingsOf(g.versions[0]).length > 0);
   return (
     <div class="preview-tab">
       {items(finals)}
       {previews.length > 0 && (
         <>
           <h3>{t('job.previewTab.previews')}</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '8px' }}>{items(previews)}</div>
+          {flagged.length > 0 && (
+            <label class="frame-only">
+              <input type="checkbox" checked={only} onChange={(e) => setOnly(e.currentTarget.checked)} />
+              <span>{t('job.previewTab.onlyFindings')}</span>
+            </label>
+          )}
+          <div class="frame-grid">{items(only && flagged.length > 0 ? flagged : previews)}</div>
         </>
       )}
       {intermediates.length > 0 && (
