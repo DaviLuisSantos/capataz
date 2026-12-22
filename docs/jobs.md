@@ -373,7 +373,10 @@ A `blocking` finding gets one repair (none with `Capataz:Checks:MaxRepairRounds`
 decide on the repaired commit; the visual critic is not asked again. When the repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings.
 
-A visual review never fails a job by not happening. The job completes with `unverified: true`, even with a passing
+When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked.
+
+An approved review with the `geometry` stage passed verifies the job, also without a `testCommand`. A visual review never fails
+a job by not happening. The job completes with `unverified: true`, even with a passing
 `testCommand`, when:
 
 - there was no review: the critic is disabled, no available provider takes images, there were no stills, the contact

@@ -64,6 +64,17 @@ public sealed class VisualCriticTests
         Assert.NotNull(verdict.Skipped);
     }
 
+    [Fact]
+    public async Task When_the_first_provider_fails_the_other_one_reviews()
+    {
+        var claude = new FakeCompletion("claude", """{"approved":true,"summary":"fine","findings":[]}""");
+
+        var verdict = await Critic(new FakeCompletion("gemini"), claude).ReviewAsync(Request, CancellationToken.None);
+
+        Assert.True(verdict.Review!.Approved);
+        Assert.Equal("claude", verdict.Provider);
+    }
+
     private static VisualCritic Critic(params ITextCompletion[] providers) =>
         new(new TextCompletionRegistry(providers), Options.Create(new CapatazOptions()), NullLogger<VisualCritic>.Instance);
 

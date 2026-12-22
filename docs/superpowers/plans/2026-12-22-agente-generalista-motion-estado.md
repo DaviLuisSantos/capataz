@@ -14,36 +14,33 @@ que viaja.
 | — | auto-merge segurado quando o visual não foi verificado | `689194a` |
 | 4 | planejamento por tipo (regras nos prompts, contrato primeiro, guarda do contrato, narração) | `b25b130`, `7005fd4`, `82343bc`, `9843e03`, `6b7cad6` |
 | 5 | pasta sem git (adoção, arquivos grandes, entrega dos finais) | `b03e018`, `a7a2638`, `96a6861`, `fa0e868` |
+| 5 | arquivos grandes nas worktrees de verificação, reparo e narração | `16d5d15` |
+| 6 | comandos e MCP por tipo de entrega; anexos binários nos jobs, no chat e no crítico | `5760853`, `17baa16` |
+| 7 | tipo `document` (Typst e Marp), `capataz new`, `docs/kinds.md`, skill | `5760853`, `d0e3dfa` |
+| 7 | correções da revisão final e do primeiro job real | `1c5014e` |
 
-Última verificação (fim da Fase 5): build, `dotnet test tests/Capataz.Tests` 3372 passaram / 12 pulados, 26 testes lentos
-da fase por filtro, `npm test` 614.
+Última verificação (22/12/2026, em `1c5014e`): build sem erros, `dotnet test tests/Capataz.Tests` 3419 passaram / 12 pulados,
+`npm test` 616. Os jobs reais estão em `docs/M-motion/relatorio.md`.
 
-## Próximo passo: levar os arquivos grandes às outras worktrees
+## Decisões da execução (fases 6 e 7)
 
-Hoje só a worktree da subtarefa recebe os arquivos grandes de uma pasta adotada
-(`Orchestration/TaskOrchestrator.cs:193-194`):
-
-```csharp
-if (FolderAdoption.IsAdopted(state.RepoPath))
-    WorktreeAssets.Sync(state.RepoPath, worktreePath, FolderAdoption.LargeFiles(state.RepoPath));
-```
-
-As outras worktrees não recebem, e um vídeo que usa um arquivo de entrada acima de `PlainFolders:MaxTrackedFileMb` (50 MB)
-provavelmente falha nelas. Onde elas são criadas:
-
-- verificação: `Verification/Verifier.cs:354` (ao lado do `WorktreeSetup.RunAsync`);
-- reparo: `Jobs/RepairEngine.cs:356` e `:504`;
-- integração: `Jobs/JobRunner/IntegrationMerger.cs:72`;
-- checagens, crítico visual e render final: a worktree de um commit em `Jobs/VerifierStageRunner.cs` (usada por
-  `CheckPipeline`, `VisualStep` e `FinalRender`);
-- narração: `Jobs/ContractPreparer.cs:75`;
-- sync da base: `Jobs/JobBaseSyncer.cs:161` (provavelmente não precisa: não roda o projeto).
-
-Sugestão: um método só, `WorktreeAssets.SyncAdopted(repo, worktree)`, que faz as duas linhas acima, chamado em cada ponto
-logo depois de a worktree existir. Um teste por caminho novo é demais; um para a verificação e um para o render final bastam.
-É pequeno o bastante para fazer direto, sem ondas.
+- A lista de comandos é por tipo (`Kinds:<Motion|Document>:CommandPolicy`), porque `Workers` é um dicionário. Só o `gemini` a
+  aplica; o `claude` fica sem comandos, pois um comando fora da lista não era negado no teste feito.
+- Um servidor MCP sem `Trusted` tira os comandos do worker e não é dado a worker com rede.
+- Anexos: o worker escreve `.capataz/anexos/copiar.txt` (`logo.png -> assets/logo.png`) e o Capataz copia antes do commit, já
+  que a maioria dos workers só grava texto. No chat, só o `claude` abre imagem e PDF.
+- Documento não tem estágio que meça o layout: termina sempre `unverified: true`.
+- `capataz new` não instala as skills do HyperFrames, que vão para a pasta pessoal e valem para todos os projetos.
+- Merge de integração, sync da base, checkout do lead e teste de reprodução não recebem os arquivos grandes.
 
 ## Pendências conhecidas
+
+Fases 6 e 7:
+- os comandos do Typst nunca rodaram: ele não está instalado nesta máquina (`winget install Typst.Typst`);
+- a interface web dos anexos (miniaturas, envio) não foi aberta para conferir;
+- dois envios com o mesmo nome no mesmo milissegundo colidem no nome guardado;
+- `RouteTelemetryTests.A_job_with_a_lead_two_subtasks_and_a_repair_has_four_routes` (lento, fora da suíte padrão) falha, e já
+  falhava em `16d5d15`. Não investigado.
 
 Fase 5:
 - link físico: um worker que edita um arquivo grande altera o original da pasta;
@@ -73,7 +70,3 @@ Fases anteriores:
 
 Os testes marcados `[Trait("Category", "Slow")]` (os que usam git real) só rodam com filtro explícito ou `-p:AllTests=true`;
 a suíte padrão os deixa de fora.
-
-## Depois
-
-Fases do plano completo que faltam: 6 (ferramentas e anexos), 7 (documentos e acabamento).

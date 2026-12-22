@@ -114,7 +114,7 @@ public static class WorkspaceAttachments
             return null;
         var sb = new StringBuilder();
         sb.AppendLine($"Files the user attached, in {Folder}/ of each worker's worktree. Git ignores that folder and nothing outside the "
-            + "worker sees it. For a file the delivery uses, write {Folder}/{CopyList} with one line per file, \"name -> path in the project\" "
+            + $"worker sees it. For a file the delivery uses, write {Folder}/{CopyList} with one line per file, \"name -> path in the project\" "
             + "(for example \"logo.png -> assets/logo.png\"), and reference it by that path: Capataz copies it when you finish.");
         foreach (var attachment in attachments)
             sb.AppendLine($"- {Folder}/{attachment.Name}");

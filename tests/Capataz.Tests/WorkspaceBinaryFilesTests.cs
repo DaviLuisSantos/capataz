@@ -151,6 +151,7 @@ public class WorkspaceBinaryFilesTests
         Assert.Equal(["logo.png", "logo-2.png"], attachments.Select(a => a.Name));
         Assert.All(attachments, a => Assert.True(File.Exists(Path.Combine(repo.Path, WorkspaceAttachments.Folder, a.Name))));
         Assert.Contains(".capataz/anexos/logo-2.png", WorkspaceAttachments.WorktreeNote(attachments));
+        Assert.Contains("write .capataz/anexos/copiar.txt with", WorkspaceAttachments.WorktreeNote(attachments));
         Assert.Equal(["assets/logo.png", "novo.txt"], commit!.Files.Order());
         Assert.Equal(PngBytes, await File.ReadAllBytesAsync(Path.Combine(repo.Path, "assets", "logo.png")));
         Assert.False(File.Exists(Path.Combine(repo.Path, "..", "fora.png")));

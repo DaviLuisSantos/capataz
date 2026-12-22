@@ -33,6 +33,22 @@ public class VisualFoldTests
         Assert.True(state.Unverified);
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public void Without_a_test_command_only_an_approved_review_that_counts_verifies(bool approved, bool visualUnverified, bool expected)
+    {
+        var state = JobProjection.Fold(
+        [
+            Event(1, JobEventTypes.JobCreated, new JobCreated("repo", "make it", null, null, [], "HEAD", "abc", false, Kind: "motion")),
+            Event(2, JobEventTypes.VisualFinished, new VisualFinished(new CriticReview(approved, "", [], "gemini", 1), Unverified: visualUnverified)),
+            Completed(3),
+        ], Start);
+
+        Assert.Equal(expected, state.Unverified);
+    }
+
     [Fact]
     public void A_code_job_with_a_test_command_is_still_verified()
     {

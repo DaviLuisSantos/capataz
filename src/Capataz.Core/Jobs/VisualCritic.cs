@@ -9,8 +9,8 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>
-/// Reviews the contact sheet of a delivery on the first configured provider that accepts images. A provider that fails
-/// or answers nonsense skips the review: it never approves and never fails the job.
+/// Reviews the contact sheet of a delivery on the first configured provider that accepts images; when it fails or answers
+/// nonsense, on the other one. With no answer the review is skipped: it never approves and never fails the job.
 /// </summary>
 public sealed class VisualCritic(
     TextCompletionRegistry completions,
@@ -47,29 +47,41 @@ public sealed class VisualCritic(
         required = new[] { "approved", "summary", "findings" },
     });
 
-    public (string Provider, string? Model)? Choose()
+    public (string Provider, string? Model)? Choose() => Candidates().Select(c => ((string, string?)?)c).FirstOrDefault();
+
+    private List<(string Provider, string? Model)> Candidates()
     {
         var o = options.Value.VisualCritic;
         if (!o.Enabled)
-            return null;
-
-        foreach (var name in new[] { o.Provider, o.FallbackProvider })
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                continue;
-            var provider = name.Trim().ToLowerInvariant();
-            if (completions.Find(provider) is { IsAvailable: true, AcceptsImages: true })
-                return (provider, string.IsNullOrWhiteSpace(o.Model) ? null : o.Model.Trim());
-        }
-        return null;
+            return [];
+        return new[] { o.Provider, o.FallbackProvider }
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim().ToLowerInvariant())
+            .Distinct()
+            .Where(name => completions.Find(name) is { IsAvailable: true, AcceptsImages: true })
+            .Select(name => (name, string.IsNullOrWhiteSpace(o.Model) ? null : o.Model.Trim()))
+            .ToList();
     }
 
     public async Task<VisualVerdict> ReviewAsync(VisualRequest request, CancellationToken ct)
     {
-        if (Choose() is not { } chosen || completions.Find(chosen.Provider) is not { } completion)
-            return new VisualVerdict(null, null, null, "no available provider takes images");
+        var candidates = Candidates();
+        VisualVerdict? first = null;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var (provider, model) = candidates[i];
+            // The configured model belongs to the provider asked first.
+            var verdict = await AskAsync(completions.Find(provider)!, provider, i == 0 ? model : null, request, ct).ConfigureAwait(false);
+            if (verdict.Review is not null)
+                return verdict;
+            first = first is null ? verdict : first with { Skipped = $"{first.Skipped}; {provider}: {verdict.Skipped}" };
+        }
+        return first ?? new VisualVerdict(null, null, null, "no available provider takes images");
+    }
 
-        var (provider, model) = chosen;
+    private async Task<VisualVerdict> AskAsync(
+        ITextCompletion completion, string provider, string? model, VisualRequest request, CancellationToken ct)
+    {
         try
         {
             var result = await completion.CompleteAsync(
