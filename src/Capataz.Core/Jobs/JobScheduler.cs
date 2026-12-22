@@ -24,6 +24,8 @@ public sealed record ScheduleResult(
 /// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
 /// A subtask that fails its build, or changes nothing without answering, is handed to the repair engine; if that fails
 /// too, the subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
+/// The subtask that owns the contract of a delivery only counts as succeeded once <see cref="ContractPreparer"/> ran on
+/// its branch, so the ones that depend on it start from what it committed.
 /// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(
@@ -46,7 +48,8 @@ public sealed class JobScheduler(
     IWorkspaceStore workspaces,
     DataPaths paths,
     IWorkerTaskList taskList,
-    IKindRegistry kinds)
+    IKindRegistry kinds,
+    ContractPreparer contract)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -518,6 +521,20 @@ public sealed class JobScheduler(
                 final = reviewed;
                 if (!final.Succeeded)
                     underlyingReason = reviewCause;
+            }
+            // Before the success is reported: the dependents merge the branch of the contract when they start.
+            if (final.Succeeded && request.ContractOwner && !job.Question && !ct.IsCancellationRequested)
+            {
+                var preparation = await contract.RunAsync(request.JobId, job, request.Branch, ct).ConfigureAwait(false);
+                if (preparation.Failure is { } failure)
+                {
+                    final = final with { Succeeded = false, Reason = failure };
+                    underlyingReason = failure;
+                }
+                else if (preparation.Commit is { } commit)
+                {
+                    final = final with { Commit = commit, NoChanges = false };
+                }
             }
             // A subtask that even the repair could not fix needs a human: the job says so, so that it can be resumed.
             return new Attempt(

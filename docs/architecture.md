@@ -36,8 +36,20 @@ Quem usa é o crítico visual (`IVisualCritic`, em `Jobs`; ver `docs/jobs.md`).
 duas interfaces, trocadas por falsos nos testes:
 
 - `IStageRunner`: roda um estágio numa worktree limpa do commit e lê arquivos dele (`VerifierStageRunner`).
-- `ICommandRunner`: chama um programa com argumentos, sem shell; é por ela que `Media` usa `ffprobe` e `ffmpeg`
-  (`ProcessCommandRunner`).
+- `ICommandRunner`: chama um programa com argumentos, sem shell; é por ela que `Media` usa `ffprobe` e `ffmpeg` e que
+  `ContractPreparer`, em `Jobs`, chama a narração (`ProcessCommandRunner`).
+
+# Onde as regras do tipo viajam
+
+`Kinds` declara (`KindDefinition`) e `Jobs` leva; `Contracts` e `Events` recebem só tipos primitivos.
+
+- `LeadRules`: `LeadCaller` põe em `LeadRequest.KindRules`; `LeadPrompt` escreve depois do pedido. O prefixo estável do
+  prompt não muda com o tipo.
+- `WorkerRules`, `ContractFiles` e `ContractOwner`: `JobScheduler` põe em `SubtaskRunRequest`; `SubtaskPrompt` escreve as
+  regras, e `QueuedSubtaskRunner` copia os arquivos do contrato e o dono para `task.created`, de onde o
+  `TaskOrchestrator` os lê para a guarda do contrato (`ContractGuard`).
+- `RequiresContract`: `PlanValidator` exige a subtarefa de contrato, e o `JobScheduler` roda o `ContractPreparer` na
+  branch dela antes de dar o sucesso, para as dependentes começarem do commit preparado.
 
 # Dependências nos construtores
 

@@ -116,7 +116,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
 
 The narration of a repository goes in its `.capataz.json`: `"narration": { "voice": "...", "language": "..." }`, both
-optional.
+optional. The language defaults to `pt-br`; the voice, to `pf_dora` for Portuguese and `af_heart` otherwise.
 
 ## Visual critic
 

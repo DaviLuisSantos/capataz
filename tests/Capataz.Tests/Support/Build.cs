@@ -102,6 +102,15 @@ internal static class Build
             ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, repair, options);
     }
 
+    public static ContractPreparer ContractPreparer(
+        WorktreeManager worktrees,
+        IEventStore store,
+        DataPaths paths,
+        ICommandRunner? commands = null,
+        IOptions<CapatazOptions>? options = null) =>
+        new(worktrees, commands ?? new ProcessCommandRunner(), StageRunner(worktrees, paths), store, paths,
+            options ?? Options.Create(new CapatazOptions()));
+
     public static JobScheduler JobScheduler(
         ISubtaskRunner runner,
         IEventStore store,
@@ -122,7 +131,8 @@ internal static class Build
         IWorkspaceStore? workspaces = null,
         DataPaths? paths = null,
         IWorkerTaskList? taskList = null,
-        IKindRegistry? kinds = null) =>
+        IKindRegistry? kinds = null,
+        ContractPreparer? contract = null) =>
         new(
             runner: runner,
             store: store,
@@ -143,7 +153,8 @@ internal static class Build
             workspaces: workspaces!,
             paths: paths!,
             taskList: taskList ?? new JobTaskList(paths!, store),
-            kinds: kinds ?? new KindRegistry());
+            kinds: kinds ?? new KindRegistry(),
+            contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!));
 
     public static JobRunner JobRunner(
         ILead lead,

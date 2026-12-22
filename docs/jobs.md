@@ -263,6 +263,37 @@ A job request takes a `kind` (`code`, the default, `motion` or `document`): `--k
 file the job stored (name, role, type and size); `--save <dir>` also downloads the `final` ones into that folder.
 `capataz_get_job` lists them too (name, role, type, size and id).
 
+## Planning by kind
+
+A kind can carry its own rules (`motion` does; `code` has none, and its prompts and plan cache key stay as they are). The
+lead gets the kind's rules right after the request, and each worker gets its own rules before the final instruction of its
+prompt. The plan cache is keyed by the kind too, so plans of different kinds are never reused for each other.
+
+**Contract first.** The contract of a `motion` job is `DESIGN.md`, `timeline.json`, `**/*.motion.json` and
+`narration/**`. The first subtask writes it and then comes one subtask per scene. The plan validator rejects an atomic
+plan, a plan in which no subtask or more than one lists a contract file, and a contract subtask with `dependsOn`; it makes
+every other subtask depend on the contract one. Such a plan is not streamed: nothing starts before the whole plan is
+accepted.
+
+**Contract protection.** The other subtasks are told not to edit the contract. A change one of them makes to a contract
+file is undone in its commit (`contract.guarded` lists the paths); deleting or renaming one fails the subtask. The guard
+does not cover the partial commit of a worker that runs out of time, nor the repair of the integration branch.
+
+**Narration first.** When the contract subtask succeeds and its branch has `narration/script.md` and a draft
+`timeline.json` (scenes with `anchors`, no `start` or `duration`), Capataz narrates the script, aligns the words
+(`hyperframes tts` and `transcribe`), writes the measured times into `timeline.json` and commits on that branch
+(`contract.prepared`). The subtasks that depend on it start only afterwards, from that commit. A command that fails or
+times out, or a sentence that is not found in the audio, fails the contract subtask with a `narration: ...` reason and the
+ones that depend on it are skipped, without a repair. A draft timeline has no check stage yet. Voice and language come from
+`narration` in `.capataz.json`. A repository that ignores `*.wav` leaves `narration/voice.wav` out of the commit.
+
+With `skipPlan` the single subtask owns the contract and everything else: the narration is bound after the scenes are
+already written.
+
+A resumed job that redoes the contract subtask narrates again: what says the work is done is the bound timeline on the
+branch. A server that stops while the narration runs is not covered: on resume the contract subtask is kept as it was
+and the scenes start from the draft timeline.
+
 ## Check stages
 
 A kind can ask for stages beyond the job's test command. A `code` job has none: it runs no stage and writes no `check.*`

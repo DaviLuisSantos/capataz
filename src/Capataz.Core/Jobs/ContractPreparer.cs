@@ -32,9 +32,9 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
     public async Task<ContractPreparation> RunAsync(string jobId, JobCreated job, string branch, CancellationToken ct)
     {
         if (!new KindRegistry().Resolve(JobKinds.Normalize(job.Kind), null).RequiresContract) return Nothing;
-        if ((await store.ReadJobAsync(jobId, ct: ct).ConfigureAwait(false)).Any(e => e.Type == JobEventTypes.ContractPrepared))
-            return Nothing;
 
+        // What says the work is done is the timeline on the branch, not the log: a resumed job may redo the contract
+        // subtask, and its new draft has to be bound again.
         var tip = await worktrees.ResolveCommitAsync(job.RepoPath, branch, ct).ConfigureAwait(false);
         if (tip is null) return Failed($"the branch {branch} does not exist");
 

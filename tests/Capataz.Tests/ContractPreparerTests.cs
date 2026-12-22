@@ -96,16 +96,16 @@ public sealed class ContractPreparerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_job_already_prepared_is_not_prepared_again()
+    public async Task A_timeline_already_bound_is_not_bound_again()
     {
         await CreateContractAsync();
-        await _store.AppendAsync("job-1", JobEventTypes.ContractPrepared, new ContractPrepared(2, 2, _repo.InitialCommit),
-            new EventScope("job-1", null));
+        Assert.NotNull((await PrepareAsync("job-1")).Commit);
+        var ran = _narrator.Commands.Count;
 
-        var preparation = await PrepareAsync("job-1");
+        var again = await PrepareAsync("job-1");
 
-        Assert.Equal(new ContractPreparation(null, null), preparation);
-        Assert.Empty(_narrator.Commands);
+        Assert.Equal(new ContractPreparation(null, null), again);
+        Assert.Equal(ran, _narrator.Commands.Count);
     }
 
     private Task<ContractPreparation> PrepareAsync(string jobId)
