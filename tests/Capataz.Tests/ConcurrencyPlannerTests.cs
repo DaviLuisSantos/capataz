@@ -95,4 +95,8 @@ public class ConcurrencyPlannerTests
         Assert.NotNull(bytes);
         Assert.True(bytes > 0);
     }
+
+    [Fact]
+    public void Decide_never_goes_above_the_configured_limit()
+        => Assert.Equal(3, ConcurrencyPlanner.Decide(3, true, 64L * 1024 * 1024 * 1024, 2048, 768));
 }
