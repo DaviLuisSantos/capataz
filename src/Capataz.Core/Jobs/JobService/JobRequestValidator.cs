@@ -1,5 +1,6 @@
 using System.Globalization;
 using Capataz.Core.Approvals;
+using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
@@ -233,6 +234,8 @@ internal sealed class JobRequestValidator(
             }
         }
 
+        var kind = await ResolveKindAsync(request, previous, repoRoot, isChat, Error, ct).ConfigureAwait(false);
+
         if (errors.Count > 0)
             throw new JobValidationException(errors);
 
@@ -242,7 +245,55 @@ internal sealed class JobRequestValidator(
 
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
             workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin,
-            request.McpServers ?? workspaceDetail?.Workspace.McpServers);
+            request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind);
+    }
+
+    /// <summary>
+    /// The kind of the job: the request, else the thread, else the repository's <c>.capataz.json</c>, else code. A chat or
+    /// a question delivers nothing: naming another kind for one is an error, and an inherited one does not apply.
+    /// </summary>
+    private async Task<string> ResolveKindAsync(CreateJobRequest request, JobState? previous, string? repoRoot, bool isChat,
+        Action<string, string> error, CancellationToken ct)
+    {
+        var answers = isChat || request.Question == true;
+        if (!string.IsNullOrWhiteSpace(request.Kind))
+        {
+            if (!JobKinds.IsKnown(request.Kind))
+                error("kind", $"Unknown kind '{request.Kind}'.");
+            else if (answers && JobKinds.Normalize(request.Kind) != JobKinds.Code)
+                error("kind", "A chat or a question cannot have a kind other than code.");
+            return JobKinds.Normalize(request.Kind);
+        }
+
+        if (answers)
+            return JobKinds.Code;
+
+        if (previous is not null)
+        {
+            // A question asked in the middle of a thread has no kind of its own: the one before it still holds.
+            var source = previous;
+            var seen = new HashSet<string>(StringComparer.Ordinal) { source.Id };
+            while (source.Question && source.Kind == JobKinds.Code && !string.IsNullOrWhiteSpace(source.ContinuesFrom)
+                && seen.Add(source.ContinuesFrom.Trim())
+                && await queries.GetAsync(source.ContinuesFrom.Trim(), ct).ConfigureAwait(false) is { } parent)
+                source = parent;
+            return source.Kind;
+        }
+
+        if (string.IsNullOrWhiteSpace(repoRoot))
+            return JobKinds.Code;
+        string? configured = null;
+        try
+        {
+            configured = RepoConfig.Load(repoRoot)?.Kind;
+        }
+        catch (InvalidDataException)
+        {
+            // An invalid file is reported by the steps that need its commands.
+        }
+        if (!JobKinds.IsKnown(configured))
+            error("kind", $"Unknown kind '{configured}' in {RepoConfig.FileName}.");
+        return JobKinds.Normalize(configured);
     }
 
     /// <summary>The integration branch a continuation of <paramref name="previous"/> builds on, if it builds on one.</summary>

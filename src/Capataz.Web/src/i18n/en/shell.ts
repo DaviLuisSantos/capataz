@@ -268,6 +268,7 @@ export default {
   'shell.sidePanel.context': 'Context',
   'shell.sidePanel.team': 'Team',
   'shell.sidePanel.doc': 'Document',
+  'shell.sidePanel.preview': 'Preview',
   'shell.sidePanel.closeUnsaved': 'Close the document without saving? Unsaved edits are lost.',
   'shell.sidePanel.closeUnsavedOk': 'Close without saving',
   'shell.sidePanel.resize': 'Resize panel',

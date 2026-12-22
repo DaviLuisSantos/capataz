@@ -4,7 +4,7 @@ import { locale, t, tn } from './i18n';
 import {
   CMDS, activeProject, checkPending, checkRemote, drafts, ensureProject, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
-  addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
+  getPaneKind, setPaneKind, addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
 import { ATTACH_EXT } from './messageDocs';
 import { parseInput, sessionCommands } from './commands';
@@ -13,6 +13,7 @@ import { workspaces, threadMetaMap, openWorkspaceHub, uploadWorkspaceFile } from
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
+import { KINDS, type Kind } from './panel/previewState';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
 
@@ -447,6 +448,12 @@ export function Composer({
               <Icon name="wrench" size={12} /> {name}
             </button>
           ))}
+          {!isChat && mode !== 'read' && (
+            <Choice<Kind> label={t('job.kind.label')} value={getPaneKind(k)} onChange={(v) => setPaneKind(k, v)}
+              title={t('job.kind.title')}
+              className={getPaneKind(k) === 'code' ? undefined : 'on'}
+              options={KINDS.map((id) => [id, t(`job.kind.${id}`)] as const)} />
+          )}
           {!isChat && info && !info.isRepo && <span class="pill bad">{t('session.composer.notRepo')}</span>}
           {!isChat && onOptions && (
             <button type="button" class={`pill select${optionsOn ? ' on' : ''}`} aria-expanded={moreOpen}

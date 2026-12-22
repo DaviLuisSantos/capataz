@@ -8,6 +8,8 @@ import { ContextTab } from './panel/ContextTab';
 import { DecisionsTab } from './panel/DecisionsTab';
 import { DiffTab, lastDelivered } from './panel/DiffTab';
 import { DocTab } from './panel/DocTab';
+import { PreviewTab } from './panel/PreviewTab';
+import { artifacts } from './panel/previewState';
 import { TeamTab } from './panel/TeamTab';
 import { activeDiff, dialog, focused, inspectorWidth, jobData, sessionFolder, setInspectorWidth } from './store';
 import type { Thread } from './types';
@@ -20,6 +22,7 @@ const TABS: Record<PanelTab, { label: string; body: (p: Props & { state: PanelSt
   context: { label: tr('shell.sidePanel.context'), body: ContextTab },
   team: { label: tr('shell.sidePanel.team'), body: TeamTab },
   doc: { label: tr('shell.sidePanel.doc'), body: DocTab },
+  preview: { label: tr('shell.sidePanel.preview'), body: PreviewTab },
 };
 
 interface Props { k: string; thread: Thread | null; workspaceId: string | null }
@@ -42,6 +45,7 @@ export function SidePanel({ k, thread, workspaceId }: Props) {
     hasWorkspace: !!workspaceId || !!sessionFolder(k),
     subtasks: job ? Math.max(job.subtasks.length, job.plan?.subtasks.length ?? 0) : 0,
     hasDoc: !!docs.value[k],
+    hasArtifacts: !!(jobId && artifacts.value[jobId]?.length),
   });
   if (!tabs.length) return null;
   const tab = tabs.includes(state.tab) ? state.tab : tabs[0];

@@ -5,6 +5,7 @@ import { postJson } from '../api';
 import { dur, routeFor, unique, usd4, workerShort } from '../fmt';
 import { t, tn } from '../i18n';
 import { suggestTitle } from '../messageDocs';
+import { kindBody } from '../panel/previewState';
 import {
   announce, canContinue, dialog, ensureJob, ensureProject, jobData, liveSummary, loadExtra, openSession, refreshJob,
   refreshJobs, threadOfJob, workers,
@@ -42,6 +43,7 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
   const body: Record<string, unknown> = { prompt, chat, origin: { channel: 'ui' } };
   // The new request keeps the kind of the original one.
   if (!chat) {
+    Object.assign(body, kindBody((job as JobState & { kind?: string }).kind));
     if (job.question) body.question = true;
     else if (job.status === 'planned') Object.assign(body, { planOnly: true, skipPlan: false });
     else body.question = false;

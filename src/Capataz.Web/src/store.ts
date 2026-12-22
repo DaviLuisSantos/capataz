@@ -9,6 +9,8 @@ import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
   parseView, startsRun,
 } from './activity';
+import { openPanel, panels } from './panel';
+import { artifacts, kindBody, loadArtifacts, type Kind } from './panel/previewState';
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
 import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
@@ -480,6 +482,7 @@ const TYPES = [
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'memory.injected', 'memory.feedback', 'memory.consolidated',
   'job.remote_behind', 'task.warm_repair',
+  'artifact.stored', 'artifact.pruned',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 
@@ -674,6 +677,7 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   st.seen.add(f.id);
   const ev: JobEvent = { id: f.id, type, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} };
   const line = describeEvent(ev);
+  if (type === 'artifact.stored' || type === 'artifact.pruned') onArtifact(id, ev);
   patchJob(id, (d) => ({
     ...d, events: [...d.events, ev],
     marks: line && !isCheckEvent(type) ? mergeMarks(d.marks, [line]) : d.marks,
@@ -689,6 +693,18 @@ function onFrame(id: string, type: string, e: MessageEvent) {
     st.ended = true;
     st.es?.close();
   }
+}
+
+/** A file was stored or removed: reads the list again; the first final of a running job opens the preview. */
+function onArtifact(id: string, ev: JobEvent) {
+  const first = ev.type === 'artifact.stored' && (ev.payload as { role?: string }).role === 'final'
+    && !jobData.value[id]?.j?.isTerminal && !artifacts.value[id]?.some((a) => a.role === 'final');
+  void loadArtifacts(id);
+  const thread = threadOfJob.value.get(id);
+  const k = thread?.rootId ?? id;
+  if (!first || !panes.value.includes(k) || panels.value[k]) return;
+  const older = thread && thread.jobs.at(-1)?.id !== id;
+  openPanel(k, older ? { tab: 'preview', jobId: id } : { tab: 'preview' });
 }
 
 const lastSeen = (st: Stream) => st.seen.size ? Math.max(...st.seen) : 0;
@@ -742,6 +758,7 @@ function closeStream(id: string) {
 /** Loads the job and follows it live; a job that already ended gets no stream at all. */
 export async function ensureJob(id: string) {
   if (!jobData.value[id]?.j) await refreshJob(id);
+  if (!artifacts.value[id]) void loadArtifacts(id);
   if (jobData.value[id]?.j?.isTerminal) return;
   openStream(id);
 }
@@ -1374,7 +1391,7 @@ export function setPlan(v: PlanChoice) { planChoice.value = v; lsSet('capataz.pl
 export const workerChoice = signal<WorkerChoice>(lsGet('capataz.worker') || 'auto');
 export function setWorker(v: WorkerChoice) { workerChoice.value = v; lsSet('capataz.worker', v); }
 
-export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice; options?: RequestOptions }
+export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: WorkerChoice; options?: RequestOptions; kind?: Kind }
 export const panePrefs = signal<Record<string, PanePref>>({});
 /** An old conversation (its last request a chat) and a draft of a project declared as chat open with the lock on. */
 function defaultPaneMode(k: string): ModeChoice {
@@ -1400,6 +1417,12 @@ export const setPaneTurn = (k: string, turn: TurnMode) => {
 export const getPaneWorker = (k: string): WorkerChoice => panePrefs.value[k]?.worker ?? workerChoice.value;
 export const setPaneWorker = (k: string, worker: WorkerChoice) => {
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], worker } };
+};
+
+/** The kind of delivery asked for in a session with a folder. */
+export const getPaneKind = (k: string): Kind => panePrefs.value[k]?.kind ?? 'code';
+export const setPaneKind = (k: string, kind: Kind) => {
+  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], kind } };
 };
 
 export const getPaneOptions = (k: string): RequestOptions => panePrefs.value[k]?.options ?? {};
@@ -1580,6 +1603,7 @@ export async function sendPrompt(
     ? { prompt, chat: false, origin: { channel: 'ui' }, ...turnBody(mode, plan, race) }
     : { prompt, chat: true, origin: { channel: 'ui' } };
   if (review) body.review = true;
+  if (folder && !read) Object.assign(body, kindBody(getPaneKind(key)));
   // The workers see what is not committed in the folder; merging the result leaves it uncommitted.
   if (folder && !read) body.includeUncommitted = true;
   if (race) body.race = race;

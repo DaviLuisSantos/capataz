@@ -203,6 +203,8 @@ internal sealed class JobPreparer(
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
+        // A request that names a kind other than code asks for a delivery: like one that says it is a change.
+        var declaredChange = request.Question == false || JobKinds.Normalize(request.Kind) != JobKinds.Code;
         if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
@@ -239,13 +241,13 @@ internal sealed class JobPreparer(
                 route = route with { Worker = first.Name, Model = null, Effort = null };
             // Routers answer "question" when in doubt; a plain order to change must not end read-only with nothing done.
             // A request that says it is a change settles it, so the cheap-worker rule applies to it like to any routed change.
-            if (route.Question && (request.Question == false || (request.Question is null && ChangeOrder.IsClear(request.Prompt))))
+            if (route.Question && (declaredChange || (request.Question is null && ChangeOrder.IsClear(request.Prompt))))
                 route = ClaudeRouter.WithPlanForCheapWorker(
                     route with { Question = false }, settings.Router, catalog.Get(route.Worker), planTrial, cheapSkipSignals);
         }
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
-        var question = chat || (!racing && (request.Question ?? (askedSkipPlan != false && route?.Question == true)));
+        var question = chat || (!racing && (request.Question ?? (!declaredChange && askedSkipPlan != false && route?.Question == true)));
 
         // Without a router, the classifier skips planning for small single-action requests (and then also retries them
         // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
@@ -433,7 +435,8 @@ internal sealed class JobPreparer(
             Chat: chat,
             McpServers: request.McpServers,
             Origin: validated.Origin,
-            ReviewOff: request.Review == false);
+            ReviewOff: request.Review == false,
+            Kind: question || validated.Kind == JobKinds.Code ? null : validated.Kind);
     }
 
     /// <summary>

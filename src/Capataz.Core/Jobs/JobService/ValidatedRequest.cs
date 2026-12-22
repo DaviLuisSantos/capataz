@@ -21,4 +21,5 @@ namespace Capataz.Core.Jobs;
         bool FolderChanged = false,
         bool FromCheckout = false,
         JobOrigin? Origin = null,
-        IReadOnlyList<string>? McpServers = null);
+        IReadOnlyList<string>? McpServers = null,
+        string Kind = JobKinds.Code);

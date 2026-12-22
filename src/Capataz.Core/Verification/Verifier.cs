@@ -85,6 +85,11 @@ public sealed class Verifier(WorktreeManager worktrees)
 
     private static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
+    /// <param name="afterRun">
+    /// Called with the worktree path once the command ran, passed or not, while its files are still there (before the slot
+    /// is reused or the worktree removed). What it throws is reported through <paramref name="onOutput"/> and does not
+    /// change the result.
+    /// </param>
     public Task<VerificationResult> VerifyAsync(
         string repo,
         string commit,
@@ -93,8 +98,9 @@ public sealed class Verifier(WorktreeManager worktrees)
         TimeSpan timeout,
         Func<OutputLine, ValueTask> onOutput,
         CancellationToken cancellationToken,
-        TestOverlay? overlay = null)
-        => RunAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly: false, cancellationToken);
+        TestOverlay? overlay = null,
+        Func<string, CancellationToken, Task>? afterRun = null)
+        => RunAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly: false, afterRun, cancellationToken);
 
     /// <summary>
     /// Only the preparation <see cref="VerifyAsync"/> makes before the command: worktree setup, dependency install and
@@ -103,22 +109,23 @@ public sealed class Verifier(WorktreeManager worktrees)
     /// </summary>
     public Task<VerificationResult> InstallAsync(
         string repo, string commit, string verifyPath, string command, TimeSpan timeout, CancellationToken cancellationToken)
-        => RunAsync(repo, commit, verifyPath, command, timeout, _ => ValueTask.CompletedTask, overlay: null, installOnly: true, cancellationToken);
+        => RunAsync(repo, commit, verifyPath, command, timeout, _ => ValueTask.CompletedTask, overlay: null, installOnly: true, afterRun: null, cancellationToken);
 
     private async Task<VerificationResult> RunAsync(
         string repo, string commit, string verifyPath, string command, TimeSpan timeout,
-        Func<OutputLine, ValueTask> onOutput, TestOverlay? overlay, bool installOnly, CancellationToken cancellationToken)
+        Func<OutputLine, ValueTask> onOutput, TestOverlay? overlay, bool installOnly,
+        Func<string, CancellationToken, Task>? afterRun, CancellationToken cancellationToken)
     {
         if (WarmPool)
-            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
+            return await VerifyPooledAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, afterRun, cancellationToken).ConfigureAwait(false);
 
         var gate = Gate;
         if (gate is null)
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, afterRun, cancellationToken).ConfigureAwait(false);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, cancellationToken).ConfigureAwait(false);
+            return await VerifyCoreAsync(repo, commit, verifyPath, command, timeout, onOutput, overlay, installOnly, afterRun, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -200,6 +207,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         Func<OutputLine, ValueTask> onOutput,
         TestOverlay? overlay,
         bool installOnly,
+        Func<string, CancellationToken, Task>? afterRun,
         CancellationToken cancellationToken)
     {
         if (Directory.Exists(verifyPath))
@@ -207,7 +215,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         await worktrees.CreateDetachedWorktreeAsync(repo, verifyPath, commit, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, overlay, installOnly, cancellationToken).ConfigureAwait(false);
+            return await RunInWorktreeAsync(repo, verifyPath, command, timeout, onOutput, pooled: false, overlay, installOnly, afterRun, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -224,6 +232,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         Func<OutputLine, ValueTask> onOutput,
         TestOverlay? overlay,
         bool installOnly,
+        Func<string, CancellationToken, Task>? afterRun,
         CancellationToken cancellationToken)
     {
         var repoHash = RepoHash(repo);
@@ -242,7 +251,7 @@ public sealed class Verifier(WorktreeManager worktrees)
                 await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, overlay, installOnly, cancellationToken).ConfigureAwait(false);
+                return await RunInWorktreeAsync(repo, slotPath, command, timeout, onOutput, pooled: true, overlay, installOnly, afterRun, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -299,6 +308,7 @@ public sealed class Verifier(WorktreeManager worktrees)
         bool pooled,
         TestOverlay? overlay,
         bool installOnly,
+        Func<string, CancellationToken, Task>? afterRun,
         CancellationToken cancellationToken)
     {
         var tail = new Queue<string>();
@@ -452,7 +462,19 @@ public sealed class Verifier(WorktreeManager worktrees)
         var result = await RunAsync(command, workdir).ConfigureAwait(false);
 
         var passed = !result.TimedOut && !result.Cancelled && result.ExitCode == 0;
-        return new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, Output(passed));
+        var verification = new VerificationResult(passed, result.ExitCode, result.TimedOut, result.Cancelled, installTime + result.Duration, Output(passed));
+        if (afterRun is not null)
+        {
+            try
+            {
+                await afterRun(workdir, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                await onOutput(new OutputLine(OutputStream.StdErr, $"The step after the command failed: {ex.Message}")).ConfigureAwait(false);
+            }
+        }
+        return verification;
     }
 
     /// <summary>The slots of one repository: at most <c>max</c> at once, or as many as asked when <c>max</c> is 0.</summary>
