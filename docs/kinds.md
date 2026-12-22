@@ -1,0 +1,92 @@
+# Delivery kinds
+
+A kind says what a job delivers and how that is checked: `code` (the default), `motion` (a video made with code) or
+`document` (a PDF). The order of the request is: `kind` of the job, the job it continues, `kind` in `.capataz.json`, `code`.
+
+## Starting a project
+
+```
+capataz new motion <folder> [--engine hyperframes|remotion]
+capataz new document <folder> [--engine typst|marp]
+```
+
+The folder must be missing or empty. The command runs the engine's own scaffold (video only), writes `.capataz.json`, the
+models of the contract (video) or an entry file (document) and `.gitignore`, and makes the first commit. It needs no server.
+The name of a video folder takes lowercase letters, digits, dots, hyphens and underscores.
+
+It does not install the engine's agent skills: HyperFrames puts them in the user's own folders, where every project sees
+them. To install them yourself: `npx hyperframes skills update`, or `npx remotion skills add` in the project.
+
+| Engine | Needs | Note |
+|---|---|---|
+| `hyperframes` | Node.js, `ffmpeg`, `ffprobe` | the only one with an audit of the layout |
+| `remotion` | Node.js, `ffmpeg`, `ffprobe` | free for teams of up to 3; larger companies need a license |
+| `typst` | `typst` (`winget install Typst.Typst`), Node.js | reports, letters, papers |
+| `marp` | Node.js and a Chrome, Edge or Firefox | slides; the CLI is fetched by `npx` |
+
+## The flow
+
+1. **Contract.** The first subtask writes what the others share (`DESIGN.md`, `timeline.json`, the theme); no other subtask
+   may change it. A document needs one only when the plan has more than one subtask.
+2. **Narration** (video, when the contract has a script): the voice is made and measured, and sets the times of the scenes.
+3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
+4. **`integration` stages** on the merged commit; blocking findings go to a repair.
+5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as
+   reference.
+6. **`final` stages**: the render, kept as the `final` file of the job.
+
+`testCommand` is optional in `motion` and `document`: the stages do the checking. The details of each step are in
+[jobs.md](jobs.md).
+
+## Stages of each engine
+
+| Engine | `subtask` | `integration` | `final` |
+|---|---|---|---|
+| `hyperframes` | `lint` | `geometry`, `stills` | `render` |
+| `remotion` | `lint` | `stills` | `render` |
+| `typst`, `marp` | | `compile`, `pages` | `render` |
+
+Only `geometry` measures the layout. Without it (Remotion and documents) nobody but a model looked at the result, so the job
+ends with `unverified: true` and is not merged automatically.
+
+The entry file of a document is in the root: `main.typ`, or the only `*.typ` besides `theme.typ`; `main.md`, or the only
+`*.md` whose front matter has `marp: true`. With `engine` in `.capataz.json`, only that engine is tried. With no entry file,
+or more than one and none named `main`, a blocking `setup` stage says so. Marp loads `theme.css` when the root has one.
+
+## What `.capataz.json` may say
+
+| Field | Meaning |
+|---|---|
+| `kind` | The kind of the jobs of this repository. |
+| `engine` | `hyperframes`, `remotion`, `typst` or `marp`. |
+| `outputs` | `[{ "glob": "out/*.mp4", "role": "final" }]`: replaces the outputs of the kind. |
+| `narration` | `{ "voice": "...", "language": "..." }`. |
+
+Commands and MCP servers of the workers are set per kind in the server's configuration
+([config.md](config.md#tools-by-kind-of-delivery-kinds)).
+
+## Reading the result
+
+The Preview tab of a job shows the final file on top and the stills or pages below, by scene and time; a file with more
+than one round has a version selector. `capataz artifacts <jobId> --save <folder>` downloads the final files, and
+`capataz_get_job` lists them with the findings. The diff alone does not show how the result looks.
+
+## Adding a kind
+
+1. Name: a constant in `Contracts/JobKinds.cs`, and the choices in `Cli/McpTools.cs` and in the composer of the web.
+2. Definition: a `<Name>Kind.cs` in `src/Capataz.Core/Kinds/` with a `KindDefinition`, and its line in `KindRegistry`.
+   - `LeadRules` go in the lead's prompt; `WorkerRules` in every worker's.
+   - `ContractFiles`, with `RequiresContract` (always) or `ContractWhenSplit` (more than one subtask).
+   - `Outputs`: globs inside the repository, each with a role (`final`, `preview`, `intermediate`).
+   - `Checks`: fixed stages. When they depend on the files of the commit, build them in `KindStageSource` instead.
+   - `VisualRubric`: binary criteria for the visual critic; null = no visual review.
+3. Tools: options in `Options/KindOptions.cs`, `ConfigSchema` and the web labels.
+4. `Kinds` must not depend on `Jobs`, `Workers` or `Budget` (`ArchitectureTests`).
+
+## Adding an engine
+
+1. A class in `src/Capataz.Core/Kinds/Engines/`: `IMotionEngine` for video, `IDocumentEngine` for documents. A stage is a
+   shell command; every name that comes from the repository is validated before it enters one.
+2. Detection: `EngineDetector` (video) or `DocumentEngines.DetectAsync` (documents).
+3. The scaffold and the name in `src/Capataz.Cli/NewProject.cs`.
+4. One test of the commands and one of the detection.

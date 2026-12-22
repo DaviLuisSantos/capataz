@@ -225,6 +225,7 @@ The rest of this document moved to `docs/`, by subject:
 - [Configuration layers and provider detection](docs/config.md)
 - [Settings table and data directory](docs/settings.md)
 - [Remote access, HTTP API, SSE and event model](docs/api.md)
+- [Delivery kinds: videos and documents, `capataz new`](docs/kinds.md)
 - [Jobs: lead, subtasks, integration, verification and repair (M2a, M2b)](docs/jobs.md)
 - [CLI, Web UI, budget, workspaces, router and question mode (M3)](docs/cli-ui-budget.md)
 - [Worker catalog, routes, advisor and direct answer (M6)](docs/workers-routes-advisor.md)

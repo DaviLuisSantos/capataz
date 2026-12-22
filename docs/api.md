@@ -117,6 +117,9 @@ Files attached to a workspace as context items, stored under `<data>/workspace-f
 | `PUT` | `/workspaces/{id}/files/{itemId}` | Body `{ content, expectedHash }`; `200 { id, label, hash }`, `409` when the file changed, `404` for missing items |
 | `DELETE` | `/workspaces/{id}/context/{itemId}` | `204`; deleting a file item also removes its file from disk |
 
+A job of the workspace finds the binary files and the `.svg` in `.capataz/anexos/` of each worker's worktree, a folder git
+ignores, and the lead and the workers are told their names; a question or a chat answered by `claude` reads them where they are.
+
 Text extensions: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.xml`, `.sql`, `.cs`, `.ts`, `.js`, `.py`, `.svg`.
 Binary extensions: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`, `.wav`, `.mp3`, `.m4a`, `.ogg`, `.mp4`, `.webm`, `.ttf`, `.otf`, `.woff2`.
 A binary upload must match the media type sniffed from its first bytes (for example, an `.mp4` whose brand is QuickTime is

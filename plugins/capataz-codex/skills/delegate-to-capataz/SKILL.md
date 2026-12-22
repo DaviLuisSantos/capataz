@@ -47,6 +47,18 @@ The worker does not see this conversation. The prompt must stand alone:
   `any: true` it returns when the first one ends.
 - Jobs touching the same files conflict at merge: chain them with `continuesFrom` instead.
 
+## Videos and documents
+
+- Pass `kind: "motion"` for a video made with code (HyperFrames or Remotion) or `kind: "document"` for a PDF (Typst or Marp);
+  leave it out for everything else. A new project starts with `capataz new motion|document <folder>`.
+- `testCommand` is optional there: the stages of the kind compile, render and check the result.
+- Say what the piece is for, its length or number of pages, format, language and what it has to show; attach nothing to the
+  prompt that is not a file of the repository or of the project.
+- Read the result in `capataz_get_job`: the delivered files and the findings of the checks. The diff does not show how it
+  looks. These jobs often end `unverified: true` because only a model looked at them: open the final file
+  (`capataz artifacts <jobId> --save <folder>`) before merging.
+- Remotion is free for teams of up to 3; larger companies need a license.
+
 ## Before merging
 
 - Never merge a job marked `unverified: true` without running its test locally first.

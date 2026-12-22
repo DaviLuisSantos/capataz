@@ -297,11 +297,12 @@ the job is not merged and is left for you.
 A job request takes a `kind` (`code`, the default, `motion` or `document`): `--kind` in `capataz run`, the `kind` argument of
 `capataz_create_job` and of each item of `capataz_create_batch`. `capataz artifacts <jobId>` lists the latest version of each
 file the job stored (name, role, type and size); `--save <dir>` also downloads the `final` ones into that folder.
-`capataz_get_job` lists them too (name, role, type, size and id).
+`capataz_get_job` lists them too (name, role, type, size and id). What each kind asks for, its engines and `capataz new` are in
+[kinds.md](kinds.md).
 
 ## Planning by kind
 
-A kind can carry its own rules (`motion` does; `code` has none, and its prompts and plan cache key stay as they are). The
+A kind can carry its own rules (`motion` and `document` do; `code` has none, and its prompts and plan cache key stay as they are). The
 lead gets the kind's rules right after the request, and each worker gets its own rules before the final instruction of its
 prompt. The plan cache is keyed by the kind too, so plans of different kinds are never reused for each other.
 
@@ -337,7 +338,8 @@ A kind can ask for stages beyond the job's test command. A `code` job has none: 
 event. A `motion` job takes its stages from the engine (`engine` in `.capataz.json`, else `hyperframes` or `remotion` in
 `package.json`) and from `timeline.json`, both read at the commit being checked; when either is missing or invalid, a
 single blocking `setup` stage fails saying what is wrong. With `Capataz:ValidateCommands`, a `motion` job also stops before
-the lead when `npx`, `Capataz:Media:FfmpegPath` or `Capataz:Media:FfprobePath` cannot be found.
+the lead when `npx`, `Capataz:Media:FfmpegPath` or `Capataz:Media:FfprobePath` cannot be found, and a `document` job when
+the program of its engine cannot (`typst`, or `npx` for Marp). The stages of a `document` job come from its entry file.
 
 Each stage runs in a clean worktree of the commit and writes `check.started` and `check.finished`, with its findings
 (`blocking`, `warning` or `note`) and the files it collected. It passes when the command exits with 0 and no finding is
@@ -357,12 +359,13 @@ findings. When a stage needed a repair, `integrationCommit` of the completed job
 
 ## Visual critic
 
-A kind with a visual rubric (`motion`) also has a model look at what was rendered. The end of such a job runs in this
+A kind with a visual rubric (`motion`, `document`) also has a model look at what was rendered. The end of such a job runs in this
 order: test command, `integration` stages, visual critic, diff critic, `final` stages, auto-merge. A `code` job skips the
 visual step and writes no `visual.*` event.
 
 The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
-most, a frame per scene first) and sent with the request, the rubric and the commit's `DESIGN.md`, when there is one, to a
+most, a frame per scene first; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
+there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of at most 5 MB each) as reference, to a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
 

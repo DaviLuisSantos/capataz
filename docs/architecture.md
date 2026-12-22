@@ -43,6 +43,7 @@ duas interfaces, trocadas por falsos nos testes:
 
 `Kinds` declara (`KindDefinition`) e `Jobs` leva; `Contracts` e `Events` recebem só tipos primitivos.
 
+- `ContractFiles` valem conforme `KindDefinition.ContractOf(n)`: sempre em `motion`, só com mais de uma subtarefa em `document`.
 - `LeadRules`: `LeadCaller` põe em `LeadRequest.KindRules`; `LeadPrompt` escreve depois do pedido. O prefixo estável do
   prompt não muda com o tipo.
 - `WorkerRules`, `ContractFiles` e `ContractOwner`: `JobScheduler` põe em `SubtaskRunRequest`; `SubtaskPrompt` escreve as

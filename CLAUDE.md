@@ -1,7 +1,7 @@
 # Capataz
 
 Orquestrador de jobs de código: um lead planeja, workers executam em worktrees isoladas, o resultado é verificado e integrado.
-Visão geral e instalação em `README.md`; assuntos em `docs/` (`architecture.md`, `config.md`, `jobs.md`, `api.md`).
+Visão geral e instalação em `README.md`; assuntos em `docs/` (`architecture.md`, `config.md`, `jobs.md`, `kinds.md`, `api.md`).
 
 ## Mapa
 
@@ -42,6 +42,11 @@ Lead (quem planeja o job):
 
 Worker (quem executa o prompt na worktree): classe `IWorker` em `src/Capataz.Core/Workers/` e registro
 `AddSingleton<IWorker>` em `src/Capataz.Server/ServiceCollectionExtensions.Providers.cs`.
+
+## Como adicionar um tipo de entrega
+
+Definição em `src/Capataz.Core/Kinds/<Nome>Kind.cs` e uma linha em `KindRegistry`; estágios que dependem dos arquivos do commit
+ficam em `KindStageSource`, e o motor em `Kinds/Engines/`. Passo a passo, também para motor novo, em `docs/kinds.md`.
 
 ## Como adicionar um texto ou um idioma
 

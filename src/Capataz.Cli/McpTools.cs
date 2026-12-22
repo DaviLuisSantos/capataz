@@ -61,7 +61,7 @@ public static class McpTools
                 ["model"] = Text("Model for the worker. Omit for the one the router or the worker uses."),
                 ["effort"] = new { type = "string", @enum = new[] { "low", "medium", "high" }, description = "Reasoning effort of the worker." },
                 ["forceClaude"] = Flag("Ignore the Claude call limits for this job. Only when the user asked for it."),
-                ["kind"] = new { type = "string", @enum = new[] { "code", "motion", "document" }, description = "What the job delivers (default code). Omit for a change to code or a question." },
+                ["kind"] = new { type = "string", @enum = new[] { "code", "motion", "document" }, description = "What the job delivers (default code): motion is a video made with code, document a PDF. Omit for a change to code or a question. With motion or document testCommand is optional (their own stages check the result), and the result is read in capataz_get_job (files and findings), not only in the diff." },
                 ["adoptFolder"] = Flag("repoPath is a folder without git: use it anyway, keeping its history outside the folder (the server must have PlainFolders:Enabled). Only when the user asked for it."),
             }),
         Tool("capataz_create_batch",

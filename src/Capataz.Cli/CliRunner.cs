@@ -93,6 +93,9 @@ public sealed class CliRunner(
         if (parsed.Command == "doctor")
             return await DoctorAsync(ct).ConfigureAwait(false);
 
+        if (parsed.Command == "new")
+            return await NewAsync(parsed, ct).ConfigureAwait(false);
+
         if (parsed.Command == "remote")
             return RemoteTokenCommand(parsed);
 
@@ -1029,6 +1032,23 @@ public sealed class CliRunner(
     {
         if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "diff")));
         stdout.Write(await client.GetJobDiffAsync(args.Positionals[0], ct).ConfigureAwait(false));
+        return 0;
+    }
+
+    /// <summary><c>capataz new motion|document &lt;folder> [--engine &lt;name>]</c>: needs no server.</summary>
+    private async Task<int> NewAsync(CliArgs args, CancellationToken ct)
+    {
+        if (args.Positionals is not [var kind, var folder] || NewProject.EngineOf(kind, args.Get("engine")) is not { } engine)
+            return Usage(Texts.T("cli-run.new.usage"));
+
+        stdout.WriteLine(Texts.T("cli-run.new.creating", ("kind", kind), ("engine", engine)));
+        var path = Path.GetFullPath(folder, WorkingDirectory);
+        if (await NewProject.Default.CreateAsync(kind, engine, path, ct).ConfigureAwait(false) is { } problem)
+        {
+            stderr.WriteLine(problem);
+            return 1;
+        }
+        stdout.WriteLine(Texts.T("cli-run.new.created", ("path", path)));
         return 0;
     }
 
