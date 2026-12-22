@@ -71,4 +71,6 @@ public sealed record CreateJobRequest(
     /// <summary>A change that starts from the checkout also sees what is not committed there; merging it leaves those changes uncommitted.</summary>
     bool? IncludeUncommitted = null,
     /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
-    JobOrigin? Origin = null);
+    JobOrigin? Origin = null,
+    /// <summary>What the job delivers (see <see cref="JobKinds"/>); null means code.</summary>
+    string? Kind = null);

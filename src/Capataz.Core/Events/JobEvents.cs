@@ -85,6 +85,11 @@ public static class JobEventTypes
     /// <summary>The lessons of a finished job were written: see <see cref="Events.MemoryConsolidated"/>.</summary>
     public const string MemoryConsolidated = "memory.consolidated";
 
+    /// <summary>A file of the job was kept in the artifact store: see <see cref="Events.ArtifactStored"/>.</summary>
+    public const string ArtifactStored = "artifact.stored";
+    /// <summary>A kept file was removed: see <see cref="Events.ArtifactPruned"/>.</summary>
+    public const string ArtifactPruned = "artifact.pruned";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -125,7 +130,15 @@ public sealed record JobCreated(
     IReadOnlyList<string>? McpServers = null,
     JobOrigin? Origin = null,
     /// <summary>The request said <c>review: false</c>: no critic, whatever the configuration (<see cref="Review"/> false alone leaves it to the configuration).</summary>
-    bool ReviewOff = false);
+    bool ReviewOff = false,
+    /// <summary>What the job delivers (see <see cref="Contracts.JobKinds"/>); null means code.</summary>
+    string? Kind = null);
+
+/// <summary><paramref name="Version"/> counts the files stored under one <paramref name="Name"/> in a job.</summary>
+public sealed record ArtifactStored(string Id, string Name, string Role, string Mime, long Size, string Sha256,
+    int Version, string? SubtaskId = null, string? Stage = null, IReadOnlyDictionary<string, string>? Meta = null);
+
+public sealed record ArtifactPruned(string Id, string Reason);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

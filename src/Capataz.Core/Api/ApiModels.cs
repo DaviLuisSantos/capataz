@@ -30,7 +30,9 @@ public sealed record JobSummary(
     bool Discarded = false,
     string? WorkspaceId = null,
     bool Chat = false,
-    bool WaitingApproval = false);
+    bool WaitingApproval = false,
+    string Kind = "code",
+    int Artifacts = 0);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);

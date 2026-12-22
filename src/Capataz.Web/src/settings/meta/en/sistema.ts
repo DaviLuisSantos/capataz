@@ -25,6 +25,36 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Quality drop alert',
     description: 'Drop in the pass rate of the reference tasks, in percentage points, from which the report raises an alert.',
   },
+  'Artifacts.MaxFileMb': {
+    group: 'Artifacts',
+    label: 'Maximum file size',
+    description: 'Largest file a job can keep as an artifact.',
+  },
+  'Artifacts.MaxJobMb': {
+    group: 'Artifacts',
+    label: 'Maximum per job',
+    description: 'Total size of artifacts a single job can keep.',
+  },
+  'Artifacts.MaxTotalGb': {
+    group: 'Artifacts',
+    label: 'Store limit',
+    description: 'Total size of all kept artifacts.',
+  },
+  'Artifacts.KeepIntermediateDays': {
+    group: 'Artifacts',
+    label: 'Keep intermediate files',
+    description: 'Days intermediate files are kept; 0 = forever.',
+  },
+  'Artifacts.KeepPreviewDays': {
+    group: 'Artifacts',
+    label: 'Keep previews',
+    description: 'Days previews are kept; 0 = forever.',
+  },
+  'Artifacts.KeepFinalDays': {
+    group: 'Artifacts',
+    label: 'Keep final deliverables',
+    description: 'Days final files are kept; 0 = forever.',
+  },
   'EnableFakeWorker': {
     group: 'Testing and debugging',
     label: 'Enable fake worker',

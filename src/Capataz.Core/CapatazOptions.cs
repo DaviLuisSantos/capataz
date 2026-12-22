@@ -159,6 +159,9 @@ public sealed class CapatazOptions
 
     public CriticOptions Critic { get; set; } = new();
 
+    /// <summary>The files jobs keep (see <see cref="ArtifactOptions"/>).</summary>
+    public ArtifactOptions Artifacts { get; set; } = new();
+
     /// <summary>Runs the critic and the repro check alongside the integration verification instead of after it.</summary>
     public bool SpeculativeReview { get; set; } = true;
 

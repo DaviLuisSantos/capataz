@@ -2,6 +2,9 @@ using System.Text.Json;
 
 namespace Capataz.Core.Config;
 
+/// <summary>A file pattern the repository produces and the role of what matches it.</summary>
+public sealed record RepoOutput(string Glob, string? Role = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -13,7 +16,10 @@ public sealed record RepoConfig(
     int? SetupTimeoutSeconds = null,
     IReadOnlyList<string>? TestFilePatterns = null,
     string? FixCommand = null,
-    IReadOnlyList<string>? CopyDirectories = null)
+    IReadOnlyList<string>? CopyDirectories = null,
+    string? Kind = null,
+    string? Engine = null,
+    IReadOnlyList<RepoOutput>? Outputs = null)
 {
     public const string FileName = ".capataz.json";
 

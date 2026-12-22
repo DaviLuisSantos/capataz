@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Workers;
@@ -56,6 +57,10 @@ public sealed record JobState
     public bool Question { get; init; }
     /// <summary>A conversational chat job: neutral prompt, no repository requirement, optional MCP tools.</summary>
     public bool Chat { get; init; }
+    /// <summary>What the job delivers (see <see cref="JobKinds"/>).</summary>
+    public string Kind { get; init; } = JobKinds.Code;
+    /// <summary>Every live version of the files the job kept, in the order they were stored.</summary>
+    public IReadOnlyList<ArtifactStored> Artifacts { get; init; } = [];
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     public IReadOnlyList<string>? McpServers { get; init; }
     /// <summary>MCP tool calls that wait for the user; always empty once the job ended.</summary>
@@ -192,7 +197,8 @@ public static class JobProjection
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
                 WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
-                Origin: req.Origin, ReviewOff: req.Review == false);
+                Origin: req.Origin, ReviewOff: req.Review == false,
+                Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind));
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -245,6 +251,7 @@ public static class JobProjection
         JobSynced? lastSync = null;
         string? reviewSkipped = null;
         var approvals = new List<ApprovalRequested>();
+        var artifacts = new List<ArtifactStored>();
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -308,6 +315,20 @@ public static class JobProjection
             if (e.Type == JobEventTypes.WaveReviewed)
             {
                 waveReviews.Add(e.GetPayload<WaveReviewed>());
+                continue;
+            }
+
+            // Artifact events carry their own subtask and never change a status.
+            if (e.Type == JobEventTypes.ArtifactStored)
+            {
+                artifacts.Add(e.GetPayload<ArtifactStored>());
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.ArtifactPruned)
+            {
+                var pruned = e.GetPayload<ArtifactPruned>();
+                artifacts.RemoveAll(a => a.Id == pruned.Id);
                 continue;
             }
 
@@ -592,6 +613,8 @@ public static class JobProjection
             ContinuesFrom = created.ContinuesFrom,
             Question = created.Question,
             Chat = created.Chat,
+            Kind = JobKinds.Normalize(created.Kind),
+            Artifacts = artifacts,
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,

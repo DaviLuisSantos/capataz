@@ -84,6 +84,19 @@ capataz config show --json          # raw JSON from GET /config/effective
 
 Secrets are shown as `***` when defined and are never returned in clear.
 
+## Artifacts
+
+Files jobs keep, under `artifacts/` in the data directory.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Artifacts:MaxFileMb` | int | Largest file a job keeps as an artifact, in MB (default: `500`). |
+| `Capataz:Artifacts:MaxJobMb` | int | Most a single job keeps, in MB (default: `2048`). |
+| `Capataz:Artifacts:MaxTotalGb` | int | Most the whole artifact store keeps, in GB (default: `20`). |
+| `Capataz:Artifacts:KeepIntermediateDays` | int | Days intermediate files are kept; 0 = forever (default: `7`). |
+| `Capataz:Artifacts:KeepPreviewDays` | int | Days previews are kept; 0 = forever (default: `30`). |
+| `Capataz:Artifacts:KeepFinalDays` | int | Days final files are kept; 0 = forever (default: `0`). |
+
 ## Speed
 
 | Key | Type | Meaning |
