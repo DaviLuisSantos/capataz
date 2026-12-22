@@ -174,7 +174,7 @@ public static partial class PlanValidator
     // would end up as the commit subject.
     private static readonly HashSet<string> Placeholders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "invalid", "placeholder", "todo", "tbd", "n/a", "null", "undefined", "...", "…",
+        "invalid", "placeholder", "wait", "todo", "tbd", "n/a", "null", "undefined", "...", "…",
     };
 
     private static (string Field, string Value)? PlaceholderField(Subtask s) =>
@@ -183,8 +183,10 @@ public static partial class PlanValidator
         : IsPlaceholder(s.Acceptance) ? ("acceptance", s.Acceptance)
         : null;
 
+    // A lead that fills the schema without planning also answers with single letters ("t", "d", "a").
     private static bool IsPlaceholder(string? text) =>
-        text is not null && Placeholders.Contains(text.Trim().TrimEnd('.', ':'));
+        text?.Trim() is { Length: > 0 } value
+        && (Placeholders.Contains(value.TrimEnd('.', ':')) || value.Count(char.IsLetterOrDigit) < 2);
 
     private static bool IsReadOnlyExplorationSubtask(Subtask s)
     {

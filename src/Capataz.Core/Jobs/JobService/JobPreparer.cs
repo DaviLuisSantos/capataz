@@ -432,7 +432,8 @@ internal sealed class JobPreparer(
             WorkspaceId: validated.WorkspaceId,
             Chat: chat,
             McpServers: request.McpServers,
-            Origin: validated.Origin);
+            Origin: validated.Origin,
+            ReviewOff: request.Review == false);
     }
 
     /// <summary>

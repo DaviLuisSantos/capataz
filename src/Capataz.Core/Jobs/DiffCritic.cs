@@ -99,7 +99,7 @@ public sealed class DiffCritic(
         if (await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false) is not { } first)
             return null;
 
-        using var gate = new SemaphoreSlim(Math.Max(1, critic.MaxParallelParts));
+        using var gate = new SemaphoreSlim(PartsAtOnce(request, provider, completion, critic));
         // WhenAll keeps the order of the parts, whatever the order in which they are answered.
         var later = await Task.WhenAll(prompts.Skip(1).Select(async p =>
         {
@@ -127,7 +127,7 @@ public sealed class DiffCritic(
         CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
     {
         // Waited for before the hedge: a queue for the slot says nothing about the speed of the provider.
-        var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+        var slot = await AcquireSlotAsync(completion, ct).ConfigureAwait(false);
         List<Func<CancellationToken, Task<CriticReview?>>> attempts =
         [
             async token =>
@@ -143,14 +143,32 @@ public sealed class DiffCritic(
             {
                 if (!await CanRunAsync(reserve, token).ConfigureAwait(false))
                     return null;
-                using var lease = slots is null ? null : await slots.AcquireAsync(token).ConfigureAwait(false);
+                var reserveCompletion = completions.Find(reserve);
+                using var lease = await AcquireSlotAsync(reserveCompletion, token).ConfigureAwait(false);
                 // The model and the executable of the configuration belong to the configured provider.
                 var configured = string.Equals(reserve, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
-                return await CallPartAsync(request, reserve, completions.Find(reserve), prompt,
+                return await CallPartAsync(request, reserve, reserveCompletion, prompt,
                     configured ? critic.Model : null, configured ? critic.Executable : null, token).ConfigureAwait(false);
             })));
         }
         return await Hedge.RunAsync(attempts, Hedge.DelayOf(hedge), review => review is not null, _time, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The slot of a call that runs a process here; null for an HTTP provider, which holds no memory to ration.</summary>
+    private async Task<IDisposable?> AcquireSlotAsync(ITextCompletion? completion, CancellationToken ct) =>
+        slots is null || completion is not { UsesProcess: true } ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// How many parts are reviewed at once. When the provider and its reserve both run processes, one slot is left free:
+    /// with every slot held by a slow first call, no reserve could start beside it.
+    /// </summary>
+    private int PartsAtOnce(CriticRequest request, string provider, ITextCompletion? completion, CriticOptions critic)
+    {
+        var parts = Math.Max(1, critic.MaxParallelParts);
+        if (slots is not { Limit: > 0 and var limit } || !options.Value.Hedge.Enabled || completion is not { UsesProcess: true }
+            || !Reserves(request, provider, critic).Any(r => completions.Find(r) is { UsesProcess: true }))
+            return parts;
+        return Math.Clamp(limit - 1, 1, parts);
     }
 
     /// <summary>
@@ -165,7 +183,7 @@ public sealed class DiffCritic(
             .Select(p => p.Trim().ToLowerInvariant())
             .Distinct()
             .Where(p => !string.Equals(p, provider, StringComparison.OrdinalIgnoreCase)
-                && (Hedge.IsPaid(provider) || !Hedge.IsPaid(p))
+                && (Hedge.IsPaid(provider, options.Value) || !Hedge.IsPaid(p, options.Value))
                 && !string.Equals(FamilyOf(p, options.Value), author, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -383,7 +401,7 @@ public sealed class DiffCritic(
             if (completions.Find(provider) is not { } completion)
                 return null;
 
-            using var lease = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
+            using var lease = await AcquireSlotAsync(completion, ct).ConfigureAwait(false);
             var result = await completion.CompleteAsync(
                 CompletionRequest(provider, repoPath, prompt, schema, isCriticProvider ? critic.Model : null,
                     isCriticProvider ? critic.Executable : null), ct).ConfigureAwait(false);

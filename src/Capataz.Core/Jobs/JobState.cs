@@ -144,6 +144,8 @@ public sealed record JobState
     public IReadOnlyList<JobRoute> Routes { get; init; } = [];
     public AdvisorSuggestion? Advice { get; init; }
     public bool Review { get; init; }
+    /// <summary>The request turned the critic off for this job.</summary>
+    public bool ReviewOff { get; init; }
     public CriticReview? ReviewResult { get; init; }
     /// <summary>The result of the race between workers, when the job ran one.</summary>
     public RaceFinished? Race { get; init; }
@@ -190,7 +192,7 @@ public static class JobProjection
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
                 WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
-                Origin: req.Origin);
+                Origin: req.Origin, ReviewOff: req.Review == false);
         }
 
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
@@ -604,6 +606,7 @@ public static class JobProjection
             Routes = routes,
             Plan = plan,
             Review = created.Review,
+            ReviewOff = created.ReviewOff,
             ReviewResult = reviewResult,
             Race = race,
             RaceSize = raceSize,

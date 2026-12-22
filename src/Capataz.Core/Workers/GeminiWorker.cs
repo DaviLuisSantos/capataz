@@ -18,7 +18,7 @@ public sealed class GeminiWorker(
     Func<string, string?>? environment = null,
     IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault, IResumableWorker
 {
-    // The worker is not told when a task ends, so kept conversations are bounded by number and age.
+    // A task forgets its conversations when it ends; the number and the age bound what is left behind.
     private const int MaxKeptConversations = 16;
     private static readonly TimeSpan KeptConversationLifetime = TimeSpan.FromMinutes(30);
     private sealed record Conversation(List<object> Contents, string RootDir, string Model, DateTimeOffset At);
@@ -35,6 +35,12 @@ public sealed class GeminiWorker(
     public string Name => "gemini";
 
     public bool CanResume(WorkerSettings? settings) => settings is { KeepSession: true, ChatMode: false };
+
+    public void ForgetSession(string sessionId)
+    {
+        lock (_kept)
+            _kept.Remove(sessionId);
+    }
 
     public string? DefaultModel
     {

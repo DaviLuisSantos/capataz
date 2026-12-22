@@ -11,6 +11,9 @@ public interface ITextCompletion
     /// <summary>The client is enabled or the default executable exists; a call with its own executable does not depend on it.</summary>
     bool IsAvailable { get; }
 
+    /// <summary>A call starts or occupies a process on this machine, so it takes a process slot; false for an HTTP client.</summary>
+    bool UsesProcess => true;
+
     /// <summary>
     /// A failed, timed out or cancelled CLI call comes back as a result without <see cref="TextCompletionResult.Success"/>;
     /// what a client or the start of the process throws reaches the caller.

@@ -8,6 +8,8 @@ public sealed class OllamaCompletion(IOllamaClient client) : ITextCompletion
 
     public bool IsAvailable => client.IsEnabled;
 
+    public bool UsesProcess => false;
+
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
         if (!client.IsEnabled)
@@ -24,6 +26,8 @@ public sealed class GeminiCompletion(IGeminiClient client) : ITextCompletion
     public string Name => "gemini";
 
     public bool IsAvailable => client.IsAvailable;
+
+    public bool UsesProcess => false;
 
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
@@ -43,6 +47,8 @@ public sealed class OpenRouterCompletion(IOpenRouterClient client) : ITextComple
 
     public bool IsAvailable => client.IsEnabled;
 
+    public bool UsesProcess => false;
+
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
         if (!client.IsEnabled)
@@ -60,6 +66,8 @@ public sealed class OpenAiCompatibleCompletion(OpenAiCompatibleClient client) : 
     public string Name => client.Name;
 
     public bool IsAvailable => client.IsAvailable;
+
+    public bool UsesProcess => false;
 
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {

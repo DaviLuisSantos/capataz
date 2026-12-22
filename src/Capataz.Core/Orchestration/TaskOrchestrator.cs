@@ -123,6 +123,24 @@ public sealed class TaskOrchestrator(
     private sealed record Delivery(
         Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null);
 
+    /// <summary>The sessions the rounds of a task kept; the worker forgets them when the task ends.</summary>
+    private sealed class TaskSessions(IResumableWorker? worker) : IDisposable
+    {
+        private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
+
+        public void Add(string? id)
+        {
+            if (!string.IsNullOrWhiteSpace(id))
+                _ids.Add(id);
+        }
+
+        public void Dispose()
+        {
+            foreach (var id in _ids)
+                worker?.ForgetSession(id);
+        }
+    }
+
     private static Terminal Failed(string reason) => new(EventTypes.TaskFailed, new TaskFailed(reason, FailureCategoryClassifier.Classify(reason)));
 
     /// <summary>
@@ -193,6 +211,7 @@ public sealed class TaskOrchestrator(
 
         var settings = SettingsFor(worker, state);
         var keepsSession = false;
+        using var sessions = new TaskSessions(worker as IResumableWorker);
         if (warmAttempts > 0 && worker is IResumableWorker resumable)
         {
             var kept = (settings ?? new WorkerSettings()) with { KeepSession = true };
@@ -213,8 +232,11 @@ public sealed class TaskOrchestrator(
             workerClock.Start();
             try
             {
-                return await RunWorkerAsync(
+                var round = await RunWorkerAsync(
                     state, worker, worktreePath, prompt, limit, roundSettings, corrections, cancellationToken).ConfigureAwait(false);
+                if (keepsSession)
+                    sessions.Add(round.Result.SessionId);
+                return round;
             }
             finally
             {

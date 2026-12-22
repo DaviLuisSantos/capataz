@@ -131,6 +131,8 @@ public class McpServerTests
         Assert.Equal("opus", root.GetProperty("model").GetString());
         Assert.Equal("high", root.GetProperty("effort").GetString());
         Assert.True(root.GetProperty("forceClaude").GetBoolean());
+        // Left out: off, as the tool says, and not "whatever the configuration says".
+        Assert.False(root.GetProperty("review").GetBoolean());
     }
 
     [Fact]

@@ -90,11 +90,21 @@ public static partial class ReferencedFilesReader
         CancellationToken ct = default,
         string? sourceRoot = null)
     {
-        if (string.IsNullOrWhiteSpace(repoRoot) || string.IsNullOrWhiteSpace(prompt) || maxTotalChars <= 0 || maxFileChars <= 0)
+        if (string.IsNullOrWhiteSpace(prompt))
             return null;
+        return await ReadPathsAsync(repoRoot, ExtractPaths(StripRoot(prompt, sourceRoot)), maxTotalChars, maxFileChars, ct)
+            .ConfigureAwait(false);
+    }
 
-        var paths = ExtractPaths(StripRoot(prompt, sourceRoot));
-        if (paths.Count == 0)
+    /// <summary><see cref="ReadAsync"/> for paths already known, relative to <paramref name="repoRoot"/>; they may contain spaces.</summary>
+    public static async Task<string?> ReadPathsAsync(
+        string repoRoot,
+        IReadOnlyList<string> paths,
+        int maxTotalChars = DefaultMaxTotalChars,
+        int maxFileChars = DefaultMaxFileChars,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repoRoot) || paths.Count == 0 || maxTotalChars <= 0 || maxFileChars <= 0)
             return null;
 
         string repoRootFull;

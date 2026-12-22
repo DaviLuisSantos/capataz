@@ -1,3 +1,4 @@
+using Capataz.Core;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Stats;
@@ -51,6 +52,26 @@ public class JobTimingTests
         var verify = Assert.Single(report.Phases, p => p.Phase == "verify");
         Assert.Equal(25000, verify.Ms);
         Assert.Equal(2, verify.Count);
+    }
+
+    [Fact]
+    public void Each_worktree_is_measured_from_the_schedule_of_its_own_task()
+    {
+        static TaskEvent Scheduled(int second, string task) => At(second, JobEventTypes.SubtaskScheduled) with
+        {
+            Payload = JsonSerializer.SerializeToElement(new SubtaskScheduled(task, task, "fake", "b", []), CapatazJson.Options),
+        };
+
+        var report = JobTiming.Compute(
+        [
+            At(0, JobEventTypes.JobCreated),
+            Scheduled(1, "a"),
+            Scheduled(2, "b"),
+            At(4, EventTypes.WorktreeCreated) with { TaskId = "b" },
+            At(6, EventTypes.WorktreeCreated) with { TaskId = "a" },
+        ]);
+
+        Assert.Equal(new PhaseTiming("worktree", 7000, 2), Assert.Single(report.Phases, p => p.Phase == "worktree"));
     }
 
     [Fact]

@@ -183,9 +183,9 @@ internal sealed class JobPlanner(
         string directory, string prompt, string sourceRoot, IReadOnlyList<string> likely, CancellationToken ct)
     {
         var cited = await ReferencedFilesReader.ReadAsync(directory, prompt, ct: ct, sourceRoot: sourceRoot).ConfigureAwait(false);
-        var others = likely.Where(path => cited?.Contains($"### {path}\n", StringComparison.OrdinalIgnoreCase) != true);
-        var found = await ReferencedFilesReader.ReadAsync(
-            directory, string.Join('\n', others), ReferencedFilesReader.DefaultMaxTotalChars - (cited?.Length ?? 0), ct: ct)
+        var others = likely.Where(path => cited?.Contains($"### {path}\n", StringComparison.OrdinalIgnoreCase) != true).ToList();
+        var found = await ReferencedFilesReader.ReadPathsAsync(
+            directory, others, ReferencedFilesReader.DefaultMaxTotalChars - (cited?.Length ?? 0), ct: ct)
             .ConfigureAwait(false);
         if (found is null)
             return cited;

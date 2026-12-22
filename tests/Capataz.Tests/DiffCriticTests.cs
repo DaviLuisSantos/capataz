@@ -182,6 +182,25 @@ public class DiffCriticTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_job_that_turned_the_review_off_is_not_reviewed_with_the_critic_on_by_default()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Critic.Enabled = true;
+        var critic = new FakeCritic(new CriticReview(true, "ok", [], "codex", 1));
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { SkipPlan = true, AllowedWorkers = ["fake"], ReviewOff = true });
+
+        await h.CreateJobRunner(new FakeLead(), critic: critic)
+            .RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Empty(critic.Calls);
+        var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
+        Assert.Equal(JobStatus.Completed, state.Status);
+        Assert.True(state.ReviewOff);
+    }
+
+    [Fact]
     public async Task Disabled_worker_is_skipped_by_diff_critic()
     {
         using var dir = new TempDir("capataz-critic-disabled");

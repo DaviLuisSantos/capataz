@@ -223,7 +223,8 @@ public static partial class ServiceCollectionExtensions
             completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>(),
             openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
             compatible: name => sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CompatibleProvider(name),
-            hedge: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Hedge));
+            hedge: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Hedge,
+            isPaid: name => Capataz.Core.Completions.Hedge.IsPaid(name, sp.GetRequiredService<IOptions<CapatazOptions>>().Value)));
         services.AddSingleton<JobService>(sp => new JobService(
             store: sp.GetRequiredService<IEventStore>(),
             worktrees: sp.GetRequiredService<WorktreeManager>(),

@@ -6,6 +6,18 @@ namespace Capataz.Tests;
 public class ReferencedFilesReaderTests
 {
     [Fact]
+    public async Task Known_paths_with_spaces_are_read()
+    {
+        using var dir = new TempDir("capataz-reader");
+        Directory.CreateDirectory(Path.Combine(dir.Path, "My App"));
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "My App", "Main Form.cs"), "class MainForm { /* body */ }");
+
+        var block = await ReferencedFilesReader.ReadPathsAsync(dir.Path, ["My App/Main Form.cs"]);
+
+        Assert.Contains("### My App/Main Form.cs\nclass MainForm", block);
+    }
+
+    [Fact]
     public void ExtractPaths_finds_relative_paths_and_ignores_urls_traversal_and_absolute_paths()
     {
         var prompt = """

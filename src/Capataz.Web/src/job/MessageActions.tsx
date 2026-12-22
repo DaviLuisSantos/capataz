@@ -47,6 +47,7 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
     else body.question = false;
   }
   if (job.review) body.review = true;
+  else if (job.reviewOff) body.review = false;
   if (job.reproTest && !job.question) body.reproTest = true;
   if (worker) body.allowedWorkers = [worker];
 

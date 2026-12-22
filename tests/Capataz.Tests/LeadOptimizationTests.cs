@@ -118,7 +118,7 @@ public sealed class LeadOptimizationTests
         var cheapLead = new RecordingLead("dsh", _ =>
             new LeadResult(null, "invalid plan", new LeadUsage(null, 0.01m, 50, "deepseek-v4-pro", false, null, "dsh")));
         var claudeLead = new RecordingLead("claude", _ =>
-            new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
+            new LeadResult(new Plan([new Subtask("main", "Edit a", "Do a", ["a.txt"], [], "ok", "fake")]),
                 null, new LeadUsage(null, 0.10m, 100, "sonnet", true, 2, null)));
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
