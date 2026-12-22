@@ -52,6 +52,7 @@ internal static class MotionKind
         - In a Remotion project the composition to render is registered with the id in "composition" of timeline.json, or "Main" when it has none.
         - In a Remotion project the duration reaches the composition through calculateMetadata, which reads timeline.json.
         - In a HyperFrames project, the root element of a scene file (mounted with data-composition-src) has id="root" and is styled by #root, never by a class; every element with data-start has its own id, and a decoration that goes past the frame on purpose has data-layout-allow-overflow.
+        - Text split into one element per word keeps a visible space between the words: JSX, flex and inline-block drop it, so set a gap or a margin.
         - The first frame of the video already shows something of the first scene, not only the background.
         - Do not render, preview or run the project: the checks run afterwards and come back to you as findings.
         """;
@@ -60,7 +61,7 @@ internal static class MotionKind
         1. hierarchy: in each frame it is clear what to read first, second and third.
         2. palette_typography: colors and typefaces are the ones of the design contract.
         3. composition: the frame is balanced and has room to breathe; nothing is crammed or left adrift.
-        4. legibility: text and key shapes read against the background actually behind them.
+        4. legibility: text and key shapes read against the background actually behind them, and words are separated by visible spaces (glued words like "Theteamplans" do not pass).
         5. continuity: neighboring scenes look like parts of the same piece.
         6. content: what the scene shows is what was asked for.
         Overflow, overlap, numeric contrast, minimum size and timing are measured by automated checks: do not judge them.
