@@ -35,6 +35,9 @@ public sealed class KindRegistryTests
             ],
             kind.Outputs);
         Assert.Empty(kind.Checks);
+        Assert.True(kind.RequiresContract);
+        Assert.NotNull(kind.LeadRules);
+        Assert.NotNull(kind.WorkerRules);
     }
 
     [Fact]

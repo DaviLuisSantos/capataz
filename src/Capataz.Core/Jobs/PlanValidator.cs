@@ -79,6 +79,16 @@ public static partial class PlanValidator
         if (errors.Count > 0)
             return new(false, plan, errors, []);
 
+        var contract = kind is { RequiresContract: true } ? kind.ContractFiles : null;
+        string? owner = null;
+        if (contract is not null)
+        {
+            errors.AddRange(ContractErrors(plan, contract));
+            if (errors.Count > 0)
+                return new(false, plan, errors, []);
+            owner = ContractPlan.Owner(plan, contract);
+        }
+
         if (!string.IsNullOrWhiteSpace(jobPrompt) && ReferencedDocOnlyPlanError(subtasks, jobPrompt, fileExists) is { } docOnlyError)
         {
             errors.Add(docOnlyError);
@@ -106,6 +116,14 @@ public static partial class PlanValidator
         // Add ordering between subtasks that declare the same file and are not already ordered.
         var deps = subtasks.ToDictionary(s => s.Id, s => new HashSet<string>(s.DependsOn, StringComparer.Ordinal));
         var added = new List<AddedDependency>();
+        // The contract comes first: every other subtask waits for the one that writes it.
+        if (owner is not null && subtasks.Count > 1)
+        {
+            var file = Normalize(subtasks.First(s => s.Id == owner).Files).First(f => ContractPlan.Matches(f, contract!));
+            foreach (var s in subtasks)
+                if (s.Id != owner && deps[s.Id].Add(owner))
+                    added.Add(new AddedDependency(s.Id, owner, file));
+        }
         for (var i = 0; i < subtasks.Count; i++)
         {
             for (var j = i + 1; j < subtasks.Count; j++)
@@ -129,6 +147,28 @@ public static partial class PlanValidator
             plan.Summary,
             plan.Atomic);
         return new(true, result, [], added);
+    }
+
+    private static IEnumerable<string> ContractErrors(Plan plan, IReadOnlyList<string> globs)
+    {
+        if (plan.Atomic)
+            yield return "a plan of this kind is never atomic: one contract subtask, then one subtask per scene";
+
+        if (ContractPlan.Owner(plan, globs) is { } owner)
+        {
+            if (plan.Subtasks.First(s => s.Id == owner).DependsOn.Count > 0)
+                yield return $"Subtask {owner} writes the contract files, so it comes first and cannot depend on other subtasks.";
+            yield break;
+        }
+
+        var owners = plan.Subtasks
+            .Select(s => (s.Id, Files: s.Files.Where(f => ContractPlan.Matches(f, globs)).ToList()))
+            .Where(s => s.Files.Count > 0)
+            .ToList();
+        yield return owners.Count == 0
+            ? $"No subtask lists a contract file ({string.Join(", ", globs)}); exactly one subtask must write them."
+            : "More than one subtask lists contract files, exactly one must: "
+              + string.Join("; ", owners.Select(o => $"{o.Id} ({string.Join(", ", o.Files)})")) + ".";
     }
 
     // Context files are a hint: one that does not exist, or that the subtask already edits, is left out without an error.

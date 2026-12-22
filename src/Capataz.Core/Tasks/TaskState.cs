@@ -51,6 +51,10 @@ public sealed class TaskState
     public string? JobId { get; init; }
     public string? SubtaskId { get; init; }
     public IReadOnlyList<string> MergeBranches { get; init; } = [];
+    /// <summary>Globs of the contract files of the delivery; empty = the task has none to respect.</summary>
+    public IReadOnlyList<string> ContractFiles { get; init; } = [];
+    /// <summary>The task is the one that writes the contract files.</summary>
+    public bool ContractOwner { get; init; }
     public string? HeadCommit { get; internal set; }
 
     public bool IsTerminal => Status is CapatazTaskStatus.Approved or CapatazTaskStatus.Rejected
@@ -106,6 +110,8 @@ public static class TaskProjection
                 JobId = e.JobId,
                 SubtaskId = e.SubtaskId,
                 MergeBranches = c.MergeBranches ?? [],
+                ContractFiles = c.ContractFiles ?? [],
+                ContractOwner = c.ContractOwner,
                 CreatedAt = e.OccurredAt,
                 UpdatedAt = e.OccurredAt,
                 LastSeq = e.Seq,

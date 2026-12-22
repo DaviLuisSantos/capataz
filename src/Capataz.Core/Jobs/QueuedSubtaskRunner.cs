@@ -50,7 +50,9 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 subtask.Title,
                 request.Model,
                 request.Effort,
-                await CheckCommandAsync(request).ConfigureAwait(false)),
+                await CheckCommandAsync(request).ConfigureAwait(false),
+                request.ContractFiles,
+                request.ContractOwner),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         // A question answers someone waiting at the screen: it goes ahead of batch work.
         queue.Enqueue(taskId, WorkerPrompts.IsReadOnly(prompt) ? TaskPriority.Interactive : TaskPriority.Batch);

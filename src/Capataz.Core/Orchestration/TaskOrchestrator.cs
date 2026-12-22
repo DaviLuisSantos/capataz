@@ -439,7 +439,7 @@ public sealed class TaskOrchestrator(
     }
 
     /// <summary>
-    /// Turns a finished run into what the task delivers: commit, dependency sync, test guard and check.
+    /// Turns a finished run into what the task delivers: commit, contract guard, dependency sync, test guard and check.
     /// </summary>
     /// <param name="guardBase">Commit the worker started from, the reference of the test guard.</param>
     /// <param name="checkCommand">Compile check of a task without a test command; it never rejects the task.</param>
@@ -484,6 +484,26 @@ public sealed class TaskOrchestrator(
 
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
         var syncedFiles = previous?.SyncedFiles;
+        // The contract belongs to one subtask: what another one did to it is undone before anything builds on the commit.
+        if (commit is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
+        {
+            var globs = state.ContractFiles;
+            var contract = await ContractGuard.InspectAsync(
+                worktrees, state.RepoPath, guardBase, commit.Commit, p => Jobs.ContractPlan.Matches(p, globs),
+                cancellationToken).ConfigureAwait(false);
+            if (contract.Deleted.Count > 0)
+            {
+                var tampered = previous?.Commit is { } before ? commit with { Files = Union(before.Files, commit.Files)! } : commit;
+                await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(tampered.Commit, tampered.Files)).ConfigureAwait(false);
+                return new Delivery(Failed($"contract tamper: deleted {string.Join(", ", contract.Deleted)}"), tampered, syncedFiles);
+            }
+            if (contract.Modified.Count > 0)
+            {
+                commit = await RestoreContractAsync(
+                    state, worktreePath, guardBase, previous?.Commit?.Commit ?? guardBase, commit, contract.Modified,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
         if (commit is not null && dependencySync is not null)
         {
             // The worker cannot run the package manager; regenerate lockfiles for changed manifests before verifying.
@@ -592,6 +612,30 @@ public sealed class TaskOrchestrator(
         return Ends(
             new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
             FixableFailure(ran, verification));
+    }
+
+    /// <summary>
+    /// Brings <paramref name="touched"/> back to <paramref name="guardBase"/> (a file it did not have is deleted), commits
+    /// and records it. Returns what the run delivers then; null when nothing differs from <paramref name="roundBase"/>.
+    /// </summary>
+    private async Task<CommitInfo?> RestoreContractAsync(
+        TaskState state, string worktreePath, string guardBase, string roundBase, CommitInfo commit, IReadOnlyList<string> touched,
+        CancellationToken cancellationToken)
+    {
+        var existing = await worktrees.RestoreFromCommitAsync(worktreePath, guardBase, touched, cancellationToken).ConfigureAwait(false);
+        foreach (var added in touched.Except(existing, StringComparer.Ordinal))
+        {
+            var file = Path.Combine(worktreePath, added);
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+        var restored = await worktrees.CommitAllAsync(worktreePath, "restore contract files", cancellationToken).ConfigureAwait(false);
+        await AppendAsync(state.Id, EventTypes.ContractGuarded, new ContractGuarded(touched)).ConfigureAwait(false);
+        var head = restored?.Commit ?? commit.Commit;
+        var left = await worktrees.ChangedFilesAsync(state.RepoPath, roundBase, head, cancellationToken).ConfigureAwait(false);
+        return left.Count == 0
+            ? null
+            : new CommitInfo(head, [.. commit.Files.Except(touched, StringComparer.Ordinal)]);
     }
 
     /// <summary>

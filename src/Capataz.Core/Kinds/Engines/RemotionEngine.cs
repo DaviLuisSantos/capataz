@@ -8,7 +8,13 @@ public sealed class RemotionEngine(int? renderTimeoutSeconds = null) : IMotionEn
 {
     public const string EngineName = "remotion";
 
+    /// <summary>A Remotion project does not depend on HyperFrames: its narration runs this version.</summary>
+    public const string NarrationCliVersion = "0.10.63";
+
     public string Name => EngineName;
+
+    public IReadOnlyList<NarrationCommand> NarrationCommands(string voice, string language) =>
+        HyperFramesNarration.Commands(["--yes", $"hyperframes@{NarrationCliVersion}"], voice, language);
 
     public IReadOnlyList<CheckStage> Stages(MotionProject project, IReadOnlyList<FrameSample> samples, double scale)
     {

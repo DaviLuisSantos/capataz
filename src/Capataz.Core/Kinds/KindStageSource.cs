@@ -41,7 +41,8 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         }
         catch (InvalidDataException ex)
         {
-            return Setup($"timeline.json is invalid: {ex.Message}");
+            // Before the narration gives the scenes their times there is nothing to check.
+            return IsDraft(json) ? [] : Setup($"timeline.json is invalid: {ex.Message}");
         }
 
         // The composition ends up in a shell command: only what Remotion accepts as an id gets there.
@@ -51,6 +52,18 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
 
         return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height),
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
+    }
+
+    private static bool IsDraft(string timelineJson)
+    {
+        try
+        {
+            return TimelineFile.ParseDraft(timelineJson) is not null;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
     }
 
     private static string Composition(string timelineJson)

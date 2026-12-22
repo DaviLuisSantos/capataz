@@ -166,6 +166,14 @@ public static class LeadPrompt
         sb.AppendLine("Job:");
         sb.AppendLine(request.Prompt);
 
+        // 7b. What the kind of delivery asks of the plan.
+        if (!string.IsNullOrWhiteSpace(request.KindRules))
+        {
+            sb.AppendLine();
+            sb.AppendLine("Rules for this kind of job:");
+            sb.AppendLine(request.KindRules.TrimEnd());
+        }
+
         // 8. Error of the previous attempt, always last.
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {

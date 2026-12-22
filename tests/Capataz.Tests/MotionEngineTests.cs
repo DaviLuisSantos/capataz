@@ -57,4 +57,26 @@ public sealed class MotionEngineTests
 
     [Fact]
     public async Task A_code_kind_has_no_stages() => Assert.Empty(await StagesAsync("code", new()));
+
+    [Fact]
+    public async Task A_draft_timeline_gives_no_stage_to_check()
+    {
+        const string draft = """
+            {"fps":30,"width":1920,"height":1080,"scenes":[{"id":"intro","anchors":["s1"]}]}
+            """;
+
+        Assert.Empty(await StagesAsync("motion", new() { ["package.json"] = HyperFramesPackage, ["timeline.json"] = draft }));
+    }
+
+    [Fact]
+    public void Remotion_narrates_with_a_pinned_hyperframes_cli()
+    {
+        var commands = new RemotionEngine().NarrationCommands("pf_dora", "pt");
+
+        var speak = Assert.Single(commands, c => c.Arguments.Contains("tts"));
+        Assert.Equal(["--yes", $"hyperframes@{RemotionEngine.NarrationCliVersion}", "tts"], speak.Arguments.Take(3));
+        Assert.Equal("pt-br", speak.Arguments[^1]);
+        var align = Assert.Single(commands, c => c.Arguments.Contains("transcribe"));
+        Assert.Contains("pt", align.Arguments);
+    }
 }

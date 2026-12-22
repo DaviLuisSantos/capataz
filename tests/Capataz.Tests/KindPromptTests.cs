@@ -1,0 +1,64 @@
+using Capataz.Core.Contracts;
+using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
+using Capataz.Core.Workers;
+
+namespace Capataz.Tests;
+
+public sealed class KindPromptTests
+{
+    private static readonly KindDefinition Motion = new KindRegistry().Resolve("motion", null);
+
+    private static readonly LeadRequest Lead =
+        new("r", "Make a product video", ["dsh"], null, "the plan was atomic", RepoMap: "index.html");
+
+    private static readonly SubtaskRunRequest Scene = new("j",
+        new Subtask("s2", "Intro scene", "Build the intro.", ["scenes/intro.html"], ["s1"], "The title appears.", "dsh"),
+        "repo", "Make a product video", "HEAD", "abc", "branch", [], null, 600);
+
+    [Fact]
+    public void The_stable_prefix_is_identical_for_every_kind() =>
+        Assert.Equal(LeadPrompt.StablePrefix(Lead), LeadPrompt.StablePrefix(Lead with { KindRules = Motion.LeadRules }));
+
+    [Fact]
+    public void A_request_without_kind_rules_builds_the_prompt_of_today()
+    {
+        var lead = LeadPrompt.Build(Lead with { PreviousError = null });
+        Assert.Equal(lead, LeadPrompt.Build(Lead with { PreviousError = null, KindRules = null }));
+        Assert.EndsWith("Job:" + Environment.NewLine + Lead.Prompt + Environment.NewLine, lead);
+
+        var worker = SubtaskPrompt.Build(Scene);
+        Assert.Equal(worker, SubtaskPrompt.Build(Scene with { WorkerRules = null, ContractFiles = null, ContractOwner = false }));
+        Assert.EndsWith(WorkerStatus.Instruction + Environment.NewLine + WorkerPrompts.EditOnly, worker);
+    }
+
+    [Fact]
+    public void A_motion_subtask_carries_the_kind_rules_before_edit_only()
+    {
+        var scene = Scene with { WorkerRules = Motion.WorkerRules, ContractFiles = Motion.ContractFiles };
+
+        var prompt = SubtaskPrompt.Build(scene);
+        var owner = SubtaskPrompt.Build(scene with { ContractOwner = true });
+
+        var rules = prompt.IndexOf("calculateMetadata", StringComparison.Ordinal);
+        Assert.True(rules > prompt.IndexOf(WorkerStatus.Instruction, StringComparison.Ordinal));
+        Assert.True(prompt.IndexOf("do not edit, rename or delete them: DESIGN.md", StringComparison.Ordinal) > rules);
+        Assert.EndsWith(WorkerPrompts.EditOnly, prompt);
+        Assert.Contains("calculateMetadata", owner);
+        Assert.DoesNotContain("do not edit, rename or delete them", owner);
+    }
+
+    [Fact]
+    public void The_kind_rules_come_after_the_request_and_before_the_previous_error()
+    {
+        var prompt = LeadPrompt.JobPart(Lead with { KindRules = Motion.LeadRules });
+
+        var request = prompt.IndexOf(Lead.Prompt, StringComparison.Ordinal);
+        var rules = prompt.IndexOf("Plan it contract first", StringComparison.Ordinal);
+        var error = prompt.IndexOf(Lead.PreviousError!, StringComparison.Ordinal);
+        Assert.True(request < rules && rules < error);
+        Assert.Contains(MotionTemplates.Design, prompt);
+        Assert.Contains(MotionTemplates.Timeline, prompt);
+        Assert.Contains(MotionTemplates.SceneAssertions, prompt);
+    }
+}

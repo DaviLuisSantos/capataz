@@ -100,8 +100,25 @@ public static class SubtaskPrompt
         sb.AppendLine("- End with a final report of at most 5 lines: the files you changed and what is left pending.");
         sb.AppendLine();
         sb.AppendLine(WorkerStatus.Instruction);
+        AppendKindRules(sb, request);
         sb.Append(WorkerPrompts.EditOnly);
         return sb.ToString();
+    }
+
+    /// <summary>The rules of the kind of delivery and, outside the contract subtask, the files it may not touch.</summary>
+    private static void AppendKindRules(StringBuilder sb, SubtaskRunRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.WorkerRules))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Rules for this kind of job");
+            sb.AppendLine(request.WorkerRules.TrimEnd());
+        }
+        if (!request.ContractOwner && request.ContractFiles is { Count: > 0 } contract)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"These files are the contract of the job: do not edit, rename or delete them: {string.Join(", ", contract)}");
+        }
     }
 
     /// <summary>The section that hands the earlier jobs of the thread to a worker or to the lead.</summary>

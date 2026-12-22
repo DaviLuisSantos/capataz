@@ -1,6 +1,8 @@
 namespace Capataz.Core.Media;
 
-public sealed record TimelineScene(string Id, double Start, double Duration, string? Anchor = null);
+/// <summary><paramref name="Anchors"/> are the narration sentences the scene covers: a draft has them and no times.</summary>
+public sealed record TimelineScene(string Id, double Start, double Duration, string? Anchor = null,
+    IReadOnlyList<string>? Anchors = null);
 
 public sealed record Timeline(double Fps, int Width, int Height, IReadOnlyList<TimelineScene> Scenes)
 {

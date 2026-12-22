@@ -1,0 +1,65 @@
+using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
+
+namespace Capataz.Tests;
+
+public class ContractPlanValidationTests
+{
+    private static readonly string[] Workers = ["dsh"];
+
+    private static readonly KindDefinition Motion =
+        new("motion", null, null, ["DESIGN.md", "timeline.json"], [], [], null, RequiresContract: true);
+
+    private static Subtask S(string id, string file, params string[] dependsOn) =>
+        new(id, $"Title {id}", $"Do {id}", [file], dependsOn, $"{id} works", "dsh");
+
+    private static PlanValidationResult Run(KindDefinition? kind, params Subtask[] subtasks) =>
+        PlanValidator.Validate(new Plan(subtasks), Workers, kind: kind);
+
+    [Fact]
+    public void A_motion_plan_without_a_contract_subtask_is_rejected()
+    {
+        var r = Run(Motion, S("A", "src/a.tsx"), S("B", "src/b.tsx"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("No subtask lists a contract file", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Two_subtasks_that_list_contract_files_are_rejected()
+    {
+        var r = Run(Motion, S("A", "DESIGN.md"), S("B", "timeline.json"));
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("A (DESIGN.md); B (timeline.json)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Every_scene_depends_on_the_contract_after_validation()
+    {
+        var r = Run(Motion, S("scene-1", "src/a.tsx"), S("contract", "DESIGN.md"), S("scene-2", "src/b.tsx", "contract"));
+        Assert.True(r.IsValid);
+        Assert.All(r.Plan!.Subtasks.Where(s => s.Id != "contract"), s => Assert.Equal(["contract"], s.DependsOn));
+        Assert.Empty(r.Plan.Subtasks[1].DependsOn);
+        Assert.Equal([new AddedDependency("scene-1", "contract", "design.md")], r.AddedDependencies);
+    }
+
+    [Fact]
+    public void An_atomic_motion_plan_is_rejected()
+    {
+        var r = PlanValidator.Validate(new Plan([S("A", "DESIGN.md")], Atomic: true), Workers, kind: Motion);
+        Assert.False(r.IsValid);
+        Assert.Contains(r.Errors, e => e.Contains("never atomic", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_code_plan_is_validated_as_today()
+    {
+        var code = Motion with { Name = "code", RequiresContract = false };
+        foreach (var kind in new[] { null, code })
+        {
+            var r = Run(kind, S("A", "src/a.cs"), S("B", "src/b.cs"));
+            Assert.True(r.IsValid);
+            Assert.Empty(r.AddedDependencies);
+            Assert.Empty(r.Plan!.Subtasks[1].DependsOn);
+        }
+    }
+}

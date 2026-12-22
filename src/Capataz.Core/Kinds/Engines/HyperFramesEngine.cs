@@ -10,6 +10,9 @@ public sealed class HyperFramesEngine(int? renderTimeoutSeconds = null) : IMotio
 
     public string Name => EngineName;
 
+    public IReadOnlyList<NarrationCommand> NarrationCommands(string voice, string language) =>
+        HyperFramesNarration.Commands(["hyperframes"], voice, language);
+
     public IReadOnlyList<CheckStage> Stages(MotionProject project, IReadOnlyList<FrameSample> samples, double scale)
     {
         var times = string.Join(",", samples.Select(s => s.Seconds.ToString("0.###", CultureInfo.InvariantCulture)));

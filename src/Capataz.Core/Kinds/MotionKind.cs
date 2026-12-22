@@ -6,14 +6,51 @@ namespace Capataz.Core.Kinds;
 /// <summary>The built-in <c>motion</c> kind. Its checks depend on the engine: see <see cref="KindStageSource"/>.</summary>
 internal static class MotionKind
 {
-    public static KindDefinition Definition { get; } = new(JobKinds.Motion, null, null,
+    public static KindDefinition Definition { get; } = new(JobKinds.Motion, LeadRules, WorkerRules,
         ["DESIGN.md", "timeline.json", "**/*.motion.json", "narration/**"],
         [
             new("out/**/*.mp4", ArtifactRoles.Final),
             new("out/**/*.webm", ArtifactRoles.Final),
             new("out/.capataz/frames/**", ArtifactRoles.Preview),
         ],
-        [], Rubric);
+        [], Rubric, RequiresContract: true);
+
+    private const string LeadRules = """
+        This is a video made with code. Plan it contract first; where these rules differ from the general ones above, these win.
+        - The first subtask is the contract, with no dependsOn. Only it lists contract files in "files": DESIGN.md, timeline.json, **/*.motion.json and narration/**.
+        - Then one subtask per scene, each owning exactly one file.
+        - No scene defines a color, font, margin or duration outside the contract.
+        - The acceptance of each scene names the assertions of the contract that the scene has to meet.
+        - The assembly (root composition, transitions) is the last subtask and depends on every scene.
+        - Never return an atomic plan.
+        - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id.
+        - With narration, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). The scene times are then unknown: do not use appearsBy.
+        - The contract worker does not see these rules: its description gives the format of every file it writes (this one description may be longer than the limit).
+
+        Model of DESIGN.md:
+
+        """
+        + MotionTemplates.Design + """
+
+
+        Model of timeline.json:
+
+        """
+        + MotionTemplates.Timeline + """
+
+
+        Model of a *.motion.json file:
+
+        """
+        + MotionTemplates.SceneAssertions;
+
+    private const string WorkerRules = """
+        - Read DESIGN.md and timeline.json before writing anything; if your subtask creates them, write them first.
+        - Use the tokens of the contract (colors, fonts, type scale, safe margin, curves, durations, transitions); never a loose value.
+        - Place things in time relative to the anchor of your scene (its start in timeline.json), never at an absolute time of the video.
+        - In a Remotion project the duration reaches the composition through calculateMetadata, which reads timeline.json.
+        - Do not render, preview or run the project: the checks run afterwards and come back to you as findings.
+        """;
 
     private const string Rubric = """
         1. hierarchy: in each frame it is clear what to read first, second and third.
