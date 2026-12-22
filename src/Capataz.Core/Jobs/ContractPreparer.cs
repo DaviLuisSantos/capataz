@@ -1,0 +1,173 @@
+using System.ComponentModel;
+using Capataz.Core.Config;
+using Capataz.Core.Contracts;
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Kinds;
+using Capataz.Core.Kinds.Engines;
+using Capataz.Core.Media;
+using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Both null when there was nothing to prepare.</summary>
+public sealed record ContractPreparation(string? Commit, string? Failure);
+
+/// <summary>
+/// Finishes the contract of a delivery before the other subtasks start: narrates the script and gives the draft
+/// timeline the times that were spoken, in a commit on the contract's branch.
+/// </summary>
+public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner commands, IStageRunner reader,
+    IEventStore store, DataPaths paths, IOptions<CapatazOptions> options)
+{
+    private const string DefaultLanguage = "pt-br";
+    private const string ScriptFile = "narration/script.md";
+    private const string WordsFile = "narration/words.json";
+    private const string TimelinePath = "timeline.json";
+
+    private static readonly ContractPreparation Nothing = new(null, null);
+
+    public async Task<ContractPreparation> RunAsync(string jobId, JobCreated job, string branch, CancellationToken ct)
+    {
+        if (!new KindRegistry().Resolve(JobKinds.Normalize(job.Kind), null).RequiresContract) return Nothing;
+        if ((await store.ReadJobAsync(jobId, ct: ct).ConfigureAwait(false)).Any(e => e.Type == JobEventTypes.ContractPrepared))
+            return Nothing;
+
+        var tip = await worktrees.ResolveCommitAsync(job.RepoPath, branch, ct).ConfigureAwait(false);
+        if (tip is null) return Failed($"the branch {branch} does not exist");
+
+        var script = await reader.ReadFileAsync(job.RepoPath, tip, ScriptFile, ct).ConfigureAwait(false);
+        var json = script is null ? null : await reader.ReadFileAsync(job.RepoPath, tip, TimelinePath, ct).ConfigureAwait(false);
+        if (script is null || json is null || Draft(json) is not { } draft) return Nothing;
+
+        IReadOnlyList<ScriptLine> lines;
+        try
+        {
+            lines = NarrationTimeline.ParseScript(script);
+        }
+        catch (InvalidDataException ex)
+        {
+            return Failed(ex.Message);
+        }
+
+        var repo = Configuration(job.RepoPath);
+        var package = await reader.ReadFileAsync(job.RepoPath, tip, "package.json", ct).ConfigureAwait(false);
+        var render = options.Value.Checks.RenderTimeoutSeconds;
+        var engine = EngineDetector.Detect(package, repo) switch
+        {
+            HyperFramesEngine.EngineName => new HyperFramesEngine(render),
+            RemotionEngine.EngineName => (IMotionEngine)new RemotionEngine(render),
+            _ => null,
+        };
+        if (engine is null)
+            return Failed("no motion engine found: add hyperframes or remotion to package.json, or set engine in .capataz.json");
+
+        var language = string.IsNullOrWhiteSpace(repo?.Narration?.Language) ? DefaultLanguage : repo.Narration.Language;
+        var voice = string.IsNullOrWhiteSpace(repo?.Narration?.Voice) ? DefaultVoice(language) : repo.Narration.Voice;
+
+        var worktree = paths.VerifyWorktree($"narration-{jobId}");
+        // A run that was interrupted may have left it behind.
+        await worktrees.RemoveWorktreeAsync(job.RepoPath, worktree, ct).ConfigureAwait(false);
+        try
+        {
+            await worktrees.CreateWorktreeOnBranchAsync(job.RepoPath, worktree, branch, ct).ConfigureAwait(false);
+
+            foreach (var command in engine.NarrationCommands(voice, language))
+            {
+                if (await RunCommandAsync(command, worktree, ct).ConfigureAwait(false) is { } failure)
+                    return Failed(failure);
+            }
+
+            var words = Path.Combine(worktree, WordsFile);
+            if (!File.Exists(words)) return Failed($"{WordsFile} was not written");
+
+            Timeline bound;
+            try
+            {
+                bound = NarrationTimeline.Bind(draft, lines,
+                    NarrationTimeline.ParseWords(await File.ReadAllTextAsync(words, ct).ConfigureAwait(false)));
+            }
+            catch (InvalidDataException ex)
+            {
+                return Failed(ex.Message);
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(worktree, TimelinePath), NarrationTimeline.Write(json, bound) + "\n", ct)
+                .ConfigureAwait(false);
+            var commit = await worktrees.CommitAllAsync(worktree, "bind the timeline to the narration", ct).ConfigureAwait(false);
+            if (commit is null) return Failed("there is nothing to commit");
+
+            await store.AppendAsync(jobId, JobEventTypes.ContractPrepared,
+                new ContractPrepared(bound.DurationSeconds, bound.Scenes.Count, commit.Commit), new EventScope(jobId, null), ct)
+                .ConfigureAwait(false);
+            return new ContractPreparation(commit.Commit, null);
+        }
+        catch (GitException ex)
+        {
+            return Failed(ex.Message);
+        }
+        finally
+        {
+            await worktrees.RemoveWorktreeAsync(job.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Why the command failed; null when it succeeded.</summary>
+    private async Task<string?> RunCommandAsync(NarrationCommand command, string worktree, CancellationToken ct)
+    {
+        var name = string.Join(' ', command.Arguments.Prepend(command.FileName).Where(a => a != "--yes")
+            .Take(command.FileName == "npx" ? 3 : 1));
+        CommandResult result;
+        try
+        {
+            result = await commands.RunAsync(command.FileName, command.Arguments, worktree,
+                TimeSpan.FromSeconds(command.TimeoutSeconds), ct).ConfigureAwait(false);
+        }
+        catch (Win32Exception ex)
+        {
+            return $"{name} could not start: {ex.Message}";
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (result.Cancelled) throw new OperationCanceledException();
+        if (result.TimedOut) return $"{name} timed out after {command.TimeoutSeconds} seconds";
+        if (result.ExitCode == 0) return null;
+
+        var output = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
+        var last = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+        return $"{name} failed with exit code {result.ExitCode}" + (last is null ? "" : $": {last}");
+    }
+
+    /// <summary>Null when the timeline is not a draft, or is not valid: the checks of the job report that.</summary>
+    private static Timeline? Draft(string json)
+    {
+        try
+        {
+            return TimelineFile.ParseDraft(json);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static RepoConfig? Configuration(string repo)
+    {
+        try
+        {
+            return RepoConfig.Load(repo);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static string DefaultVoice(string language) =>
+        language.Trim().StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? "pf_dora" : "af_heart";
+
+    private static ContractPreparation Failed(string reason) =>
+        new(null, "narration: " + char.ToLowerInvariant(reason[0]) + reason[1..]);
+}
