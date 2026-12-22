@@ -9,6 +9,7 @@ const SCOUT = 'Scout';
 const REPRO = 'Teste de reprodução';
 const RACE = 'Corrida';
 const COSTS = 'Custos e limites';
+const VISUAL = 'Crítico visual';
 
 const primer = { path: 'Lead.Primer' };
 const reuse = { path: 'Lead.ReusePlans' };
@@ -18,6 +19,7 @@ const critic = { path: 'Critic.Enabled' };
 const advisor = { path: 'Advisor.Enabled' };
 const scout = { path: 'Scout.Enabled' };
 const wave = { path: 'WaveReview.Enabled' };
+const visual = { path: 'VisualCritic.Enabled' };
 
 const EFFORT_LABELS = {
   none: 'Nenhum', minimal: 'Mínimo', low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
@@ -76,6 +78,14 @@ export const META: Record<string, PartialMeta> = {
   'Critic.Executable': { group: CRITIC, tier: 'expert', control: 'text', label: 'Executável do Crítico', description: 'Comando usado para chamar o provedor do Crítico.', dependsOn: critic },
   'WaveReview.Enabled': { group: CRITIC, tier: 'advanced', control: 'switch', label: 'Revisar entre ondas de subtarefas', description: 'Faz uma revisão intermediária por onda de subtarefas, sem esperar o job inteiro terminar.' },
   'WaveReview.MinSubtasks': { group: CRITIC, tier: 'expert', control: 'number', label: 'Mínimo de subtarefas para revisar', description: 'A revisão entre ondas só roda em jobs com pelo menos esse número de subtarefas.', min: 0, step: 1, unit: 'subtarefas', dependsOn: wave },
+
+  // Crítico visual
+  'VisualCritic.Enabled': { group: VISUAL, tier: 'essential', control: 'switch', label: 'Revisar o visual da entrega', description: 'Em trabalhos que geram imagem ou vídeo, um modelo olha os quadros e aponta problemas visuais.' },
+  'VisualCritic.Provider': { group: VISUAL, tier: 'essential', control: 'select', label: 'Quem olha as imagens', description: 'Provedor usado pelo Crítico visual; precisa aceitar imagem.', dependsOn: visual },
+  'VisualCritic.FallbackProvider': { group: VISUAL, tier: 'essential', control: 'select', label: 'Revisor visual reserva', description: 'Provedor alternativo do Crítico visual, para quando o principal não atende.', dependsOn: visual },
+  'VisualCritic.Model': { group: VISUAL, tier: 'advanced', control: 'text', label: 'Modelo do Crítico visual', description: 'Modelo usado na revisão visual; vazio, vale o padrão do provedor.', dependsOn: visual },
+  'VisualCritic.MaxImagePx': { group: VISUAL, tier: 'expert', control: 'number', label: 'Tamanho máximo da imagem', description: 'Maior lado, em pixels, da imagem enviada ao modelo.', min: 256, step: 64, unit: 'px', dependsOn: visual },
+  'VisualCritic.TimeoutSeconds': { group: VISUAL, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo máximo do Crítico visual', description: 'Quanto tempo uma revisão visual pode levar.', min: 15, step: 15, dependsOn: visual },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, tier: 'essential', control: 'switch', label: 'Permitir consulta ao Advisor', description: 'O Advisor é um modelo mais forte que o worker pode consultar, sob demanda, quando fica em dúvida.' },

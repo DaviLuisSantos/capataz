@@ -48,10 +48,14 @@ public sealed record JobState
     public string? WorkspaceId { get; init; }
 
     /// <summary>
-    /// "Completed without verification": the job finished but had no test command, so nothing was tested. Distinct
-    /// from an approved job; there is no automatic repair in this case.
+    /// "Completed without verification": the job finished but had no test command, so nothing was tested, or its visual
+    /// review could not verify it. Distinct from an approved job; there is no automatic repair in this case.
     /// </summary>
-    public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed && string.IsNullOrWhiteSpace(TestCommand);
+    public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed
+        && (string.IsNullOrWhiteSpace(TestCommand) || Visual?.Unverified == true);
+
+    /// <summary>The last visual review of the delivery; null when the job ran none.</summary>
+    public VisualFinished? Visual { get; init; }
 
     /// <summary>A read-only job: it answers a question and changes nothing.</summary>
     public bool Question { get; init; }
@@ -255,6 +259,7 @@ public static class JobProjection
         var approvals = new List<ApprovalRequested>();
         var artifacts = new List<ArtifactStored>();
         var checks = new List<CheckFinished>();
+        VisualFinished? visual = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -341,6 +346,12 @@ public static class JobProjection
                 var check = e.GetPayload<CheckFinished>();
                 checks.RemoveAll(c => c.Stage == check.Stage);
                 checks.Add(check);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.VisualFinished)
+            {
+                visual = e.GetPayload<VisualFinished>();
                 continue;
             }
 
@@ -628,6 +639,7 @@ public static class JobProjection
             Kind = JobKinds.Normalize(created.Kind),
             Artifacts = artifacts,
             Checks = checks,
+            Visual = visual,
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,

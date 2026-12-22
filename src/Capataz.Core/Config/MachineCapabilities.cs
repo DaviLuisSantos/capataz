@@ -212,6 +212,7 @@ public static class DetectedLayer
 
         SwitchRoleProvider(["Lead", "Provider"], LeadProviders);
         SwitchRoleProvider(["Critic", "Provider"], CriticProviders);
+        SwitchRoleProvider(["VisualCritic", "Provider"], VisualCriticProviders);
         // A router with its own list keeps it (the lists above were already trimmed); only the single provider is swapped.
         if (Find(withCode, [CapatazOptions.Section, "Router", "Providers"]) is not JsonArray { Count: > 0 })
             SwitchRoleProvider(["Router", "Provider"], RouterProviders);
@@ -236,6 +237,7 @@ public static class DetectedLayer
     private static readonly string[] ProviderOrder = ["claude", "codex", "gemini", "openrouter", "ollama"];
     private static readonly string[] LeadProviders = ["claude", "codex", "gemini", "openrouter"];
     private static readonly string[] CriticProviders = ["claude", "codex", "gemini", "openrouter", "ollama"];
+    private static readonly string[] VisualCriticProviders = ["claude", "codex", "gemini", "openrouter"];
     private static readonly string[] RouterProviders = ["claude", "codex", "gemini", "openrouter", "ollama"];
 
     /// <summary>Whether the machine has what the provider needs; a name this does not know (an ACP worker, a profile) counts as available.</summary>

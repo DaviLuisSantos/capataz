@@ -261,6 +261,10 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("criticStarted", ("provider", Str(p, "provider"))) + (Str(p, "model") is { Length: > 0 } cm ? $" ({cm})" : "");
             case JobEventTypes.CriticFinished:
                 return DescribeCritic(p);
+            case JobEventTypes.VisualStarted:
+                return Event("visualStarted", ("provider", Str(p, "provider"))) + (Str(p, "model") is { Length: > 0 } vm ? $" ({vm})" : "");
+            case JobEventTypes.VisualFinished:
+                return DescribeVisual(p);
             case JobEventTypes.JobCompleted:
                 return Event(Bool(p, "planOnly") ? "planReady" : "jobCompleted");
             case JobEventTypes.JobFailed:
@@ -326,6 +330,16 @@ public sealed class EventRenderer(TextWriter output)
         foreach (var f in findings)
             line += $"\n  [{Str(f, "severity")}] {Str(f, "file")}: {Str(f, "message").ReplaceLineEndings(" ")}";
         return line;
+    }
+
+    private static string DescribeVisual(JsonElement p)
+    {
+        if (Str(p, "skipped") is { Length: > 0 } skipped)
+            return Event("visualSkipped", ("reason", skipped.ReplaceLineEndings(" ")));
+        if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
+            return Event("visualFinished");
+        return Event(Bool(review, "approved") ? "visualApproved" : "visualRejected",
+            ("blocking", Items(review, "findings").Count(f => Str(f, "severity") == "blocking")));
     }
 
     /// <summary>", 5h 41%->43%" from a worker's quota delta; empty without one.</summary>

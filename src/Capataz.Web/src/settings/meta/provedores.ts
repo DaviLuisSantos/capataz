@@ -286,6 +286,21 @@ export const META: Record<string, PartialMeta> = {
     label: 'Modelo do crítico',
     description: 'Modelo do OpenRouter usado nas revisões do crítico.',
   },
+  'OpenRouter.VisionModels': {
+    group: 'Modelos', tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos que aceitam imagem',
+    description: 'Chamadas com imagem só vão a um destes modelos; vazio, o OpenRouter não recebe imagens.',
+  },
+  'OpenAiCompatible.groq.VisionModels': {
+    tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos que aceitam imagem',
+    description: 'Chamadas com imagem só vão a um destes modelos; vazio, o Groq não recebe imagens.',
+  },
+  'OpenAiCompatible.cerebras.VisionModels': {
+    tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos que aceitam imagem',
+    description: 'Chamadas com imagem só vão a um destes modelos; vazio, o Cerebras não recebe imagens.',
+  },
   'OpenRouter.DailyFreeLimit': {
     group: 'Limites', tier: 'advanced', control: 'number',
     min: 1, unit: 'req/dia',

@@ -20,4 +20,6 @@ public interface IStageRunner
 public sealed record CheckRun(bool Passed, bool Cancelled, IReadOnlyList<CheckFinished> Stages);
 
 /// <summary>A non-null <paramref name="Commit"/> means the delivery was accepted.</summary>
-public sealed record CheckStepResult(string? Commit, bool Cancelled, string? FailureDetail, IReadOnlyList<string> LastOutput);
+/// <param name="Stages">The stages of the run that accepted the delivery; null when none ran.</param>
+public sealed record CheckStepResult(string? Commit, bool Cancelled, string? FailureDetail, IReadOnlyList<string> LastOutput,
+    IReadOnlyList<CheckFinished>? Stages = null);

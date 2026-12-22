@@ -14,12 +14,18 @@ public interface ITextCompletion
     /// <summary>A call starts or occupies a process on this machine, so it takes a process slot; false for an HTTP client.</summary>
     bool UsesProcess => true;
 
+    /// <summary>The provider can be given <see cref="TextCompletionRequest.Images"/> with the prompt.</summary>
+    bool AcceptsImages => false;
+
     /// <summary>
     /// A failed, timed out or cancelled CLI call comes back as a result without <see cref="TextCompletionResult.Success"/>;
     /// what a client or the start of the process throws reaches the caller.
     /// </summary>
     Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct);
 }
+
+/// <summary>An image file that goes with a prompt; <paramref name="Mime"/> is its content type (image/png).</summary>
+public sealed record CompletionImage(string Path, string Mime);
 
 /// <param name="Model">Null = the provider's default. dsh and the ACP agents have no model per call and ignore it.</param>
 /// <param name="WorkingDirectory">Where a CLI runs; null = the temp folder. The HTTP clients ignore it.</param>
@@ -28,6 +34,7 @@ public interface ITextCompletion
 /// <param name="Think">Turns the reasoning of a local model on or off (ollama); null = the model's default.</param>
 /// <param name="OwnProcess">Always a process of its own, never the shared <c>codex app-server</c>.</param>
 /// <param name="StablePrefix">Keeps the prompt prefix equal between runs, for the provider cache (claude).</param>
+/// <param name="Images">Only for a provider with <see cref="ITextCompletion.AcceptsImages"/>; null = a text-only call.</param>
 public sealed record TextCompletionRequest(
     string Prompt,
     string JsonSchema,
@@ -38,7 +45,8 @@ public sealed record TextCompletionRequest(
     string? Effort = null,
     bool? Think = null,
     bool OwnProcess = false,
-    bool StablePrefix = false);
+    bool StablePrefix = false,
+    IReadOnlyList<CompletionImage>? Images = null);
 
 /// <param name="Json">The JSON object of the answer, out of any envelope, fence or text around it. Not validated against the schema.</param>
 /// <param name="Usage">Also filled when a call that was made failed.</param>

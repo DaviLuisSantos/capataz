@@ -71,6 +71,7 @@ public sealed class RepairEngine(
             RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
             RepairKind.CriticFeedback => "critic_feedback",
             RepairKind.CheckFindings => "check_findings",
+            RepairKind.VisualFeedback => "visual_feedback",
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 

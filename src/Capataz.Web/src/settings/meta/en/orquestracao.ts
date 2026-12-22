@@ -8,6 +8,7 @@ const SCOUT = 'Scout';
 const REPRO = 'Reproduction test';
 const RACE = 'Race';
 const COSTS = 'Costs and limits';
+const VISUAL = 'Visual critic';
 
 export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
   // Planning
@@ -62,6 +63,14 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Critic.Executable': { group: CRITIC, label: 'Critic executable', description: "Command used to call the Critic's provider." },
   'WaveReview.Enabled': { group: CRITIC, label: 'Review between subtask waves', description: 'Does an intermediate review for each wave of subtasks, without waiting for the whole job to finish.' },
   'WaveReview.MinSubtasks': { group: CRITIC, label: 'Minimum subtasks to review', description: 'The review between waves only runs on jobs with at least this number of subtasks.' },
+
+  // Visual critic
+  'VisualCritic.Enabled': { group: VISUAL, label: 'Review how the delivery looks', description: 'On jobs that produce images or video, a model looks at the frames and points out visual problems.' },
+  'VisualCritic.Provider': { group: VISUAL, label: 'Who looks at the images', description: 'Provider used by the visual critic; it must accept images.' },
+  'VisualCritic.FallbackProvider': { group: VISUAL, label: 'Backup visual reviewer', description: 'Alternative provider for the visual critic, for when the main one cannot serve.' },
+  'VisualCritic.Model': { group: VISUAL, label: 'Visual critic model', description: "Model used for the visual review; empty uses the provider's default." },
+  'VisualCritic.MaxImagePx': { group: VISUAL, label: 'Maximum image size', description: 'Longest side, in pixels, of the image sent to the model.' },
+  'VisualCritic.TimeoutSeconds': { group: VISUAL, label: 'Maximum visual critic time', description: 'How long one visual review can take.' },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, label: 'Allow consulting the Advisor', description: 'The Advisor is a stronger model that the worker can consult, on demand, when in doubt.' },

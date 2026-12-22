@@ -159,6 +159,9 @@ public sealed class CapatazOptions
 
     public CriticOptions Critic { get; set; } = new();
 
+    /// <summary>The review of what a delivery looks like (see <see cref="VisualCriticOptions"/>).</summary>
+    public VisualCriticOptions VisualCritic { get; set; } = new();
+
     /// <summary>The files jobs keep (see <see cref="ArtifactOptions"/>).</summary>
     public ArtifactOptions Artifacts { get; set; } = new();
 
