@@ -75,4 +75,14 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Total file space per project',
     description: 'Maximum combined size of all files uploaded to a project.',
   },
+  'Workspaces.MaxUploadedBinaryBytes': {
+    group: 'Projects',
+    label: 'Maximum size per uploaded binary file',
+    description: 'Largest size accepted for a single binary file uploaded to a project.',
+  },
+  'Workspaces.MaxWorkspaceBinaryBytes': {
+    group: 'Projects',
+    label: 'Total binary file space per project',
+    description: 'Maximum combined size of all binary files uploaded to a project.',
+  },
 };

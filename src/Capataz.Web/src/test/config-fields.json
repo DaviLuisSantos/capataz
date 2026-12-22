@@ -23,6 +23,8 @@
   {"path":"Workspaces.AutoTitleEnabled","type":"bool","description":"Whether to generate titles for root jobs automatically (default: true).","nullable":false,"secret":false},
   {"path":"Workspaces.MaxUploadedFileBytes","type":"int","description":"Maximum bytes for a single uploaded file (default: 512 KB).","nullable":false,"secret":false},
   {"path":"Workspaces.MaxWorkspaceFilesBytes","type":"int","description":"Maximum total bytes for all uploaded files in a workspace (default: 5 MB).","nullable":false,"secret":false},
+  {"path":"Workspaces.MaxUploadedBinaryBytes","type":"int","description":"Maximum bytes for a single uploaded binary file (default: 25 MB).","nullable":false,"secret":false},
+  {"path":"Workspaces.MaxWorkspaceBinaryBytes","type":"int","description":"Maximum total bytes for all binary files in a workspace (default: 250 MB).","nullable":false,"secret":false},
   {"path":"Telemetry.Otlp.Endpoint","type":"string","description":"OTLP endpoint, e.g. http://localhost:4317 (grpc) or http://localhost:4318 (http). Null/empty = off.","nullable":true,"secret":false},
   {"path":"Telemetry.Otlp.Protocol","type":"string","description":"grpc (default) or http (http/protobuf; /v1/traces is appended to the endpoint when missing).","choices":["grpc","http"],"nullable":false,"secret":false},
   {"path":"Telemetry.Otlp.Headers","type":"string","description":"Headers sent with every export, as name=value,name2=value2 (an API key for a hosted backend, for example). (valor oculto)","nullable":true,"secret":true},
