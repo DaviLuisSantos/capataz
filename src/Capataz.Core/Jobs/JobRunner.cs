@@ -99,6 +99,7 @@ public sealed class JobRunner
         IVisualCritic visualCritic,
         IKindRegistry kinds,
         ContactSheet sheet,
+        ArtifactExporter exporter,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null)
     {
@@ -142,7 +143,7 @@ public sealed class JobRunner
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 verifier, ender, options),
-            new JobAutoMerger(eventLog, store, merger, projects, logger),
+            new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
             new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, repairs.RepairAsync, options),
             new FinalRender(checks, probe, artifacts, stageRunner, store, repairs.RepairAsync, options),

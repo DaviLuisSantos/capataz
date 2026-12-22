@@ -208,7 +208,8 @@ internal static class Build
         IStageRunner? stageRunner = null,
         IVisualCritic? visualCritic = null,
         IKindRegistry? kinds = null,
-        ContactSheet? sheet = null) =>
+        ContactSheet? sheet = null,
+        ArtifactExporter? exporter = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -249,7 +250,8 @@ internal static class Build
             stageRunner: stageRunner ?? StageRunner(worktrees, paths),
             visualCritic: visualCritic ?? VisualCritic(options),
             kinds: kinds ?? new KindRegistry(),
-            sheet: sheet ?? ContactSheet(options));
+            sheet: sheet ?? ContactSheet(options),
+            exporter: exporter ?? ArtifactExporter(paths, store, options));
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

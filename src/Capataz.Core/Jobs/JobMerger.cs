@@ -1,7 +1,9 @@
 using Capataz.Core.Api;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
+using Microsoft.Extensions.Logging;
 
 namespace Capataz.Core.Jobs;
 
@@ -11,7 +13,10 @@ public sealed class JobMerger(
     JobService jobs,
     GitClient git,
     BranchMerger merger,
-    IEventStore store)
+    IEventStore store,
+    FolderAdoption folders,
+    ArtifactExporter exporter,
+    ILogger<JobMerger> logger)
 {
     /// <param name="source">Who asked for the merge: "ui", "cli", "mcp" or "auto".</param>
     public async Task<MergeResponse> MergeAsync(string jobId, CancellationToken ct, string source = "ui")
@@ -27,10 +32,25 @@ public sealed class JobMerger(
             || (await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{branch}"], ct).ConfigureAwait(false)) is not { Success: true })
             return new MergeResponse(MergeStatuses.NoIntegration, state.IntegrationBranch, null, $"Job '{jobId}' has no integration branch.");
 
+        // What was changed in a folder without git meanwhile is committed first, so the merge does not find it dirty.
+        if (FolderAdoption.IsAdopted(repo))
+            await folders.SnapshotAsync(repo, ct).ConfigureAwait(false);
+
         var result = await merger.MergeAsync(repo, branch, jobId, ct).ConfigureAwait(false);
-        if (store is not null && result.Status == MergeStatuses.Merged)
+        if (result.Status != MergeStatuses.Merged)
+            return result;
+        if (store is not null)
             await store.AppendAsync(jobId, JobEventTypes.JobMerged, new JobMerged(result.Commit, source),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await exporter.ExportAsync(jobId, repo, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The merge is done; a failed delivery does not change the answer.
+            logger.LogWarning(ex, "Job {JobId}: the final files were not delivered", jobId);
+        }
         return result;
     }
 }

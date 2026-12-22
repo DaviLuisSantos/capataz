@@ -189,6 +189,9 @@ public sealed class TaskOrchestrator(
         RepoConfig? repoConfig = null;
         if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
         {
+            // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
+            if (FolderAdoption.IsAdopted(state.RepoPath))
+                WorktreeAssets.Sync(state.RepoPath, worktreePath, FolderAdoption.LargeFiles(state.RepoPath));
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {

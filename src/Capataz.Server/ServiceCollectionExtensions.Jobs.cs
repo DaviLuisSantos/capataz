@@ -235,7 +235,8 @@ public static partial class ServiceCollectionExtensions
                 stageRunner: sp.GetRequiredService<IStageRunner>(),
                 visualCritic: sp.GetRequiredService<IVisualCritic>(),
                 kinds: sp.GetRequiredService<IKindRegistry>(),
-                sheet: sp.GetRequiredService<ContactSheet>());
+                sheet: sp.GetRequiredService<ContactSheet>(),
+                exporter: sp.GetRequiredService<ArtifactExporter>());
         });
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();

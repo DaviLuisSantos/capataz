@@ -51,6 +51,14 @@ duas interfaces, trocadas por falsos nos testes:
 - `RequiresContract`: `PlanValidator` exige a subtarefa de contrato, e o `JobScheduler` roda o `ContractPreparer` na
   branch dela antes de dar o sucesso, para as dependentes começarem do commit preparado.
 
+# Pasta sem git e entrega dos arquivos finais
+
+- Adoção: `FolderAdoption`, em `Git`. `JobService` a chama antes de preparar o job; ela não conhece `Jobs` nem `Kinds`
+  (os globs de saída chegam como lista de textos).
+- Arquivos grandes: `TaskOrchestrator` os leva para a worktree da subtarefa com `WorktreeAssets`, em `Git`.
+- Entrega: `ArtifactExporter`, em `Artifacts`, chamada depois de um merge feito, por `JobMerger` (que antes commita o
+  estado da pasta adotada) e por `JobAutoMerger` (que não commita).
+
 # Dependências nos construtores
 
 O que o container sempre registra é parâmetro obrigatório: um registro esquecido vira erro, não um comportamento

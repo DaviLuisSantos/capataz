@@ -1,4 +1,5 @@
 using Capataz.Core.Api;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -8,7 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Merges the branch of a finished job when its project asks for it.</summary>
-internal sealed class JobAutoMerger(JobEventLog eventLog, IEventStore store, BranchMerger? merger, ProjectStore? projects, ILogger logger)
+internal sealed class JobAutoMerger(
+    JobEventLog eventLog, IEventStore store, BranchMerger? merger, ProjectStore? projects, ArtifactExporter exporter, ILogger logger)
 {
     /// <summary>
     /// For a project that turned it on, merges the branch of a job that was tested and finished everything it was asked;
@@ -53,5 +55,15 @@ internal sealed class JobAutoMerger(JobEventLog eventLog, IEventStore store, Bra
             outcome = new JobAutoMerged(MergeStatuses.Skipped, branch, null, $"Not merged: {ex.Message}");
         }
         await eventLog.AppendAsync(jobId, JobEventTypes.JobAutoMerge, outcome).ConfigureAwait(false);
+        if (outcome.Status != MergeStatuses.Merged)
+            return;
+        try
+        {
+            await exporter.ExportAsync(jobId, job.RepoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the final files were not delivered", jobId);
+        }
     }
 }

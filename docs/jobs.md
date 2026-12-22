@@ -278,6 +278,20 @@ directory of its own, and a folder Capataz cannot write to.
 **What stays out of the commits.** The output globs of the job's kind (or of `.capataz.json`), `node_modules/`,
 `.capataz/`, `out/` and every file larger than `Capataz:PlainFolders:MaxTrackedFileMb`. Your own `.gitignore` applies too.
 
+**Large files.** The worktree of a subtask that changes files gets the files left out for their size as hard links, or as
+copies when a link is not possible (another volume, for one). A link is the same file: a worker that edits it in place
+changes the one in your folder.
+
+**Merge and delivery.** A merge you ask for commits the state of the folder first, so what you changed while the job ran
+does not block it (the same lines changed on both sides are a conflict, and nothing is merged). After a merge, the latest
+version of each `final` artifact of the job is copied into the folder (`artifacts.exported`: the files written, kept and
+skipped). A file of the same name with another content is renamed to `<name>.anterior<ext>`, replacing an earlier
+`.anterior`. In a git repository the same delivery happens, only for paths that git ignores. A delivery that fails does
+not undo or fail the merge.
+
+**Auto-merge.** The automatic merge never commits the state of the folder: if a tracked file changed there during the job,
+the job is not merged and is left for you.
+
 ## Delivery kind and artifacts
 
 A job request takes a `kind` (`code`, the default, `motion` or `document`): `--kind` in `capataz run`, the `kind` argument of
