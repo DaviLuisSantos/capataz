@@ -1,3 +1,4 @@
+using Capataz.Core.Events;
 using Capataz.Core.Verification;
 
 namespace Capataz.Core.Jobs;
