@@ -493,6 +493,42 @@ public class JobSchedulerTests
         Assert.False(check.Passed);
     }
 
+    private static async Task<string?> DirectSubtaskBuildCommandAsync(bool verifyOnlyAtEnd, string? testCommand)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var runner = new FailOnceSubtaskRunner(new()
+        {
+            ["dsh"] = _ => new SubtaskOutcome("main", "t1", true, null, null),
+        });
+        var options = new CapatazOptions { VerifyOnlyAtEnd = verifyOnlyAtEnd };
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy,
+            options: Microsoft.Extensions.Options.Options.Create(options), paths: h.Paths);
+        var (jobId, job) = await h.CreateJobAsync(repo, buildCommand: "dotnet build", configure: j => j with
+        {
+            SkipPlan = true,
+            AllowedWorkers = ["dsh"],
+            TestCommand = testCommand,
+        });
+
+        var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        return runner.LastRequest!.BuildCommand;
+    }
+
+    [Fact]
+    public async Task Direct_job_with_test_command_sends_no_build_command_to_the_subtask()
+    {
+        Assert.Null(await DirectSubtaskBuildCommandAsync(verifyOnlyAtEnd: true, testCommand: "dotnet test"));
+    }
+
+    [Fact]
+    public async Task Direct_job_without_test_command_still_sends_the_build_command_when_verify_only_at_end_is_off()
+    {
+        Assert.Equal("dotnet build", await DirectSubtaskBuildCommandAsync(verifyOnlyAtEnd: false, testCommand: null));
+    }
+
     private sealed class FailOnceSubtaskRunner(Dictionary<string, Func<SubtaskRunRequest, SubtaskOutcome>> handlers) : ISubtaskRunner
     {
         public List<string> Calls { get; } = [];
