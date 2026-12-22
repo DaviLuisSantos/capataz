@@ -74,6 +74,11 @@ public sealed class EventRenderer(TextWriter output)
                 return Count(p, "findings") > 0
                     ? Event("testGuard", ("findings", string.Join("; ", Strings(p, "findings"))))
                     : Event("testGuardRestored", ("files", string.Join(", ", Strings(p, "restored"))));
+            case EventTypes.ContractGuarded:
+                return Event("contractGuardRestored", ("files", string.Join(", ", Strings(p, "restored"))));
+            case JobEventTypes.ContractPrepared:
+                return Event("contractPrepared", ("scenes", Int(p, "scenes")), ("duration", Duration(SecondsAsMs(p, "durationSeconds"))),
+                    ("commit", Short(Str(p, "commit"))));
             case JobEventTypes.JobCreated:
                 return Event("jobCreated", ("base", Str(p, "baseRef")))
                     + (Decision(p) is { } decision ? $"\n{decision}" : "");
@@ -399,6 +404,10 @@ public sealed class EventRenderer(TextWriter output)
 
     private static long Long(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+
+    private static long SecondsAsMs(JsonElement p, string name) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+            ? (long)(v.GetDouble() * 1000) : 0;
 
     private static string Dec(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d)

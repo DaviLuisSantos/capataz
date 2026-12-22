@@ -44,7 +44,8 @@ public sealed record LeadRequest(
     string? Effort = null,
     string? ProjectContext = null,
     string? Complexity = null /* one of Complexities; null when the router gave none */,
-    string? ReferencedFiles = null);
+    string? ReferencedFiles = null,
+    string? KindRules = null /* what the job's kind asks of the plan; null for code */);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

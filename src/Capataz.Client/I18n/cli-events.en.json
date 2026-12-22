@@ -10,6 +10,8 @@
   "cli-events.event.timedOut": ", timed out",
   "cli-events.event.testGuard": "test guard: {findings}",
   "cli-events.event.testGuardRestored": "test guard: restored {files}",
+  "cli-events.event.contractGuardRestored": "contract guard: restored {files}",
+  "cli-events.event.contractPrepared": "contract prepared: {scenes} scene(s), {duration} ({commit})",
   "cli-events.event.jobCreated": "job created (base {base})",
   "cli-events.event.planRequested": "lead: planning (attempt {attempt})",
   "cli-events.event.planRejected": "plan rejected: {reason}",

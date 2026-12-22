@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 
@@ -23,7 +24,7 @@ public static partial class PlanCache
     public static string Key(
         string prompt, string baseCommit, IEnumerable<string> allowedWorkers, string lead, string? leadModel,
         string? buildCommand = null, string? priorFailure = null, bool reproTest = false, bool question = false,
-        string? repo = null, bool executesPlan = false)
+        string? repo = null, bool executesPlan = false, string? kind = null)
     {
         var workers = allowedWorkers
             .Select(w => w.Trim().ToLowerInvariant())
@@ -45,6 +46,7 @@ public static partial class PlanCache
         };
         // Added only when set, so the keys of every other plan stay as they were.
         if (executesPlan) parts = [.. parts, "executes-plan:True"];
+        if (JobKinds.Normalize(kind) is var name && name != JobKinds.Code) parts = [.. parts, $"kind:{name}"];
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n\0", parts)));
         return "plan-" + Convert.ToHexStringLower(hash)[..32];
     }

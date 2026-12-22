@@ -121,7 +121,8 @@ public static partial class ServiceCollectionExtensions
             shadowSink: sp.GetRequiredService<IRouteShadowSink>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             paths: sp.GetRequiredService<DataPaths>(),
-            taskList: sp.GetRequiredService<IWorkerTaskList>()));
+            taskList: sp.GetRequiredService<IWorkerTaskList>(),
+            kinds: sp.GetRequiredService<IKindRegistry>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
         services.AddSingleton<IJobEscalator, JobEscalator>();

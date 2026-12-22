@@ -1,6 +1,8 @@
 using Capataz.Core.Git;
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
@@ -43,7 +45,8 @@ public sealed class JobScheduler(
     IRouteShadowSink shadowSink,
     IWorkspaceStore workspaces,
     DataPaths paths,
-    IWorkerTaskList taskList)
+    IWorkerTaskList taskList,
+    IKindRegistry kinds)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -71,6 +74,9 @@ public sealed class JobScheduler(
         // Ready subtasks start along the critical path: the ones that unblock the most work go first.
         var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
+        var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
+        var contractFiles = kind.RequiresContract ? kind.ContractFiles : null;
+        var contractOwner = contractFiles is null ? null : ContractPlan.Owner(plan, contractFiles);
 
         // Initialize the task list from the plan
         await _taskList.InitializeFromPlanAsync(jobId, plan, alreadySucceeded, ct).ConfigureAwait(false);
@@ -202,7 +208,10 @@ public sealed class JobScheduler(
                         ReproTest: job.ReproTest,
                         Memory: memory,
                         DependencyReports: DependencyReportsFor(s, byId, reports),
-                        ProjectContext: projectContext);
+                        ProjectContext: projectContext,
+                        WorkerRules: kind.WorkerRules,
+                        ContractFiles: contractFiles,
+                        ContractOwner: contractOwner == s.Id);
                     var count = plan.Subtasks.Count;
                     // What the dependencies change is stale at the base commit.
                     var staleFiles = TransitiveDependencies(s, byId)
@@ -291,6 +300,8 @@ public sealed class JobScheduler(
                 _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
                 Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text
             : null;
+        // There is no plan yet to name a contract owner; a kind with a contract does not stream its plan.
+        var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
         var request = new SubtaskRunRequest(
             jobId, subtask, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
             BranchName(jobId, subtask.Id),
@@ -303,7 +314,9 @@ public sealed class JobScheduler(
             WholeJob: false,
             ReproTest: job.ReproTest,
             Memory: memory,
-            ProjectContext: projectContext);
+            ProjectContext: projectContext,
+            WorkerRules: kind.WorkerRules,
+            ContractFiles: kind.RequiresContract ? kind.ContractFiles : null);
         // Only roots start early: nothing they read is stale.
         handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, new HashSet<string>(), cts.Token);
         return handle;

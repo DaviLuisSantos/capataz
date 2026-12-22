@@ -10,6 +10,8 @@
   "cli-events.event.timedOut": ", tempo esgotado",
   "cli-events.event.testGuard": "guarda de testes: {findings}",
   "cli-events.event.testGuardRestored": "guarda de testes: restaurou {files}",
+  "cli-events.event.contractGuardRestored": "guarda do contrato: restaurou {files}",
+  "cli-events.event.contractPrepared": "contrato preparado: {scenes} cena(s), {duration} ({commit})",
   "cli-events.event.jobCreated": "job criado (base {base})",
   "cli-events.event.planRequested": "lead: planejando (tentativa {attempt})",
   "cli-events.event.planRejected": "plano rejeitado: {reason}",

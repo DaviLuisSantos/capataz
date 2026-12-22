@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -14,7 +15,8 @@ internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptio
     /// there is none, it no longer validates against the workers or the lookup fails (only logged).
     /// </summary>
     internal async Task<Plan?> ReusedPlanAsync(
-        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, string? jobPrompt, CancellationToken ct)
+        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, string? jobPrompt,
+        KindDefinition kind, CancellationToken ct)
     {
         var o = options.Value.Lead;
         if (!o.ReusePlans)
@@ -29,7 +31,7 @@ internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptio
             var (workers, _) = await workersTask.ConfigureAwait(false);
             var sourceEvents = await store.ReadJobAsync(sourceJob, 0, ct).ConfigureAwait(false);
             var sourceState = JobProjection.Fold(sourceEvents, DateTimeOffset.UtcNow);
-            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)));
+            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)), kind);
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,

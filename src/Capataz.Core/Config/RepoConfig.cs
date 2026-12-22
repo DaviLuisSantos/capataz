@@ -5,6 +5,9 @@ namespace Capataz.Core.Config;
 /// <summary>A file pattern the repository produces and the role of what matches it.</summary>
 public sealed record RepoOutput(string Glob, string? Role = null);
 
+/// <summary>The voice and language of the narration of the repository's deliveries.</summary>
+public sealed record RepoNarration(string? Voice = null, string? Language = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -19,7 +22,8 @@ public sealed record RepoConfig(
     IReadOnlyList<string>? CopyDirectories = null,
     string? Kind = null,
     string? Engine = null,
-    IReadOnlyList<RepoOutput>? Outputs = null)
+    IReadOnlyList<RepoOutput>? Outputs = null,
+    RepoNarration? Narration = null)
 {
     public const string FileName = ".capataz.json";
 

@@ -121,7 +121,8 @@ internal static class Build
         IRouteShadowSink? shadowSink = null,
         IWorkspaceStore? workspaces = null,
         DataPaths? paths = null,
-        IWorkerTaskList? taskList = null) =>
+        IWorkerTaskList? taskList = null,
+        IKindRegistry? kinds = null) =>
         new(
             runner: runner,
             store: store,
@@ -141,7 +142,8 @@ internal static class Build
             shadowSink: shadowSink!,
             workspaces: workspaces!,
             paths: paths!,
-            taskList: taskList ?? new JobTaskList(paths!, store));
+            taskList: taskList ?? new JobTaskList(paths!, store),
+            kinds: kinds ?? new KindRegistry());
 
     public static JobRunner JobRunner(
         ILead lead,

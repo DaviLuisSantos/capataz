@@ -115,6 +115,9 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Media:MaxBlackSeconds` | number | Longest black picture accepted (default: `1`). |
 | `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
 
+The narration of a repository goes in its `.capataz.json`: `"narration": { "voice": "...", "language": "..." }`, both
+optional.
+
 ## Visual critic
 
 The review of what a delivery looks like, on jobs that render something: a model that accepts images looks at stills.

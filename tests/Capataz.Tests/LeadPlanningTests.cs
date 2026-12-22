@@ -33,6 +33,25 @@ public class LeadPlanningTests
         Assert.NotEqual(key, PlanCache.Key("Add a Slug.Truncate method", "abc123", ["dsh", "codex"], "claude", "sonnet", "dotnet build", reproTest: true));
     }
 
+    private static string KindKey(string? kind) => PlanCache.Key("p", "abc", ["dsh"], "claude", "opus", kind: kind);
+
+    [Fact]
+    public void Plans_of_different_kinds_are_never_reused_for_each_other()
+    {
+        Assert.NotEqual(KindKey("code"), KindKey("motion"));
+        Assert.NotEqual(KindKey("motion"), KindKey("document"));
+        Assert.Equal(KindKey("motion"), KindKey("Motion"));
+    }
+
+    [Fact]
+    public void The_key_of_a_code_job_is_the_same_as_before()
+    {
+        var before = PlanCache.Key("p", "abc", ["dsh"], "claude", "opus");
+
+        Assert.Equal(before, KindKey("code"));
+        Assert.Equal(before, KindKey(null));
+    }
+
     [Fact]
     public void The_lead_schema_caps_sizes_above_the_largest_real_plans()
     {

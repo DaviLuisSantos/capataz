@@ -124,10 +124,11 @@ public sealed class JobRunner
             preparation,
             new LeadWorkerList(signals, catalog, options, logger),
             new LeadCheckouts(sharedWorktrees, worktrees, paths, logger),
-            new LeadCaller(early, hub, recorder, catalog, options, logger),
+            new LeadCaller(early, hub, recorder, catalog, kinds, options, logger),
             early,
             new PlanReuser(eventLog, store, options, logger),
             catalog,
+            kinds,
             options);
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);

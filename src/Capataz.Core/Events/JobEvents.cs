@@ -100,6 +100,9 @@ public static class JobEventTypes
     /// <summary>The visual review ended or was skipped: see <see cref="Events.VisualFinished"/>.</summary>
     public const string VisualFinished = "visual.finished";
 
+    /// <summary>The contract of a delivery was prepared before the other subtasks: see <see cref="Events.ContractPrepared"/>.</summary>
+    public const string ContractPrepared = "contract.prepared";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -329,6 +332,8 @@ public sealed record VisualStarted(string Provider, string? Model, string Commit
 /// artifact id of the contact sheet that was reviewed.
 /// </summary>
 public sealed record VisualFinished(CriticReview? Review, string? Skipped = null, bool Unverified = false, string? Sheet = null);
+
+public sealed record ContractPrepared(double DurationSeconds, int Scenes, string Commit);
 
 public sealed record RaceContestant(string SubtaskId, string Worker, string Family);
 

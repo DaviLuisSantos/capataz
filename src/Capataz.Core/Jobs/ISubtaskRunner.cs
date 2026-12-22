@@ -32,7 +32,10 @@ public sealed record SubtaskRunRequest(
     string? DependencyReports = null,
     string? ProjectContext = null,
     bool Chat = false,
-    string? ContextPacket = null);
+    string? ContextPacket = null,
+    string? WorkerRules = null,
+    IReadOnlyList<string>? ContractFiles = null,
+    bool ContractOwner = false);
 
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,

@@ -38,6 +38,8 @@ public static class EventTypes
     public const string VerifyFinished = "verify.finished";
     /// <summary>Existing tests the worker changed were restored from the base before verifying, or tampering was found.</summary>
     public const string TestsGuarded = "tests.guarded";
+    /// <summary>Contract files a subtask that does not own them changed were restored: see <see cref="Events.ContractGuarded"/>.</summary>
+    public const string ContractGuarded = "contract.guarded";
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";
     public const string TaskCancelled = "task.cancelled";
@@ -75,7 +77,9 @@ public sealed record TaskCreated(
     string? Title = null,
     string? Model = null,
     string? Effort = null,
-    string? CheckCommand = null);
+    string? CheckCommand = null,
+    IReadOnlyList<string>? ContractFiles = null,
+    bool ContractOwner = false);
 
 public sealed record WorktreeCreated(
     string Path,
@@ -148,6 +152,8 @@ public sealed record VerifyFinished(
     IReadOnlyList<string> OutputTail);
 
 public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<string> Findings);
+
+public sealed record ContractGuarded(IReadOnlyList<string> Restored);
 
 public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
 

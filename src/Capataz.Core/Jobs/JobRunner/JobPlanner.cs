@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Kinds;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -9,7 +11,8 @@ namespace Capataz.Core.Jobs;
 /// <summary>Gets the plan of a job: the fixed one of a race or of a job that skips the lead, a reused one, or the lead's.</summary>
 internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
-    LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IOptions<CapatazOptions> options)
+    LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IKindRegistry kinds,
+    IOptions<CapatazOptions> options)
 {
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
@@ -60,8 +63,9 @@ internal sealed class JobPlanner(
         var cacheKey = PlanCache.Key(
             leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
             job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
-            job.ExecutesPlan);
-        if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, ct).ConfigureAwait(false) is { } reused)
+            job.ExecutesPlan, job.Kind);
+        var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
+        if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = preparation.RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
@@ -92,7 +96,9 @@ internal sealed class JobPlanner(
             explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0);
 
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
-        var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly;
+        // A kind with a contract needs the whole plan first: it says which subtask owns the contract.
+        var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly
+            && !kind.RequiresContract;
 
         var attempts = new List<LeadUsage>();
         string? previousError = null;
@@ -140,7 +146,7 @@ internal sealed class JobPlanner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p));
+            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind);
             if (validation.IsValid && validation.Plan is { } valid)
             {
                 var kept = await earlySubtasks.KeepAsync(jobId, job.RepoPath, live, valid).ConfigureAwait(false);

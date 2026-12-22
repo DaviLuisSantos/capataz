@@ -31,8 +31,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
         JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
-        JobEventTypes.VisualFinished,
-        EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.TrajectoryEscalated,
+        JobEventTypes.VisualFinished, JobEventTypes.ContractPrepared,
+        EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.ContractGuarded,
+        EventTypes.TrajectoryEscalated,
     };
 
     /// <summary>

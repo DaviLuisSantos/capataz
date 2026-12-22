@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Capataz.Core.Kinds;
 
 namespace Capataz.Core.Jobs;
 
@@ -39,7 +40,9 @@ public static partial class PlanValidator
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DocEditVerb();
 
-    public static PlanValidationResult Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null)
+    public static PlanValidationResult Validate(
+        Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null,
+        KindDefinition? kind = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -54,7 +57,7 @@ public static partial class PlanValidator
         {
             subtasks = WithoutReadOnly(subtasks, dropped);
             plan = plan with { Subtasks = subtasks };
-            return Validate(plan, allowedWorkers, jobPrompt, fileExists) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
