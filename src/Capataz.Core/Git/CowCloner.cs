@@ -4,7 +4,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Capataz.Core.Git;
 
-/// <summary>Result of carrying one directory into a worktree. Method is "clone", "copy" or "mixed".</summary>
+/// <summary>
+/// Result of carrying one directory into a worktree. Method is "clone", "copy" or "mixed". UnchangedFiles counts, among
+/// Files, the ones the worktree already had from an earlier run and that were left alone.
+/// </summary>
 public sealed record DirectoryCloneStats(
     string Directory,
     string Method,
@@ -12,7 +15,8 @@ public sealed record DirectoryCloneStats(
     int ClonedFiles,
     long Bytes,
     long DurationMs,
-    int SkippedLinks = 0);
+    int SkippedLinks = 0,
+    int UnchangedFiles = 0);
 
 /// <summary>
 /// Copies a directory tree with copy-on-write cloning when the filesystem supports it (block clone on ReFS /
@@ -28,7 +32,12 @@ public static class CowCloner
     /// <summary>Test hook: when true every file is copied byte by byte and no clone is attempted.</summary>
     public static bool ForceCopy { get; set; }
 
-    public static DirectoryCloneStats CloneDirectory(string source, string destination, string label, TimeProvider? time = null)
+    /// <summary>
+    /// Carries <paramref name="source"/> to <paramref name="destination"/>. With <paramref name="mirror"/>, whatever the
+    /// destination has and the source does not is deleted first.
+    /// </summary>
+    public static DirectoryCloneStats CloneDirectory(
+        string source, string destination, string label, TimeProvider? time = null, bool mirror = false)
     {
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
@@ -36,12 +45,13 @@ public static class CowCloner
         if (IsLink(root))
             return new DirectoryCloneStats(label, "copy", 0, 0, 0, Elapsed(clock, started), 1);
 
-        var ctx = new Context(CanTryClone(source, destination));
+        var ctx = new Context(CanTryClone(source, destination), mirror);
         CloneTree(root, destination, ctx);
         CopyPending(ctx);
 
-        var method = ctx.Cloned == 0 ? "copy" : ctx.Cloned == ctx.Files ? "clone" : "mixed";
-        return new DirectoryCloneStats(label, method, ctx.Files, ctx.Cloned, ctx.Bytes, Elapsed(clock, started), ctx.Skipped);
+        var method = ctx.Cloned == 0 ? "copy" : ctx.Cloned == ctx.Files - ctx.Unchanged ? "clone" : "mixed";
+        return new DirectoryCloneStats(
+            label, method, ctx.Files, ctx.Cloned, ctx.Bytes, Elapsed(clock, started), ctx.Skipped, ctx.Unchanged);
     }
 
     /// <summary>
@@ -70,13 +80,15 @@ public static class CowCloner
         }
     }
 
-    private sealed class Context(bool tryClone)
+    private sealed class Context(bool tryClone, bool mirror)
     {
+        public readonly bool Mirror = mirror;
         public bool TryClone = tryClone;
         public int Files;
         public int Cloned;
         public long Bytes;
         public int Skipped;
+        public int Unchanged;
         public readonly List<(string Source, string Target)> Pending = [];
     }
 
@@ -104,8 +116,13 @@ public static class CowCloner
 
     private static void CloneTree(DirectoryInfo src, string dst, Context ctx)
     {
-        Directory.CreateDirectory(dst);
-        foreach (var entry in src.EnumerateFileSystemInfos())
+        var existing = ExistingEntries(dst);
+        if (existing is null)
+            Directory.CreateDirectory(dst);
+        var entries = src.GetFileSystemInfos();
+        if (ctx.Mirror && existing is not null)
+            DeleteExtras(entries, existing);
+        foreach (var entry in entries)
         {
             if (IsLink(entry))
             {
@@ -122,10 +139,22 @@ public static class CowCloner
             var file = (FileInfo)entry;
             ctx.Files++;
             ctx.Bytes += file.Length;
+            if (existing?.GetValueOrDefault(entry.Name) is FileInfo current)
+            {
+                if (IsUnchanged(file, current))
+                {
+                    ctx.Unchanged++;
+                    continue;
+                }
+                // Not overwritten in place: it may be a link, or a hard link to a package manager's global store (pnpm).
+                current.Delete();
+            }
             if (ctx.TryClone)
             {
                 if (TryCloneFile(file.FullName, target, file.Length))
                 {
+                    // A copy keeps the write time, a clone does not; it is what tells the file apart next time.
+                    File.SetLastWriteTimeUtc(target, file.LastWriteTimeUtc);
                     ctx.Cloned++;
                     continue;
                 }
@@ -136,8 +165,41 @@ public static class CowCloner
         }
     }
 
-    private static bool IsLink(FileSystemInfo info) =>
-        info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint);
+    /// <summary>
+    /// Same size and write time as the source, which both a copy and a clone leave there: a verification worktree is reused and keeps its
+    /// dependency folders, so most files are already there.
+    /// </summary>
+    private static bool IsUnchanged(FileInfo source, FileInfo existing) =>
+        !IsLink(existing) && existing.Length == source.Length && existing.LastWriteTimeUtc == source.LastWriteTimeUtc;
+
+    /// <summary>What <paramref name="directory"/> already has, by name; null when it does not exist.</summary>
+    private static Dictionary<string, FileSystemInfo>? ExistingEntries(string directory)
+    {
+        var info = new DirectoryInfo(directory);
+        return info.Exists
+            ? info.EnumerateFileSystemInfos().ToDictionary(
+                e => e.Name, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            : null;
+    }
+
+    /// <summary>Deletes links, entries the source lacks, and files where it has a folder (or the reverse).</summary>
+    private static void DeleteExtras(FileSystemInfo[] source, Dictionary<string, FileSystemInfo> existing)
+    {
+        var wanted = source.Where(e => !IsLink(e)).ToDictionary(e => e.Name, existing.Comparer);
+        foreach (var (name, entry) in existing.ToArray())
+        {
+            if (!IsLink(entry) && wanted.TryGetValue(name, out var original) && original is DirectoryInfo == entry is DirectoryInfo)
+                continue;
+            if (entry is DirectoryInfo directory)
+                directory.Delete(recursive: !IsLink(entry));
+            else
+                entry.Delete();
+            existing.Remove(name);
+        }
+    }
+
+    /// <summary>Attributes come with the listing; <c>LinkTarget</c> would open every file.</summary>
+    internal static bool IsLink(FileSystemInfo info) => info.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
     private static bool TryCloneFile(string src, string dst, long length)
     {

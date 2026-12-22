@@ -133,17 +133,24 @@ internal sealed class WorktreeReaperHostedService(WorktreeReaper reaper, DataPat
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        // Every folder that holds worktrees has a trash of its own.
-        reaper.SweepLeftovers(paths.WorktreesDirectory);
-        reaper.SweepLeftovers(paths.VerifyDirectory);
-        reaper.SweepLeftovers(Path.Combine(paths.Root, "qworktrees"));
+        Sweep(paths.WorktreesDirectory);
+        Sweep(paths.VerifyDirectory);
+        Sweep(Path.Combine(paths.Root, "qworktrees"));
         var pool = Path.Combine(paths.VerifyDirectory, "verify-pool");
         if (Directory.Exists(pool))
         {
             foreach (var repository in Directory.GetDirectories(pool))
-                reaper.SweepLeftovers(repository);
+                Sweep(repository);
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>Every folder that holds worktrees has a trash and a dependency shelf of its own, and the shelf a trash.</summary>
+    private void Sweep(string worktreesDirectory)
+    {
+        reaper.SweepLeftovers(worktreesDirectory);
+        reaper.SweepLeftovers(Path.Combine(worktreesDirectory, DependencyShelf.Folder));
+        DependencyShelf.DiscardExpired(worktreesDirectory, reaper);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)

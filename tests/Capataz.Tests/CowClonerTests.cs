@@ -131,4 +131,117 @@ public class CowClonerTests
         Assert.Equal(3, stats.Files);
         Assert.True(Directory.Exists(Path.Combine(wt.Path, "node_modules", "pkg")));
     }
+
+    [Fact]
+    public void Files_already_in_the_worktree_are_not_copied_again()
+    {
+        using var repo = new TempDir("capataz-cow-again");
+        using var wt = new TempDir("capataz-cow-againdst");
+        Seed(repo.Path);
+        WorktreeSetup.CopyDirectories(repo.Path, wt.Path, ["node_modules"]);
+        File.WriteAllText(Path.Combine(wt.Path, "node_modules", "pkg", "index.js"), "changed");
+
+        var stats = Assert.Single(WorktreeSetup.CopyDirectories(repo.Path, wt.Path, ["node_modules"]));
+
+        Assert.Equal(3, stats.Files);
+        Assert.Equal(2, stats.UnchangedFiles);
+        Assert.Equal("module.exports = 1;\n", File.ReadAllText(Path.Combine(wt.Path, "node_modules", "pkg", "index.js")));
+    }
+
+    [Fact]
+    public void A_removed_worktree_leaves_its_folder_to_the_next_one_without_what_the_worker_changed()
+    {
+        using var repo = new TempDir("capataz-shelf-src");
+        using var data = new TempDir("capataz-shelf-dst");
+        Seed(repo.Path);
+        File.WriteAllText(Path.Combine(repo.Path, ".capataz.json"), """{ "copyDirectories": ["node_modules"] }""");
+        var first = Path.Combine(data.Path, "task-1");
+        WorktreeSetup.CopyDirectories(repo.Path, first, ["node_modules"]);
+        var modules = Path.Combine(first, "node_modules");
+        File.WriteAllText(Path.Combine(modules, "pkg", "index.js"), "changed");
+        File.Delete(Path.Combine(modules, "empty.txt"));
+        Directory.CreateDirectory(Path.Combine(modules, "added"));
+        File.WriteAllText(Path.Combine(modules, "added", "x.js"), "x");
+
+        DependencyShelf.Keep(repo.Path, first, Build.Reaper());
+        Assert.False(Directory.Exists(modules));
+        // Several at once: one of them gets the folder, the others copy.
+        var next = Enumerable.Range(2, 6).Select(i => Path.Combine(data.Path, $"task-{i}")).ToArray();
+        var reused = new int[next.Length];
+        Parallel.For(0, next.Length, i =>
+            reused[i] = WorktreeSetup.CopyDirectories(repo.Path, next[i], ["node_modules"])[0].UnchangedFiles);
+
+        Assert.Equal(1, reused.Sum());
+        Assert.All(next, worktree =>
+        {
+            Assert.Equal(Tree(Path.Combine(repo.Path, "node_modules")), Tree(Path.Combine(worktree, "node_modules")));
+            Assert.Equal("module.exports = 1;\n", File.ReadAllText(Path.Combine(worktree, "node_modules", "pkg", "index.js")));
+        });
+    }
+
+    [Fact]
+    public async Task A_kept_folder_nobody_took_for_a_week_is_discarded()
+    {
+        using var data = new TempDir("capataz-shelf-old");
+        var shelf = Path.Combine(data.Path, DependencyShelf.Folder);
+        var old = Directory.CreateDirectory(Path.Combine(shelf, "k-old")).FullName;
+        var recent = Directory.CreateDirectory(Path.Combine(shelf, "k-recent")).FullName;
+        Directory.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-8));
+        var reaper = Build.Reaper();
+
+        DependencyShelf.DiscardExpired(data.Path, reaper);
+        await reaper.DrainAsync();
+
+        Assert.False(Directory.Exists(old));
+        Assert.True(Directory.Exists(recent));
+    }
+
+    [Fact]
+    public void A_folder_the_worker_replaced_with_a_link_is_not_kept()
+    {
+        using var repo = new TempDir("capataz-shelf-link");
+        using var data = new TempDir("capataz-shelf-linkdst");
+        Seed(repo.Path);
+        File.WriteAllText(Path.Combine(repo.Path, ".capataz.json"), """{ "copyDirectories": ["node_modules"] }""");
+        var first = Directory.CreateDirectory(Path.Combine(data.Path, "task-1")).FullName;
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(first, "node_modules"), Path.Combine(repo.Path, "node_modules"));
+        }
+        catch (Exception)
+        {
+            return; // no privilege to create symlinks on this machine
+        }
+
+        DependencyShelf.Keep(repo.Path, first, Build.Reaper());
+
+        Assert.False(Directory.Exists(DependencyShelf.For(first)));
+        Assert.True(File.Exists(Path.Combine(repo.Path, "node_modules", "pkg", "index.js")));
+    }
+
+    [Fact]
+    public void Bringing_a_kept_folder_in_line_does_not_write_through_a_hard_link()
+    {
+        // pnpm fills node_modules with hard links to its global store: overwriting one in place would change the store.
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var repo = new TempDir("capataz-shelf-hard");
+        using var data = new TempDir("capataz-shelf-harddst");
+        Seed(repo.Path);
+        WorktreeSetup.CopyDirectories(repo.Path, data.Path, ["node_modules"]);
+        var store = Path.Combine(data.Path, "store.js");
+        File.WriteAllText(store, "from the store");
+        var linked = Path.Combine(data.Path, "node_modules", "pkg", "index.js");
+        File.Delete(linked);
+        Assert.True(CreateHardLinkW(linked, store, IntPtr.Zero));
+
+        WorktreeSetup.CopyDirectories(repo.Path, data.Path, ["node_modules"]);
+
+        Assert.Equal("from the store", File.ReadAllText(store));
+        Assert.Equal("module.exports = 1;\n", File.ReadAllText(linked));
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string link, string existing, IntPtr security);
 }

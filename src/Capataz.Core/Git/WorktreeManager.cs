@@ -313,6 +313,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         if (Directory.Exists(path))
         {
             var admin = FindAdminDirectory(path);
+            DependencyShelf.Keep(repo, path, reaper);
             // Renamed away and deleted in the background; a folder that cannot be renamed (something still open inside it,
             // on Windows) is deleted here.
             if (!reaper.TryDiscard(path))

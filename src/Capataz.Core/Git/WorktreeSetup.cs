@@ -92,10 +92,39 @@ public static class WorktreeSetup
     public static IReadOnlyList<DirectoryCloneStats> CopyDirectories(
         string repoRoot, string worktreePath, IReadOnlyList<string> directories, TimeProvider? time = null)
     {
+        var results = new List<DirectoryCloneStats>();
+        foreach (var (rel, src, dst) in ResolveDirectories(repoRoot, worktreePath, directories))
+        {
+            if (!Directory.Exists(src))
+                continue;
+            // A copy left by a removed worktree may have been changed there: it is brought back in line with the source.
+            if (DependencyShelf.TryTake(src, worktreePath, dst))
+            {
+                try
+                {
+                    results.Add(CowCloner.CloneDirectory(src, dst, rel, time, mirror: true));
+                    continue;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A read-only or open file in the way: start over with a fresh copy.
+                    WorktreeManager.DeleteDirectoryAsync(dst).GetAwaiter().GetResult();
+                }
+            }
+            results.Add(CowCloner.CloneDirectory(src, dst, rel, time));
+        }
+
+        return results;
+    }
+
+    /// <summary>The relative path, source and destination of each directory, refusing paths outside either root.</summary>
+    internal static IReadOnlyList<(string Relative, string Source, string Destination)> ResolveDirectories(
+        string repoRoot, string worktreePath, IReadOnlyList<string> directories)
+    {
         var repoFull = WithTrailingSeparator(Path.GetFullPath(repoRoot));
         var workFull = WithTrailingSeparator(Path.GetFullPath(worktreePath));
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var results = new List<DirectoryCloneStats>();
+        var results = new List<(string, string, string)>();
 
         foreach (var raw in directories)
         {
@@ -113,9 +142,7 @@ public static class WorktreeSetup
             if (!src.StartsWith(repoFull, comparison) || !dst.StartsWith(workFull, comparison))
                 throw new InvalidOperationException($"CopyDirectories path escapes repository boundary: '{raw}'.");
 
-            if (!Directory.Exists(src))
-                continue;
-            results.Add(CowCloner.CloneDirectory(src, dst, rel.Replace('\\', '/'), time));
+            results.Add((rel.Replace('\\', '/'), src, dst));
         }
 
         return results;
