@@ -16,4 +16,6 @@ export const META: Record<string, PartialMeta> = {
   'Workspaces.MaxInstructionsChars': { group: 'Projetos', tier: 'advanced', control: 'number', label: 'Tamanho máximo das instruções', description: 'Número máximo de caracteres das instruções geradas para um projeto.', min: 500, step: 500, unit: 'caracteres' },
   'Workspaces.MaxUploadedFileBytes': { group: 'Projetos', tier: 'essential', control: 'bytes', label: 'Tamanho máximo por arquivo enviado', description: 'Maior tamanho aceito para um único arquivo enviado a um projeto.', min: 1024, step: 65536 },
   'Workspaces.MaxWorkspaceFilesBytes': { group: 'Projetos', tier: 'advanced', control: 'bytes', label: 'Espaço total de arquivos por projeto', description: 'Soma máxima dos tamanhos de todos os arquivos enviados a um projeto.', min: 65536, step: 524288 },
+  'Workspaces.MaxUploadedBinaryBytes': { group: 'Projetos', tier: 'essential', control: 'bytes', label: 'Tamanho máximo por arquivo binário enviado', description: 'Maior tamanho aceito para um único arquivo binário enviado a um projeto.', min: 1024, step: 65536 },
+  'Workspaces.MaxWorkspaceBinaryBytes': { group: 'Projetos', tier: 'advanced', control: 'bytes', label: 'Espaço total de arquivos binários por projeto', description: 'Soma máxima dos tamanhos de todos os arquivos binários enviados a um projeto.', min: 65536, step: 524288 },
 };
