@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -11,9 +12,16 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Runs a subtask as an ordinary task on the shared queue (so MaxConcurrency applies) and waits for its terminal event.
 /// </summary>
-public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub) : ISubtaskRunner
+public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub, CheckPipeline? pipeline)
+    : ISubtaskRunner
 {
     private const int FailureTailLines = 20;
+
+    /// <summary>A runner without stage checks: every job gets the compile check.</summary>
+    public QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub)
+        : this(store, queue, tasks, hub, null)
+    {
+    }
 
     public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
     {
@@ -59,18 +67,27 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     }
 
     /// <summary>
-    /// The compile check of a subtask without a build command of its own (<see cref="CapatazOptions.VerifyOnlyAtEnd"/>),
-    /// from the job's commands; null for a question and for a subtask that does not compile alone. Whether it runs is up
-    /// to <see cref="RepairOptions.WarmCompileCheck"/>, read by the orchestrator.
+    /// The check of a subtask without a build command of its own (<see cref="CapatazOptions.VerifyOnlyAtEnd"/>): for a
+    /// job of a kind other than code, the commands of its <c>subtask</c> stages; without them, the compile check from the
+    /// job's commands. Null for a question and for a subtask that does not compile alone. Whether it runs is up to
+    /// <see cref="RepairOptions.WarmCompileCheck"/>, read by the orchestrator.
     /// </summary>
-    private async Task<string?> CheckCommandAsync(SubtaskRunRequest request)
+    public async Task<string?> CheckCommandAsync(SubtaskRunRequest request)
     {
         if (request.Question || !request.Subtask.VerifyAlone || !string.IsNullOrWhiteSpace(request.BuildCommand))
             return null;
         var events = await store.ReadAsync(request.JobId, 0, CancellationToken.None).ConfigureAwait(false);
-        return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is { } job
-            ? CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand)
-            : null;
+        if (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is not { } job)
+            return null;
+
+        if (pipeline is not null && JobKinds.Normalize(job.Kind) != JobKinds.Code)
+        {
+            var stages = await pipeline.StagesAsync(job, "subtask", request.BaseCommit, CancellationToken.None).ConfigureAwait(false);
+            if (stages.Count > 0)
+                return string.Join(" && ", stages.Select(s => s.Command));
+        }
+
+        return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand);
     }
 
     private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)

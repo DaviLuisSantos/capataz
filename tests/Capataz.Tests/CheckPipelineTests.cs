@@ -1,0 +1,116 @@
+using Capataz.Core;
+using Capataz.Core.Config;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
+using Capataz.Core.Persistence;
+using Capataz.Core.Streaming;
+using Capataz.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Tests;
+
+public class CheckPipelineTests : IDisposable
+{
+    private readonly TempDir _data = new("capataz-check-pipeline");
+
+    public void Dispose() => _data.Dispose();
+
+    internal sealed class FakeSource(params CheckStage[] stages) : IStageSource
+    {
+        public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<CheckStage>>(stages);
+    }
+
+    /// <summary>Answers each run from the commit and the stage, recording the ids that ran.</summary>
+    internal sealed class FakeRunner(Func<string, CheckStage, StageRun> answer) : IStageRunner
+    {
+        public List<string> Ran { get; } = [];
+
+        public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
+        {
+            Ran.Add(stage.Id);
+            return Task.FromResult(answer(commit, stage));
+        }
+
+        public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+    }
+
+    internal static StageRun Exit(int code, string stdout = "", params string[] tail) =>
+        new(code == 0, code, false, false, TimeSpan.FromSeconds(1), stdout, tail);
+
+    internal static JobCreated Job(string repo, string? kind) =>
+        new(repo, "prompt", null, null, [], "HEAD", "base", false, Kind: kind);
+
+    internal static async Task<(CheckPipeline Pipeline, IEventStore Store)> NewPipelineAsync(
+        string folder, IStageSource source, IStageRunner runner)
+    {
+        var paths = new DataPaths(folder);
+        var options = new DbContextOptionsBuilder<CapatazDbContext>()
+            .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
+        var factory = new PooledDbContextFactory<CapatazDbContext>(options);
+        await using (var db = await factory.CreateDbContextAsync())
+            await TestDb.MigrateAsync(db);
+        var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+        var pipeline = new CheckPipeline(new KindRegistry(), source, runner, Build.ArtifactCollector(paths, store), store,
+            Options.Create(new CapatazOptions()));
+        return (pipeline, store);
+    }
+
+    [Fact]
+    public async Task Stages_run_in_order_and_stop_at_the_first_blocking_failure()
+    {
+        var runner = new FakeRunner((_, stage) => stage.Id == "lint" || stage.Id == "stills" ? Exit(1, "", "boom") : Exit(0));
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(
+            new CheckStage("lint", "lint", "integration", Blocking: false),
+            new CheckStage("geometry", "geometry", "integration"),
+            new CheckStage("stills", "stills", "integration"),
+            new CheckStage("after", "after", "integration"),
+            new CheckStage("render", "render", "final")), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "motion"), "integration", "c1", CancellationToken.None);
+
+        Assert.False(run.Passed);
+        Assert.Equal(["lint", "geometry", "stills"], runner.Ran);
+        var finding = Assert.Single(run.Stages[^1].Findings);
+        Assert.Equal(("blocking", "exit", "boom"), (finding.Severity, finding.Rule, finding.Message));
+        var events = await store.ReadJobAsync("job", 0, CancellationToken.None);
+        Assert.Equal(3, events.Count(e => e.Type == JobEventTypes.CheckStarted));
+        Assert.Equal(3, events.Count(e => e.Type == JobEventTypes.CheckFinished));
+    }
+
+    [Fact]
+    public async Task A_warning_does_not_fail_the_stage()
+    {
+        var runner = new FakeRunner((_, _) => Exit(0, """[{"severity":"warning","rule":"contrast","message":"low"}]"""));
+        var (pipeline, _) = await NewPipelineAsync(_data.Path,
+            new FakeSource(new CheckStage("geometry", "geometry", "integration", "findings-json")), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "motion"), "integration", "c1", CancellationToken.None);
+
+        Assert.True(run.Passed);
+        var stage = Assert.Single(run.Stages);
+        Assert.True(stage.Passed);
+        Assert.Equal("contrast", Assert.Single(stage.Findings).Rule);
+    }
+
+    [Fact]
+    public async Task A_code_job_runs_no_stage_and_writes_no_check_event()
+    {
+        var runner = new FakeRunner((_, _) => Exit(1));
+        var (pipeline, store) = await NewPipelineAsync(_data.Path,
+            new FakeSource(new CheckStage("lint", "lint", "integration")), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, null), "integration", "c1", CancellationToken.None);
+
+        Assert.True(run.Passed);
+        Assert.Empty(run.Stages);
+        Assert.Empty(runner.Ran);
+        Assert.Empty(await store.ReadJobAsync("job", 0, CancellationToken.None));
+    }
+}

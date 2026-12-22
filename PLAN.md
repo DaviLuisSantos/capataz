@@ -132,7 +132,7 @@ Estágios do motor (T5). Os `{...}` são preenchidos pelo motor ao montar o coma
 ## Ondas
 - [x] Onda 0: T1 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~CheckFold|FullyQualifiedName~LiveRenderer|FullyQualifiedName~JobTiming|FullyQualifiedName~Architecture|FullyQualifiedName~BaseConfigPolicy|FullyQualifiedName~ConfigSchema"; npm test --prefix src/Capataz.Web` | correções: 1
 - [x] Onda 1: T2 ✓, T3 ✓, T4 ✓, T5 ✓, T6 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~CheckFindings|FullyQualifiedName~FramePlan|FullyQualifiedName~MediaProbe|FullyQualifiedName~ContactSheet|FullyQualifiedName~MotionEngine|FullyQualifiedName~KindRegistry|FullyQualifiedName~StageRunner|FullyQualifiedName~Artifact|FullyQualifiedName~Architecture"` | correções: 0
-- [ ] Onda 2: T7, T8, T9 | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~CheckPipeline|FullyQualifiedName~CheckStep|FullyQualifiedName~FinalRender|FullyQualifiedName~SubtaskCheckCommand|FullyQualifiedName~QueuedSubtask"` | correções: 0
+- [x] Onda 2: T7 ✓, T8 ✓, T9 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~CheckPipeline|FullyQualifiedName~CheckStep|FullyQualifiedName~FinalRender|FullyQualifiedName~SubtaskCheckCommand|FullyQualifiedName~QueuedSubtask"` | correções: 1
 - [ ] Onda 3: T10 | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests` | correções: 0
 
 ## T1
