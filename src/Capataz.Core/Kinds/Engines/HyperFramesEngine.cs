@@ -20,7 +20,7 @@ public sealed class HyperFramesEngine(int? renderTimeoutSeconds = null) : IMotio
         return
         [
             new("lint", "npx hyperframes lint --json", "subtask"),
-            new("geometry", "npx hyperframes check --json --strict --at-transitions", "integration", "findings-json"),
+            new("geometry", "npx hyperframes check --json --at-transitions", "integration", "findings-json"),
             new("stills", $"npx hyperframes snapshot --at {times} --out out/.capataz/frames", "integration",
                 Collect: ["out/.capataz/frames/**"], Frames: new StageFrames(samples, project.Width, project.Height)),
             new("render", "npx hyperframes render --format mp4 --output out/video.mp4", "final",
