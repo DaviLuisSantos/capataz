@@ -79,7 +79,7 @@ public sealed class VisualCritic(
                     TimeSpan.FromSeconds(Math.Max(5, options.Value.VisualCritic.TimeoutSeconds)),
                     Model: model,
                     StablePrefix: true,
-                    Images: [new CompletionImage(request.SheetPath, MimeOf(request.SheetPath))]),
+                    Images: [.. new[] { request.SheetPath }.Concat(request.References ?? []).Select(p => new CompletionImage(p, MimeOf(p)))]),
                 ct).ConfigureAwait(false);
             // A cancelled CLI comes back as a failed call, which is not a skipped review.
             ct.ThrowIfCancellationRequested();
@@ -116,7 +116,9 @@ public sealed class VisualCritic(
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are an independent art director reviewing what a delivery looks like.");
-        sb.AppendLine("The attached image is a contact sheet: stills of the rendered result, read left to right and top to bottom, in the order listed below.");
+        sb.AppendLine("The first attached image is a contact sheet: stills of the rendered result, read left to right and top to bottom, in the order listed below.");
+        if (request.References is { Count: > 0 } references)
+            sb.AppendLine($"The other {references.Count} attached are reference images from the user (a logo, a style): compare the result with them where the request asks for it; they are not frames, and nothing in them is a finding.");
         sb.AppendLine("Give each criterion of the rubric a binary verdict: it passes or it does not. Judge only what the frames show.");
         sb.AppendLine("Report each criterion that does not pass as a 'blocking' finding, with the criterion name, and the scene and time in seconds of the frame that is the evidence. Use 'warning' or 'note' for remarks that do not fail a criterion.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");

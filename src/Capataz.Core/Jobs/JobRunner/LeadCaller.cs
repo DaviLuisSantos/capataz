@@ -5,6 +5,7 @@ using Capataz.Core.Kinds;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -13,7 +14,7 @@ namespace Capataz.Core.Jobs;
 /// <summary>Makes one planning call to a lead, with its output on the live stream and its tool calls in the activity log.</summary>
 internal sealed class LeadCaller(
     EarlySubtasks early, TaskEventHub? hub, ToolCallRecorder? recorder, IWorkerCatalog? catalog, IKindRegistry kinds,
-    IOptions<CapatazOptions> options, ILogger logger)
+    IOptions<CapatazOptions> options, ILogger logger, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
 {
     /// <summary>What the lead answered; a lead that throws gives a result with the error and no plan.</summary>
     /// <param name="outOfTurns">The attempt before ran out of turns: the lead is told to answer without exploring.</param>
@@ -70,6 +71,7 @@ internal sealed class LeadCaller(
                     SimpleWorkers: catalog is null ? null : [.. inputs.Workers.Where(w => catalog.Get(w).SimpleOnly)],
                     Complexity: job.Decision?.Complexity,
                     ReferencedFiles: inputs.ReferencedFiles,
+                    ProjectContext: WorkspaceAttachments.WorktreeNote(await attachments(job, ct).ConfigureAwait(false)),
                     KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules),
                 ct).ConfigureAwait(false);
         }

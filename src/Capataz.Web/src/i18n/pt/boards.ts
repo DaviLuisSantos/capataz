@@ -325,7 +325,7 @@ export default {
   'boards.drawer.view': 'Visualizar',
   'boards.drawer.remove': 'Remover',
   'boards.drawer.newNote': 'Nova nota',
-  'boards.drawer.dropHint': 'Também é possível arrastar arquivos de texto para esta seção',
+  'boards.drawer.dropHint': 'Também é possível arrastar arquivos para esta seção',
   'boards.drawer.sending': 'Enviando…',
   'boards.drawer.attachFile': 'Incluir arquivo',
   'boards.drawer.itemTypeAria': 'Tipo do item',

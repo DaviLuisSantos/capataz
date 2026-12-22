@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Media;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -15,8 +16,12 @@ namespace Capataz.Core.Jobs;
 /// looked at is accepted as unverified. Kinds without a visual rubric are left alone.
 /// </summary>
 public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegistry kinds, ContactSheet sheet, ArtifactStore artifacts,
-    IStageRunner runner, IEventStore store, Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options)
+    IStageRunner runner, IEventStore store, Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options,
+    Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
 {
+    private const int MaxReferences = 3;
+    private const long MaxReferenceBytes = 5 * 1024 * 1024;
+
     private const string StillsStage = "stills";
     private const string PagesStage = "pages";
     private const string PageReason = "page";
@@ -120,8 +125,11 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var stored = await artifacts.StoreAsync(jobId, output, $"{VisualStage}/{SheetFile}", ArtifactRoles.Preview, null,
                 VisualStage, null, ct).ConfigureAwait(false);
             var contract = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
+            var references = (await attachments(job, ct).ConfigureAwait(false))
+                .Where(a => a.IsImage && new FileInfo(a.Path).Length <= MaxReferenceBytes).Take(MaxReferences).Select(a => a.Path).ToList();
             var verdict = await critic.ReviewAsync(
-                new VisualRequest(delivery.OriginalPrompt, contract, rubric, output, frames.Select(f => f.Sample).ToList()), ct)
+                new VisualRequest(delivery.OriginalPrompt, contract, rubric, output, frames.Select(f => f.Sample).ToList(),
+                    references.Count > 0 ? references : null), ct)
                 .ConfigureAwait(false);
 
             if (verdict.Review is not { } review)

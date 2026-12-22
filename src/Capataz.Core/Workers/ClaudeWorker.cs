@@ -66,6 +66,7 @@ public sealed class ClaudeWorker(
             "--disallowedTools", DeniedTools,
             "--add-dir", workingDirectory,
         ]);
+        if (!string.IsNullOrWhiteSpace(settings?.ReadFolder)) args.AddRange(["--add-dir", settings.ReadFolder]);
         if (!options.ResumeSessions || settings?.KeepSession != true)
             args.Add("--no-session-persistence");
         else if (!string.IsNullOrWhiteSpace(settings.ResumeSession))

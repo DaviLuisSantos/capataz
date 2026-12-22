@@ -57,7 +57,8 @@ public sealed class DirectAnswerer(
 
     /// <param name="query">The message being answered: a long document enters by its matching sections. Null for the
     /// session key, which must not change from one message to the next.</param>
-    private async Task<string?> BuildProjectContextAsync(string workspaceId, string repoPath, CancellationToken ct, string? query = null)
+    private async Task<string?> BuildProjectContextAsync(
+        string workspaceId, string repoPath, string worker, CancellationToken ct, string? query = null)
     {
         if (_workspaces is null)
             return null;
@@ -68,8 +69,18 @@ public sealed class DirectAnswerer(
         var budget = await WorkspaceContextBuilder.BuildWithReportAsync(
             detail, repoPath, options.Value.Workspaces.ContextMaxChars, options.Value.Workspaces.MaxContextFileChars,
             filesRoot, ct, query).ConfigureAwait(false);
-        return budget.Text;
+        // Only claude opens images and PDFs with its own tools.
+        var note = worker != "claude" ? null : WorkspaceAttachments.ChatNote(
+            await WorkspaceAttachments.ListAsync(_workspaces, _paths, workspaceId, ct).ConfigureAwait(false));
+        return note is null ? budget.Text : $"{budget.Text?.TrimEnd()}\n\n{note}";
     }
+
+    /// <summary>The folder of the workspace's files, when the run works in another one and there are attachments to open.</summary>
+    private async Task<string?> AttachmentsFolderAsync(string? workspaceId, string folder, CancellationToken ct) =>
+        _workspaces is not null && !string.IsNullOrWhiteSpace(workspaceId) && folder != WorkspaceAttachments.FilesRoot(_paths, workspaceId)
+        && (await WorkspaceAttachments.ListAsync(_workspaces, _paths, workspaceId, ct).ConfigureAwait(false)).Count > 0
+            ? WorkspaceAttachments.FilesRoot(_paths, workspaceId)
+            : null;
 
     private string ChatWorkDir(string? workspaceId)
     {
@@ -129,7 +140,8 @@ public sealed class DirectAnswerer(
 
         var dir = !string.IsNullOrWhiteSpace(request.RepoPath) ? request.RepoPath : ChatWorkDir(request.WorkspaceId);
         var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
-            McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true);
+            McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true,
+            ReadFolder: await AttachmentsFolderAsync(request.WorkspaceId, dir, ct).ConfigureAwait(false));
         return worker.Warm(request.WorkspaceId ?? "", dir, settings);
     }
 
@@ -203,7 +215,7 @@ public sealed class DirectAnswerer(
             // The key reads the project context without the message: with it, a long document would enter by other
             // sections on each message, the key would change and the session would never be resumed.
             var keyContext = job.WorkspaceId is not null
-                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct).ConfigureAwait(false)
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct).ConfigureAwait(false)
                 : null;
             sessionKey = AnswerSessions.Key(job.Chat, resolvedMcp?.Select(s => s.Name).ToList(),
                 job.Chat ? null : job.BaseCommit, keyContext);
@@ -222,7 +234,7 @@ public sealed class DirectAnswerer(
             RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
             Context: context,
             ProjectContext: job.WorkspaceId is not null
-                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, ct, job.Prompt).ConfigureAwait(false)
+                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt).ConfigureAwait(false)
                 : null,
             Chat: job.Chat,
             Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
@@ -460,6 +472,7 @@ public sealed class DirectAnswerer(
         void Publish(string type, object payload) =>
             hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), payload, jobId, SubtaskId));
 
+        var readFolder = await AttachmentsFolderAsync(warmKey, repo, ct).ConfigureAwait(false);
         WorkerResult result;
         var activities = new WorkerActivityParser();
         var deltas = new AnswerDeltaParser();
@@ -497,7 +510,7 @@ public sealed class DirectAnswerer(
                 },
                 ct,
                 new WorkerSettings(model, route.Effort,McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
-                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey)).ConfigureAwait(false);
+                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey, ReadFolder: readFolder)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(

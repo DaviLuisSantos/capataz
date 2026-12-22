@@ -14,6 +14,7 @@ using Capataz.Core.Streaming;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -99,6 +100,7 @@ public sealed class JobRunner
         MediaProbe probe,
         ArtifactStore artifacts,
         IStageRunner stageRunner,
+        IWorkspaceStore workspaces,
         IVisualCritic visualCritic,
         IKindRegistry kinds,
         ContactSheet sheet,
@@ -117,6 +119,9 @@ public sealed class JobRunner
         this.codexThreads = codexThreads;
         this.stageRunner = stageRunner;
 
+        Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(JobCreated job, CancellationToken ct) =>
+            WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct);
+
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
         issues = new CitedIssues(issueReader);
@@ -129,7 +134,7 @@ public sealed class JobRunner
             preparation,
             new LeadWorkerList(signals, catalog, options, logger),
             new LeadCheckouts(sharedWorktrees, worktrees, paths, logger),
-            new LeadCaller(early, hub, recorder, catalog, kinds, options, logger),
+            new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync),
             early,
             new PlanReuser(eventLog, store, options, logger),
             catalog,
@@ -149,7 +154,7 @@ public sealed class JobRunner
                 verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
-            new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, repairs.RepairAsync, options),
+            new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, repairs.RepairAsync, options, AttachmentsAsync),
             new FinalRender(checks, probe, artifacts, stageRunner, store, repairs.RepairAsync, options),
             ender);
         raceFinisher = new RaceFinisher(

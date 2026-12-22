@@ -245,7 +245,7 @@ public sealed class WorkspaceFileStore(
 
             // The file being replaced does not count twice; shrinking is always allowed.
             var totalSize = file.Directory!.EnumerateFiles()
-                .Where(f => !IsBinaryName(f.Name))
+                .Where(f => !IsBinaryName(f.Name) && f.Extension != ".tmp")
                 .Sum(f => f.Length) - file.Length;
             if (contentBytes.Length > file.Length && totalSize + contentBytes.Length > opts.MaxWorkspaceFilesBytes)
             {
@@ -321,7 +321,8 @@ public sealed class WorkspaceFileStore(
         {
             foreach (var file in Directory.EnumerateFiles(workspaceDir))
             {
-                if (IsBinaryName(file) == binary)
+                // An upload still being written is counted when it is done.
+                if (IsBinaryName(file) == binary && !file.EndsWith(".tmp", StringComparison.Ordinal))
                     total += new FileInfo(file).Length;
             }
         }

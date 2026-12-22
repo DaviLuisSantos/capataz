@@ -327,7 +327,7 @@ export default {
   'boards.drawer.view': 'View',
   'boards.drawer.remove': 'Remove',
   'boards.drawer.newNote': 'New note',
-  'boards.drawer.dropHint': 'You can also drag text files onto this section',
+  'boards.drawer.dropHint': 'You can also drag files onto this section',
   'boards.drawer.sending': 'Uploading…',
   'boards.drawer.attachFile': 'Add file',
   'boards.drawer.itemTypeAria': 'Item type',

@@ -12,6 +12,7 @@ using Capataz.Core.Streaming;
 using Capataz.Core.Tasks;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -39,7 +40,8 @@ public sealed class TaskOrchestrator(
     WorkerSteeringRegistry steeringRegistry,
     ToolCallRecorder recorder,
     JobMcp jobMcp,
-    McpApprovalBroker approvals)
+    McpApprovalBroker approvals,
+    IWorkspaceStore workspaces)
 {
     /// <summary>
     /// Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up; with less
@@ -195,6 +197,8 @@ public sealed class TaskOrchestrator(
         {
             // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
             WorktreeAssets.SyncAdopted(state.RepoPath, worktreePath);
+            WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
+                workspaces, paths, (await JobOfAsync(state).ConfigureAwait(false))?.WorkspaceId, cancellationToken).ConfigureAwait(false));
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
@@ -737,19 +741,23 @@ public sealed class TaskOrchestrator(
     /// What the user asked: the job's request for a subtask (its own prompt also carries the plan, which may name files),
     /// else the task's prompt.
     /// </summary>
-    private async Task<string> RequestPromptAsync(TaskState state)
+    private async Task<string> RequestPromptAsync(TaskState state) =>
+        (await JobOfAsync(state).ConfigureAwait(false))?.Prompt ?? state.Prompt;
+
+    /// <summary>The request of the job the task belongs to; null without one or when it cannot be read.</summary>
+    private async Task<JobCreated?> JobOfAsync(TaskState state)
     {
         if (state.JobId is null)
-            return state.Prompt;
+            return null;
         try
         {
             var events = await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false);
-            return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>().Prompt ?? state.Prompt;
+            return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not read the request of job {JobId}; task {TaskId} is guarded with its own prompt", state.JobId, state.Id);
-            return state.Prompt;
+            logger.LogWarning(ex, "Could not read the request of job {JobId}; task {TaskId} goes by its own prompt", state.JobId, state.Id);
+            return null;
         }
     }
 

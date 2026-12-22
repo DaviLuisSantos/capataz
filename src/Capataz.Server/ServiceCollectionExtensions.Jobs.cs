@@ -235,6 +235,7 @@ public static partial class ServiceCollectionExtensions
                 probe: sp.GetRequiredService<MediaProbe>(),
                 artifacts: sp.GetRequiredService<ArtifactStore>(),
                 stageRunner: sp.GetRequiredService<IStageRunner>(),
+                workspaces: sp.GetRequiredService<IWorkspaceStore>(),
                 visualCritic: sp.GetRequiredService<IVisualCritic>(),
                 kinds: sp.GetRequiredService<IKindRegistry>(),
                 sheet: sp.GetRequiredService<ContactSheet>(),

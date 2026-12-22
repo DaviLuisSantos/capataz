@@ -1,6 +1,6 @@
 // Vitest unit tests for workspace helpers
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { filterWorkspacesAndSessions, threadDisplayTitle, threadMetaMap } from './workspaces';
+import { attachmentView, filterWorkspacesAndSessions, uploadWorkspaceFile, threadDisplayTitle, threadMetaMap } from './workspaces';
 import { buildQuickComposerArgs } from './WorkspaceHub';
 import type { WorkspaceSummary, Workspace, Thread, ThreadMetadata, JobSummary } from './types';
 
@@ -196,5 +196,27 @@ describe('buildQuickComposerArgs', () => {
 
   it('includes workerOverride when not auto', () => {
     expect(buildQuickComposerArgs('auto', 'codex', true, true).workerOverride).toBe('codex');
+  });
+});
+
+describe('project attachments', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends the bytes of a file as multipart and a text as JSON', async () => {
+    const calls: RequestInit[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_path: string, init: RequestInit) => {
+      calls.push(init);
+      return new Response('null', { status: 201 });
+    }));
+
+    await uploadWorkspaceFile('w', 'logo.png', new Blob([new Uint8Array([137, 80])]));
+    await uploadWorkspaceFile('w', 'nota.md', 'oi');
+
+    expect((calls[0].body as FormData).get('file')).toBeInstanceOf(Blob);
+    expect(JSON.parse(calls[1].body as string)).toEqual({ fileName: 'nota.md', content: 'oi' });
+  });
+
+  it('shows a picture, links another binary and reads the rest as text', () => {
+    expect(['1_a.PNG', '1_a.pdf', '1_a.svg', '1_a.md'].map(attachmentView)).toEqual(['image', 'download', 'text', 'text']);
   });
 });

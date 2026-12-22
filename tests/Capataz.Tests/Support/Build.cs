@@ -109,7 +109,8 @@ internal static class Build
     {
         options ??= Options.Create(new CapatazOptions());
         return new(critic ?? VisualCritic(options), checks, kinds ?? new KindRegistry(), sheet ?? ContactSheet(options),
-            ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, repair, options);
+            ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, repair, options,
+            (_, _) => Task.FromResult<IReadOnlyList<WorkspaceAttachment>>([]));
     }
 
     public static ContractPreparer ContractPreparer(
@@ -238,6 +239,7 @@ internal static class Build
             hub: hub!,
             recall: MemoryRecall(store, options, memory, memorySearch, episodes, workspaces),
             tieJudge: tieJudge!,
+            workspaces: workspaces!,
             codexThreads: codexThreads,
             explorer: explorer!,
             resolveLead: resolveLead,
@@ -726,7 +728,8 @@ internal static class Build
         IOptions<CapatazOptions>? options = null,
         WorkerSteeringRegistry? steeringRegistry = null,
         ToolCallRecorder? recorder = null,
-        JobMcp? jobMcp = null) =>
+        JobMcp? jobMcp = null,
+        IWorkspaceStore? workspaces = null) =>
         new(
             store: store,
             hub: hub,
@@ -743,7 +746,8 @@ internal static class Build
             steeringRegistry: steeringRegistry!,
             recorder: recorder!,
             jobMcp: jobMcp ?? JobMcp(store, options),
-            approvals: new McpApprovalBroker(store, time));
+            approvals: new McpApprovalBroker(store, time),
+            workspaces: workspaces!);
 
     /// <summary>The tools of a job: without a workspace store and a catalog, enough for jobs whose kind lists no server.</summary>
     public static JobMcp JobMcp(

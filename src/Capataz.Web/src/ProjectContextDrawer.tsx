@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   acceptWorkspaceInstructions,
+  attachmentView,
   addWorkspaceContext,
   discardWorkspaceInstructions,
   getWorkspaceContextBudget,
@@ -12,6 +13,7 @@ import {
   removeWorkspaceContext,
   updateWorkspace,
   uploadWorkspaceFile,
+  workspaceFileUrl,
 } from './workspaces';
 import { enhanceMarkdown, markdownHtml } from './markdown';
 import { announce, getPaneOptions, setPaneOptions } from './store';
@@ -270,8 +272,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     let failed = 0;
     for (const file of Array.from(files)) {
       try {
-        const content = await file.text();
-        const created = await uploadWorkspaceFile(workspaceId, file.name, content);
+        const created = await uploadWorkspaceFile(workspaceId, file.name, file);
         if (created) ok++;
         else failed++;
       } catch {
@@ -402,10 +403,14 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
             const detailItem = detailById.get(row.itemId);
             const isPreviewOpen = preview?.itemId === row.itemId;
             const rowBusy = busyItem === row.itemId;
+            const view = row.kind === 'file' ? attachmentView(detailItem?.value ?? '') : 'text';
+            const rawUrl = workspaceFileUrl(workspaceId, row.itemId);
             return (
               <div key={row.itemId} class="ctx-item">
                 <div class="ctx-item-top">
-                  <Icon name={KIND_ICON[row.kind]} size={13} />
+                  {view === 'image' && !row.missing
+                    ? <a href={rawUrl} target="_blank" rel="noopener"><img class="ctx-thumb" src={rawUrl} alt={row.label} loading="lazy" /></a>
+                    : <Icon name={KIND_ICON[row.kind]} size={13} />}
                   <div class="ctx-item-main">
                     <span class="ctx-item-label" title={row.label}>
                       <strong>{row.label}</strong>
@@ -429,10 +434,14 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
                   <button type="button" class="btn btn-sm" disabled={rowBusy} onClick={() => void togglePin(row)}>
                     {row.pinned ? t('boards.drawer.unpin') : t('boards.drawer.pin')}
                   </button>
-                  <button type="button" class="btn btn-sm" disabled={rowBusy} aria-expanded={isPreviewOpen}
-                    onClick={() => void openPreview(row)}>
-                    {isPreviewOpen ? t('boards.drawer.close') : t('boards.drawer.view')}
-                  </button>
+                  {view === 'text' ? (
+                    <button type="button" class="btn btn-sm" disabled={rowBusy} aria-expanded={isPreviewOpen}
+                      onClick={() => void openPreview(row)}>
+                      {isPreviewOpen ? t('boards.drawer.close') : t('boards.drawer.view')}
+                    </button>
+                  ) : (
+                    <a class="btn btn-sm" href={rawUrl} target="_blank" rel="noopener">{t('boards.drawer.view')}</a>
+                  )}
                   <button type="button" class="btn btn-sm btn-danger" disabled={rowBusy} onClick={() => void removeItem(row)}>
                     {t('boards.drawer.remove')}
                   </button>
@@ -482,7 +491,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
             {uploading ? t('boards.drawer.sending') : t('boards.drawer.attachFile')}
           </button>
           <input ref={fileInput} type="file" multiple hidden
-            accept=".md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.mdx"
+            accept=".md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.tsx,.js,.jsx,.py,.java,.go,.rs,.mdx,.svg,.png,.jpg,.jpeg,.webp,.gif,.pdf,.wav,.mp3,.m4a,.ogg,.mp4,.webm,.ttf,.otf,.woff2"
             onChange={(e) => {
               const files = e.currentTarget.files;
               if (files?.length) void uploadFiles(files);

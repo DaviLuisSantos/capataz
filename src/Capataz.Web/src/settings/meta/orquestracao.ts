@@ -90,11 +90,11 @@ export const META: Record<string, PartialMeta> = {
 
   // Ferramentas por tipo de entrega
   'Kinds.Motion.CommandPolicy': { group: KINDS, tier: 'advanced', control: 'segmented', label: 'Comandos do worker em vídeo', description: 'Se o worker roda só os comandos da lista ou qualquer um.', choiceLabels: { allowlist: 'Só os da lista', open: 'Qualquer um' } },
-  'Kinds.Motion.Commands': { group: KINDS, tier: 'advanced', control: 'list', label: 'Comandos permitidos em vídeo', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Motion.CommandPolicy', equals: 'allowlist' } },
-  'Kinds.Motion.McpServers': { group: KINDS, tier: 'advanced', control: 'list', label: 'Servidores MCP em vídeo', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
+  'Kinds.Motion.Commands': { group: KINDS, tier: 'advanced', control: 'ordered-list', label: 'Comandos permitidos em vídeo', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Motion.CommandPolicy', equals: 'allowlist' } },
+  'Kinds.Motion.McpServers': { group: KINDS, tier: 'advanced', control: 'ordered-list', label: 'Servidores MCP em vídeo', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
   'Kinds.Document.CommandPolicy': { group: KINDS, tier: 'advanced', control: 'segmented', label: 'Comandos do worker em documento', description: 'Se o worker roda só os comandos da lista ou qualquer um.', choiceLabels: { allowlist: 'Só os da lista', open: 'Qualquer um' } },
-  'Kinds.Document.Commands': { group: KINDS, tier: 'advanced', control: 'list', label: 'Comandos permitidos em documento', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Document.CommandPolicy', equals: 'allowlist' } },
-  'Kinds.Document.McpServers': { group: KINDS, tier: 'advanced', control: 'list', label: 'Servidores MCP em documento', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
+  'Kinds.Document.Commands': { group: KINDS, tier: 'advanced', control: 'ordered-list', label: 'Comandos permitidos em documento', description: 'Começo dos comandos que o worker pode rodar, como ffprobe; vazia, ele não roda nenhum.', dependsOn: { path: 'Kinds.Document.CommandPolicy', equals: 'allowlist' } },
+  'Kinds.Document.McpServers': { group: KINDS, tier: 'advanced', control: 'ordered-list', label: 'Servidores MCP em documento', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, tier: 'essential', control: 'switch', label: 'Permitir consulta ao Advisor', description: 'O Advisor é um modelo mais forte que o worker pode consultar, sob demanda, quando fica em dúvida.' },

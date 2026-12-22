@@ -119,7 +119,7 @@ const INSTRUCTIONS_MODE_LABEL: Record<InstructionsMode, string> = {
   auto: t('boards.hub.modeOptionAuto'),
 };
 
-const EXTERNAL_FILE_ACCEPT = '.md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.js,.py';
+const EXTERNAL_FILE_ACCEPT = '.md,.txt,.json,.yaml,.yml,.csv,.xml,.sql,.cs,.ts,.js,.py,.svg,.png,.jpg,.jpeg,.webp,.gif,.pdf,.wav,.mp3,.m4a,.ogg,.mp4,.webm,.ttf,.otf,.woff2';
 
 function formatDate(value?: string | null): string {
   if (!value) return '';
@@ -515,8 +515,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   const handleUploadFile = async (file: File) => {
     setUploading(true);
     try {
-      const content = await file.text();
-      const item = await uploadWorkspaceFile(id, file.name, content);
+      const item = await uploadWorkspaceFile(id, file.name, file);
       if (item) {
         setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
         setSuccess(t('boards.hub.fileAdded', { name: file.name }));

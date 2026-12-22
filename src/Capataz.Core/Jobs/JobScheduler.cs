@@ -207,12 +207,7 @@ public sealed class JobScheduler(
                     }
                     
                     pending.Remove(id);
-                    var projectContext = job.WorkspaceId is not null && _workspaces is not null
-                        ? (await WorkspaceContextBuilder.BuildWithReportAsync(
-                            (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
-                            _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
-                            Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text
-                        : null;
+                    var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
                     var request = new SubtaskRunRequest(
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
                         branchOf[id],
@@ -313,12 +308,7 @@ public sealed class JobScheduler(
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var handle = new EarlySubtask(streamed, attempt, elapsedMs, cts, subtaskCount);
-        var projectContext = job.WorkspaceId is not null && _workspaces is not null
-            ? (await WorkspaceContextBuilder.BuildWithReportAsync(
-                (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
-                _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
-                Path.Combine(_paths!.Root, "workspace-files", job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text
-            : null;
+        var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
         // There is no plan yet to name a contract owner; a kind with a contract does not stream its plan.
         var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
         var request = new SubtaskRunRequest(
@@ -339,6 +329,22 @@ public sealed class JobScheduler(
         // Only roots start early: nothing they read is stale.
         handle.Run = StartAsync(request, job, () => handle.SubtaskCount, null, new HashSet<string>(), cts.Token);
         return handle;
+    }
+
+    /// <summary>What the workspace of the job tells every subtask, with the files a change finds in its worktree.</summary>
+    private async Task<string?> ProjectContextAsync(JobCreated job, CancellationToken ct)
+    {
+        if (job.WorkspaceId is null || _workspaces is null)
+            return null;
+        var text = (await WorkspaceContextBuilder.BuildWithReportAsync(
+            (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
+            _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
+            WorkspaceAttachments.FilesRoot(_paths!, job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text;
+        if (job.Question)
+            return text;
+        var note = WorkspaceAttachments.WorktreeNote(
+            await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct).ConfigureAwait(false));
+        return note is null ? text : string.IsNullOrWhiteSpace(text) ? note : $"{text.TrimEnd()}\n\n{note}";
     }
 
     /// <summary>The rules of the kind plus what its workers may run.</summary>

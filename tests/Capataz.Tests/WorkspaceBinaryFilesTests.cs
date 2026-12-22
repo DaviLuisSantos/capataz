@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Capataz.Core;
 using Capataz.Core.Workspaces;
+using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -123,5 +124,30 @@ public class WorkspaceBinaryFilesTests
         {
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
+    }
+
+    [Fact]
+    public async Task Attachments_are_copied_into_the_worktree_and_stay_out_of_the_commit()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var files = new WorkspaceFileStore(harness.Paths, Options.Create(new CapatazOptions()));
+        var workspaces = Build.SqliteWorkspaceStore(harness.Db, TimeProvider.System);
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Projeto"))).Workspace.Id;
+        var stored = await files.SaveFileAsync(workspace, "logo.png", new MemoryStream(PngBytes));
+        // The same name sent again, at another time.
+        File.Copy(files.BinaryPath(workspace, stored)!, Path.Combine(WorkspaceAttachments.FilesRoot(harness.Paths, workspace), "2_logo.png"));
+        foreach (var value in new[] { stored, "2_logo.png" })
+            await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate(WorkspaceContextKinds.File, "Logo", value, false));
+
+        var attachments = await WorkspaceAttachments.ListAsync(workspaces, harness.Paths, workspace, default);
+        WorkspaceAttachments.CopyInto(repo.Path, attachments);
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "novo.txt"), "x");
+        var commit = await harness.Worktrees.CommitAllAsync(repo.Path, "mudança");
+
+        Assert.Equal(["logo.png", "logo-2.png"], attachments.Select(a => a.Name));
+        Assert.All(attachments, a => Assert.True(File.Exists(Path.Combine(repo.Path, WorkspaceAttachments.Folder, a.Name))));
+        Assert.Contains(".capataz/anexos/logo-2.png", WorkspaceAttachments.WorktreeNote(attachments));
+        Assert.Equal(["novo.txt"], commit!.Files);
     }
 }

@@ -248,6 +248,18 @@ export async function readWorkspaceFile(workspaceId: string, itemId: string): Pr
   }
 }
 
+/** Where the bytes of a binary attachment are. */
+export const workspaceFileUrl = (workspaceId: string, itemId: string) =>
+  `/workspaces/${encodeURIComponent(workspaceId)}/files/${encodeURIComponent(itemId)}/raw`;
+
+const IMAGE = /\.(png|jpe?g|webp)$/i;
+const BINARY = /\.(png|jpe?g|webp|gif|pdf|wav|mp3|m4a|ogg|mp4|webm|ttf|otf|woff2)$/i;
+
+/** How a project file is shown: its text, a picture, or only a link to its bytes. */
+export function attachmentView(storedName: string): 'text' | 'image' | 'download' {
+  return IMAGE.test(storedName) ? 'image' : BINARY.test(storedName) ? 'download' : 'text';
+}
+
 export type FileSaveResult = { ok: true; hash: string } | { ok: false; conflict: boolean; error: string };
 
 /** Writes a project file only if it still has `expectedHash`; a 409 means it changed and nothing was written. */
@@ -331,13 +343,19 @@ export async function revertWorkspaceInstructions(workspaceId: string): Promise<
 export async function uploadWorkspaceFile(
   workspaceId: string,
   fileName: string,
-  content: string
+  content: string | Blob
 ): Promise<WorkspaceContextItem | null> {
   try {
-    const created = await postJson<WorkspaceContextItem | null>(
-      `/workspaces/${encodeURIComponent(workspaceId)}/files`,
-      { fileName, content }
-    );
+    const path = `/workspaces/${encodeURIComponent(workspaceId)}/files`;
+    let created: WorkspaceContextItem | null;
+    if (typeof content === 'string') {
+      created = await postJson<WorkspaceContextItem | null>(path, { fileName, content });
+    } else {
+      // The bytes go as they are: reading an image as text would destroy it.
+      const form = new FormData();
+      form.append('file', content, fileName);
+      created = await (await api(path, { method: 'POST', body: form })).json() as WorkspaceContextItem | null;
+    }
     if (created) {
       const detail = workspaceDetails.value[workspaceId];
       if (detail) {
