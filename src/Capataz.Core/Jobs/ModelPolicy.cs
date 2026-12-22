@@ -590,6 +590,11 @@ public sealed class ModelPolicy(
         if (ReservedWorkers.Blocks(request.PlannedWorker, Current, await ComplexityAsync(request).ConfigureAwait(false), request.ForceClaude))
             return Stop(request, $"{request.PlannedWorker} is kept for complex tasks (Router:ComplexOnly)");
 
+        // Without a login the call would be refused: it is not worth one of the job's Claude calls.
+        if (Is(request.PlannedWorker, ClaudeName) && health is not null && !health.IsAvailable(ClaudeName)
+            && WorkerFailures.SaysLoginExpired(health.GetStatus(ClaudeName).LastFailureReason))
+            return Stop(request, WorkerFailures.ClaudeLoginExpired);
+
         // Before any Claude call is reserved or counted. Claude is the last rung: a run of failures in the history
         // never cuts it (only the cost against solving by hand does).
         var history = await RepairHistoryAsync(ct).ConfigureAwait(false);

@@ -13,6 +13,9 @@ const FIXED = new Map<string, ServerText>([
   // JobRunner.BaseInstallFailed: the base is broken, not the diff.
   ['the base commit already fails the dependency install',
     known('common.serverText.baseInstallFailed', 'common.serverText.baseInstallFailedNext')],
+  // WorkerFailures.ClaudeLoginExpired: only the user can sign in again.
+  ['The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.',
+    known('common.serverText.claudeLogin', 'common.serverText.claudeLoginNext')],
   ['unknown error', known('common.serverText.unknownError')],
   // Why the automatic merge held back (JobAutoMerger): these come without the final period.
   ['nothing was tested', known('common.serverText.merge.nothingTested')],
@@ -117,6 +120,12 @@ export function usageEntry(e: UsageEntry): UsageEntry {
 }
 
 const stopped = (s: string) => (/[.!?…]$/.test(s) ? s : s + '.');
+
+/** A server reason on one line, with what to do next. */
+export function serverLine(raw: string | null | undefined): string {
+  const { text, next } = serverText(raw);
+  return next ? `${stopped(text)} ${next}` : text;
+}
 
 /** Known server texts translated; anything else comes back as it was, without `next`. */
 export function serverText(raw: string | null | undefined): ServerText {

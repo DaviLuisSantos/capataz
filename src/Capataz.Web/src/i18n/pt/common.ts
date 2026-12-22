@@ -88,6 +88,8 @@ export default {
   'common.serverText.baseInstallFailed':
     'a instalação das dependências já falha no commit de partida, antes da mudança do pedido; nenhum reparo foi tentado',
   'common.serverText.baseInstallFailedNext': 'Corrija as dependências na base e refaça o pedido.',
+  'common.serverText.claudeLogin': 'o login do Claude expirou',
+  'common.serverText.claudeLoginNext': 'Rode /login no CLI do Claude para entrar de novo e refaça o pedido.',
   'common.serverText.unknownError': 'erro desconhecido',
   'common.serverText.completed': '{reason} Concluídas: {list}.',
   'common.serverText.notMerged': 'Merge não feito: {reason}',

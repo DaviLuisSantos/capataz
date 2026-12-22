@@ -99,6 +99,7 @@ public sealed class RepairEngine(
         var attemptedRung1 = new List<string>();
         var deniedRung1 = new List<string>();
         RepairValue? skippedBy = null;
+        string? cause = null;
         for (var attempt = 1; ; attempt++)
         {
             var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
@@ -124,15 +125,24 @@ public sealed class RepairEngine(
             if (outcome.Reason?.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase) == true
                 && !deniedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
                 deniedRung1.Add(rung1Name);
+            if (outcome.Reason == WorkerFailures.ClaudeLoginExpired)
+            {
+                cause = outcome.Reason;
+                break;
+            }
         }
 
-        // Rung 2: the escalation worker.
+        // Rung 2: the escalation worker. Without a login, every other Claude call would be refused the same way.
         var escalated = false;
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; cause is null; attempt++)
         {
             var choice = await ChooseAsync(2, attempt, escalation.Name).ConfigureAwait(false);
             if (!choice.Proceed)
+            {
+                if (choice.StopReason == WorkerFailures.ClaudeLoginExpired)
+                    cause = choice.StopReason;
                 break;
+            }
 
             run.ClaudeCalls++;
             if (!escalated)
@@ -146,13 +156,15 @@ public sealed class RepairEngine(
             var outcome = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
+            if (outcome.Reason == WorkerFailures.ClaudeLoginExpired)
+                cause = outcome.Reason;
         }
 
         // Rung 3, when configured: two workers of different model families race on the subtask.
         if (await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false) is { } raced)
             return Succeeded(run, raced);
 
-        return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman);
+        return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause);
     }
 
     /// <summary>

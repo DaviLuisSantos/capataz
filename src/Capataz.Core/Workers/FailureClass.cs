@@ -191,7 +191,8 @@ public static partial class FailureClassifier
             return FailureClass.QuotaExhausted;
         if (status is "429" || reason.Contains("rate limit", StringComparison.OrdinalIgnoreCase) || Has(reason, ShortGate))
             return FailureClass.RateLimited;
-        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling) || ModelNotAvailable().IsMatch(reason))
+        if (status is "401" or "402" or "403" || Has(reason, AuthOrBilling)
+            || WorkerFailures.SaysLoginExpired(reason) || ModelNotAvailable().IsMatch(reason))
             return FailureClass.ProviderAuthOrBilling;
         if (status is not null || timedOut || Has(reason, Transient) || ProviderDown.Any(p => Starts(reason, p))
             || Starts(reason, "worker timed out") || Starts(reason, "worker error:") || Starts(reason, "gemini worker error:"))

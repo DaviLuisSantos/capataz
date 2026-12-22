@@ -127,6 +127,20 @@ public static class WorkerFailures
     /// </summary>
     public const string OutOfCredit = "worker_out_of_credit";
 
+    /// <summary>
+    /// Failure of a Claude call refused because the CLI has no valid login. Only the user can sign in again. The web and
+    /// the CLI translate this text, so it is compared and stored as it is.
+    /// </summary>
+    public const string ClaudeLoginExpired =
+        "The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.";
+
+    /// <summary>
+    /// Whether the text is a CLI asking for a sign-in: "Login expired · Run /login to sign in again" or
+    /// "Not logged in · Please run /login".
+    /// </summary>
+    public static bool SaysLoginExpired(string? reason) =>
+        reason is not null && reason.Contains("run /login", StringComparison.OrdinalIgnoreCase);
+
     private static readonly Regex OutOfCreditPattern = new(
         @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));

@@ -11,13 +11,15 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
+/// <param name="OnNoReview">Told why there may be no review when the user can fix it (an expired login), for the job's log.</param>
 public sealed record CriticRequest(
     string RepoPath,
     string Prompt,
     string Diff,
     string ExecutedWorker,
     string? Branch = null,
-    IReadOnlyList<string>? ModifiedTests = null);
+    IReadOnlyList<string>? ModifiedTests = null,
+    Action<string>? OnNoReview = null);
 
 public interface IDiffCritic
 {
@@ -88,6 +90,10 @@ public sealed class DiffCritic(
         if (available is null)
         {
             logger?.LogInformation("DiffCritic skipped: no provider is available (circuit open or out of budget).");
+            if (new[] { provider, critic.Provider, critic.FallbackProvider }.Contains("claude", StringComparer.OrdinalIgnoreCase)
+                && health is not null && !health.IsAvailable("claude")
+                && WorkerFailures.SaysLoginExpired(health.GetStatus("claude").LastFailureReason))
+                request.OnNoReview?.Invoke(WorkerFailures.ClaudeLoginExpired);
             return null;
         }
         provider = available;
@@ -212,7 +218,10 @@ public sealed class DiffCritic(
             if (string.IsNullOrWhiteSpace(result.Raw))
             {
                 // Provider ran without a usable answer (non-zero exit, timeout or empty output).
-                SafeHealth(h => h.RecordFailure(provider, "critic: no response from provider"));
+                var signedOut = result.Error == WorkerFailures.ClaudeLoginExpired;
+                SafeHealth(h => h.RecordFailure(provider, signedOut ? $"critic: {result.Error}" : "critic: no response from provider"));
+                if (signedOut)
+                    request.OnNoReview?.Invoke(WorkerFailures.ClaudeLoginExpired);
                 return null;
             }
             // A valid response from the provider; a bad parse below is not the provider's fault.

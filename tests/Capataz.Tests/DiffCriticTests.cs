@@ -238,6 +238,34 @@ public class DiffCriticTests
     }
 
     [Fact]
+    public async Task A_critic_without_a_login_says_so_also_when_it_is_not_called_again()
+    {
+        using var dir = new TempDir("capataz-critic-login");
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"),
+            """{"type":"result","is_error":true,"result":"Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"}""");
+        var windows = OperatingSystem.IsWindows();
+        var exe = Path.Combine(dir.Path, windows ? "claude.cmd" : "claude.sh");
+        await File.WriteAllTextAsync(exe, windows
+            ? "@type \"%~dp0out.json\"\r\n@echo x>>\"%~dp0calls.txt\"\r\n@exit /b 1\r\n"
+            : "#!/bin/sh\ncat \"$(dirname \"$0\")/out.json\"\necho x >> \"$(dirname \"$0\")/calls.txt\"\nexit 1\n");
+        if (!windows)
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = Microsoft.Extensions.Options.Options.Create(new CapatazOptions());
+        options.Value.Critic.Provider = "claude";
+        options.Value.Critic.FallbackProvider = "";
+        options.Value.Critic.Executable = exe;
+        var critic = Build.DiffCritic(options, health: new WorkerHealthTracker(options, TimeProvider.System, null!, null!));
+        var reasons = new List<string>();
+        var request = new CriticRequest(dir.Path, "Fix it", CodeSection, "dsh", OnNoReview: reasons.Add);
+
+        Assert.Null(await critic.ReviewAsync(request, CancellationToken.None));
+        Assert.Null(await critic.ReviewAsync(request, CancellationToken.None));
+
+        Assert.Equal([WorkerFailures.ClaudeLoginExpired, WorkerFailures.ClaudeLoginExpired], reasons);
+        Assert.Single(await File.ReadAllLinesAsync(Path.Combine(dir.Path, "calls.txt")));
+    }
+
+    [Fact]
     public async Task Later_parts_are_reviewed_at_the_same_time()
     {
         using var dir = new TempDir("capataz-critic-parallel");

@@ -463,7 +463,7 @@ public sealed class CliRunner(
         foreach (var warning in Reports.DeliveryWarnings(final))
             stderr.WriteLine(Texts.T("cli-run.warning", ("message", warning)));
         if (final.Reason is not null)
-            stdout.WriteLine(Texts.T("cli-run.job.reason", ("reason", final.Reason), ("kind", final.FailureKind is not null ? $" [{final.FailureKind}]" : "")));
+            stdout.WriteLine(Texts.T("cli-run.job.reason", ("reason", EventRenderer.Reason(final.Reason)), ("kind", final.FailureKind is not null ? $" [{final.FailureKind}]" : "")));
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
         {
             stdout.WriteLine(Texts.T("cli-run.job.lastTestOutput"));

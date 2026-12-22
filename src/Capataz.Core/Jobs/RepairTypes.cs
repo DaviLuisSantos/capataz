@@ -32,6 +32,7 @@ public sealed record RepairRequest(
     string? BaseCommit = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
+/// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -41,7 +42,8 @@ public sealed record RepairOutcome(
     TokenUsage? Tokens,
     decimal CostUsd,
     decimal EscalationCostUsd,
-    string? Reason);
+    string? Reason,
+    string? Cause = null);
 
 public interface IRepairEngine
 {

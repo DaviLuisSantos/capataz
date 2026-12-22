@@ -3,6 +3,7 @@
 import { integrationInfo, lastOf, mergeText, testInfo } from './derive';
 import { t, tn } from './i18n';
 import { SUB_STATE_LABEL } from './labels';
+import { serverLine, serverText } from './serverText';
 import {
   clip, decisionLine, dur, modelEffortLabel, providerModelLabel, routeFor, routeReasonLabel, routeSourceLabel, secs,
   stepLimited, tokensLabel, upstreamLabel, usd4, workerChain, workerShort,
@@ -82,7 +83,7 @@ function subtaskRow(j: JobState, events: JobEvent[], s: SubtaskState): ThreadRow
     detail: join(
       modelEffortLabel(route?.model, route?.effort),
       s.status !== 'succeeded' && label,
-      s.status !== 'succeeded' && s.reason,
+      s.status !== 'succeeded' && s.reason && serverLine(s.reason),
       route?.diverged && (routeReasonLabel(route.reason) || t('session.thread.swap')),
       route?.diverged && t('session.thread.plannedRoute', { what: providerModelLabel(route.plannedWorker, route.plannedModel, route.plannedEffort) }),
       repairNote(events, s.id),
@@ -334,7 +335,7 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   const criticAt = lastIndex(events, (e) => e.type === 'critic.started' || e.type === 'critic.finished');
   const criticPos = criticAt >= 0 ? criticAt : END - 5;
   if (j.reviewSkipped) {
-    add({ id: 'review', kind: 'review', tone: 'muted', open: false, title: t('session.thread.reviewSkipped'), detail: j.reviewSkipped }, criticPos);
+    add({ id: 'review', kind: 'review', tone: 'muted', open: false, title: t('session.thread.reviewSkipped'), detail: serverLine(j.reviewSkipped) }, criticPos);
   } else if (j.reviewResult) {
     const rv = j.reviewResult;
     add({
@@ -383,12 +384,12 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
         ?? bad((r) => r.kind === 'subtask' && failedSubs.has(r.subtaskId!)) ?? bad((r) => r.id === 'plan');
     if (culprit) {
       culprit.open = true;
-      if (j.reason && !culprit.detail?.includes(j.reason)) culprit.detail = join(culprit.detail, j.reason);
+      if (j.reason && !culprit.detail?.includes(j.reason)) culprit.detail = join(culprit.detail, serverText(j.reason).text);
     } else {
       const kept = j.completedSubtasks.length, total = j.subtasks.length;
       add({
         ...notice('failure', interrupted ? 'warn' : 'bad', interrupted ? t('session.thread.interrupted') : t('session.thread.failed'), join(
-          j.reason,
+          j.reason && serverLine(j.reason),
           interrupted && (total ? tn('session.thread.kept', total, { kept }) : t('session.thread.stoppedBeforePlan')),
         )),
         open: true,

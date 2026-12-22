@@ -221,6 +221,8 @@ review anything: **the tests are the judge**.
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
    shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
    check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
+   When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
+   (category `auth`, `failureKind: "needs_human"`); the worker's circuit stays open for 5 minutes, then one call tries again.
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
    `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
 

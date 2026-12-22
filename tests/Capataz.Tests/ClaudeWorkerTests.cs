@@ -19,6 +19,23 @@ public class ClaudeWorkerTests
         Assert.Equal(new TokenUsage(12 + 3000 + 20000, 20000, 3000, 450, 0), parsed.Tokens);
     }
 
+    /// <summary>What the CLI printed on 2026-12-22 with an expired login (exit code 1, no tokens).</summary>
+    [Fact]
+    public void An_expired_login_is_an_auth_failure_and_an_answer_that_quotes_it_is_not()
+    {
+        const string said = "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile";
+
+        var reason = ClaudeWorker.FailureOf(new ClaudeWorkerOutput(true, said, null, 0m));
+
+        Assert.Equal(WorkerFailures.ClaudeLoginExpired, reason);
+        Assert.All([said, reason], text =>
+        {
+            Assert.Equal(FailureCategory.Auth, FailureCategoryClassifier.Classify(text));
+            Assert.Equal(FailureClass.ProviderAuthOrBilling, FailureClassifier.Classify(text).Class);
+        });
+        Assert.Null(ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said, null, 0m)));
+    }
+
     [Fact]
     public void Error_result_is_flagged()
     {

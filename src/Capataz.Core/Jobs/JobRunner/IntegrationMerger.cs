@@ -36,7 +36,7 @@ internal sealed class IntegrationMerger(
             var repair = await repairs.RepairAsync(request, ct).ConfigureAwait(false);
             if (!IntegrationRepair.Succeeded(repair))
             {
-                await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed, $"merge of {conflictBranch} conflicted and could not be repaired", repair.LastOutput).ConfigureAwait(false);
+                await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed, $"merge of {conflictBranch} conflicted and could not be repaired", repair.LastOutput, repair.Cause).ConfigureAwait(false);
                 return null;
             }
 

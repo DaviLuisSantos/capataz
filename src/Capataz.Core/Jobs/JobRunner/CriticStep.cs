@@ -12,6 +12,9 @@ internal sealed class CriticStep(
     JobEventLog eventLog, IDiffCritic? critic, IWorkerCatalog? catalog, WorktreeManager worktrees, TestProtection protection,
     IntegrationRepair repairs, IOptions<CapatazOptions> options, ILogger logger)
 {
+    /// <summary>Why a review is missing when the critic did not say.</summary>
+    internal const string NoReview = "the critic gave no review";
+
     /// <summary>Is there a critic to ask?</summary>
     internal bool Enabled => critic is not null;
 
@@ -42,14 +45,16 @@ internal sealed class CriticStep(
         var watch = Stopwatch.StartNew();
         CriticReview? review;
         string? skipped;
+        string? noReview = null;
         try
         {
             var revision = at ?? branch;
             var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, revision, ct).ConfigureAwait(false);
             var modifiedTests = await protection.ModifiedTestsAsync(job, revision, ct).ConfigureAwait(false);
             review = await critic.ReviewAsync(
-                new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests), ct).ConfigureAwait(false);
-            skipped = review is null ? "the critic gave no review" : null;
+                new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests,
+                    OnNoReview: why => noReview = why), ct).ConfigureAwait(false);
+            skipped = review is null ? noReview ?? NoReview : null;
         }
         catch (Exception ex)
         {

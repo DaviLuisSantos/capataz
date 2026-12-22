@@ -21,6 +21,7 @@
   "cli-events.event.workerStarted": "{worker} started",
   "cli-events.event.workerFinished": "worker finished (exit {code}{cost}, {duration}{extra})",
   "cli-events.event.stepLimit": ", step limit",
+  "cli-events.event.claudeLoginExpired": "The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.",
   "cli-events.event.filesChanged": "{n} file(s) changed",
   "cli-events.event.verifying": "verifying",
   "cli-events.event.testsPassed": "tests passed",

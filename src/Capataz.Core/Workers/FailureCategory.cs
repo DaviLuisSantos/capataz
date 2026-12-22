@@ -19,6 +19,8 @@ public enum FailureCategory
     Timeout,
     Infra,
     PlanRejected,
+    /// <summary>The provider refused the call for lack of a valid login.</summary>
+    Auth,
 }
 
 /// <summary>
@@ -124,6 +126,9 @@ public static partial class FailureCategoryClassifier
     {
         if (string.IsNullOrWhiteSpace(reason))
             return FailureCategory.Other;
+
+        if (WorkerFailures.SaysLoginExpired(reason))
+            return FailureCategory.Auth;
 
         var lower = reason.ToLowerInvariant();
 

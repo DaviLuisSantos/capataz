@@ -510,8 +510,8 @@ public sealed class JobScheduler(
             return new Attempt(
                 final,
                 null,
-                !final.Succeeded && final.Reason == NeedsHuman ? NeedsHuman : null,
-                underlyingReason ?? final.Reason);
+                !final.Succeeded && final.Reason is NeedsHuman or WorkerFailures.ClaudeLoginExpired ? NeedsHuman : null,
+                final.Reason == WorkerFailures.ClaudeLoginExpired ? final.Reason : underlyingReason ?? final.Reason);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -866,6 +866,7 @@ public sealed class JobScheduler(
                 new EventScope(request.JobId, subtask.Id), CancellationToken.None);
 
         CriticReview? review;
+        string? noReview = null;
         try
         {
             var diff = await worktrees.DiffAsync(
@@ -879,7 +880,7 @@ public sealed class JobScheduler(
 
             var prompt = $"{subtask.Title}\n\n{subtask.Description}\n\nDone when: {subtask.Acceptance}";
             review = await _waveCritic.ReviewAsync(
-                new CriticRequest(request.RepoPath, prompt, diff, subtask.Worker, request.Branch), ct).ConfigureAwait(false);
+                new CriticRequest(request.RepoPath, prompt, diff, subtask.Worker, request.Branch, OnNoReview: why => noReview = why), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -889,7 +890,7 @@ public sealed class JobScheduler(
 
         if (review is null)
         {
-            await Record(null, 0, false, "the critic gave no review").ConfigureAwait(false);
+            await Record(null, 0, false, noReview ?? CriticStep.NoReview).ConfigureAwait(false);
             return (outcome, null);
         }
 
@@ -911,8 +912,8 @@ public sealed class JobScheduler(
                 Report: outcome.Report), null);
         }
 
-        await Record(review.Provider, blocking.Count, false, fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
-        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, NeedsHuman, outcome.Commit), fixedUp.Reason);
+        await Record(review.Provider, blocking.Count, false, fixedUp.Cause ?? fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
+        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, fixedUp.Cause ?? NeedsHuman, outcome.Commit), fixedUp.Cause ?? fixedUp.Reason);
     }
 
     private Task<RepairOutcome> RepairForReviewAsync(SubtaskRunRequest request, JobCreated job, IReadOnlyList<string> blocking, CancellationToken ct) =>
@@ -955,7 +956,7 @@ public sealed class JobScheduler(
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
         return repaired.Succeeded
             ? new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit)
-            : new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, NeedsHuman, failed.Commit);
+            : new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit);
     }
 
     /// <summary>

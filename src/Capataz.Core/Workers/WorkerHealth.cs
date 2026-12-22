@@ -398,12 +398,18 @@ public sealed class WorkerHealthTracker : IWorkerHealth
             Trip(circuit, retryAfter, fatal, now, cfg);
     }
 
+    /// <summary>
+    /// Shorter than the other fatal failures: the user fixes a login in a minute, and a probe that is still refused
+    /// costs no tokens.
+    /// </summary>
+    private static readonly TimeSpan LoginCooldown = TimeSpan.FromMinutes(5);
+
     private static void Trip(Circuit circuit, TimeSpan? retryAfter, bool fatal, DateTimeOffset now, CircuitBreakerOptions cfg)
     {
         var ceiling = Ceiling(cfg);
         TimeSpan duration;
         if (fatal)
-            duration = ceiling;
+            duration = WorkerFailures.SaysLoginExpired(circuit.LastReason) && LoginCooldown < ceiling ? LoginCooldown : ceiling;
         else if (retryAfter is { } wait)
             duration = wait;
         else

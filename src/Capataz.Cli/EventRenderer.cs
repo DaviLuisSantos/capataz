@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Workers;
 
 namespace Capataz.Cli;
 
@@ -110,7 +111,7 @@ public sealed class EventRenderer(TextWriter output)
                 return Event(Bool(p, "approved") ? "doneApproved" : "doneRejected")
                     + (Str(p, "partial") is { Length: > 0 } left ? " " + Event("partial", ("left", left.ReplaceLineEndings(" "))) : "");
             case EventTypes.TaskFailed:
-                return Event("failed", ("reason", Str(p, "reason")));
+                return Event("failed", ("reason", Reason(Str(p, "reason"))));
             case EventTypes.TaskCancelled:
                 return Event("cancelled", ("reason", Str(p, "reason")));
             case EventTypes.TrajectoryEscalated:
@@ -139,7 +140,7 @@ public sealed class EventRenderer(TextWriter output)
                     ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));
             case JobEventTypes.RepairFinished:
                 return Event(Bool(p, "succeeded") ? "repairSucceeded" : "repairFailed", ("rung", Int(p, "rung")), ("cost", Cost(p, "costUsd")))
-                    + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(repairWhy)}" : "");
+                    + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(Reason(repairWhy))}" : "");
             case JobEventTypes.EscalationStarted:
                 return Event("escalationStarted", ("target", Str(p, "target")), ("from", Int(p, "fromRung")), ("to", Int(p, "toRung")),
                     ("worker", Str(p, "worker")));
@@ -170,7 +171,7 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("waveReview", ("critic", Str(p, "critic") is { Length: > 0 } waveCritic ? $" ({waveCritic})" : ""),
                         ("blocking", Int(p, "blocking")))
                     + (Bool(p, "repaired") ? Event("repaired") : "")
-                    + (Str(p, "reason") is { Length: > 0 } waveWhy ? $" - {waveWhy.ReplaceLineEndings(" ")}" : "");
+                    + (Str(p, "reason") is { Length: > 0 } waveWhy ? $" - {Reason(waveWhy).ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.WaveVerified:
                 return Event("waveCheck", ("wave", Int(p, "wave")), ("subtasks", string.Join(", ", Strings(p, "subtasks"))),
                     ("result", Str(p, "skipped") is { Length: > 0 } waveSkipped
@@ -264,7 +265,7 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobCompleted:
                 return Event(Bool(p, "planOnly") ? "planReady" : "jobCompleted");
             case JobEventTypes.JobFailed:
-                return Event("jobFailed", ("reason", Str(p, "reason")));
+                return Event("jobFailed", ("reason", Reason(Str(p, "reason"))));
             case JobEventTypes.JobCancelled:
                 return Event("jobCancelled", ("reason", Str(p, "reason")));
             default:
@@ -314,7 +315,7 @@ public sealed class EventRenderer(TextWriter output)
     private static string DescribeCritic(JsonElement p)
     {
         if (Str(p, "skipped") is { Length: > 0 } skipped)
-            return Event("criticSkipped", ("reason", skipped.ReplaceLineEndings(" ")));
+            return Event("criticSkipped", ("reason", Reason(skipped).ReplaceLineEndings(" ")));
         if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
             return Event("criticFinished");
         var findings = Items(review, "findings");
@@ -342,6 +343,10 @@ public sealed class EventRenderer(TextWriter output)
     /// <summary>Utilization as a percentage; the provider reports a fraction (0..1).</summary>
     private static string Percent(double fraction) =>
         (fraction * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>A server reason with the known text of an expired Claude login in the user's language.</summary>
+    internal static string Reason(string text) =>
+        text.Replace(WorkerFailures.ClaudeLoginExpired, Event("claudeLoginExpired"), StringComparison.Ordinal);
 
     private static string Clip(string text)
     {

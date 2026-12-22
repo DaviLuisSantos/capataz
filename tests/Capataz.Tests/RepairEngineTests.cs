@@ -120,6 +120,34 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_expired_claude_login_ends_the_ladder_and_the_next_repair_does_not_call_claude()
+    {
+        var calls = 0;
+        var claude = new StubWorker("claude", (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new WorkerResult(1, null, "Login expired", false, false, TimeSpan.Zero,
+                FailureReason: WorkerFailures.ClaudeLoginExpired));
+        });
+        var options = Options.Create(new CapatazOptions());
+        options.Value.Repair.Rung1Attempts = 0;
+        options.Value.Repair.Rung2Attempts = 3;
+        options.Value.Repair.MaxClaudeCalls = 3;
+        var health = new WorkerHealthTracker(options, TimeProvider.System, null!, null!);
+        var engine = Build.RepairEngine(
+            new WorkerRegistry([]), claude, _worktrees, new Verifier(_worktrees), _store, _paths, options,
+            policy: Build.ModelPolicy(_store, options, health: health), health: health, hub: _hub);
+
+        var first = await engine.RepairAsync(Request("login1", "weak"), null, CancellationToken.None);
+        var second = await engine.RepairAsync(Request("login2", "weak"), null, CancellationToken.None);
+
+        Assert.Equal(1, calls);
+        Assert.Equal((WorkerFailures.ClaudeLoginExpired, WorkerFailures.ClaudeLoginExpired), (first.Cause, second.Cause));
+        var finished = (await _store.ReadJobAsync("login1")).Single(e => e.Type == JobEventTypes.RepairFinished);
+        Assert.Equal(WorkerFailures.ClaudeLoginExpired, finished.GetPayload<RepairFinished>().Reason);
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task Fixed_only_on_rung_2()
     {

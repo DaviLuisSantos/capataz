@@ -1,6 +1,7 @@
 import { clip, dur, modelEffortLabel, providerModelLabel, routeFor, routeReasonLabel, secs, tokensLabel, workerFull, workerShort } from '../fmt';
 import { jobData } from '../store';
 import { t, tn } from '../i18n';
+import { serverLine } from '../serverText';
 import type { JobState, RouteResolution, SubtaskState, Tone } from '../types';
 import { Dot } from '../ui';
 
@@ -16,7 +17,7 @@ export function subtaskMeta(s: SubtaskState, hasRouteModel: boolean): string {
   const tk = s.tokens ? s.tokens.totalTokens || s.tokens.inputTokens + s.tokens.outputTokens : 0;
   if (tk > 0) parts.push(tokensLabel(tk));
   if (s.files.length) parts.push(tn('job.shared.files', s.files.length));
-  if (s.reason && s.status !== 'succeeded') parts.push(s.reason);
+  if (s.reason && s.status !== 'succeeded') parts.push(serverLine(s.reason));
   return parts.join(' · ');
 }
 
@@ -80,7 +81,7 @@ export function repairNote(j: JobState, id: string): string {
 
 /** The critic did not review (it did not run or failed): the reason, instead of an approval that never happened. */
 export function ReviewCards({ j }: { j: JobState }) {
-  if (j.reviewSkipped) return <SimpleCard title={t('job.cards.crossReview')} text={t('job.cards.reviewSkipped')} line={j.reviewSkipped} tone="muted" />;
+  if (j.reviewSkipped) return <SimpleCard title={t('job.cards.crossReview')} text={t('job.cards.reviewSkipped')} line={serverLine(j.reviewSkipped)} tone="muted" />;
   return j.reviewResult ? <CriticCard review={j.reviewResult} /> : null;
 }
 

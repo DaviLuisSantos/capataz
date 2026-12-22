@@ -1,5 +1,6 @@
 import { clip, dur, stepLimited, workerShort } from './fmt';
 import { t, tn } from './i18n';
+import { serverLine } from './serverText';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
@@ -329,7 +330,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
       t(p.passed ? 'session.event.passed' : 'session.event.failed', { sub }).trim());
     case 'task.completed': return mk(t('session.tag.subtask'), p.approved ? 'ok' : 'bad',
       t(p.approved ? 'session.event.subtaskApproved' : 'session.event.subtaskRejected', { sub }).trim());
-    case 'task.failed': return mk(t('session.tag.subtask'), 'bad', `${sub}: ${clip(p.reason, 120)}`.trim());
+    case 'task.failed': return mk(t('session.tag.subtask'), 'bad', `${sub}: ${clip(serverLine(p.reason), 120)}`.trim());
     case 'task.cancelled': return mk(t('session.tag.subtask'), 'muted', t('session.event.subtaskCancelled', { sub }).trim());
     case 'integration.started': return mk(t('session.tag.integration'), 'run', tn('session.event.merging', (p.branches || []).length));
     case 'integration.merged': return mk(t('session.tag.integration'), 'ok', t('session.derive.noConflict'));
@@ -353,7 +354,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
       t(p.succeeded ? 'session.event.dependenciesInstalled' : 'session.event.dependenciesFailed', { sub, command: clip(p.command, 60) }).trim());
     case 'critic.started': return mk(t('session.tag.review'), 'run', t('session.event.reviewing', { worker: workerShort(p.provider || '') }));
     case 'critic.finished': {
-      if (p.skipped) return mk(t('session.tag.review'), 'muted', t('session.event.reviewSkipped', { why: clip(p.skipped, 100) }));
+      if (p.skipped) return mk(t('session.tag.review'), 'muted', t('session.event.reviewSkipped', { why: clip(serverLine(p.skipped), 120) }));
       const r = p.review || {};
       return mk(t('session.tag.review'), r.approved ? 'ok' : 'warn',
         r.approved ? t('session.event.reviewApproved') : t('session.event.reviewFindings', { n: (r.findings || []).length }));
@@ -362,7 +363,8 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'job.remote_behind': return mk(t('session.tag.sync'), 'warn', t('session.shared.behind', { upstream: p.upstream || '' }));
     case 'repair.started': return mk(t('session.tag.repair'), 'warn',
       t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
-    case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired') : t('session.event.notFixed'));
+    case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired')
+      : `${t('session.event.notFixed')}${p.reason ? `: ${clip(serverLine(p.reason), 120)}` : ''}`);
     case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));
     case 'budget.warning': return mk(t('session.tag.budget'), 'warn', t('session.event.budgetWarning', { kind: p.kind }));
     case 'budget.blocked': return mk(t('session.tag.budget'), 'bad', `${p.action} (${p.kind})`);
@@ -376,7 +378,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'memory.consolidated': return mk(t('job.memory.tag'), 'ok',
       t('job.memory.consolidated', { added: p.added ?? 0, rejected: (p.rejected || []).length }));
     case 'job.completed': return mk(t('session.tag.request'), 'ok', p.planOnly ? t('session.event.planReady') : t('session.event.completed'));
-    case 'job.failed': return mk(t('session.tag.request'), 'bad', clip(p.reason, 140));
+    case 'job.failed': return mk(t('session.tag.request'), 'bad', clip(serverLine(p.reason), 140));
     case 'job.cancelled': return mk(t('session.tag.request'), 'muted', t('session.event.cancelled'));
     default: return null;
   }

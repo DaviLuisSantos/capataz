@@ -53,7 +53,15 @@ public sealed class ClaudeCompletion(string executable) : ITextCompletion
 
             result = WithUsage(result, root);
             if (exitCode != 0 || root.TryGetProperty("is_error", out var isError) && isError.ValueKind == JsonValueKind.True)
-                return result with { Error = $"call failed (exit {exitCode})" };
+            {
+                var said = root.TryGetProperty("result", out var message) && message.ValueKind == JsonValueKind.String
+                    ? message.GetString()
+                    : null;
+                return result with
+                {
+                    Error = WorkerFailures.SaysLoginExpired(said) ? WorkerFailures.ClaudeLoginExpired : $"call failed (exit {exitCode})",
+                };
+            }
             if (root.TryGetProperty("structured_output", out var structured) && structured.ValueKind == JsonValueKind.Object)
                 return result with { Success = true, Json = structured.GetRawText() };
             if (!root.TryGetProperty("result", out var answer) || answer.ValueKind != JsonValueKind.String)

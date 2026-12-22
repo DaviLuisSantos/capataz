@@ -202,7 +202,7 @@ public sealed class ClaudeWorker(
             var resumed = keep && !string.IsNullOrWhiteSpace(settings?.ResumeSession);
             // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
             return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
-                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                StepLimitHit: parsed.BudgetHit, FailureReason: FailureOf(parsed), Quota: call?.Delta,
                 SessionId: keep ? parsed.SessionId : null,
                 SessionCompacted: IsSessionCompacted(stdout.ToString()),
                 SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(stdout.ToString(), stderr.ToString()));
@@ -408,7 +408,7 @@ public sealed class ClaudeWorker(
                 live.Park(parsed.SessionId, process, TimeSpan.FromSeconds(options.LiveIdleSeconds));
             }
             return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, stopwatch.Elapsed, cost,
-                StepLimitHit: parsed.BudgetHit, Quota: call?.Delta,
+                StepLimitHit: parsed.BudgetHit, FailureReason: FailureOf(parsed), Quota: call?.Delta,
                 SessionId: parsed.SessionId,
                 SessionCompacted: compacted,
                 SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(output, errText));
@@ -425,6 +425,13 @@ public sealed class ClaudeWorker(
 
     /// <summary>Message of a run stopped by its per-run cost cap; <see cref="FailureClassifier"/> reads it as a step limit.</summary>
     public const string BudgetCapMessage = "claude per-run budget cap reached (--max-budget-usd)";
+
+    /// <summary>
+    /// The cause of a run the CLI refused before the agent started; null for any other end. Only an error counts: an
+    /// answer may quote the same words.
+    /// </summary>
+    public static string? FailureOf(ClaudeWorkerOutput output) =>
+        output.IsError && WorkerFailures.SaysLoginExpired(output.Message) ? WorkerFailures.ClaudeLoginExpired : null;
 
     /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`. Never throws.</summary>
     public static ClaudeWorkerOutput Parse(string output, string? stderr = null)

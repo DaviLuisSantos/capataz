@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { serverText, usageEntry } from './serverText';
+import { serverLine, serverText, usageEntry } from './serverText';
 import type { UsageEntry } from './types';
 
 const dirty = "The working tree of 'main' has uncommitted changes; commit or stash them first.";
@@ -23,6 +23,14 @@ describe('serverText', () => {
     expect(serverText('job failed; completed: []')).toEqual({ text: 'o pedido falhou' });
     expect(serverText('the base commit already fails the dependency install').next)
       .toBe('Corrija as dependências na base e refaça o pedido.');
+  });
+
+  it('says the Claude login expired and what to do', () => {
+    const login = 'The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.';
+    const next = 'Rode /login no CLI do Claude para entrar de novo e refaça o pedido.';
+    expect(serverText(`subtask s2 failed: ${login}; completed: []`))
+      .toEqual({ text: 'A subtarefa s2 falhou: o login do Claude expirou', next });
+    expect(serverLine(login)).toBe(`o login do Claude expirou. ${next}`);
   });
 
   it('translates the merge messages', () => {
