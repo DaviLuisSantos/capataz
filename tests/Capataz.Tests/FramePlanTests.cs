@@ -1,0 +1,52 @@
+using Capataz.Core.Media;
+
+namespace Capataz.Tests;
+
+public sealed class FramePlanTests
+{
+    private static readonly Timeline TwoScenes = new(10, 1920, 1080,
+        [new TimelineScene("intro", 0, 4), new TimelineScene("demo", 4, 6)]);
+
+    [Fact]
+    public void Each_scene_gets_start_middle_and_end()
+    {
+        var samples = FramePlan.For(TwoScenes, 40);
+
+        Assert.Equal([3, 20, 39], samples.Where(s => s.SceneId == "intro" && s.Reason is "start" or "middle" or "end").Select(s => s.Frame));
+        Assert.Equal([43, 70], samples.Where(s => s.SceneId == "demo" && s.Reason is "start" or "middle").Select(s => s.Frame));
+        Assert.Equal("first", samples[0].Reason);
+        Assert.Equal(0, samples[0].Frame);
+        Assert.Equal("last", samples[^1].Reason);
+        Assert.Equal(99, samples[^1].Frame);
+    }
+
+    [Fact]
+    public void Each_cut_gets_a_frame_on_both_sides()
+    {
+        var cuts = FramePlan.For(TwoScenes, 40).Where(s => s.Reason == "cut").ToList();
+
+        Assert.Equal([38, 42], cuts.Select(s => s.Frame));
+        Assert.Equal(["intro", "demo"], cuts.Select(s => s.SceneId));
+    }
+
+    [Fact]
+    public void Over_the_limit_cut_frames_go_first()
+    {
+        var all = FramePlan.For(TwoScenes, 40);
+
+        var limited = FramePlan.For(TwoScenes, all.Count - 2);
+
+        Assert.Equal(all.Where(s => s.Reason != "cut"), limited);
+    }
+
+    [Fact]
+    public void A_timeline_with_overlapping_scenes_is_rejected()
+    {
+        const string json = """
+            {"fps":30,"width":1920,"height":1080,
+             "scenes":[{"id":"a","start":0,"duration":4},{"id":"b","start":3,"duration":2}]}
+            """;
+
+        Assert.Throws<InvalidDataException>(() => TimelineFile.Parse(json));
+    }
+}

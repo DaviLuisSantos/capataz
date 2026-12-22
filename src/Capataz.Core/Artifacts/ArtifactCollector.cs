@@ -13,8 +13,9 @@ namespace Capataz.Core.Artifacts;
 public sealed class ArtifactCollector(ArtifactStore store)
 {
     /// <summary>A file that matches more than one output is stored once, with the role of the first.</summary>
+    /// <param name="meta">Receives each file's relative name and returns what is stored with it; null = nothing.</param>
     public async Task<IReadOnlyList<ArtifactStored>> CollectAsync(string jobId, string root, IReadOnlyList<OutputSpec> outputs,
-        string? subtaskId, string? stage, CancellationToken ct)
+        string? subtaskId, string? stage, CancellationToken ct, Func<string, IReadOnlyDictionary<string, string>?>? meta = null)
     {
         var folder = Path.GetFullPath(root);
         var stored = new List<ArtifactStored>();
@@ -35,7 +36,7 @@ public sealed class ArtifactCollector(ArtifactStore store)
                 if (!IsCollectable(realFolder, file) || !seen.Add(file))
                     continue;
                 var name = Path.GetRelativePath(folder, file).Replace('\\', '/');
-                var artifact = await store.StoreAsync(jobId, file, name, output.Role, subtaskId, stage, meta: null, ct).ConfigureAwait(false);
+                var artifact = await store.StoreAsync(jobId, file, name, output.Role, subtaskId, stage, meta?.Invoke(name), ct).ConfigureAwait(false);
                 if (artifact is not null)
                     stored.Add(artifact);
             }

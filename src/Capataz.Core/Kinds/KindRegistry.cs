@@ -10,9 +10,12 @@ public sealed class KindRegistry : IKindRegistry
     public KindDefinition Resolve(string kind, RepoConfig? repo)
     {
         var name = JobKinds.Normalize(kind);
-        var definition = name == JobKinds.Code
-            ? CodeKind.Definition
-            : new KindDefinition(name, null, null, [], [], [], null);
+        var definition = name switch
+        {
+            JobKinds.Code => CodeKind.Definition,
+            JobKinds.Motion => MotionKind.Definition,
+            _ => new KindDefinition(name, null, null, [], [], [], null),
+        };
 
         if (repo?.Outputs is not { Count: > 0 } outputs) return definition;
 

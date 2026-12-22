@@ -71,6 +71,21 @@ public class ArtifactCollectorTests : IDisposable
     }
 
     [Fact]
+    public async Task The_collector_passes_the_meta_of_each_file()
+    {
+        var collector = await NewCollectorAsync();
+        WriteFile(Root, "out/a.png");
+        WriteFile(Root, "out/b.png");
+
+        var stored = await collector.CollectAsync("job", Root, [new OutputSpec("out/*.png", ArtifactRoles.Preview)],
+            null, null, CancellationToken.None,
+            name => name == "out/a.png" ? new Dictionary<string, string> { ["scene"] = name } : null);
+
+        Assert.Equal("out/a.png", stored[0].Meta!["scene"]);
+        Assert.Null(stored[1].Meta);
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task After_run_is_called_before_the_slot_is_reset()
     {

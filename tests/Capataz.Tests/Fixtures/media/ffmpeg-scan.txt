@@ -1,0 +1,22 @@
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'video.mp4':
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 512 kb/s
+[blackdetect @ 000001d2] black_start:0 black_end:0.5 black_duration:0.5
+[Parsed_ebur128_1 @ 000001d3] t: 0.0999773  TARGET:-23 LUFS    M:-120.7 S:-120.7     I: -70.0 LUFS       LRA:   0.0 LU
+[blackdetect @ 000001d2] black_start:2 black_end:2.5 black_duration:0.5
+[blackdetect @ 000001d2] black_start:3 black_end:4.5 black_duration:1.5
+[freezedetect @ 000001d4] lavfi.freezedetect.freeze_start: 5.5
+[freezedetect @ 000001d4] lavfi.freezedetect.freeze_duration: 3.5
+[freezedetect @ 000001d4] lavfi.freezedetect.freeze_end: 9
+[silencedetect @ 000001d5] silence_start: 6
+[silencedetect @ 000001d5] silence_end: 9.5 | silence_duration: 3.5
+[Parsed_ebur128_1 @ 000001d3] Summary:
+
+  Integrated loudness:
+    I:         -23.0 LUFS
+    Threshold: -33.0 LUFS
+
+  Loudness range:
+    LRA:         3.0 LU
+    Threshold: -43.0 LUFS
+    LRA low:   -25.0 LUFS
+    LRA high:  -22.0 LUFS

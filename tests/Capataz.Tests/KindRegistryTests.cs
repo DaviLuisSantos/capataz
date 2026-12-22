@@ -23,6 +23,21 @@ public sealed class KindRegistryTests
     }
 
     [Fact]
+    public void Motion_kind_declares_its_outputs_and_contract_files()
+    {
+        var kind = _registry.Resolve("motion", null);
+
+        Assert.Equal(["DESIGN.md", "timeline.json", "**/*.motion.json", "narration/**"], kind.ContractFiles);
+        Assert.Equal(
+            [
+                new OutputSpec("out/**/*.mp4", "final"), new OutputSpec("out/**/*.webm", "final"),
+                new OutputSpec("out/.capataz/frames/**", "preview"),
+            ],
+            kind.Outputs);
+        Assert.Empty(kind.Checks);
+    }
+
+    [Fact]
     public void Repo_config_outputs_replace_the_kind_defaults()
     {
         var repo = new RepoConfig(null, null, null,
