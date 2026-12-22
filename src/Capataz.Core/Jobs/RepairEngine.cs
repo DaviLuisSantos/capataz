@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
@@ -726,8 +727,12 @@ public sealed class RepairEngine(
                 overlay = report.Overlay(guardBase);
             }
 
+            // The report of a check is one JSON: its tail says nothing, so the next attempt reads the findings.
+            var checkOutput = request.Kind == RepairKind.CheckFindings ? new StringBuilder() : null;
             ValueTask OnVerifyOutput(OutputLine line)
             {
+                if (line.Stream == OutputStream.StdOut)
+                    checkOutput?.Append(line.Text).Append('\n');
                 PublishOutput(request, taskId, EventTypes.VerifyOutput, line);
                 return ValueTask.CompletedTask;
             }
@@ -758,7 +763,9 @@ public sealed class RepairEngine(
                 OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
-            var output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
+            IReadOnlyList<string> output = verification.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
+            if (checkOutput is not null && !verification.Passed)
+                output = CheckFindings.ForRepair(CheckFindings.Parse(checkOutput.ToString()).Where(f => f.Rule != "output"), output);
             return verification.Passed
                 ? new AttemptResult(commit, tokens, cost, quota, output, null)
                 : new AttemptResult(null, tokens, cost, quota, output, verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})");

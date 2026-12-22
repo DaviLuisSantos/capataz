@@ -120,6 +120,33 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_next_attempt_at_check_findings_reads_the_findings_of_the_last_check_not_its_json()
+    {
+        var report = "{\n\"findings\": [{\"severity\": \"warning\", \"code\": \"overflow\", \"message\": \"glow\"},\n"
+            + "{\"severity\": \"error\", \"code\": \"off_frame\", \"selector\": \"#title\", \"message\": \"leaves the canvas\"}],\n"
+            + string.Concat(Enumerable.Repeat("\"filler\": 0,\n", 200)) + "\"ok\": false }\n";
+        var file = Path.Combine(_data.Path, "report.json");
+        await File.WriteAllTextAsync(file, report);
+        var prompts = new List<string>();
+        var count = 0;
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(worktree, "build.txt"), $"attempt {++count}\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 2; o.Rung2Attempts = 0; });
+        var print = OperatingSystem.IsWindows() ? $"type \"{file}\" & exit /b 1" : $"cat '{file}'; exit 1";
+
+        var outcome = await engine.RepairAsync(
+            Request("job1", "fixer") with { Kind = RepairKind.CheckFindings, VerifyCommand = print }, null, CancellationToken.None);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Contains("[off_frame] #title: leaves the canvas", prompts[1]);
+        Assert.DoesNotContain("filler", prompts[1]);
+        Assert.Equal(["[off_frame] #title: leaves the canvas", "[overflow]: glow"], outcome.LastOutput);
+    }
+
+    [Fact]
     public async Task An_expired_claude_login_ends_the_ladder_and_the_next_repair_does_not_call_claude()
     {
         var calls = 0;

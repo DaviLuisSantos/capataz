@@ -34,6 +34,15 @@ public static class CheckFindings
 
     public static IReadOnlyList<string> Format(IEnumerable<CheckFinding> findings) => findings.Select(Format).ToList();
 
+    /// <summary>
+    /// What a repair reads: what blocks first, then the warnings (a strict check fails on them too); the output when there is neither.
+    /// </summary>
+    public static IReadOnlyList<string> ForRepair(IEnumerable<CheckFinding> findings, IReadOnlyList<string> output)
+    {
+        var found = findings.Where(f => f.Severity is "blocking" or "warning").OrderBy(f => f.Severity == "warning").ToList();
+        return found.Count > 0 ? Format(found) : output;
+    }
+
     private static string Format(CheckFinding finding)
     {
         var text = $"[{finding.Rule}]";
