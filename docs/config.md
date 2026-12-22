@@ -84,6 +84,18 @@ capataz config show --json          # raw JSON from GET /config/effective
 
 Secrets are shown as `***` when defined and are never returned in clear.
 
+## Workspaces (`Workspaces`)
+
+Files kept by a workspace, under `workspace-files/` in the data directory. Text and binary files have separate
+size limits.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Workspaces:MaxUploadedFileBytes` | int | Largest text file uploaded to a workspace, in bytes (default: `524288`, 512 KB). |
+| `Capataz:Workspaces:MaxWorkspaceFilesBytes` | int | Total size of all text files in a workspace, in bytes (default: `5242880`, 5 MB). |
+| `Capataz:Workspaces:MaxUploadedBinaryBytes` | int | Largest binary file uploaded to a workspace, in bytes (default: `26214400`, 25 MB). |
+| `Capataz:Workspaces:MaxWorkspaceBinaryBytes` | int | Total size of all binary files in a workspace, in bytes (default: `262144000`, 250 MB). |
+
 ## Artifacts
 
 Files jobs keep, under `artifacts/` in the data directory.

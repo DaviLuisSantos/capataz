@@ -397,6 +397,12 @@ public sealed class WorkspaceOptions
 
     /// <summary>Maximum total bytes for all uploaded files in a workspace (default: 5 MB).</summary>
     public long MaxWorkspaceFilesBytes { get; set; } = 5242880;
+
+    /// <summary>Maximum bytes for a single uploaded binary file (default: 25 MB).</summary>
+    public long MaxUploadedBinaryBytes { get; set; } = 26214400;
+
+    /// <summary>Maximum total bytes for all binary files in a workspace (default: 250 MB).</summary>
+    public long MaxWorkspaceBinaryBytes { get; set; } = 262144000;
 }
 
 public sealed class RepoMemoryOptions
