@@ -229,33 +229,38 @@ public sealed class WorkerCatalog(
 
     public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null)
     {
-        var read = await ReadSignalsAsync(ct).ConfigureAwait(false);
-        var status = budget is null ? null : await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
+        // Signals, budget and the balance checks are independent reads: they run together, and the results are
+        // consumed below in the candidates' order.
+        var readTask = ReadSignalsAsync(ct);
+        var statusTask = budget is null ? Task.FromResult<BudgetStatus?>(null) : ReadBudgetAsync(ct);
 
         var eligible = new List<WorkerEntry>();
         var limited = new List<WorkerEntry>();
         var excluded = new List<WorkerExclusion>();
+
+        // In candidate order: an exclusion already decided, or a worker waiting for its balance check.
+        var steps = new List<(WorkerExclusion? Excluded, WorkerEntry? Entry, string? WorkerName, Task<BalanceState>? Balance)>();
 
         foreach (var name in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var worker = registry.Find(name);
             if (worker is null)
             {
-                excluded.Add(new WorkerExclusion(name, WorkerExclusions.NotRegistered));
+                steps.Add((new WorkerExclusion(name, WorkerExclusions.NotRegistered), null, null, null));
                 continue;
             }
 
             var entry = Get(worker.Name);
             if (!entry.Enabled)
             {
-                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;
             }
 
             if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
                 && (!options.Value.Gemini.Enabled || string.IsNullOrWhiteSpace(readEnv(options.Value.Gemini.ApiKeyVariable))))
             {
-                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;
             }
 
@@ -263,19 +268,35 @@ public sealed class WorkerCatalog(
             if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
                 && (!options.Value.OpenCode.Enabled || string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))))
             {
-                excluded.Add(new WorkerExclusion(entry.Name, WorkerExclusions.Disabled));
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;
             }
 
             if (worker is IExecutableWorker cli && ExecutableResolver.Resolve(cli.Executable) is null)
             {
-                excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable));
+                steps.Add((new WorkerExclusion(worker.Name, WorkerExclusions.NoExecutable), null, null, null));
                 continue;
             }
 
-            if (balance is not null && await balance.CheckAsync(worker.Name, ct).ConfigureAwait(false) == BalanceState.Empty)
+            steps.Add((null, entry, worker.Name, balance is null ? null : balance.CheckAsync(worker.Name, ct)));
+        }
+
+        var read = await readTask.ConfigureAwait(false);
+        var status = await statusTask.ConfigureAwait(false);
+        await Task.WhenAll(steps.Where(s => s.Balance is not null).Select(s => s.Balance!)).ConfigureAwait(false);
+
+        foreach (var (exclusion, pending, workerName, balanceTask) in steps)
+        {
+            if (exclusion is not null)
             {
-                excluded.Add(new WorkerExclusion(worker.Name, WorkerExclusions.NoBalance));
+                excluded.Add(exclusion);
+                continue;
+            }
+
+            var entry = pending!;
+            if (balanceTask is not null && await balanceTask.ConfigureAwait(false) == BalanceState.Empty)
+            {
+                excluded.Add(new WorkerExclusion(workerName!, WorkerExclusions.NoBalance));
                 continue;
             }
 
@@ -345,6 +366,9 @@ public sealed class WorkerCatalog(
     private static double? UsedOf(IReadOnlyList<QuotaSignal> quotas, string name) => quotas
         .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase))
         .Max(q => (double?)q.UsedPercent);
+
+    private async Task<BudgetStatus?> ReadBudgetAsync(CancellationToken ct) =>
+        await budget.GetStatusAsync(null, ct).ConfigureAwait(false);
 
     /// <summary>Quotas do not depend on a repository; failing to read them excludes nobody.</summary>
     private async Task<RouteSignals> ReadSignalsAsync(CancellationToken ct)
