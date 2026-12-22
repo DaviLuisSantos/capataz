@@ -1,7 +1,9 @@
 using System.Globalization;
 using Capataz.Core.Approvals;
+using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
@@ -62,6 +64,8 @@ public sealed class JobService
     private readonly JobPreparer preparer;
     private readonly JobResumer resumer;
     private readonly JobPlanExecutor planExecutor;
+    private readonly FolderAdoption folders;
+    private readonly IKindRegistry kinds;
 
     public JobService(
         IEventStore store,
@@ -79,8 +83,12 @@ public sealed class JobService
         JobAdmission admission,
         IApprovedJobs approvedJobs,
         IWorkspaceStore workspaces,
-        IThreadMetadataStore threads)
+        IThreadMetadataStore threads,
+        FolderAdoption folders,
+        IKindRegistry kinds)
     {
+        this.folders = folders;
+        this.kinds = kinds;
         this.store = store;
         this.host = host;
         this.time = time;
@@ -103,8 +111,34 @@ public sealed class JobService
     public async Task<JobState> CreateAsync(CreateJobRequest request, CancellationToken ct = default)
     {
         var validated = await validator.ValidateAsync(request, ct).ConfigureAwait(false);
-        var job = await preparer.PrepareAsync(validated, ct).ConfigureAwait(false);
-        return await CreateFromAsync(job, ct).ConfigureAwait(false);
+        var (ready, folder) = await CommitFolderAsync(validated, ct).ConfigureAwait(false);
+        var job = await preparer.PrepareAsync(ready, ct).ConfigureAwait(false);
+        return await StartCreatedAsync(job, folder, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// For a folder without git, adopted now or before, commits what is in it (adopting it first) and makes the job start
+    /// from that commit. Any other request comes back as it is, with nothing to record.
+    /// </summary>
+    private async Task<(ValidatedRequest Request, FolderAdopted? Folder)> CommitFolderAsync(
+        ValidatedRequest validated, CancellationToken ct)
+    {
+        if (!validated.AdoptFolder && !(validated.FromCheckout && FolderAdoption.IsAdopted(validated.RepoRoot)))
+            return (validated, null);
+
+        RepoConfig? repo = null;
+        try
+        {
+            repo = RepoConfig.Load(validated.RepoRoot);
+        }
+        catch (InvalidDataException)
+        {
+            // An invalid file is reported by the steps that need its commands.
+        }
+        string[] outputs = [.. kinds.Resolve(validated.Kind, repo).Outputs.Select(o => o.Glob)];
+        var adopted = await folders.AdoptAsync(validated.RepoRoot, outputs, ct).ConfigureAwait(false);
+        return (validated with { BaseCommit = adopted.Commit },
+            new FolderAdopted(adopted.Root, adopted.Commit, adopted.Initialized, adopted.LargeFiles));
     }
 
     /// <summary>
@@ -270,7 +304,11 @@ public sealed class JobService
         string reason;
         try
         {
-            var job = await preparer.PrepareAsync(validated, ct, jobId).ConfigureAwait(false);
+            var (ready, folder) = await CommitFolderAsync(validated, ct).ConfigureAwait(false);
+            if (folder is not null)
+                await store.AppendAsync(jobId, JobEventTypes.FolderAdopted, folder, new EventScope(jobId, null), CancellationToken.None)
+                    .ConfigureAwait(false);
+            var job = await preparer.PrepareAsync(ready, ct, jobId).ConfigureAwait(false);
             await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), CancellationToken.None)
                 .ConfigureAwait(false);
             return job;
@@ -299,10 +337,16 @@ public sealed class JobService
     }
 
     /// <summary>Writes job.created for an already validated job and starts it (the repository is not checked again).</summary>
-    public async Task<JobState> CreateFromAsync(JobCreated job, CancellationToken ct = default)
+    public Task<JobState> CreateFromAsync(JobCreated job, CancellationToken ct = default) => StartCreatedAsync(job, null, ct);
+
+    private async Task<JobState> StartCreatedAsync(JobCreated job, FolderAdopted? folder, CancellationToken ct)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var created = await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null), ct).ConfigureAwait(false);
+        // After job.created: without job.accepted it is what makes the stream a job, so it has to come first.
+        if (folder is not null)
+            await store.AppendAsync(jobId, JobEventTypes.FolderAdopted, folder, new EventScope(jobId, null), CancellationToken.None)
+                .ConfigureAwait(false);
         host.Start(jobId, job);
         return JobProjection.Fold([created], DateTimeOffset.UtcNow);
     }

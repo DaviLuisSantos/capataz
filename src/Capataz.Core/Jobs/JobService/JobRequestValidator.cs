@@ -5,6 +5,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Projects;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
@@ -164,6 +165,7 @@ internal sealed class JobRequestValidator(
         string? repoRoot = null;
         string? baseCommit = null;
         var fromCheckout = false;
+        var adoptFolder = false;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
         // The job whose folder and base carry over: none when the continuation changes the folder.
         var carriedOver = switching || detaching ? null : previous;
@@ -223,14 +225,30 @@ internal sealed class JobRequestValidator(
         else
         {
             repoRoot = await worktrees.GetRepositoryRootAsync(repoPath, ct).ConfigureAwait(false);
-            if (repoRoot is null)
-                Error("repoPath", $"'{repoPath}' is not a git repository.");
-            else
+            if (repoRoot is not null)
             {
                 baseCommit = await worktrees.ResolveCommitAsync(repoRoot, baseRef, ct).ConfigureAwait(false);
+                fromCheckout = baseRef == "HEAD";
+                // An adoption cancelled before its first commit: the state is committed when the job is prepared.
+                if (baseCommit is null && fromCheckout && FolderAdoption.IsAdopted(repoRoot))
+                    baseCommit = "";
                 if (baseCommit is null)
                     Error("baseRef", $"'{baseRef}' does not resolve to a commit in {repoRoot}.");
-                fromCheckout = baseRef == "HEAD";
+            }
+            else if (!settings.PlainFolders.Enabled || request.AdoptFolder != true)
+                Error("repoPath", $"'{repoPath}' is not a git repository. To work on a folder without git, send "
+                    + "adoptFolder: true with PlainFolders:Enabled on.");
+            else if (FolderAdoption.Refusal(repoPath, settings.PlainFolders) is { } refusal)
+                Error("repoPath", refusal);
+            else
+            {
+                // Only read here: the folder is adopted when the job is prepared, which is also when it gets a commit.
+                repoRoot = Path.TrimEndingDirectorySeparator(RealPath.Resolve(repoPath));
+                baseCommit = "";
+                fromCheckout = true;
+                adoptFolder = true;
+                if (baseRef != "HEAD")
+                    Error("baseRef", "A folder without git has no history yet: baseRef must be HEAD.");
             }
         }
 
@@ -245,7 +263,7 @@ internal sealed class JobRequestValidator(
 
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
             workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin,
-            request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind);
+            request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind, adoptFolder);
     }
 
     /// <summary>

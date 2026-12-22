@@ -60,6 +60,12 @@ internal sealed class JobPreparer(
         if (!chat && settings.GitSync && !planOnly && request.Question != true
             && GitSyncRequest.Parse(request.Prompt) is { } sync)
         {
+            if (FolderAdoption.IsAdopted(repoRoot))
+            {
+                Error("prompt", $"'{repoRoot}' is a folder without git adopted by Capataz: it has no remote, so there is nothing "
+                    + "to pull or push.");
+                throw new JobValidationException(errors);
+            }
             var head = await worktrees.ResolveCommitAsync(repoRoot, "HEAD", ct).ConfigureAwait(false);
             return new JobCreated(
                 repoRoot,

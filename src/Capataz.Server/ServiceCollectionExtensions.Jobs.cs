@@ -265,7 +265,12 @@ public static partial class ServiceCollectionExtensions
             admission: sp.GetRequiredService<JobAdmission>(),
             approvedJobs: sp.GetRequiredService<IApprovedJobs>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
-            threads: sp.GetRequiredService<IThreadMetadataStore>()));
+            threads: sp.GetRequiredService<IThreadMetadataStore>(),
+            folders: sp.GetRequiredService<FolderAdoption>(),
+            kinds: sp.GetRequiredService<IKindRegistry>()));
+        // Folders without git: adopted before the job starts, and given the final files back.
+        services.AddSingleton<FolderAdoption>();
+        services.AddSingleton<ArtifactExporter>();
         services.AddSingleton(sp => new AdvisorService(
             store: sp.GetRequiredService<IEventStore>(), options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
             budget: sp.GetRequiredService<IBudgetGuard>(), telemetry: sp.GetRequiredService<RateLimitTelemetry>()));

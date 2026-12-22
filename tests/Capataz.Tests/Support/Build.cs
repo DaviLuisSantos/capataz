@@ -45,6 +45,15 @@ internal static class Build
         DataPaths paths, IEventStore store, IOptions<CapatazOptions>? options = null, TimeProvider? time = null) =>
         new(ArtifactStore(paths, store, options), store, paths, options ?? Options.Create(new CapatazOptions()), time ?? TimeProvider.System);
 
+    public static ArtifactExporter ArtifactExporter(DataPaths paths, IEventStore store, IOptions<CapatazOptions>? options = null) =>
+        new(ArtifactStore(paths, store, options), store, new GitClient());
+
+    public static FolderAdoption FolderAdoption(DataPaths paths, IOptions<CapatazOptions>? options = null)
+    {
+        var git = new GitClient();
+        return new(git, new WorktreeManager(git, Reaper()), paths, options ?? Options.Create(new CapatazOptions()));
+    }
+
     public static JobVerifier JobVerifier(
         WorktreeManager worktrees,
         IEventStore store,

@@ -256,6 +256,28 @@ skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH 
 a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
 real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
 
+## Folders without git
+
+A job normally needs a git repository. With `Capataz:PlainFolders:Enabled` (off by default) and `adoptFolder: true` in the
+request (`capataz run --adopt-folder`, the `adoptFolder` argument of the MCP tools, or "use this folder anyway" in the web
+UI), a folder without git is **adopted**. Without both, the request is rejected as before and the message says how to adopt.
+
+**What is adopted.** The folder named in the request, as a whole. Validation only reads it; when the job is prepared,
+Capataz turns it into a repository and commits its state, and the job starts from that commit (`folder.adopted`, with the
+folder, the commit, whether it was initialized now and how many files were too large). Every later job on the same folder,
+questions included, commits the state again first, so it sees what you changed meanwhile. `baseRef` must be `HEAD` on the
+first one: there is no history yet.
+
+**Where the history lives.** In `folders/<hash of the path>` of the data directory. The folder only gets a one-line `.git`
+file pointing there. No remote is ever created, so a `git pull` or `git push` request on such a folder fails.
+
+**What is refused.** The root of a drive, your user profile and its standard folders (Documents, Desktop, Downloads,
+Pictures, Videos, Music), a folder with more than `Capataz:PlainFolders:MaxFiles` files, a folder that already has a git
+directory of its own, and a folder Capataz cannot write to.
+
+**What stays out of the commits.** The output globs of the job's kind (or of `.capataz.json`), `node_modules/`,
+`.capataz/`, `out/` and every file larger than `Capataz:PlainFolders:MaxTrackedFileMb`. Your own `.gitignore` applies too.
+
 ## Delivery kind and artifacts
 
 A job request takes a `kind` (`code`, the default, `motion` or `document`): `--kind` in `capataz run`, the `kind` argument of
