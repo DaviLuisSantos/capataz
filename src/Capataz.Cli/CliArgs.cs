@@ -17,6 +17,7 @@ public sealed class CliArgs
         ["race"] = ["run"],
         ["continue"] = ["run"],
         ["effort"] = ["run"],
+        ["save"] = ["artifacts"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
         ["since"] = ["errors"],
@@ -54,7 +55,8 @@ public sealed class CliArgs
         ["instructions-mode"] = ["workspaces"],
         ["archived"] = ["workspaces"],
         // workspaces context add options
-        ["kind"] = ["workspaces"],
+        // "kind" is also the delivery type of run
+        ["kind"] = ["workspaces", "run"],
         ["label"] = ["workspaces"],
         ["value"] = ["workspaces"],
         ["sort-order"] = ["workspaces"],
@@ -103,7 +105,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
+        ["serve", "stop", "restart", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "steer", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

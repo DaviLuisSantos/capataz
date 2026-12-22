@@ -33,6 +33,11 @@ public sealed record ErrorCategory(string Category, int Count, IReadOnlyList<Err
 /// <summary>One example failure of a category.</summary>
 public sealed record ErrorExample(string JobId, DateTimeOffset At, string Reason);
 
+/// <summary>One item of GET /jobs/{id}/artifacts.</summary>
+public sealed record ArtifactInfo(
+    string Id, string Name, string Role, string Mime, long Size, int Version, string? Stage = null, string? SubtaskId = null,
+    IReadOnlyDictionary<string, string>? Meta = null);
+
 /// <summary>Minimal typed HTTP client for the Capataz API.</summary>
 public sealed class CapatazClient : IDisposable
 {
@@ -291,6 +296,33 @@ public sealed class CapatazClient : IDisposable
 
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
+
+    public Task<IReadOnlyList<ArtifactInfo>> ListArtifactsAsync(string jobId, CancellationToken ct) =>
+        SendAsync<IReadOnlyList<ArtifactInfo>>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(jobId)}/artifacts", null, ct);
+
+    /// <summary>
+    /// GET /artifacts/{id} into the file <paramref name="destination"/>, replacing it only when the whole content has arrived.
+    /// No time limit: a video takes as long as it takes.
+    /// </summary>
+    public async Task DownloadArtifactAsync(string id, string destination, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync($"artifacts/{Uri.EscapeDataString(id)}", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+
+        var full = Path.GetFullPath(destination);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var partial = full + ".part";
+        try
+        {
+            await using (var file = File.Create(partial))
+                await response.Content.CopyToAsync(file, ct).ConfigureAwait(false);
+            File.Move(partial, full, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(partial);
+        }
+    }
 
     /// <summary>
     /// POST /jobs/{id}/merge. The server answers a <see cref="MergeResponse"/> for 200 (merged), 404 and 409 (every other

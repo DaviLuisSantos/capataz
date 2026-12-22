@@ -147,5 +147,10 @@
   "cli-reports.timing.usage": "Usage: capataz stats --timing <jobId> [--json]",
   "cli-reports.timing.row": "{phase}  {time}  ×{count}",
   "cli-reports.timing.total": "total     {time}",
-  "cli-reports.timing.overlap": "Phases may overlap and do not add up to the total."
+  "cli-reports.timing.overlap": "Phases may overlap and do not add up to the total.",
+  "cli-reports.artifacts.none": "No artifacts.",
+  "cli-reports.artifacts.columnName": "NAME",
+  "cli-reports.artifacts.columnRole": "ROLE",
+  "cli-reports.artifacts.columnType": "TYPE",
+  "cli-reports.artifacts.columnSize": "SIZE"
 }

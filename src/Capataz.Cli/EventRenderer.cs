@@ -25,6 +25,9 @@ public sealed class EventRenderer(TextWriter output)
         EventTypes.ToolCall,
         // A diagnostic record of the route selector in shadow; it is not a step of the job.
         Capataz.Core.Routing.EventStoreRouteShadowSink.EventType,
+        // Bookkeeping of the artifact store; `capataz artifacts` and the job's report list what a job produced.
+        JobEventTypes.ArtifactStored,
+        JobEventTypes.ArtifactPruned,
     };
 
     /// <summary>Writes one line (or a few, for a plan) per durable frame; live worker output is skipped.</summary>

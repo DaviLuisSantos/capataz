@@ -128,6 +128,30 @@ public static class Reports
         w.WriteLine(Texts.T("cli-reports.reports.duration", ("value", EventRenderer.Duration(s.DurationMs))));
     }
 
+    public static void WriteArtifacts(TextWriter w, IReadOnlyList<ArtifactInfo> artifacts)
+    {
+        if (artifacts.Count == 0)
+        {
+            w.WriteLine(Texts.T("cli-reports.artifacts.none"));
+            return;
+        }
+        var name = Texts.T("cli-reports.artifacts.columnName");
+        var role = Texts.T("cli-reports.artifacts.columnRole");
+        var type = Texts.T("cli-reports.artifacts.columnType");
+        var size = Texts.T("cli-reports.artifacts.columnSize");
+        var width = Math.Max(name.Length, artifacts.Max(a => a.Name.Length));
+        w.WriteLine($"{name.PadRight(width)}  {role,-12}  {type,-24}  {size,10}");
+        foreach (var a in artifacts)
+            w.WriteLine($"{a.Name.PadRight(width)}  {a.Role,-12}  {a.Mime,-24}  {FileSize(a.Size),10}");
+    }
+
+    private static string FileSize(long bytes) => bytes switch
+    {
+        < 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes} B"),
+        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1048576.0:0.#} MB"),
+    };
+
     public static void WriteHealth(TextWriter w, HealthInfo h)
     {
         var serverMb = h.WorkingSetBytes / 1048576.0;

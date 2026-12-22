@@ -290,7 +290,8 @@ public sealed class McpServer(
             Model: OptionalString(args, "model"),
             Effort: OptionalString(args, "effort"),
             ForceClaude: OptionalBool(args, "forceClaude"),
-            Origin: new JobOrigin("mcp", _mcpClientName, sessionId));
+            Origin: new JobOrigin("mcp", _mcpClientName, sessionId),
+            Kind: OptionalString(args, "kind"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 
@@ -306,8 +307,24 @@ public sealed class McpServer(
         return OptionalBool(args, "stat") == true ? McpDiff.Stat(diff) : diff;
     }
 
-    private static string JobText(JobState job, JsonElement args) =>
-        ToText(OptionalBool(args, "full") == true ? job : McpJobView.Job(job));
+    private static string JobText(JobState job, JsonElement args)
+    {
+        // The full state already carries its artifacts.
+        if (OptionalBool(args, "full") == true)
+            return ToText(job);
+        if (job.Artifacts.Count == 0)
+            return ToText(McpJobView.Job(job));
+
+        var view = JsonSerializer.SerializeToNode(McpJobView.Job(job), CapatazJson.Options)!.AsObject();
+        view["artifacts"] = JsonSerializer.SerializeToNode(
+            job.Artifacts
+                .GroupBy(a => a.Name, StringComparer.Ordinal)
+                .Select(g => g.MaxBy(a => a.Version)!)
+                .Select(a => new { a.Name, a.Role, a.Mime, a.Size, a.Id })
+                .ToList(),
+            CapatazJson.Options);
+        return view.ToJsonString(TextOptions);
+    }
 
     /// <summary>The text of a result: accents and quotes as they are, since escaping them only costs the client context.</summary>
     private static string ToText(object value) => JsonSerializer.Serialize(value, TextOptions);

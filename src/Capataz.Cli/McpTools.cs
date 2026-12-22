@@ -61,6 +61,7 @@ public static class McpTools
                 ["model"] = Text("Model for the worker. Omit for the one the router or the worker uses."),
                 ["effort"] = new { type = "string", @enum = new[] { "low", "medium", "high" }, description = "Reasoning effort of the worker." },
                 ["forceClaude"] = Flag("Ignore the Claude call limits for this job. Only when the user asked for it."),
+                ["kind"] = new { type = "string", @enum = new[] { "code", "motion", "document" }, description = "What the job delivers (default code). Omit for a change to code or a question." },
             }),
         Tool("capataz_create_batch",
             $"Create several independent jobs in one call (1 to {MaxBatchJobs}), to run in parallel; then call capataz_wait_all. "

@@ -254,6 +254,13 @@ skipped without `CAPATAZ_REAL=1`). Real runs: happy path with real lead and DSH 
 a repair that escalated to the real `ClaudeWorker` completed in 14 s (US$ 0.017 for the escalation); cancelling a
 real DSH subtask left no live child process and no worktree. Peak RAM was not measured reliably.
 
+## Delivery kind and artifacts
+
+A job request takes a `kind` (`code`, the default, `motion` or `document`): `--kind` in `capataz run`, the `kind` argument of
+`capataz_create_job` and of each item of `capataz_create_batch`. `capataz artifacts <jobId>` lists the latest version of each
+file the job stored (name, role, type and size); `--save <dir>` also downloads the `final` ones into that folder.
+`capataz_get_job` lists them too (name, role, type, size and id).
+
 ## Repository memory
 
 The lead and every subtask get the same "Repository memory" block, chosen once per job from what earlier jobs learned

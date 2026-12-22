@@ -101,7 +101,7 @@ Blobs: `<ArtifactsDirectory>/blobs/<2 primeiros hex>/<sha256>`, escritos em temp
 ## Ondas
 - [x] Onda 0: T1 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~JobKindFold"` | correções: 0
 - [x] Onda 1: T2 ✓, T3 ✓, T4 ✓, T5 ✓, T6 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~JobKind|FullyQualifiedName~KindRegistry|FullyQualifiedName~Artifact|FullyQualifiedName~VerifierWarmPool|FullyQualifiedName~JobAccept"; npm test --prefix src/Capataz.Web` | correções: 0
-- [ ] Onda 2: T8, T9 | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Artifact|FullyQualifiedName~Cli|FullyQualifiedName~Mcp"` | correções: 0
+- [x] Onda 2: T8 ✓, T9 ✓ | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Artifact|FullyQualifiedName~Cli|FullyQualifiedName~Mcp"` | correções: 1
 - [ ] Onda 3: T7, T10 | verificação: `dotnet build Capataz.sln --nologo; dotnet test tests/Capataz.Tests` | correções: 0
 
 ## T1

@@ -147,5 +147,10 @@
   "cli-reports.timing.usage": "Uso: capataz stats --timing <jobId> [--json]",
   "cli-reports.timing.row": "{phase}  {time}  ×{count}",
   "cli-reports.timing.total": "total     {time}",
-  "cli-reports.timing.overlap": "As fases podem se sobrepor e não somam o total."
+  "cli-reports.timing.overlap": "As fases podem se sobrepor e não somam o total.",
+  "cli-reports.artifacts.none": "Nenhum artefato.",
+  "cli-reports.artifacts.columnName": "NOME",
+  "cli-reports.artifacts.columnRole": "PAPEL",
+  "cli-reports.artifacts.columnType": "TIPO",
+  "cli-reports.artifacts.columnSize": "TAMANHO"
 }

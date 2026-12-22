@@ -5,6 +5,7 @@ using Capataz.Client;
 using Capataz.Client.I18n;
 using Capataz.Core;
 using Capataz.Cli.Install;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
@@ -115,6 +116,7 @@ public sealed class CliRunner(
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
+                "artifacts" => await ArtifactsAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
@@ -357,7 +359,7 @@ public sealed class CliRunner(
             // The server inherits repo, commands and workers from the job it continues.
             if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
                 return 2;
-            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout).ConfigureAwait(false);
+            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout, kind: args.Get("kind")).ConfigureAwait(false);
         }
         if (settings.DetectedKind is not null)
             stdout.WriteLine(Texts.T("cli-run.run.detected", ("kind", settings.DetectedKind), ("build", settings.BuildCommand ?? "-"), ("test", settings.TestCommand ?? "-")));
@@ -368,6 +370,8 @@ public sealed class CliRunner(
             return Usage(Texts.T("cli-run.workersNeedName"));
         if (settings.SingleWorker is not null)
         {
+            // A single task has no delivery type.
+            if (args.Get("kind") is not null) return Usage(Texts.T("cli-run.useEither", ("first", "--kind"), ("second", "--worker")));
             if (settings.PlanOnly) return Usage(Texts.T("cli-run.run.workerPlanOnly"));
             if (args.Get("workers") is not null) return Usage(Texts.T("cli-run.useEither", ("first", "--worker"), ("second", "--workers")));
             if (settings.TestCommand is null)
@@ -404,10 +408,10 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer")).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer"), kind: args.Get("kind")).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null)
     {
         var request = continuesFrom is not null
             ? new CreateJobRequest(
@@ -416,14 +420,14 @@ public sealed class CliRunner(
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
-                Origin: new JobOrigin("cli", null, null))
+                Origin: new JobOrigin("cli", null, null), Kind: kind)
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
-                Origin: new JobOrigin("cli", null, null));
+                Origin: new JobOrigin("cli", null, null), Kind: kind);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null
             ? Texts.T("cli-run.job.continues", ("id", created.Id), ("from", continuesFrom))
@@ -1018,6 +1022,50 @@ public sealed class CliRunner(
         if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "diff")));
         stdout.Write(await client.GetJobDiffAsync(args.Positionals[0], ct).ConfigureAwait(false));
         return 0;
+    }
+
+    /// <summary><c>capataz artifacts &lt;jobId> [--save &lt;dir>]</c>: lists the latest version of each file; <c>--save</c> downloads the final ones.</summary>
+    private async Task<int> ArtifactsAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "artifacts")));
+        var latest = (await client.ListArtifactsAsync(args.Positionals[0], ct).ConfigureAwait(false))
+            .GroupBy(a => a.Name, StringComparer.Ordinal)
+            .Select(g => g.MaxBy(a => a.Version)!)
+            .ToList();
+        Reports.WriteArtifacts(stdout, latest);
+        if (args.Get("save") is not { } save)
+            return 0;
+
+        var finals = latest.Where(a => a.Role == ArtifactRoles.Final).ToList();
+        if (finals.Count == 0)
+        {
+            stdout.WriteLine(Texts.T("cli-run.artifacts.noFinal"));
+            return 0;
+        }
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(save, WorkingDirectory));
+        var code = 0;
+        foreach (var artifact in finals)
+        {
+            // The name comes from the server: it must not lead out of the folder.
+            var target = Path.GetFullPath(artifact.Name, folder);
+            if (!target.StartsWith(Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                stderr.WriteLine(Texts.T("cli-run.artifacts.unsafeName", ("name", artifact.Name)));
+                code = 1;
+                continue;
+            }
+            try
+            {
+                await client.DownloadArtifactAsync(artifact.Id, target, ct).ConfigureAwait(false);
+                stdout.WriteLine(Texts.T("cli-run.artifacts.saved", ("path", target)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
+                code = 1;
+            }
+        }
+        return code;
     }
 
     private async Task<int> ResumeAsync(CliArgs args, CapatazClient client, CancellationToken ct)
