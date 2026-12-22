@@ -262,8 +262,8 @@ public sealed class ClaudeWorker(
     /// <summary>
     /// Starts, without a prompt, the process the first chat message of a new conversation would start with
     /// <paramref name="settings"/> in <paramref name="workingDirectory"/>, and parks it under
-    /// <paramref name="workspaceKey"/> for <see cref="ClaudeLiveSessions.WarmIdle"/>. Settings that need the approval
-    /// secret of a run (<see cref="WorkerSettings.McpApproval"/>) are not warmed. Never throws; true when a process was started.
+    /// <paramref name="workspaceKey"/> for <see cref="ClaudeLiveSessions.WarmIdle"/>. With servers that ask the user,
+    /// <see cref="WorkerSettings.McpApproval"/> carries a secret no job owns yet. Never throws; true when a process was started.
     /// </summary>
     public bool Warm(string workspaceKey, string workingDirectory, WorkerSettings settings)
     {
@@ -275,7 +275,7 @@ public sealed class ClaudeWorker(
             if (exe is null)
                 return false;
             workingDirectory = RealPath.Resolve(workingDirectory);
-            settings = settings with { ChatMode = true, KeepSession = true, ResumeSession = null, McpApproval = null };
+            settings = settings with { ChatMode = true, KeepSession = true, ResumeSession = null };
             if (!UsesLiveSession(exe, settings))
                 return false;
             var baseArgs = BuildArguments(options, workingDirectory, settings, readOnly: true,
@@ -289,9 +289,10 @@ public sealed class ClaudeWorker(
                     if (settings.McpServers is { Count: > 0 } servers)
                     {
                         configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
-                        File.WriteAllText(configPath, BuildMcpConfigJson(servers));
+                        File.WriteAllText(configPath, BuildMcpConfigJson(servers, settings.McpApproval));
                     }
-                    return live.Start(LiveStartInfo(exe, workingDirectory, settings, configPath), fingerprint, configPath, null);
+                    // The secret belongs to no job yet: the first message adopts it, as the next turn of a conversation does.
+                    return live.Start(LiveStartInfo(exe, workingDirectory, settings, configPath), fingerprint, configPath, settings.McpApproval?.Token);
                 }
                 catch
                 {

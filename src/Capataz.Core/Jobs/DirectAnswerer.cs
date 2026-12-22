@@ -124,12 +124,21 @@ public sealed class DirectAnswerer(
             }
             resolved = reachable.Count == 0 ? null : reachable;
         }
+        // Servers that ask the user: the process starts with a secret no job owns (a request made with it is refused)
+        // and the first message adopts it, as the next turn of a live conversation does.
+        McpApprovalEndpoint? approval = null;
         if (resolved?.Any(s => !s.Trusted) == true)
-            return false;
+        {
+            if (approvals is null)
+                return false;
+            approval = new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}",
+                Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+                token => approvals.Adopt(token, ""));
+        }
 
         var dir = !string.IsNullOrWhiteSpace(request.RepoPath) ? request.RepoPath : ChatWorkDir(request.WorkspaceId);
         var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
-            McpServers: resolved, ChatMode: true, KeepSession: true, StreamText: true);
+            McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true);
         return worker.Warm(request.WorkspaceId ?? "", dir, settings);
     }
 

@@ -92,7 +92,8 @@ first message of a new chat conversation, so that message does not wait for the 
 absent inherits the workspace's, `[]` means none. It answers `202` at once and never reports a failure. It creates no job,
 writes no event and sends no prompt. At most one warmed process is kept per workspace; a repeated request with the same
 settings starts nothing, and a process not used within 120 s is killed. The first message uses it only when it would have
-started the same process; otherwise the warmed one is discarded. Servers that ask the user before a tool runs are not warmed.
+started the same process; otherwise the warmed one is discarded. With servers that ask the user before a tool runs, the
+warmed process holds an approval secret no job owns: a request made with it is refused until the first message adopts it.
 
 ### Connecting a provider
 
