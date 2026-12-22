@@ -1,4 +1,5 @@
 using System.Text;
+using Capataz.Core.Artifacts;
 
 namespace Capataz.Core.Workspaces;
 
@@ -153,41 +154,80 @@ public static class WorkspaceContextBuilder
                         continue;
                     }
 
-                    string fileContent;
-                    try
+                    if (WorkspaceFileStore.IsBinaryName(item.Value))
                     {
-                        fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
-                        continue;
-                    }
+                        string line;
+                        try
+                        {
+                            var length = new FileInfo(filePath).Length;
+                            var head = new byte[4096];
+                            int headLength;
+                            await using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true))
+                            {
+                                headLength = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
+                            }
 
-                    originalChars = fileContent.Length;
-                    var fileHeader = $"\n### {item.Label}\n";
-                    var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
-                    if (maxContent <= 0)
-                    {
-                        overflowPaths.Add(item.Value);
-                        budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
-                        continue;
-                    }
+                            var mime = MimeSniffer.Detect(head.AsSpan(0, headLength), item.Value);
+                            var sizeKb = Math.Max(1, (length + 1023) / 1024);
+                            line = $"\nanexo: {item.Label}, {mime}, {sizeKb} kB\n";
+                        }
+                        catch
+                        {
+                            budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
+                            continue;
+                        }
 
-                    var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
-                    truncated = fileContent.Length > maxFileChars;
-
-                    var needed = fileHeader.Length + contentToUse.Length + 1;
-                    if (needed <= remaining)
-                    {
-                        sb.Append(fileHeader).Append(contentToUse).Append('\n');
-                        remaining -= needed;
-                        includedChars = contentChars;
+                        originalChars = line.Length;
+                        if (line.Length <= remaining)
+                        {
+                            sb.Append(line);
+                            remaining -= line.Length;
+                            includedChars = line.Length;
+                        }
+                        else
+                        {
+                            overflowPaths.Add(item.Value);
+                            overflow = true;
+                        }
                     }
                     else
                     {
-                        overflowPaths.Add(item.Value);
-                        overflow = true;
+                        string fileContent;
+                        try
+                        {
+                            fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
+                            continue;
+                        }
+
+                        originalChars = fileContent.Length;
+                        var fileHeader = $"\n### {item.Label}\n";
+                        var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
+                        if (maxContent <= 0)
+                        {
+                            overflowPaths.Add(item.Value);
+                            budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, true, false));
+                            continue;
+                        }
+
+                        var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
+                        truncated = fileContent.Length > maxFileChars;
+
+                        var needed = fileHeader.Length + contentToUse.Length + 1;
+                        if (needed <= remaining)
+                        {
+                            sb.Append(fileHeader).Append(contentToUse).Append('\n');
+                            remaining -= needed;
+                            includedChars = contentChars;
+                        }
+                        else
+                        {
+                            overflowPaths.Add(item.Value);
+                            overflow = true;
+                        }
                     }
                 }
                 else if (item.Kind == WorkspaceContextKinds.RepoPath && !string.IsNullOrWhiteSpace(repoRoot))
