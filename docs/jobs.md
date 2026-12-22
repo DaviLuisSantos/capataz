@@ -291,8 +291,9 @@ With `skipPlan` the single subtask owns the contract and everything else: the na
 already written.
 
 A resumed job that redoes the contract subtask narrates again: what says the work is done is the bound timeline on the
-branch. A server that stops while the narration runs is not covered: on resume the contract subtask is kept as it was
-and the scenes start from the draft timeline.
+branch. A resumed job that keeps the contract subtask binds its timeline before anything else starts, so a server that
+stopped while the narration ran does not let the scenes start from the draft; when that narration fails, the job fails
+and the other subtasks are skipped.
 
 ## Check stages
 

@@ -136,6 +136,22 @@ public sealed class JobScheduler(
         await using var registration = ct.Register(() => cancelWake.TrySetResult());
         var cancelled = false;
 
+        // A resumed job keeps a contract subtask whose narration may have been cut short: its timeline is bound before
+        // anything else starts (nothing runs when it already is).
+        if (contractOwner is not null && succeeded.Contains(contractOwner) && !job.Question && !ct.IsCancellationRequested)
+        {
+            var kept = await contract.RunAsync(jobId, job, branchOf[contractOwner], ct).ConfigureAwait(false);
+            if (kept.Failure is { } narration && !ct.IsCancellationRequested)
+            {
+                succeeded.Remove(contractOwner);
+                firstFailed = contractOwner;
+                failureReason = $"subtask {contractOwner} failed: {narration}";
+                failureCause = narration;
+                foreach (var id in topo.Where(pending.Contains).ToList())
+                    await SkipAsync(id, $"dependency {contractOwner} failed").ConfigureAwait(false);
+            }
+        }
+
         while (true)
         {
             if (!cancelled && ct.IsCancellationRequested)

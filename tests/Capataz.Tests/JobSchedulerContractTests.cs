@@ -53,6 +53,26 @@ public sealed class JobSchedulerContractTests : IDisposable
         Assert.DoesNotContain("\"duration\"", runner.TimelineSeenBy["scene"]);
     }
 
+    [Fact]
+    public async Task A_resumed_job_binds_the_timeline_its_narration_left_as_a_draft()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { Kind = "motion" });
+        var runner = new ContractRunner(repo, h.Worktrees, _data.Path);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, h.Guard, h.Policy, worktrees: h.Worktrees, paths: h.Paths,
+            contract: Build.ContractPreparer(h.Worktrees, h.Store, h.Paths, _narrator));
+        // The first run leaves the contract on its branch with the narration undone.
+        _narrator.ExitCode = 1;
+        await scheduler.RunAsync(jobId, Video, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+        _narrator.ExitCode = 0;
+
+        var result = await scheduler.RunAsync(jobId, Video, job, 60, CancellationToken.None, ["contract"]).WaitAsync(TestTimeouts.Flow);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal([1.5, 0.5], TimelineFile.Parse(runner.TimelineSeenBy["scene"]).Scenes.Select(s => s.Duration));
+    }
+
     private async Task<(ScheduleResult Result, ContractRunner Runner)> RunAsync(string? kind)
     {
         using var repo = await TempGitRepo.CreateAsync();
