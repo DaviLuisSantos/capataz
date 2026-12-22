@@ -51,7 +51,7 @@ public static class MotionTemplates
             { "kind": "appearsBy", "selector": "#intro-title", "bySec": 1.0 },
             { "kind": "before", "a": "#intro-title", "b": "#intro-subtitle" },
             { "kind": "staysInFrame", "selector": "#intro-title" },
-            { "kind": "keepsMoving", "withinSelector": "#intro", "maxStaticSec": 2 }
+            { "kind": "keepsMoving", "maxStaticSec": 2 }
           ]
         }
         """;

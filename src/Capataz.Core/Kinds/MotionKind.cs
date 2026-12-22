@@ -22,10 +22,9 @@ internal static class MotionKind
         - No scene defines a color, font, margin or duration outside the contract.
         - The acceptance of each scene names the assertions of the contract that the scene has to meet.
         - In a Remotion project, the root composition has the id in "composition" of timeline.json, or "Main" when it has none.
-        - In a HyperFrames project, the element of index.html that mounts a scene (data-composition-src) has the scene id as its id: mounting drops the id of the root element of the scene file, so a selector like #intro finds only that element.
         - The assembly (root composition, transitions) is the last subtask and depends on every scene.
         - Never return an atomic plan.
-        - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id.
+        - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id (#intro-title) and name elements inside the scene, never the root of the scene. keepsMoving appears once, without withinSelector: with a selector it counts the whole film, so a scene that starts later always fails.
         - With narration, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). The scene times are then unknown: do not use appearsBy.
         - The contract worker does not see these rules: its description gives the format of every file it writes (this one description may be longer than the limit).
 
@@ -52,7 +51,7 @@ internal static class MotionKind
         - Place things in time relative to the anchor of your scene (its start in timeline.json), never at an absolute time of the video.
         - In a Remotion project the composition to render is registered with the id in "composition" of timeline.json, or "Main" when it has none.
         - In a Remotion project the duration reaches the composition through calculateMetadata, which reads timeline.json.
-        - In a HyperFrames project, the element that mounts a scene file (data-composition-src) has the scene id as its id; the root element of the scene file loses its own id when mounted, so style it by a class.
+        - In a HyperFrames project, the root element of a scene file (mounted with data-composition-src) has id="root" and is styled by #root, never by a class; every element with data-start has its own id, and a decoration that goes past the frame on purpose has data-layout-allow-overflow.
         - The first frame of the video already shows something of the first scene, not only the background.
         - Do not render, preview or run the project: the checks run afterwards and come back to you as findings.
         """;
