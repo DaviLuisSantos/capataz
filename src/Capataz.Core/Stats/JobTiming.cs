@@ -28,6 +28,7 @@ public static class JobTiming
 
         Single("prepare", accepted, planRequested ?? planCreated);
         Single("plan", planRequested, planCreated);
+        Worktrees();
         Single("workers", planCreated, First(JobEventTypes.IntegrationStarted));
         Paired("merge", JobEventTypes.IntegrationStarted, JobEventTypes.IntegrationMerged);
         Paired("verify", JobEventTypes.JobVerifyStarted, JobEventTypes.JobVerifyFinished);
@@ -53,6 +54,27 @@ public static class JobTiming
         {
             if (from is not null && to is not null)
                 phases.Add(new PhaseTiming(phase, Elapsed(from, to), 1));
+        }
+
+        // From the subtask's place in the queue to its worktree ready: the wait for a free worker is in it. Subtasks run in
+        // parallel, so each end is matched to the start of its own task.
+        void Worktrees()
+        {
+            var open = new Dictionary<string, TaskEvent>(StringComparer.Ordinal);
+            long ms = 0;
+            var count = 0;
+            foreach (var e in events)
+            {
+                if (e.Type == JobEventTypes.SubtaskScheduled)
+                    open[e.GetPayload<SubtaskScheduled>().TaskId] = e;
+                else if (e.Type == EventTypes.WorktreeCreated && open.Remove(e.TaskId, out var start))
+                {
+                    ms += Elapsed(start, e);
+                    count++;
+                }
+            }
+            if (count > 0)
+                phases.Add(new PhaseTiming("worktree", ms, count));
         }
 
         // Starts are matched in order; a start without its end is left out.

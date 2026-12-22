@@ -234,6 +234,8 @@ export interface JobState extends JobSummary {
   lastTestOutput: string[];
   lastEventId: number;
   review?: boolean;
+  /** The request turned the critic off, whatever the configuration. */
+  reviewOff?: boolean;
   reviewResult?: CriticReview | null;
   /** Why the critic did not review (it did not run or failed); absent when it reviewed. */
   reviewSkipped?: string | null;

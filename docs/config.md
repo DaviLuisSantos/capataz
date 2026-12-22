@@ -97,7 +97,7 @@ Secrets are shown as `***` when defined and are never returned in clear.
 | `Capataz:Repair:WarmCompileCheck` | bool | Compiles a subtask in its live worktree to decide on a warm repair round (default: `true`). |
 | `Capataz:OpenRouter:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
 | `Capataz:Gemini:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
-| `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). |
+| `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). A paid provider (`claude`, `codex`, `dsh`, `gemini` without `FreeTierOnly`, `openrouter` with a model that is not free) never starts beside a free one. |
 | `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |
 | `Capataz:Lead:LexicalSingleShot` | bool | Plans in one call without tools, with the files a lexical search of the request points to (default: `false`). |
 | `Capataz:Lead:WebResearch` | bool | Web research with Gemini Google Search before planning (default: `false`). It only runs when the request asks for it and the Gemini search (`Lead:GeminiGoogleSearch`) is on. |

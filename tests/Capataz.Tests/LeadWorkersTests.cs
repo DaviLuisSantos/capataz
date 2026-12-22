@@ -68,7 +68,7 @@ public sealed class LeadWorkersTests
             PlanOnly = true,
             Decision = new RouteDecision(false, "fake", null, null, true, "r", "haiku", AutoWorkers: auto),
         });
-        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "A", "Do a", ["a.txt"], [], "done", "fake")]));
+        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "Add a", "Do a", ["a.txt"], [], "done", "fake")]));
         var runner = h.CreateJobRunner(lead, signals: new Signals(new QuotaSignal("fake-noop", 80, "30 dias", null)));
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
@@ -94,7 +94,7 @@ public sealed class LeadWorkersTests
             PlanOnly = true,
             Decision = new RouteDecision(false, "fake", null, null, true, "r", "rule", AutoWorkers: true),
         });
-        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "A", "Do a", ["a.txt"], [], "done", "fake")]));
+        var lead = new FakeLead().Enqueue(new Plan([new Subtask("a", "Add a", "Do a", ["a.txt"], [], "done", "fake")]));
         var runner = h.CreateJobRunner(lead);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);

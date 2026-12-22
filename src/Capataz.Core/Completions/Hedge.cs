@@ -1,3 +1,5 @@
+using Capataz.Core.Workers;
+
 namespace Capataz.Core.Completions;
 
 /// <summary>
@@ -10,10 +12,20 @@ public static class Hedge
     public static TimeSpan DelayOf(HedgeOptions? options) =>
         options is { Enabled: true } ? TimeSpan.FromSeconds(Math.Max(0, options.AfterSeconds)) : Timeout.InfiniteTimeSpan;
 
-    /// <summary>A provider whose calls are paid: it only runs beside another when the first one is paid too.</summary>
-    public static bool IsPaid(string provider) =>
-        string.Equals(provider, "claude", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// A provider whose calls are paid, in money or in subscription quota: it only runs beside another when the first one
+    /// is paid too. gemini and openrouter are free only while the configuration keeps them on free models.
+    /// </summary>
+    public static bool IsPaid(string provider, CapatazOptions options) => provider.Trim().ToLowerInvariant() switch
+    {
+        "claude" or "codex" or "dsh" => true,
+        "gemini" => !options.Gemini.FreeTierOnly,
+        "openrouter" => options.OpenRouter.Models
+            .Append(options.OpenRouter.RouterModel)
+            .Append(options.OpenRouter.CriticModel)
+            .Any(m => !string.IsNullOrWhiteSpace(m) && !OpenRouterLimits.IsFreeModel(m)),
+        _ => false,
+    };
 
     /// <summary>
     /// Starts the first attempt. Each time the one under way gives nothing good within <paramref name="after"/>, or some

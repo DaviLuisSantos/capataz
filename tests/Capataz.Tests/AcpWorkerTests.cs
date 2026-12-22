@@ -222,6 +222,15 @@ public class AcpWorkerTests
         Assert.Equal("sess-1", FakeAcpAgent.Report(second).GetProperty("session").GetString());
         Assert.Equal(1, pool.ProcessesStarted);
         Assert.True(unknown.SessionUnusable);
+
+        // With its session forgotten the process is as good as any other; kept, it is the last choice.
+        await using (var other = await pool.AcquireAsync("pooled", new AcpWorkerOptions { Executable = exe }, CancellationToken.None))
+        {
+            Assert.True(other.Reused);
+            Assert.True((await Run(kept)).SessionId is not null); // a second process, which keeps its own session
+        }
+        worker.ForgetSession("sess-1");
+        Assert.True((await Run(kept with { ResumeSession = "sess-1" })).SessionUnusable);
     }
 
     private static Task<WorkerResult> RunAgentAsync(string exe, string dir, string prompt, AcpWorkerOptions? options = null, WorkerSettings? settings = null)

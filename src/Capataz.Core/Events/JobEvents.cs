@@ -123,7 +123,9 @@ public sealed record JobCreated(
     string? WorkspaceId = null,
     bool Chat = false,
     IReadOnlyList<string>? McpServers = null,
-    JobOrigin? Origin = null);
+    JobOrigin? Origin = null,
+    /// <summary>The request said <c>review: false</c>: no critic, whatever the configuration (<see cref="Review"/> false alone leaves it to the configuration).</summary>
+    bool ReviewOff = false);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

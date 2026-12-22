@@ -33,6 +33,8 @@ public class PlanValidatorTests
     [Theory]
     [InlineData("TODO", "Do A", "A works")]
     [InlineData("Title A", "Same text", "Same text")]
+    [InlineData("t", "Do A", "A works")]
+    [InlineData("Title A", "d", "A works")]
     public void Placeholder_or_repeated_fields_are_rejected(string title, string description, string acceptance)
     {
         var r = Run(new Subtask("A", title, description, ["src/A.cs"], [], acceptance, "dsh"));

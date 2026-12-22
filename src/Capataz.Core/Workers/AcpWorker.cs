@@ -22,6 +22,12 @@ public sealed class AcpWorker(
     public bool CanResume(WorkerSettings? settings) =>
         options.Pooled && settings is { KeepSession: true, ChatMode: false };
 
+    public void ForgetSession(string sessionId)
+    {
+        if (options.Pooled)
+            Pool().ForgetSession(Name, sessionId);
+    }
+
     public string? DefaultModel => options.Model;
     // ACP has no standard effort/reasoning parameter (only session/set_model), so WorkerSettings.Effort is ignored here.
     public string? DefaultEffort => null;
@@ -166,7 +172,7 @@ public sealed class AcpWorker(
             if (healthy && lease is not null && settings is { KeepSession: true, ChatMode: false }
                 && session?.SessionId is { } id)
             {
-                lease.Connection.KeptSessions[id] = realWorkDir;
+                Pool().KeepSession(Name, id, realWorkDir, lease.Connection);
                 keptSession = id;
             }
             return WithQuotaFailure(new WorkerResult(

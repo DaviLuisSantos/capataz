@@ -280,7 +280,8 @@ public sealed class McpServer(
             PlanOnly: OptionalBool(args, "planOnly"),
             SkipPlan: OptionalBool(args, "skipPlan"),
             Question: OptionalBool(args, "question"),
-            Review: OptionalBool(args, "review"),
+            // Off unless asked for, as the tool says: the caller reads the diff itself.
+            Review: OptionalBool(args, "review") ?? false,
             ContinuesFrom: OptionalString(args, "continuesFrom"),
             Race: OptionalInt(args, "race"),
             ReproTest: OptionalBool(args, "reproTest"),

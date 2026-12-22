@@ -447,7 +447,7 @@ public sealed class GeminiIntegrationTests
             null, "gemini HTTP 429: quota exceeded (requests per day)", new LeadUsage(null, 0m, 5, "gemini-4-hydrogen", false, null, "gemini"),
             ModelOnly: true));
         var reserve = new RecordingLead("openrouter", _ =>
-            new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
+            new LeadResult(new Plan([new Subtask("main", "Edit a", "Do a", ["a.txt"], [], "ok", "fake")]),
                 null, new LeadUsage(null, 0m, 40, "nvidia/nemotron", false, null, "openrouter")));
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
@@ -757,7 +757,7 @@ public sealed class GeminiIntegrationTests
             Build.GeminiClient(Options.Create(h.Options), environment: _ => null),
             Options.Create(h.Options));
         var fallbackCodexLead = new RecordingLead("codex", _ =>
-            new LeadResult(new Plan([new Subtask("main", "T", "D", ["a.txt"], [], "ok", "fake")]),
+            new LeadResult(new Plan([new Subtask("main", "Edit a", "Do a", ["a.txt"], [], "ok", "fake")]),
                 null, new LeadUsage(null, 0m, 40, "gpt-6-luna", false, null, "codex")));
 
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });

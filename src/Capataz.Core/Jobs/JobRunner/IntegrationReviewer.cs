@@ -34,7 +34,7 @@ internal sealed class IntegrationReviewer(
             stop);
     }
 
-    private bool ReviewOn(JobCreated job, CapatazOptions o) => critic.Enabled && (job.Review || o.Critic.Enabled);
+    private bool ReviewOn(JobCreated job, CapatazOptions o) => critic.Enabled && !job.ReviewOff && (job.Review || o.Critic.Enabled);
 
     /// <summary>
     /// The final commit (the repair's, when the critic had one made) and why the auto-merge is held, if it is; null after

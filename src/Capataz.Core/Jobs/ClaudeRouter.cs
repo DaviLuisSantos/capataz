@@ -23,7 +23,8 @@ public sealed class ClaudeRouter(
     TextCompletionRegistry completions,
     string? openRouterModel = null,
     Func<string, OpenAiCompatibleOptions?>? compatible = null,
-    HedgeOptions? hedge = null /* null = one provider at a time */) : IRouter
+    HedgeOptions? hedge = null /* null = one provider at a time */,
+    Func<string, bool>? isPaid = null /* null = by the default options */) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -35,6 +36,7 @@ public sealed class ClaudeRouter(
     private const int MaxReasonChars = 300;
 
     private readonly IModelPolicy _policy = policy;
+    private readonly Func<string, bool> _isPaid = isPaid ?? (provider => Hedge.IsPaid(provider, new CapatazOptions()));
 
     public async Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct)
     {
@@ -144,11 +146,11 @@ public sealed class ClaudeRouter(
     /// How many providers, from <paramref name="first"/> on, may run beside each other. A paid one is never called for
     /// speed when the router starts on a free one: it waits its turn, alone.
     /// </summary>
-    private static int HedgeSize(IReadOnlyList<string> providers, int first)
+    private int HedgeSize(IReadOnlyList<string> providers, int first)
     {
-        if (Hedge.IsPaid(providers[0]))
+        if (_isPaid(providers[0]))
             return providers.Count - first;
-        return Math.Max(1, providers.Skip(first).TakeWhile(p => !Hedge.IsPaid(p)).Count());
+        return Math.Max(1, providers.Skip(first).TakeWhile(p => !_isPaid(p)).Count());
     }
 
     /// <summary>The error of a failed attempt, led by the provider unless the text already names it.</summary>

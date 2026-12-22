@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Orchestration;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
@@ -197,7 +198,7 @@ public sealed class HedgeTests
             new RouterOptions { Providers = ["ollama", "gemini"] }, catalog, Build.ModelPolicy(budget: null!, catalog: catalog),
             budget: null!, signals: null!, gemini: null!,
             new TextCompletionRegistry([new FakeCompletion("ollama", null), new FakeCompletion("gemini", valid)]),
-            hedge: new HedgeOptions { AfterSeconds = 0 });
+            hedge: new HedgeOptions { AfterSeconds = 0 }, isPaid: _ => false);
 
         var decision = await router.DecideAsync(
             new RouteRequest("Fix bug in App.cs", "/repo", ["dsh", "codex"], false), CancellationToken.None).WaitAsync(TestTimeout);
@@ -206,6 +207,39 @@ public sealed class HedgeTests
         Assert.Equal(["ollama", "gemini"], decision.Attempts!.Select(a => a.Provider));
         Assert.Contains("cancelled", decision.Attempts![0].Error);
         Assert.Null(decision.Attempts[1].Error);
+    }
+
+    [Fact]
+    public void A_provider_is_paid_by_what_the_configuration_lets_it_call()
+    {
+        var free = new CapatazOptions { Gemini = new GeminiOptions { FreeTierOnly = true } };
+        var paid = new CapatazOptions { OpenRouter = new OpenRouterOptions { CriticModel = "vendor/model" } };
+
+        Assert.Equal(["claude", "codex", "dsh"], Providers.Where(p => Hedge.IsPaid(p, free)));
+        Assert.Equal(["claude", "codex", "dsh", "gemini", "openrouter"], Providers.Where(p => Hedge.IsPaid(p, paid)));
+    }
+
+    private static readonly string[] Providers = ["claude", "codex", "dsh", "gemini", "openrouter", "ollama"];
+
+    [Fact]
+    public async Task An_http_reserve_does_not_wait_for_a_process_slot()
+    {
+        var options = new CapatazOptions
+        {
+            Ollama = new OllamaOptions { Enabled = true, Model = "qwen3:8b" },
+            OpenRouter = new OpenRouterOptions { Enabled = true, Models = ["vendor/model:free"] },
+            Critic = new CriticOptions { Enabled = true, Provider = "ollama", FallbackProvider = "openrouter" },
+            Hedge = new HedgeOptions { AfterSeconds = 0 },
+        };
+        var slots = new ProcessSlots(1);
+        using var busy = await slots.AcquireAsync(CancellationToken.None);
+        var critic = Build.DiffCritic(
+            Options.Create(options), slots: slots, ollama: new SilentOllama(), openRouter: new ApprovingOpenRouter());
+
+        var review = await critic.ReviewAsync(
+            new CriticRequest("/repo", "Fix bug", "diff --git a/a.cs b/a.cs\n+x\n", "codex"), CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal("openrouter", review!.Provider);
     }
 
     private sealed class SilentOllama : IOllamaClient

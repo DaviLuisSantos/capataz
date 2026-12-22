@@ -17,6 +17,13 @@ public sealed class AcpProcessPool(
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _gate = new();
     private readonly Dictionary<string, List<AcpConnection>> _idle = new(StringComparer.Ordinal);
+
+    /// <summary>A session a later run may prompt again, on the process that holds it and for the folder it worked in.</summary>
+    private sealed record KeptSession(AcpConnection Connection, string Cwd, DateTimeOffset At);
+
+    // A task forgets its sessions when it ends; the age only covers one that never did.
+    private static readonly TimeSpan KeptSessionLifetime = TimeSpan.FromMinutes(30);
+    private readonly Dictionary<(string Worker, string SessionId), KeptSession> _kept = [];
     private int _started;
     private bool _disposed;
 
@@ -35,11 +42,12 @@ public sealed class AcpProcessPool(
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            DropStaleSessions();
             if (_idle.TryGetValue(name, out var list))
             {
                 while (list.Count > 0 && connection is null)
                 {
-                    var index = list.FindLastIndex(c => c.KeptSessions.Count == 0);
+                    var index = list.FindLastIndex(c => !_kept.Values.Any(k => k.Connection == c));
                     if (index < 0) index = list.Count - 1;
                     var candidate = list[index];
                     list.RemoveAt(index);
@@ -66,24 +74,44 @@ public sealed class AcpProcessPool(
 
     /// <summary>
     /// Takes the idle process that keeps <paramref name="sessionId"/> for <paramref name="cwd"/>; null when it died,
-    /// expired or is serving another run.
+    /// expired or is serving another run. The session is no longer kept: a run that may be continued keeps it again.
     /// </summary>
     internal AcpLease? TryAcquireSession(string name, AcpWorkerOptions o, string sessionId, string cwd)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_idle.TryGetValue(name, out var list))
+            DropStaleSessions();
+            if (!_kept.Remove((name, sessionId), out var kept) || kept.Cwd != cwd || !kept.Connection.IsAlive
+                || !_idle.TryGetValue(name, out var list) || !list.Remove(kept.Connection))
                 return null;
-            var index = list.FindLastIndex(c =>
-                c.IsAlive && c.KeptSessions.TryGetValue(sessionId, out var kept) && kept == cwd);
-            if (index < 0)
-                return null;
-            var connection = list[index];
-            list.RemoveAt(index);
+            var connection = kept.Connection;
             connection.CancelIdleTimer();
             return new AcpLease(this, name, o, connection, reused: true);
         }
+    }
+
+    /// <summary>Lets a later run of the worker continue <paramref name="sessionId"/>, until <see cref="ForgetSession"/>.</summary>
+    internal void KeepSession(string name, string sessionId, string cwd, AcpConnection connection)
+    {
+        lock (_gate)
+            _kept[(name, sessionId)] = new KeptSession(connection, cwd, _time.GetUtcNow());
+    }
+
+    /// <summary>No run will continue the session: its process no longer counts as reserved for it.</summary>
+    internal void ForgetSession(string name, string sessionId)
+    {
+        lock (_gate)
+            _kept.Remove((name, sessionId));
+    }
+
+    /// <summary>Callers hold the lock.</summary>
+    private void DropStaleSessions()
+    {
+        var now = _time.GetUtcNow();
+        foreach (var (key, kept) in _kept)
+            if (now - kept.At >= KeptSessionLifetime || !kept.Connection.IsAlive)
+                _kept.Remove(key);
     }
 
     internal void Release(string name, AcpWorkerOptions o, AcpConnection connection, bool healthy)
@@ -151,6 +179,7 @@ public sealed class AcpProcessPool(
                 list.Clear();
             }
             _idle.Clear();
+            _kept.Clear();
         }
 
         foreach (var c in all)
@@ -221,9 +250,6 @@ internal sealed class AcpConnection
 
     /// <summary>Set once the <c>initialize</c> handshake succeeded; a reused process skips it.</summary>
     public bool Initialized { get; set; }
-
-    /// <summary>Sessions a later run may prompt again, with the folder of each. Changed only under a lease.</summary>
-    public Dictionary<string, string> KeptSessions { get; } = new(StringComparer.Ordinal);
 
     public bool IsAlive
     {

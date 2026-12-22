@@ -95,7 +95,13 @@ public sealed record WorkerResult(
 public interface ISessionWorker { bool ResumesSessions { get; } }
 
 /// <summary>Worker that can continue the conversation of a run it just made with the given settings.</summary>
-public interface IResumableWorker { bool CanResume(WorkerSettings? settings); }
+public interface IResumableWorker
+{
+    bool CanResume(WorkerSettings? settings);
+
+    /// <summary>No later run will continue <paramref name="sessionId"/>: what the worker holds in memory for it may go.</summary>
+    void ForgetSession(string sessionId) { }
+}
 
 /// <summary>Failure reasons that other components match on.</summary>
 public static class WorkerFailures
