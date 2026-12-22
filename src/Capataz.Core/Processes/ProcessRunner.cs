@@ -274,11 +274,12 @@ public static class Shell
 public static class ExecutableResolver
 {
     /// <summary>Finds an executable on PATH, honouring PATHEXT on Windows (so "codex" finds codex.cmd).</summary>
-    public static string? Resolve(string name)
-    {
-        if (Path.IsPathRooted(name))
-            return File.Exists(name) ? name : null;
+    public static string? Resolve(string name) => Shared.Resolve(name);
 
+    private static readonly ExecutableLookup Shared = new(TimeProvider.System, Scan);
+
+    private static string? Scan(string name)
+    {
         var extensions = OperatingSystem.IsWindows()
             ? (System.Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
                 .Split(';', StringSplitOptions.RemoveEmptyEntries)
@@ -303,5 +304,31 @@ public static class ExecutableResolver
         }
 
         return null;
+    }
+}
+
+/// <summary>
+/// Keeps for 60 s what a search of PATH found for each executable name, a miss included (PATH does not change between
+/// two jobs in a row). A rooted name is never cached: it is a single file check.
+/// </summary>
+public sealed class ExecutableLookup(TimeProvider time, Func<string, string?> scan)
+{
+    private static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(60);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Name, string Path), (DateTimeOffset At, string? Found)> _cache = new();
+
+    public string? Resolve(string name)
+    {
+        if (Path.IsPathRooted(name))
+            return File.Exists(name) ? name : null;
+
+        var key = (name, System.Environment.GetEnvironmentVariable("PATH") ?? "");
+        var now = time.GetUtcNow();
+        if (_cache.TryGetValue(key, out var hit) && now - hit.At < Lifetime)
+            return hit.Found;
+
+        var found = scan(name);
+        _cache[key] = (now, found);
+        return found;
     }
 }

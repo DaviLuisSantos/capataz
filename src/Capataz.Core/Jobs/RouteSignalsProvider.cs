@@ -29,7 +29,55 @@ public sealed class RouteSignalsProvider(
         var workers = WorkerDefaults.KnownNames(options).Select(n => WorkerDefaults.Resolve(n, options)).ToList();
         var quotas = new List<QuotaSignal>(workers.Count);
         var unknown = new List<string>();
-        foreach (var (sourceName, source) in sources)
+        // The history and every source are read together; each source fills its own lists, joined below in source order.
+        var historyTask = ReadHistoryAsync(repoPath, ct);
+        var perSource = await Task.WhenAll(sources.Select(s => ReadSourceAsync(s.Key, s.Value, workers, ct))).ConfigureAwait(false);
+        foreach (var (sourceQuotas, sourceUnknown) in perSource)
+        {
+            quotas.AddRange(sourceQuotas);
+            unknown.AddRange(sourceUnknown);
+        }
+
+        var runs = await historyTask.ConfigureAwait(false);
+
+        if (freeQuota is not null)
+        {
+            foreach (var provider in new[] { "openrouter", "gemini" })
+            {
+                try
+                {
+                    var snap = freeQuota.GetSnapshot(provider);
+                    var used = snap.DailyExhausted || AllFreeModelsBlocked(freeQuota, provider) ? 100.0 : snap.UsedPercent;
+                    quotas.Add(new QuotaSignal(snap.Provider, used, "24h", snap.ResetsAt, Paced: used, UnderPace: false));
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // No free-quota reading, no signal.
+                }
+            }
+        }
+
+        return new RouteSignals(quotas, runs, unknown);
+    }
+
+    private async Task<IReadOnlyList<HistorySignal>> ReadHistoryAsync(string repoPath, CancellationToken ct)
+    {
+        try
+        {
+            return await history.GetAsync(repoPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // The quotas are still worth showing.
+            return [];
+        }
+    }
+
+    private async Task<(List<QuotaSignal> Quotas, List<string> Unknown)> ReadSourceAsync(
+        string sourceName, IUsageSource source, List<WorkerEntry> workers, CancellationToken ct)
+    {
+        var quotas = new List<QuotaSignal>();
+        var unknown = new List<string>();
         {
             // A Claude limit restricted to one model (with a scope) does not exhaust the worker; Codex has no scopes.
             Func<ClaudeUsageWindow, string> name = string.Equals(sourceName, ClaudeSource, StringComparison.OrdinalIgnoreCase)
@@ -55,34 +103,7 @@ public sealed class RouteSignalsProvider(
                 await quotaLog.RecordAsync(sourceName, PeekOrNull(source), ct).ConfigureAwait(false);
         }
 
-        IReadOnlyList<HistorySignal> runs = [];
-        try
-        {
-            runs = await history.GetAsync(repoPath, ct).ConfigureAwait(false);
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            // The quotas are still worth showing.
-        }
-
-        if (freeQuota is not null)
-        {
-            foreach (var provider in new[] { "openrouter", "gemini" })
-            {
-                try
-                {
-                    var snap = freeQuota.GetSnapshot(provider);
-                    var used = snap.DailyExhausted || AllFreeModelsBlocked(freeQuota, provider) ? 100.0 : snap.UsedPercent;
-                    quotas.Add(new QuotaSignal(snap.Provider, used, "24h", snap.ResetsAt, Paced: used, UnderPace: false));
-                }
-                catch (Exception) when (!ct.IsCancellationRequested)
-                {
-                    // No free-quota reading, no signal.
-                }
-            }
-        }
-
-        return new RouteSignals(quotas, runs, unknown);
+        return (quotas, unknown);
     }
 
     /// <summary>

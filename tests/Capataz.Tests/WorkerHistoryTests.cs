@@ -4,6 +4,7 @@ using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -21,7 +22,62 @@ public class WorkerHistoryTests
         var options = new CapatazOptions();
         options.Router.HistoryMinRuns = minRuns;
         options.Router.HistoryDays = days;
-        return new WorkerHistory(env.Store, Options.Create(options), env.Time);
+        return new WorkerHistory(env.Store, Options.Create(options), env.Time, NullLogger<WorkerHistory>.Instance);
+    }
+
+    /// <summary>Forwards to the real store; reads of the log wait for <see cref="Gate"/> once <see cref="Hold"/> is set.</summary>
+    private sealed class GatedStore(IEventStore inner) : IEventStore
+    {
+        public volatile bool Hold;
+        public readonly TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<TaskEvent> AppendAsync<T>(string taskId, string type, T payload, CancellationToken ct = default) =>
+            inner.AppendAsync(taskId, type, payload, ct);
+
+        public Task<TaskEvent> AppendAsync<T>(string streamId, string type, T payload, EventScope scope, CancellationToken ct = default) =>
+            inner.AppendAsync(streamId, type, payload, scope, ct);
+
+        public Task<IReadOnlyList<TaskEvent>> ReadAsync(string taskId, int afterSeq = 0, CancellationToken ct = default) =>
+            inner.ReadAsync(taskId, afterSeq, ct);
+
+        public Task<IReadOnlyList<TaskEvent>> ReadJobAsync(string jobId, long afterId = 0, CancellationToken ct = default) =>
+            inner.ReadJobAsync(jobId, afterId, ct);
+
+        public Task<IReadOnlyList<string>> ListJobIdsAsync(CancellationToken ct = default) => inner.ListJobIdsAsync(ct);
+
+        public Task<IReadOnlyList<string>> ListTaskIdsAsync(CancellationToken ct = default) => inner.ListTaskIdsAsync(ct);
+
+        public async Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
+        {
+            if (Hold)
+                await Gate.Task;
+            return await inner.ReadByTypesAsync(types, from, to, ct);
+        }
+    }
+
+    [Fact]
+    public async Task An_expired_cache_returns_the_previous_value_at_once_and_then_the_new_one()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        var store = new GatedStore(env.Store);
+        var options = new CapatazOptions();
+        options.Router.HistoryMinRuns = 1;
+        env.Time.Now = Now;
+        var history = new WorkerHistory(store, Options.Create(options), env.Time, NullLogger<WorkerHistory>.Instance);
+        await RunAsync(env, Approved);
+        env.Time.Now = Now;
+        Assert.Equal(1, (await ThisRepoAsync(history))!.Runs);
+
+        await RunAsync(env, Approved);
+        store.Hold = true;
+        env.Time.Now = Now.AddSeconds(61);
+
+        // The read is blocked: only the previous value can answer.
+        Assert.Equal(1, (await ThisRepoAsync(history))!.Runs);
+
+        store.Gate.SetResult();
+        await history.PendingRefresh;
+        Assert.Equal(2, (await ThisRepoAsync(history))!.Runs);
     }
 
     /// <summary>Writes the events of one task; a null <paramref name="end"/> leaves it running.</summary>
@@ -386,6 +442,9 @@ public class WorkerHistoryTests
         Assert.Equal(1, (await ThisRepoAsync(history))!.Runs);
 
         env.Time.Now = Now.AddSeconds(60);
+        // The old value answers and the log is read again in the background.
+        Assert.Equal(1, (await ThisRepoAsync(history))!.Runs);
+        await history.PendingRefresh;
         Assert.Equal(2, (await ThisRepoAsync(history))!.Runs);
     }
 }
