@@ -1,5 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Approvals;
+using Capataz.Core.Artifacts;
+using Capataz.Core.Kinds;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Stats;
@@ -86,7 +88,9 @@ public static partial class ServiceCollectionExtensions
             sp.GetRequiredService<WorktreeManager>(),
             sp.GetRequiredService<IEventStore>(),
             sp.GetRequiredService<IOptions<CapatazOptions>>(),
-            sp.GetRequiredService<DataPaths>()));
+            sp.GetRequiredService<DataPaths>(),
+            sp.GetRequiredService<IKindRegistry>(),
+            sp.GetRequiredService<ArtifactCollector>()));
         services.AddSingleton<WaveVerifier>();
         services.AddSingleton<JobScheduler>(sp => new JobScheduler(
             runner: sp.GetRequiredService<ISubtaskRunner>(),

@@ -92,6 +92,19 @@ from the job's events: `prepare`, `plan`, `worktree`, `workers`, `merge`, `verif
 A phase that did not happen is left out; phases may overlap, so they do not add up to `totalMs`.
 The CLI shows it with `capataz stats --timing <jobId>` (`--json` for the raw report).
 
+### Artifacts
+
+The files a job delivered.
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/jobs/{id}/artifacts?all=` | `[{ id, name, role, mime, size, version, stage, subtaskId, meta }]`: the latest version of each name, or every version (newest first within a name) with `all=true`; `404` for an unknown job |
+| `GET` | `/artifacts/{id}` | The content, with `Range` support; `404` for an unknown or removed artifact |
+
+`GET /artifacts/{id}` always sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. PNG, JPEG,
+WebP, MP4, WebM, PDF, WAV and MP3 are sent `inline`; every other type is an `attachment`. The file name goes in
+`filename*=UTF-8''`.
+
 ### MCP tools
 
 `capataz mcp` offers the job lifecycle as tools. Besides one tool per operation:

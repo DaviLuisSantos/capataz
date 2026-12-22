@@ -1,10 +1,12 @@
 using Capataz.Core;
 using Capataz.Core.Approvals;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
 using Capataz.Core.Stats;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -15,6 +17,7 @@ using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
@@ -67,6 +70,7 @@ public static partial class ServiceCollectionExtensions
         services.AddBudget(configuration);
         services.AddWorkspaces(configuration);
         services.AddJobs(configuration);
+        services.AddArtifacts();
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
@@ -80,6 +84,8 @@ public static partial class ServiceCollectionExtensions
         // First, so it is the last to stop: what the others discard on the way down is still deleted.
         services.AddHostedService<WorktreeReaperHostedService>();
         services.AddHostedService<InitializerHostedService>();
+        // After the initializer: the sweep reads the event log.
+        services.AddHostedService<ArtifactReaperHostedService>();
         services.AddHostedService<UsageWarmUpHostedService>();
         services.AddHostedService<TaskRunnerHostedService>();
         services.AddHostedService(sp => sp.GetRequiredService<ConcurrencyMonitor>());
@@ -91,6 +97,16 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<ThreadTitleService>();
         services.AddHostedService<UpdateCheckService>();
         return services;
+    }
+
+    /// <summary>The job kinds and the files jobs deliver. Comes after the jobs.</summary>
+    private static void AddArtifacts(this IServiceCollection services)
+    {
+        services.AddSingleton<IKindRegistry, KindRegistry>();
+        // One instance: the store serializes its writes.
+        services.AddSingleton<ArtifactStore>();
+        services.AddSingleton<ArtifactCollector>();
+        services.AddSingleton<ArtifactReaper>();
     }
 
     /// <summary>
@@ -163,6 +179,34 @@ internal sealed class WorktreeReaperHostedService(WorktreeReaper reaper, DataPat
         {
             // The next startup sweeps what is left.
         }
+    }
+}
+
+/// <summary>Removes the artifacts that are no longer to be kept, at startup and once a day.</summary>
+internal sealed class ArtifactReaperHostedService(
+    ArtifactReaper reaper, TimeProvider time, ILogger<ArtifactReaperHostedService> logger) : BackgroundService
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // The sweep does not hold the startup.
+        await Task.Yield();
+        using var timer = new PeriodicTimer(Interval, time);
+        do
+        {
+            try
+            {
+                var removed = await reaper.SweepAsync(stoppingToken).ConfigureAwait(false);
+                if (removed > 0)
+                    logger.LogInformation("Removed {Count} artifacts", removed);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not sweep the artifacts");
+            }
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 }
 

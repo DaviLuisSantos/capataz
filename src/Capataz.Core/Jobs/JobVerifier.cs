@@ -1,5 +1,9 @@
+using Capataz.Core.Artifacts;
+using Capataz.Core.Config;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Capataz.Core.Verification;
 using Microsoft.Extensions.Options;
@@ -7,9 +11,34 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Runs the job's test command against the integration commit, in a clean worktree, with a timeout.</summary>
-public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
+public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths,
+    IKindRegistry? kinds, ArtifactCollector? collector)
 {
     private static readonly string[] DocsExtensions = [".md", ".markdown", ".txt", ".rst", ".adoc"];
+
+    /// <summary>A verifier that collects no artifacts.</summary>
+    public JobVerifier(Verifier verifier, WorktreeManager worktrees, IEventStore store, IOptions<CapatazOptions> options, DataPaths paths)
+        : this(verifier, worktrees, store, options, paths, null, null)
+    {
+    }
+
+    /// <summary>
+    /// What stores the job's outputs from the verify worktree after the command; null when the job's kind declares none,
+    /// and the verification then runs without any extra step.
+    /// </summary>
+    public async Task<Func<string, CancellationToken, Task>?> CollectionAsync(string jobId, string repoPath, CancellationToken ct)
+    {
+        if (kinds is null || collector is null)
+            return null;
+
+        var created = (await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false))
+            .FirstOrDefault(e => e.Type == JobEventTypes.JobCreated);
+        var kind = JobKinds.Normalize(created?.GetPayload<JobCreated>().Kind);
+        var outputs = kinds.Resolve(kind, RepoConfig.Load(repoPath)).Outputs;
+        return outputs.Count == 0
+            ? null
+            : (worktree, token) => collector.CollectAsync(jobId, worktree, outputs, null, "verify", token);
+    }
 
     /// <summary>
     /// Returns true when <paramref name="changedFiles"/> is non-empty and every path (normalized to forward slashes)
@@ -76,8 +105,23 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
             return (new VerificationResult(true, 0, false, false, TimeSpan.Zero, docsTail), effectiveCommand);
         }
 
+        Func<string, CancellationToken, Task>? afterRun = null;
+        string? notCollected = null;
+        try
+        {
+            afterRun = await CollectionAsync(jobId, repoPath, ct).ConfigureAwait(false);
+        }
+        catch (InvalidDataException ex)
+        {
+            // A broken .capataz.json leaves the artifacts out; it does not decide the verification.
+            notCollected = $"Artifacts not collected: {ex.Message}";
+        }
+
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}");
-        var (result, effective) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct).ConfigureAwait(false);
+        var (result, effective) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct, afterRun: afterRun)
+            .ConfigureAwait(false);
+        if (notCollected is not null)
+            result = result with { OutputTail = [.. result.OutputTail, notCollected] };
 
         await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
             new JobVerifyFinished(result.Passed, result.ExitCode, result.TimedOut, result.OutputTail), scope, CancellationToken.None)
@@ -126,7 +170,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     /// </summary>
     private async Task<(VerificationResult Result, string EffectiveCommand)> RunFocusedAsync(
         string repoPath, string commit, string verifyPath, string effectiveCommand, string? narrowed, TestOverlay? overlay, CancellationToken ct,
-        bool alwaysFallBack = false)
+        bool alwaysFallBack = false, Func<string, CancellationToken, Task>? afterRun = null)
     {
         var repair = options.Value.Repair;
         var commandToRun = narrowed ?? effectiveCommand;
@@ -140,7 +184,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
                     testsRan = true;
                 return ValueTask.CompletedTask;
             },
-            ct, overlay).ConfigureAwait(false);
+            ct, overlay, afterRun).ConfigureAwait(false);
 
         var effective = commandToRun;
         string? note = null;
@@ -152,7 +196,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
                     repoPath, commit, verifyPath, effectiveCommand,
                     TimeSpan.FromSeconds(repair.JobVerifyTimeoutSeconds),
                     _ => ValueTask.CompletedTask,
-                    ct, overlay).ConfigureAwait(false);
+                    ct, overlay, afterRun).ConfigureAwait(false);
                 effective = effectiveCommand;
             }
             else

@@ -197,6 +197,7 @@ app.UseStatusCodePages();
 app.MapUi();
 app.MapTaskEndpoints();
 app.MapJobEndpoints();
+app.MapArtifactEndpoints();
 app.MapApprovalEndpoints();
 app.MapProjectEndpoints();
 app.MapWorkspaceEndpoints();

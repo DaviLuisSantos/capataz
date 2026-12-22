@@ -8,6 +8,8 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 | `Events` | `Jobs` | o formato do log |
 | `Workers` | `Jobs`, `Budget` | quem executa um prompt |
 | `Completions` | `Jobs`, `Events`, `Budget` | chamada de texto por provider (`ITextCompletion`) |
+| `Kinds` | `Jobs`, `Workers`, `Budget` | o que cada tipo de entrega pede (`IKindRegistry`) |
+| `Artifacts` | `Jobs`, `Workers` | arquivos que os jobs entregam: guarda, coleta e retenção |
 
 `Jobs` orquestra e pode usar todos. `Budget` pode usar `Workers`.
 

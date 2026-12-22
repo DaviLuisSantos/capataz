@@ -10,6 +10,8 @@ public class ArchitectureTests
     [InlineData("Events", "Jobs")]
     [InlineData("Workers", "Jobs", "Budget")]
     [InlineData("Completions", "Jobs", "Events", "Budget")]
+    [InlineData("Kinds", "Jobs", "Workers", "Budget")]
+    [InlineData("Artifacts", "Jobs", "Workers")]
     public void Core_namespace_does_not_depend_on(string from, params string[] forbidden)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

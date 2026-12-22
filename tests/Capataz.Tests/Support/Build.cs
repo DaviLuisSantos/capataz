@@ -2,11 +2,13 @@ using Capataz.Core.Api;
 using Capataz.Server;
 using Microsoft.EntityFrameworkCore;
 using Capataz.Core;
+using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
 using Capataz.Core.Completions;
 using Capataz.Core.Config;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -30,6 +32,26 @@ internal static class Build
     /// <summary>The folders in <paramref name="directory"/>, without the trash of the discarded worktrees.</summary>
     public static IEnumerable<string> WorktreesIn(string directory) =>
         Directory.GetDirectories(directory).Where(d => Path.GetFileName(d) != WorktreeReaper.TrashFolder);
+
+    public static ArtifactStore ArtifactStore(DataPaths paths, IEventStore store, IOptions<CapatazOptions>? options = null) =>
+        new(paths, store, options ?? Options.Create(new CapatazOptions()));
+
+    public static ArtifactCollector ArtifactCollector(DataPaths paths, IEventStore store, IOptions<CapatazOptions>? options = null) =>
+        new(ArtifactStore(paths, store, options));
+
+    public static ArtifactReaper ArtifactReaper(
+        DataPaths paths, IEventStore store, IOptions<CapatazOptions>? options = null, TimeProvider? time = null) =>
+        new(ArtifactStore(paths, store, options), store, paths, options ?? Options.Create(new CapatazOptions()), time ?? TimeProvider.System);
+
+    public static JobVerifier JobVerifier(
+        WorktreeManager worktrees,
+        IEventStore store,
+        DataPaths paths,
+        IOptions<CapatazOptions>? options = null,
+        IKindRegistry? kinds = null,
+        ArtifactCollector? collector = null) =>
+        new(new Verifier(worktrees), worktrees, store, options ?? Options.Create(new CapatazOptions()), paths,
+            kinds ?? new KindRegistry(), collector ?? ArtifactCollector(paths, store, options));
 
     public static JobScheduler JobScheduler(
         ISubtaskRunner runner,
