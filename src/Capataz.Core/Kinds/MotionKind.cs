@@ -22,6 +22,7 @@ internal static class MotionKind
         - No scene defines a color, font, margin or duration outside the contract.
         - The acceptance of each scene names the assertions of the contract that the scene has to meet.
         - In a Remotion project, the root composition has the id in "composition" of timeline.json, or "Main" when it has none.
+        - In a HyperFrames project, the element of index.html that mounts a scene (data-composition-src) has the scene id as its id: mounting drops the id of the root element of the scene file, so a selector like #intro finds only that element.
         - The assembly (root composition, transitions) is the last subtask and depends on every scene.
         - Never return an atomic plan.
         - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id.
@@ -51,6 +52,8 @@ internal static class MotionKind
         - Place things in time relative to the anchor of your scene (its start in timeline.json), never at an absolute time of the video.
         - In a Remotion project the composition to render is registered with the id in "composition" of timeline.json, or "Main" when it has none.
         - In a Remotion project the duration reaches the composition through calculateMetadata, which reads timeline.json.
+        - In a HyperFrames project, the element that mounts a scene file (data-composition-src) has the scene id as its id; the root element of the scene file loses its own id when mounted, so style it by a class.
+        - The first frame of the video already shows something of the first scene, not only the background.
         - Do not render, preview or run the project: the checks run afterwards and come back to you as findings.
         """;
 

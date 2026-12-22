@@ -40,9 +40,10 @@ public sealed partial class MediaProbe(ICommandRunner runner, IOptions<CapatazOp
             return findings;
 
         List<string> arguments = ["-hide_banner", "-nostats", "-i", path];
-        // Short minimum for black: a single black frame at the start counts.
+        // Short minimum for black: a single black frame at the start counts. Tighter than the ffmpeg defaults, which take a
+        // title on a dark background (#101418) for black.
         if (streams.HasVideo)
-            arguments.AddRange(["-vf", $"blackdetect=d=0.01,freezedetect=d={Number(media.MaxFreezeSeconds)}"]);
+            arguments.AddRange(["-vf", $"{BlackFilter},freezedetect=d={Number(media.MaxFreezeSeconds)}"]);
         if (streams.HasAudio)
             arguments.AddRange(["-af", $"silencedetect=d={Number(SilenceSeconds)},ebur128"]);
         arguments.AddRange(["-f", "null", "-"]);
@@ -247,6 +248,8 @@ public sealed partial class MediaProbe(ICommandRunner runner, IOptions<CapatazOp
         var divisor = Parse(parts[1]);
         return divisor > 0 ? Parse(parts[0]) / divisor : 0;
     }
+
+    internal const string BlackFilter = "blackdetect=d=0.01:pix_th=0.03:pic_th=0.999";
 
     [GeneratedRegex(@"black_start:\s*(-?[\d.]+)\s+black_end:\s*(-?[\d.]+)")]
     private static partial Regex BlackLine();
