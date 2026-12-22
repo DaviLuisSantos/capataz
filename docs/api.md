@@ -84,6 +84,16 @@ $task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType 
 curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ```
 
+### Warming a chat
+
+`POST /chat/warmup` (same access rules as the other endpoints) asks the server to start the `claude` process of the next
+first message of a new chat conversation, so that message does not wait for the CLI and its MCP servers to start. Body
+(all optional): `{ workspaceId, repoPath, mcpServers, model, effort }` — what the first message will use; `mcpServers`
+absent inherits the workspace's, `[]` means none. It answers `202` at once and never reports a failure. It creates no job,
+writes no event and sends no prompt. At most one warmed process is kept per workspace; a repeated request with the same
+settings starts nothing, and a process not used within 120 s is killed. The first message uses it only when it would have
+started the same process; otherwise the warmed one is discarded. Servers that ask the user before a tool runs are not warmed.
+
 ### Connecting a provider
 
 Used by the Providers page; accepted from this machine only. The key goes to the environment variables the provider

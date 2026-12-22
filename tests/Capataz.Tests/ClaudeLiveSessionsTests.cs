@@ -67,6 +67,118 @@ public class ClaudeLiveSessionsTests
         Assert.Equal(2, live.ProcessesStarted);
     }
 
+    [Fact]
+    public async Task A_warmed_process_with_the_same_fingerprint_goes_to_the_first_turn()
+    {
+        await using var live = new ClaudeLiveSessions(new WarmClock());
+        var started = 0;
+        ClaudeLiveProcess Start() { started++; return ClaudeLiveProcess.Detached("fp"); }
+
+        Assert.True(live.Warm("w1", "fp", Start, ClaudeLiveSessions.WarmIdle));
+        // The same request again starts nothing.
+        Assert.False(live.Warm("w1", "fp", Start, ClaudeLiveSessions.WarmIdle));
+        Assert.Equal(1, started);
+        Assert.Equal(1, live.WarmCount);
+
+        // Another workspace does not take it.
+        Assert.Null(live.TakeWarm("w2", "fp"));
+        var taken = live.TakeWarm("w1", "fp");
+        Assert.NotNull(taken);
+        Assert.True(taken.IsAlive);
+        Assert.Equal(0, live.WarmCount);
+        Assert.Null(live.TakeWarm("w1", "fp"));
+    }
+
+    [Fact]
+    public async Task A_warmed_process_with_another_fingerprint_is_discarded()
+    {
+        await using var live = new ClaudeLiveSessions(new WarmClock());
+        var first = ClaudeLiveProcess.Detached("fp");
+        Assert.True(live.Warm("w1", "fp", () => first, ClaudeLiveSessions.WarmIdle));
+
+        Assert.Null(live.TakeWarm("w1", "other"));
+        Assert.False(first.IsAlive);
+        Assert.Equal(0, live.WarmCount);
+
+        // At most one per workspace: a different fingerprint replaces the one kept.
+        var second = ClaudeLiveProcess.Detached("fp");
+        var third = ClaudeLiveProcess.Detached("fp2");
+        Assert.True(live.Warm("w1", "fp", () => second, ClaudeLiveSessions.WarmIdle));
+        Assert.True(live.Warm("w1", "fp2", () => third, ClaudeLiveSessions.WarmIdle));
+        Assert.False(second.IsAlive);
+        Assert.True(third.IsAlive);
+        Assert.Equal(1, live.WarmCount);
+    }
+
+    [Fact]
+    public async Task A_warmed_process_that_is_not_used_dies_after_120_seconds()
+    {
+        var clock = new WarmClock();
+        await using var live = new ClaudeLiveSessions(clock);
+        var process = ClaudeLiveProcess.Detached("fp");
+        Assert.True(live.Warm("w1", "fp", () => process, ClaudeLiveSessions.WarmIdle));
+
+        clock.Advance(TimeSpan.FromSeconds(119));
+        for (var i = 0; i < 50; i++) await Task.Yield();
+        Assert.True(process.IsAlive);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        for (var i = 0; i < 1000 && process.IsAlive; i++) await Task.Yield();
+        Assert.False(process.IsAlive);
+        Assert.Equal(0, live.WarmCount);
+        Assert.Null(live.TakeWarm("w1", "fp"));
+    }
+
+    [Fact]
+    public async Task A_failure_to_warm_is_not_reported_and_leaves_nothing_kept()
+    {
+        await using var live = new ClaudeLiveSessions(new WarmClock());
+        Assert.False(live.Warm("w1", "fp", () => throw new InvalidOperationException("no claude"), ClaudeLiveSessions.WarmIdle));
+        Assert.Equal(0, live.WarmCount);
+        Assert.Null(live.TakeWarm("w1", "fp"));
+    }
+
+    /// <summary>A clock whose timers fire only when the test advances it.</summary>
+    private sealed class WarmClock : TimeProvider
+    {
+        private readonly List<FakeTimer> _timers = [];
+        private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new FakeTimer(callback, state, _now + dueTime);
+            lock (_timers) _timers.Add(timer);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            _now += by;
+            FakeTimer[] due;
+            lock (_timers) due = [.. _timers.Where(t => !t.Done && t.Due <= _now)];
+            foreach (var t in due) t.Fire();
+        }
+
+        private sealed class FakeTimer(TimerCallback callback, object? state, DateTimeOffset due) : ITimer
+        {
+            public DateTimeOffset Due { get; } = due;
+            public bool Done { get; private set; }
+
+            public void Fire()
+            {
+                if (Done) return;
+                Done = true;
+                callback(state);
+            }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() => Done = true;
+            public ValueTask DisposeAsync() { Done = true; return ValueTask.CompletedTask; }
+        }
+    }
+
     /// <summary>Real `claude`: the second message of a conversation goes to the process that answered the first.</summary>
     [BenchFact]
     public async Task Real_claude_answers_the_next_message_in_the_same_process()
