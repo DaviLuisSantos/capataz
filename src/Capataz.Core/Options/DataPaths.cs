@@ -23,6 +23,9 @@ public sealed class DataPaths
     public string VerifyDirectory => Path.Combine(Root, "verify");
     public string ArtifactsDirectory => Path.Combine(Root, "artifacts");
 
+    /// <summary>Git directories of the adopted folders, one per folder.</summary>
+    public string FoldersDirectory => Path.Combine(Root, "folders");
+
     /// <summary>The OpenCode worker's own session database, apart from the user's.</summary>
     public string OpenCodeDatabase => Path.Combine(Root, "opencode", "opencode.db");
 

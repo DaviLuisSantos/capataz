@@ -97,6 +97,17 @@ Files jobs keep, under `artifacts/` in the data directory.
 | `Capataz:Artifacts:KeepPreviewDays` | int | Days previews are kept; 0 = forever (default: `30`). |
 | `Capataz:Artifacts:KeepFinalDays` | int | Days final files are kept; 0 = forever (default: `0`). |
 
+## Plain folders (`PlainFolders`)
+
+Jobs on folders that are not git repositories. The history of an adopted folder lives under `folders/` in the data
+directory.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:PlainFolders:Enabled` | bool | Accepts jobs on a folder without git (default: `false`). |
+| `Capataz:PlainFolders:MaxFiles` | int | Most files a folder may have to be adopted (default: `20000`). |
+| `Capataz:PlainFolders:MaxTrackedFileMb` | int | Files above this size are left out of the history, in MB (default: `50`). |
+
 ## Checks and media
 
 Verification stages of jobs that do not deliver code, and the tools that inspect what they render.

@@ -168,6 +168,9 @@ public sealed class CapatazOptions
     /// <summary>The verification stages of jobs that do not deliver code (see <see cref="CheckOptions"/>).</summary>
     public CheckOptions Checks { get; set; } = new();
 
+    /// <summary>Jobs on folders without git (see <see cref="PlainFolderOptions"/>).</summary>
+    public PlainFolderOptions PlainFolders { get; set; } = new();
+
     /// <summary>The media tools and limits used to inspect rendered files (see <see cref="MediaOptions"/>).</summary>
     public MediaOptions Media { get; set; } = new();
 

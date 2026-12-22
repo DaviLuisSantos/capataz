@@ -25,4 +25,19 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Resume interrupted jobs on restart',
     description: 'Automatically resumes jobs that were in progress when the server was closed.',
   },
+  'PlainFolders.Enabled': {
+    group: 'Folders without git',
+    label: 'Accept folders without git',
+    description: 'Allows jobs on a folder that is not a git repository; its history is kept in the data directory.',
+  },
+  'PlainFolders.MaxFiles': {
+    group: 'Folders without git',
+    label: 'Most files in a folder',
+    description: 'A folder with more files than this is not adopted.',
+  },
+  'PlainFolders.MaxTrackedFileMb': {
+    group: 'Folders without git',
+    label: 'Largest file in the history',
+    description: 'Files above this size are left out of the folder\'s history.',
+  },
 };

@@ -79,6 +79,12 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.ContractPrepared:
                 return Event("contractPrepared", ("scenes", Int(p, "scenes")), ("duration", Duration(SecondsAsMs(p, "durationSeconds"))),
                     ("commit", Short(Str(p, "commit"))));
+            case JobEventTypes.FolderAdopted:
+                return Event("folderAdopted", ("root", Str(p, "root")), ("commit", Short(Str(p, "commit"))),
+                    ("large", Int(p, "largeFiles")));
+            case JobEventTypes.ArtifactsExported:
+                return Event("artifactsExported", ("files", Count(p, "files")), ("kept", Count(p, "kept")),
+                    ("skipped", Count(p, "skipped")));
             case JobEventTypes.JobCreated:
                 return Event("jobCreated", ("base", Str(p, "baseRef")))
                     + (Decision(p) is { } decision ? $"\n{decision}" : "");

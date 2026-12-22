@@ -103,6 +103,11 @@ public static class JobEventTypes
     /// <summary>The contract of a delivery was prepared before the other subtasks: see <see cref="Events.ContractPrepared"/>.</summary>
     public const string ContractPrepared = "contract.prepared";
 
+    /// <summary>A folder without git was adopted for a job: see <see cref="Events.FolderAdopted"/>.</summary>
+    public const string FolderAdopted = "folder.adopted";
+    /// <summary>The delivery of a job was copied into its folder: see <see cref="Events.ArtifactsExported"/>.</summary>
+    public const string ArtifactsExported = "artifacts.exported";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -334,6 +339,11 @@ public sealed record VisualStarted(string Provider, string? Model, string Commit
 public sealed record VisualFinished(CriticReview? Review, string? Skipped = null, bool Unverified = false, string? Sheet = null);
 
 public sealed record ContractPrepared(double DurationSeconds, int Scenes, string Commit);
+
+/// <summary><paramref name="Initialized"/>: the history was created now. <paramref name="LargeFiles"/> were left out of it.</summary>
+public sealed record FolderAdopted(string Root, string Commit, bool Initialized, int LargeFiles);
+
+public sealed record ArtifactsExported(IReadOnlyList<string> Files, IReadOnlyList<string> Kept, IReadOnlyList<string> Skipped);
 
 public sealed record RaceContestant(string SubtaskId, string Worker, string Family);
 

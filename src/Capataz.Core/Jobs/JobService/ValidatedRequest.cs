@@ -22,4 +22,6 @@ namespace Capataz.Core.Jobs;
         bool FromCheckout = false,
         JobOrigin? Origin = null,
         IReadOnlyList<string>? McpServers = null,
-        string Kind = JobKinds.Code);
+        string Kind = JobKinds.Code,
+        // BaseCommit stays "" until the folder is adopted.
+        bool AdoptFolder = false);

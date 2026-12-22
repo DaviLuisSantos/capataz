@@ -28,4 +28,21 @@ export const META: Record<string, PartialMeta> = {
     label: 'Retomar jobs interrompidos ao reiniciar',
     description: 'Retoma automaticamente jobs que estavam em andamento quando o servidor foi fechado.',
   },
+  'PlainFolders.Enabled': {
+    group: 'Pastas sem git', tier: 'advanced', control: 'switch',
+    label: 'Aceitar pastas sem git',
+    description: 'Permite jobs em uma pasta que não é um repositório git; o histórico dela fica no diretório de dados.',
+  },
+  'PlainFolders.MaxFiles': {
+    group: 'Pastas sem git', tier: 'advanced', control: 'number',
+    label: 'Máximo de arquivos da pasta',
+    description: 'Uma pasta com mais arquivos que isso não é adotada.',
+    min: 1, step: 1000,
+  },
+  'PlainFolders.MaxTrackedFileMb': {
+    group: 'Pastas sem git', tier: 'advanced', control: 'number',
+    label: 'Maior arquivo no histórico',
+    description: 'Arquivos acima deste tamanho ficam fora do histórico da pasta.',
+    min: 1, step: 1, unit: 'MB',
+  },
 };

@@ -73,4 +73,6 @@ public sealed record CreateJobRequest(
     /// <summary>Where the job came from: channel (api, mcp, cli), optional client name, optional session id.</summary>
     JobOrigin? Origin = null,
     /// <summary>What the job delivers (see <see cref="JobKinds"/>); null means code.</summary>
-    string? Kind = null);
+    string? Kind = null,
+    /// <summary>Accepts a <c>RepoPath</c> that is not a git repository and adopts the folder.</summary>
+    bool? AdoptFolder = null);
