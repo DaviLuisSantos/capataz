@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
@@ -95,6 +96,9 @@ public sealed class JobRunner
         MediaProbe probe,
         ArtifactStore artifacts,
         IStageRunner stageRunner,
+        IVisualCritic visualCritic,
+        IKindRegistry kinds,
+        ContactSheet sheet,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null)
     {
@@ -128,6 +132,7 @@ public sealed class JobRunner
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);
         var protection = new TestProtection(eventLog, worktrees, options, logger);
+        var checkStep = new CheckStep(checks, repairs.RepairAsync, options);
         finisher = new JobFinisher(
             eventLog,
             new IntegrationMerger(eventLog, ender, integrator, repairs, worktrees, paths),
@@ -137,7 +142,8 @@ public sealed class JobRunner
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, logger),
-            new CheckStep(checks, repairs.RepairAsync, options),
+            checkStep,
+            new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, repairs.RepairAsync, options),
             new FinalRender(checks, probe, artifacts, stageRunner, store, repairs.RepairAsync, options),
             ender);
         raceFinisher = new RaceFinisher(

@@ -449,6 +449,7 @@ export default {
   'session.thread.noFilesChanged': 'No file was changed.',
   'session.thread.unverified': 'Finished without verification',
   'session.thread.noTestCommand': 'Nothing was tested: this project has no test command.',
+  'session.thread.visualUnverified': 'The visuals were not verified: the visual critic or the geometry check was missing.',
   'session.thread.autoMergeSkipped': 'Automatic merge not done.',
   'session.thread.discarded': 'Branches discarded',
   'session.thread.discardedDetail': 'This request\'s changes were deleted; your branch was not touched.',

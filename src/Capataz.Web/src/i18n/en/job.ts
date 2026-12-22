@@ -52,6 +52,7 @@ export default {
   'job.final.delivered': 'Delivered',
   'job.final.deliveredLabel': 'Request delivered',
   'job.final.untested': 'Nothing was tested: this project has no test command. Check the diff before merging.',
+  'job.final.visualUnverified': 'The visuals were not verified: the visual critic or the geometry check was missing. Check the previews before merging.',
   'job.final.branchMerged': 'Your branch received this request.',
   'job.final.branchUntouched': 'Your branch was not touched. Merge brings this request into it.',
   'job.final.autoMergeHeld': 'Automatic merge not done. {reason}',
