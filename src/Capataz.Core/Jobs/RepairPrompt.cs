@@ -43,11 +43,13 @@ public static class RepairPrompt
         if (failureOutput.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine(request.Kind == RepairKind.CriticFeedback
-                ? "## Cross-model review findings (fix the blocking issues)"
-                : request.Kind == RepairKind.IntegrationTest
-                    ? "## Failing test output (end)"
-                    : "## Failing build/verification output (end)");
+            sb.AppendLine(request.Kind switch
+            {
+                RepairKind.CriticFeedback => "## Cross-model review findings (fix the blocking issues)",
+                RepairKind.CheckFindings => "## Check findings to fix",
+                RepairKind.IntegrationTest => "## Failing test output (end)",
+                _ => "## Failing build/verification output (end)",
+            });
             sb.AppendLine("```");
             foreach (var line in failureOutput.TakeLast(MaxOutputLines))
                 sb.AppendLine(line);
@@ -59,6 +61,12 @@ public static class RepairPrompt
             sb.AppendLine("## Problem");
             sb.AppendLine("The previous attempt ran out of steps before finishing. Any partial changes it made are already in this");
             sb.AppendLine("working copy: check what is done, then finish the remaining edits directly, without re-exploring the project.");
+        }
+        else if (request.Kind == RepairKind.CheckFindings)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Check findings to fix");
+            sb.AppendLine("A check of the delivery did not pass and reported no details. Find the cause and fix it.");
         }
         else if (conflictFiles.Count == 0)
         {

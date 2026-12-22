@@ -70,6 +70,7 @@ public sealed class RepairEngine(
             RepairKind.SubtaskNoChanges => "no_changes",
             RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
             RepairKind.CriticFeedback => "critic_feedback",
+            RepairKind.CheckFindings => "check_findings",
             _ => request.FailureOutputTail.Count == 0 ? "no_changes" : "build_failed",
         };
 

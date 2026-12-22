@@ -682,6 +682,7 @@ public sealed class ModelPolicy(
         RepairKind.SubtaskNoChanges => "no_changes",
         RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
         RepairKind.CriticFeedback => "critic_feedback",
+        RepairKind.CheckFindings => "check_findings",
         _ => "build_failed",
     };
 

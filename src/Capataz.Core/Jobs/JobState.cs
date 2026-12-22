@@ -61,6 +61,8 @@ public sealed record JobState
     public string Kind { get; init; } = JobKinds.Code;
     /// <summary>Every live version of the files the job kept, in the order they were stored.</summary>
     public IReadOnlyList<ArtifactStored> Artifacts { get; init; } = [];
+    /// <summary>The last check of each verification stage, in the order they arrived.</summary>
+    public IReadOnlyList<CheckFinished> Checks { get; init; } = [];
     /// <summary>MCP servers the run may use; null keeps the workspace defaults.</summary>
     public IReadOnlyList<string>? McpServers { get; init; }
     /// <summary>MCP tool calls that wait for the user; always empty once the job ended.</summary>
@@ -252,6 +254,7 @@ public static class JobProjection
         string? reviewSkipped = null;
         var approvals = new List<ApprovalRequested>();
         var artifacts = new List<ArtifactStored>();
+        var checks = new List<CheckFinished>();
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -329,6 +332,15 @@ public static class JobProjection
             {
                 var pruned = e.GetPayload<ArtifactPruned>();
                 artifacts.RemoveAll(a => a.Id == pruned.Id);
+                continue;
+            }
+
+            // A check never changes a status; a later run of a stage replaces the earlier one.
+            if (e.Type == JobEventTypes.CheckFinished)
+            {
+                var check = e.GetPayload<CheckFinished>();
+                checks.RemoveAll(c => c.Stage == check.Stage);
+                checks.Add(check);
                 continue;
             }
 
@@ -615,6 +627,7 @@ public static class JobProjection
             Chat = created.Chat,
             Kind = JobKinds.Normalize(created.Kind),
             Artifacts = artifacts,
+            Checks = checks,
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,

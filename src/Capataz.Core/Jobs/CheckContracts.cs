@@ -1,0 +1,23 @@
+using Capataz.Core.Events;
+using Capataz.Core.Kinds;
+
+namespace Capataz.Core.Jobs;
+
+public sealed record StageRun(bool Passed, int ExitCode, bool TimedOut, bool Cancelled, TimeSpan Duration, string StdOut,
+    IReadOnlyList<string> OutputTail);
+
+/// <summary>Runs one stage on a commit.</summary>
+public interface IStageRunner
+{
+    /// <param name="afterRun">Receives the worktree before it is cleaned up.</param>
+    Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+        Func<string, CancellationToken, Task>? afterRun, CancellationToken ct);
+
+    Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct);
+}
+
+/// <summary><paramref name="Passed"/>: no blocking stage failed.</summary>
+public sealed record CheckRun(bool Passed, bool Cancelled, IReadOnlyList<CheckFinished> Stages);
+
+/// <summary>A non-null <paramref name="Commit"/> means the delivery was accepted.</summary>
+public sealed record CheckStepResult(string? Commit, bool Cancelled, string? FailureDetail, IReadOnlyList<string> LastOutput);

@@ -129,6 +129,11 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("jobVerifyStarted", ("command", Str(p, "command")));
             case JobEventTypes.JobVerifyFinished:
                 return Bool(p, "passed") ? Event("integrationTestsPassed") : Event("integrationTestsFailed", ("code", Int(p, "exitCode")));
+            case JobEventTypes.CheckStarted:
+                return Event("checkStarted", ("stage", Str(p, "stage")));
+            case JobEventTypes.CheckFinished:
+                return Event(Bool(p, "passed") ? "checkPassed" : "checkFailed", ("stage", Str(p, "stage")),
+                    ("blocking", Items(p, "findings").Count(f => Str(f, "severity") == "blocking")));
             case JobEventTypes.RepairStarted:
                 return Event("repairStarted", ("rung", Int(p, "rung")), ("attempt", Int(p, "attempt")), ("target", Str(p, "target")),
                     ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));

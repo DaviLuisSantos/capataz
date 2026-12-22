@@ -97,6 +97,24 @@ Files jobs keep, under `artifacts/` in the data directory.
 | `Capataz:Artifacts:KeepPreviewDays` | int | Days previews are kept; 0 = forever (default: `30`). |
 | `Capataz:Artifacts:KeepFinalDays` | int | Days final files are kept; 0 = forever (default: `0`). |
 
+## Checks and media
+
+Verification stages of jobs that do not deliver code, and the tools that inspect what they render.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Checks:MaxRepairRounds` | int | Times the findings of a check go back to the worker (default: `3`). |
+| `Capataz:Checks:StageTimeoutSeconds` | int | Longest a verification stage may run (default: `300`). |
+| `Capataz:Checks:RenderTimeoutSeconds` | int | Longest the final render may run (default: `1800`). |
+| `Capataz:Checks:StillScale` | number | Size of the check stills relative to the video (default: `0.5`). |
+| `Capataz:Checks:MaxStills` | int | Most stills rendered for checking (default: `40`). |
+| `Capataz:Checks:ContactSheetFrames` | int | Frames put into the contact sheet (default: `9`). |
+| `Capataz:Media:FfmpegPath` | string | The ffmpeg program (default: `ffmpeg`, looked up on PATH). |
+| `Capataz:Media:FfprobePath` | string | The ffprobe program (default: `ffprobe`, looked up on PATH). |
+| `Capataz:Media:MaxFreezeSeconds` | number | Longest frozen picture accepted (default: `3`). |
+| `Capataz:Media:MaxBlackSeconds` | number | Longest black picture accepted (default: `1`). |
+| `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
+
 ## Speed
 
 | Key | Type | Meaning |

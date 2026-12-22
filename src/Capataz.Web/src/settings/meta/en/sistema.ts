@@ -55,6 +55,61 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Keep final deliverables',
     description: 'Days final files are kept; 0 = forever.',
   },
+  'Checks.MaxRepairRounds': {
+    group: 'Verification',
+    label: 'Repair rounds',
+    description: 'How many times the findings of a check go back to the worker to be fixed.',
+  },
+  'Checks.StageTimeoutSeconds': {
+    group: 'Verification',
+    label: 'Stage time limit',
+    description: 'Longest a verification stage may run.',
+  },
+  'Checks.RenderTimeoutSeconds': {
+    group: 'Verification',
+    label: 'Render time limit',
+    description: 'Longest the final render may run.',
+  },
+  'Checks.StillScale': {
+    group: 'Verification',
+    label: 'Still scale',
+    description: 'Size of the check stills relative to the video (1 = full size).',
+  },
+  'Checks.MaxStills': {
+    group: 'Verification',
+    label: 'Maximum stills',
+    description: 'How many stills are rendered for checking.',
+  },
+  'Checks.ContactSheetFrames': {
+    group: 'Verification',
+    label: 'Contact sheet frames',
+    description: 'How many frames go into the summary image.',
+  },
+  'Media.FfmpegPath': {
+    group: 'Media',
+    label: 'ffmpeg path',
+    description: 'The ffmpeg program; a bare name is looked up on PATH.',
+  },
+  'Media.FfprobePath': {
+    group: 'Media',
+    label: 'ffprobe path',
+    description: 'The ffprobe program; a bare name is looked up on PATH.',
+  },
+  'Media.MaxFreezeSeconds': {
+    group: 'Media',
+    label: 'Longest freeze',
+    description: 'Longest frozen picture accepted in the video.',
+  },
+  'Media.MaxBlackSeconds': {
+    group: 'Media',
+    label: 'Longest black screen',
+    description: 'Longest black picture accepted in the video.',
+  },
+  'Media.LoudnessTargetLufs': {
+    group: 'Media',
+    label: 'Target loudness',
+    description: 'Expected average loudness of the audio, in LUFS.',
+  },
   'EnableFakeWorker': {
     group: 'Testing and debugging',
     label: 'Enable fake worker',

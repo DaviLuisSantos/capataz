@@ -90,6 +90,11 @@ public static class JobEventTypes
     /// <summary>A kept file was removed: see <see cref="Events.ArtifactPruned"/>.</summary>
     public const string ArtifactPruned = "artifact.pruned";
 
+    /// <summary>A verification stage started: see <see cref="Events.CheckStarted"/>.</summary>
+    public const string CheckStarted = "check.started";
+    /// <summary>A verification stage ended: see <see cref="Events.CheckFinished"/>.</summary>
+    public const string CheckFinished = "check.finished";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -139,6 +144,16 @@ public sealed record ArtifactStored(string Id, string Name, string Role, string 
     int Version, string? SubtaskId = null, string? Stage = null, IReadOnlyDictionary<string, string>? Meta = null);
 
 public sealed record ArtifactPruned(string Id, string Reason);
+
+/// <summary>One finding of a check. <paramref name="Severity"/> is blocking, warning or note.</summary>
+public sealed record CheckFinding(string Severity, string Rule, string Message,
+    string? File = null, string? Selector = null, double? TimeSeconds = null,
+    int? X = null, int? Y = null, int? Width = null, int? Height = null);
+
+public sealed record CheckStarted(string Stage, string Command, string Commit);
+
+public sealed record CheckFinished(string Stage, bool Passed, int ExitCode, bool TimedOut, long ElapsedMs,
+    IReadOnlyList<CheckFinding> Findings, IReadOnlyList<string> OutputTail, IReadOnlyList<string>? Artifacts = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

@@ -30,7 +30,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.ApprovalRequested, JobEventTypes.ApprovalDecided, JobEventTypes.McpSkipped,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
-        JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted,
+        JobEventTypes.RepairFinished, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.TrajectoryEscalated,
     };
 
@@ -46,7 +46,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         EventTypes.TaskCreated, EventTypes.WorktreeCreated, EventTypes.WorkerStarted, EventTypes.WorkerFinished,
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
-        JobEventTypes.RepairStarted, JobEventTypes.CriticStarted, EventTypes.WarmRepairStarted,
+        JobEventTypes.RepairStarted, JobEventTypes.CriticStarted, EventTypes.WarmRepairStarted, JobEventTypes.CheckStarted,
         JobEventTypes.JobRemoteBehind, // the delivery warnings show it at the end
         JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskFailed,
         // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.

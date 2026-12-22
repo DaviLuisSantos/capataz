@@ -162,6 +162,12 @@ public sealed class CapatazOptions
     /// <summary>The files jobs keep (see <see cref="ArtifactOptions"/>).</summary>
     public ArtifactOptions Artifacts { get; set; } = new();
 
+    /// <summary>The verification stages of jobs that do not deliver code (see <see cref="CheckOptions"/>).</summary>
+    public CheckOptions Checks { get; set; } = new();
+
+    /// <summary>The media tools and limits used to inspect rendered files (see <see cref="MediaOptions"/>).</summary>
+    public MediaOptions Media { get; set; } = new();
+
     /// <summary>Runs the critic and the repro check alongside the integration verification instead of after it.</summary>
     public bool SpeculativeReview { get; set; } = true;
 
