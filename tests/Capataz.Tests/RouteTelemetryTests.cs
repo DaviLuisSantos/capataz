@@ -30,8 +30,8 @@ public class RouteTelemetryTests
         var scheduler = Build.JobScheduler(
             new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub), h.Store, repair, h.Guard, h.Policy, paths: h.Paths);
         var lead = new FakeLead().Enqueue(new Plan([
-            new Subtask("a", "A", "Write a file", ["FAKE_WORKER.txt"], [], "ok", "fake"),
-            new Subtask("b", "B", "Write another file", ["fixed.txt"], ["a"], "ok", "fake-silent"),
+            new Subtask("a", "Write the first file", "Write a file", ["FAKE_WORKER.txt"], [], "ok", "fake"),
+            new Subtask("b", "Write the second file", "Write another file", ["fixed.txt"], ["a"], "ok", "fake-silent"),
         ]));
         var runner = Build.JobRunner(
             lead, scheduler, h.Store, options, NullLogger<JobRunner>.Instance,

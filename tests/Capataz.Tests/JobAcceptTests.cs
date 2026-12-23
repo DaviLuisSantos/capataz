@@ -125,7 +125,8 @@ public sealed class JobAcceptTests : IAsyncLifetime
         var types = await TypesAsync(accepted.Id);
         Assert.Equal(JobEventTypes.JobAccepted, types[0]);
         Assert.Equal(JobEventTypes.JobCreated, types[1]);
-        Assert.Equal(JobEventTypes.JobCompleted, types[^1]);
+        // The memory consolidation may already have recorded itself after the terminal event (docs/api.md, "Memory events").
+        Assert.Equal(JobEventTypes.JobCompleted, types.Last(t => t != JobEventTypes.MemoryConsolidated));
     }
 
     [Fact]
