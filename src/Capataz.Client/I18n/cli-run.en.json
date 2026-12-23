@@ -126,6 +126,7 @@
   "cli-run.resume.resumed": "Job {id}: resumed ({done} of {total} subtasks kept).",
   "cli-run.sync.result": "Sync ({status}){repaired}: {reason}",
   "cli-run.sync.repaired": " [repaired]",
+  "cli-run.sync.alreadySyncing": "Job '{id}' is already syncing with base.",
   "cli-run.cancel.requested": "Job {id}: cancel requested.",
   "cli-run.steer.needs": "steer needs a job id and the correction text.",
   "cli-run.steer.sent": "correction sent to subtask {subtask}: {how}.",

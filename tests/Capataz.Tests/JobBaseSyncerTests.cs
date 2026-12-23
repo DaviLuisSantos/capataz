@@ -5,6 +5,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Tasks;
 using Capataz.Core.Verification;
@@ -267,7 +268,79 @@ public class JobBaseSyncerTests : IAsyncLifetime
 
     [Fact]
     [Trait("Category", "Slow")]
-    public async Task A_failed_sync_keeps_a_commit_somebody_else_put_on_the_branch_and_drops_the_verdict()
+    public async Task A_second_sync_while_the_first_runs_is_refused()
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-overlap", "report.md", "text\n",
+            testCommand: "git cat-file -e HEAD:never.txt", kind: JobKinds.General);
+        await AdvanceHeadAsync();
+        // The repair starts with the merge of the base already on the branch.
+        var worker = new HeldWorker();
+        var syncer = CreateSyncer(worker);
+
+        var first = syncer.SyncAsync(jobId);
+        await worker.Started.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        var second = await syncer.SyncAsync(jobId);
+        var started = await syncer.StartAsync(jobId);
+        worker.Release.SetResult();
+
+        Assert.Equal(SyncStatuses.Failed, (await first).Status);
+        Assert.Equal((SyncStatuses.AlreadySyncing, JobBaseSyncStartStatus.AlreadySyncing), (second.Status, started.Status));
+        var events = await _store.ReadJobAsync(jobId);
+        Assert.StartsWith(SyncStatuses.Failed, Assert.Single(events, e => e.Type == JobEventTypes.JobSynced).GetPayload<JobSynced>().Reason);
+        Assert.Equal(_repo.InitialCommit, JobProjection.Fold(events, DateTimeOffset.UtcNow).BaseCommit);
+        // The first one let the job go.
+        Assert.Equal(SyncStatuses.Failed, (await syncer.SyncAsync(jobId)).Status);
+    }
+
+    /// <summary>Changes nothing, and does not finish until it is told to.</summary>
+    private sealed class HeldWorker : IWorker
+    {
+        private readonly FakeWorker _inner = new(new FakeWorkerOptions { Name = "dsh", MakeChanges = false });
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Name => _inner.Name;
+
+        public async Task<WorkerResult> RunAsync(string workingDirectory, string prompt, TimeSpan timeLimit,
+            Func<OutputLine, ValueTask> onProgress, CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return await _inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_sync_worktree_that_cannot_be_removed_leaves_the_branch_where_it_was()
+    {
+        if (!OperatingSystem.IsWindows())
+            return; // Only Windows refuses to delete an open file.
+        var jobId = await SeedCompletedJobAsync("capataz/integ-locked", "report.md", "text\n");
+        var before = await _worktrees.ResolveCommitAsync(_repo.Path, "capataz/integ-locked");
+        await AdvanceHeadAsync();
+
+        var sync = CreateSyncer().SyncAsync(jobId);
+        FileStream? held = null;
+        while (held is null && !sync.IsCompleted)
+        {
+            var file = Directory.Exists(_paths.WorktreesDirectory)
+                ? Directory.EnumerateDirectories(_paths.WorktreesDirectory, "sync-*").Select(d => Path.Combine(d, "report.md")).FirstOrDefault(File.Exists) : null;
+            try { held = file is null ? null : new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+            catch (IOException) { /* git still writes it */ }
+            await Task.Yield();
+        }
+        using (held)
+            await Assert.ThrowsAnyAsync<Exception>(() => sync);
+
+        Assert.Equal(before, await _worktrees.ResolveCommitAsync(_repo.Path, "capataz/integ-locked"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Slow")]
+    public async Task A_failed_sync_keeps_a_commit_somebody_else_put_on_the_branch_and_drops_the_verdict(bool wait)
     {
         await AdvanceHeadAsync("report.md", "of somebody else\n");
         var foreign = (await _worktrees.ResolveCommitAsync(_repo.Path, "HEAD"))!;
@@ -278,7 +351,10 @@ public class JobBaseSyncerTests : IAsyncLifetime
             kind: JobKinds.General);
         await AdvanceHeadAsync();
 
-        await CreateSyncer().StartAsync(jobId);
+        if (wait)
+            Assert.Equal(SyncStatuses.Failed, (await CreateSyncer().SyncAsync(jobId)).Status);
+        else
+            await CreateSyncer().StartAsync(jobId);
 
         var state = JobProjection.Fold(await WaitForEventAsync(jobId, JobEventTypes.JobSynced), DateTimeOffset.UtcNow);
         Assert.StartsWith(SyncStatuses.Failed, state.LastSync!.Reason);

@@ -527,11 +527,15 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         string repo, string branch, string commit, string expectedTip, CancellationToken ct = default) =>
         (await git.RunAsync(repo, ["update-ref", $"refs/heads/{branch}", commit, expectedTip], ct).ConfigureAwait(false)).Success;
 
-    /// <summary>Whether a branch is checked out in the repository or in one of its worktrees that still exist.</summary>
-    public async Task<bool> IsCheckedOutAsync(string repo, string branch, CancellationToken ct = default)
+    /// <summary>
+    /// Whether a branch is checked out in the repository or in one of its worktrees that still exist, other than <paramref name="except"/>.
+    /// </summary>
+    public async Task<bool> IsCheckedOutAsync(string repo, string branch, string except, CancellationToken ct = default)
     {
         var r = await git.RunAsync(repo, ["for-each-ref", "--format=%(worktreepath)", $"refs/heads/{branch}"], ct).ConfigureAwait(false);
-        return r.Success && r.StdOut.Trim() is { Length: > 0 } path && Directory.Exists(path);
+        return r.Success && r.StdOut.Trim() is { Length: > 0 } path && Directory.Exists(path)
+            && !string.Equals(Path.GetFullPath(path), Path.GetFullPath(except),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>

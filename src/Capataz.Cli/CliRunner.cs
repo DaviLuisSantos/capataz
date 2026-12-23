@@ -1110,7 +1110,8 @@ public sealed class CliRunner(
         if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "sync")));
         var result = await client.SyncBaseAsync(args.Positionals[0], ct).ConfigureAwait(false);
         stdout.WriteLine(Texts.T("cli-run.sync.result", ("status", result.Status),
-            ("repaired", result.Repaired ? Texts.T("cli-run.sync.repaired") : ""), ("reason", result.Reason ?? "")).TrimEnd());
+            ("repaired", result.Repaired ? Texts.T("cli-run.sync.repaired") : ""), ("reason", result.Status == SyncStatuses.AlreadySyncing
+                ? Texts.T("cli-run.sync.alreadySyncing", ("id", args.Positionals[0])) : result.Reason ?? "")).TrimEnd());
         return result.Status is SyncStatuses.Ok or SyncStatuses.AlreadyUpToDate ? 0 : 1;
     }
 

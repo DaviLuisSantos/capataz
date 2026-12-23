@@ -245,7 +245,7 @@ export function Composer({
   const turn = toTurnMode(mode, plan);
   // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
   const showTurn = !isChat || turn !== 'auto';
-  const continued = thread && pendingFolderChange(k) === undefined 
+  const continued = thread && pendingFolderChange(k) === undefined
     ? continuedKind(thread.jobs.map((s) => ({ question: s.question, kind: jobData.value[s.id]?.j?.kind }))) : null;
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo
     && needsTestCommand(getPaneKind(k), continued, info.kind);

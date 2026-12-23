@@ -126,6 +126,7 @@
   "cli-run.resume.resumed": "Job {id}: retomado ({done} de {total} subtarefas mantidas).",
   "cli-run.sync.result": "Sincronização ({status}){repaired}: {reason}",
   "cli-run.sync.repaired": " [reparado]",
+  "cli-run.sync.alreadySyncing": "O job '{id}' já está sincronizando com a base.",
   "cli-run.cancel.requested": "Job {id}: cancelamento solicitado.",
   "cli-run.steer.needs": "steer precisa do id de um job e do texto da correção.",
   "cli-run.steer.sent": "correção enviada à subtarefa {subtask}: {how}.",

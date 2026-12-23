@@ -17,6 +17,7 @@ public static class SyncStatuses
 {
     public const string Ok = "ok";
     public const string AlreadyUpToDate = "already_up_to_date";
+    public const string AlreadySyncing = "already_syncing";
     public const string NotFound = "not_found";
     public const string NotSyncable = "not_syncable";
     public const string Failed = "failed";
@@ -94,7 +95,7 @@ public sealed class JobBaseSyncer(
             JobBaseSyncResult result;
             try
             {
-                result = await SyncAsync(jobId, CancellationToken.None).ConfigureAwait(false);
+                result = await SyncBranchAsync(jobId, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -116,10 +117,58 @@ public sealed class JobBaseSyncer(
         }
     }
 
-    private async Task RecordUnsyncedAsync(string jobId, JobBaseSyncResult result)
+    /// <summary>
+    /// Runs the sync and answers when it ends; one at a time per job, <see cref="StartAsync"/> included: until the first ends,
+    /// the base it merged may still leave the branch. Ends with job.synced as <see cref="StartAsync"/> does.
+    /// </summary>
+    public async Task<JobBaseSyncResult> SyncAsync(string jobId, CancellationToken ct = default)
+    {
+        if (!_running.TryAdd(jobId, 0))
+            return new JobBaseSyncResult(SyncStatuses.AlreadySyncing, null, null, false, $"Job '{jobId}' is already syncing with base.");
+        try
+        {
+            JobBaseSyncResult result;
+            try
+            {
+                result = await SyncBranchAsync(jobId, ct).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                await TryRecordAsync(new JobBaseSyncResult(SyncStatuses.Failed, null, null, false, e.Message)).ConfigureAwait(false);
+                throw;
+            }
+            // Refused before anything was tried (the job may still be running): there is no sync to record.
+            if (result.Status is SyncStatuses.Failed or SyncStatuses.AlreadyUpToDate)
+                await TryRecordAsync(result).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            _running.TryRemove(jobId, out _);
+        }
+
+        async Task TryRecordAsync(JobBaseSyncResult unsynced)
+        {
+            try
+            {
+                await RecordUnsyncedAsync(jobId, unsynced, onlyDelivered: true).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                log?.LogWarning(e, "Could not record the end of the base sync of job {JobId}.", jobId);
+            }
+        }
+    }
+
+    /// <param name="onlyDelivered">Records nothing for a job without a delivered commit, whose log has no "syncing" to end.</param>
+    private async Task RecordUnsyncedAsync(string jobId, JobBaseSyncResult result, bool onlyDelivered = false)
     {
         var events = await store.ReadJobAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
+        if (onlyDelivered && events.Count == 0)
+            return;
         var state = JobProjection.Fold(events, (time ?? TimeProvider.System).GetUtcNow());
+        if (onlyDelivered && (state.Status != JobStatus.Completed || state.IntegrationCommit is null))
+            return;
         var upToDate = result.Status == SyncStatuses.AlreadyUpToDate;
         var baseCommit = upToDate ? result.BaseCommit ?? state.BaseCommit : state.BaseCommit;
         var reason = upToDate ? SyncStatuses.AlreadyUpToDate : $"{result.Status}: {result.Reason}";
@@ -152,7 +201,7 @@ public sealed class JobBaseSyncer(
         }
     }
 
-    public async Task<JobBaseSyncResult> SyncAsync(string jobId, CancellationToken ct = default)
+    private async Task<JobBaseSyncResult> SyncBranchAsync(string jobId, CancellationToken ct)
     {
         var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
         // The log of a job may start with job.accepted: job.created is looked for anywhere.
@@ -182,30 +231,33 @@ public sealed class JobBaseSyncer(
 
         // As while the job ran: a repair may write one of its outputs where git ignores them.
         using var outputs = JobRunner.CommitOutputs(worktrees, kinds, jobId, state.Kind, state.RepoPath);
-        IReadOnlyList<string> conflicts;
         string? start = null;
-        string? mergedCommit = null;
+        var trail = new BranchTrail("");
         var worktree = paths.TaskWorktree("sync-" + Guid.CreateVersion7().ToString("N"));
-        try
-        {
-            await worktrees.CreateWorktreeOnBranchAsync(state.RepoPath, worktree, branch, ct).ConfigureAwait(false);
-            start = await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false);
-            conflicts = await worktrees.StartMergeAsync(worktree, head, ct).ConfigureAwait(false);
-            if (conflicts.Count == 0)
-            {
-                var shortHead = head[..Math.Min(7, head.Length)];
-                mergedCommit = await worktrees.CommitMergeAsync(worktree, $"capataz: sync base {shortHead}", ct).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            await worktrees.RemoveWorktreeAsync(state.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
-        }
-
-        var trail = new BranchTrail(mergedCommit ?? start ?? "");
         var delivered = false;
         try
         {
+            IReadOnlyList<string> conflicts;
+            string? mergedCommit = null;
+            try
+            {
+                await worktrees.CreateWorktreeOnBranchAsync(state.RepoPath, worktree, branch, ct).ConfigureAwait(false);
+                start = await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false);
+                trail = new BranchTrail(start ?? "");
+                conflicts = await worktrees.StartMergeAsync(worktree, head, ct).ConfigureAwait(false);
+                if (conflicts.Count == 0)
+                {
+                    var shortHead = head[..Math.Min(7, head.Length)];
+                    mergedCommit = await worktrees.CommitMergeAsync(worktree, $"capataz: sync base {shortHead}", ct).ConfigureAwait(false);
+                    trail.Advance(start, mergedCommit);
+                }
+            }
+            finally
+            {
+                // May fail with the merge already on the branch (a file held open).
+                await worktrees.RemoveWorktreeAsync(state.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
+            }
+
             var result = await DeliverAsync(jobId, state, branch, head, conflicts, mergedCommit, trail, ct).ConfigureAwait(false);
             delivered = result.Status == SyncStatuses.Ok;
             return result;
@@ -213,22 +265,22 @@ public sealed class JobBaseSyncer(
         finally
         {
             if (!delivered && start is not null)
-                await PutBackAsync(jobId, state.RepoPath, branch, start, trail.Tip).ConfigureAwait(false);
+                await PutBackAsync(jobId, state.RepoPath, branch, start, trail.Tip, worktree).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// Takes a failed sync off the branch: otherwise the merge would deliver what did not pass, and the next sync would find the
     /// base already there. Only while the branch is at <paramref name="written"/>, the last commit this sync left, and nobody
-    /// has it checked out: a commit of anybody else stays.
+    /// has it checked out but <paramref name="worktree"/>, the sync's own when it could not be removed: a commit of anybody else stays.
     /// </summary>
-    private async Task PutBackAsync(string jobId, string repo, string branch, string start, string written)
+    private async Task PutBackAsync(string jobId, string repo, string branch, string start, string written, string worktree)
     {
         if (string.Equals(start, written, StringComparison.OrdinalIgnoreCase))
             return;
         try
         {
-            if (await worktrees.IsCheckedOutAsync(repo, branch, CancellationToken.None).ConfigureAwait(false)
+            if (await worktrees.IsCheckedOutAsync(repo, branch, worktree, CancellationToken.None).ConfigureAwait(false)
                 || !await worktrees.TryMoveBranchAsync(repo, branch, start, written, CancellationToken.None).ConfigureAwait(false))
                 log?.LogWarning("The failed base sync of job {JobId} stays on {Branch}: it was moved or checked out meanwhile.", jobId, branch);
         }
