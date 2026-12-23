@@ -15,15 +15,17 @@ public static class MotionTemplates
           heading: { family: "Inter", weights: [700, 800] }
           body: { family: "Inter", weights: [400, 500] }
         typeScale: # px at 1080p; nothing below 28
-          display: 96
-          title: 64
-          body: 40
-          caption: 28
+          display: 200 # a word or two alone on screen
+          title: 112 # the sentence a scene is about
+          body: 48
+          caption: 32
+        wordGap: 0.3em # of the font size of the words
         safeMargin: 6% # of the frame, on every side
         video: { fps: 30, width: 1920, height: 1080 }
         motion:
           enter: { easing: "cubic-bezier(0.16, 1, 0.3, 1)", seconds: 0.6 }
           exit: { easing: "cubic-bezier(0.7, 0, 0.84, 0)", seconds: 0.4 }
+        motif: "a thin accent line and a soft surface-colored glow behind the text, drifting slowly through the whole scene"
         transitions: [cut, crossfade] # the only ones allowed
         ---
 
