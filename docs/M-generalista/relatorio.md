@@ -236,3 +236,46 @@ de forma direta.
 
 Depois desta rodada, os itens 1, 5 e 8 receberam correção no código e o 9 só mudou de texto. Nenhum deles foi conferido num job
 real.
+
+## Rodada 3: fechamento
+
+No mesmo dia, com o código de `69a154c` e os dois ajustes que a própria rodada pediu, em servidores isolados, sem MCP e sem memória.
+
+**Resultado:** os 5 pedidos de entrega da bateria saíram: os 2 vídeos e os 2 textos terminaram verificados, e a apresentação, não
+verificada, por desenho. O vídeo narrado saiu completo pela primeira vez. Dois problemas apareceram durante a rodada e foram
+corrigidos e medidos de novo: um canal inventado que ainda passou no Marp, e chamadas ao `opencode` de até 2m26. Cada linha é uma
+execução.
+
+| Pedido | Fim | Tempo | Reparos | Crítico | US$ | Ao olho |
+|---|---|---|---|---|---|---|
+| `opencode` fora do ar | falhou, como esperado | 1m18 | 0 | | 0 | desistiu em 2 modelos |
+| Vídeo de 2 cenas | verificado | 5m14 | 0 | `gemini` aprovou | 0,119 | bom: centrado, frases e tempos certos |
+| Vídeo narrado | verificado | 7m29 | 0 | `claude` aprovou | 0,356 | bom, com 5,3 s em vez dos cerca de 12 s pedidos |
+| Marp, fidelidade aos fatos | não verificado, por desenho | 1m05 | 0 | `gemini` aprovou | 0,004 | **"consulte os canais oficiais do bairro"**, que ninguém deu |
+| Texto, pasta `atas/` com contradição | verificado | 2m06 | 0 | `claude` aprovou | 0,114 | bom: a nota diz que 17/01/2027 é domingo |
+| Texto em partes, 5 fontes, pasta sem git | verificado | 3m48 | 0 | `claude` aprovou | 0,366 | bom, com repetições que o crítico avisou |
+| Marp, depois do ajuste (3 pedidos) | não verificados, por desenho | 1m23, 2m50, 4m44 | 1 no terceiro | aprovou os 3 | 0,329 | 3 de 3 só com "a confirmar", sem canal inventado |
+
+Total: US$ 1,29. Os dois jobs que mediram o `opencode` de novo custaram zero.
+
+### O que cada correção fez na prática
+
+| Correção | O que se viu |
+|---|---|
+| `opencode` desiste cedo | funcionou depois de um ajuste. Contar só modelos travados **seguidos** deixou passar chamadas de 1m32, 1m54 e 2m26, porque um modelo sem cota no meio zerava a conta. Contando os travados da execução inteira: 1m22 na primeira chamada e 30 s na seguinte, contra cerca de 9 minutos |
+| 30 s até o primeiro evento | não cortou modelo saudável: numa sonda à parte, nenhum de 4 modelos respondeu em 70 a 100 s. Com o serviço de pé, **não foi medido** |
+| Rótulo do quadro de entrada | nenhum alarme falso, em 1 vídeo com o `gemini`. É pouco para uma taxa |
+| Canal que ninguém deu | a primeira redação da regra não bastou. Com "a lacuna termina em 'a confirmar'", 3 de 3 |
+| Contradição da fonte | funcionou: a nota está no texto entregue, e o crítico conferiu a data |
+| Pasta citada com `/` | funcionou: o crítico recebeu as duas atas |
+| Contrato e partes fora da raiz | funcionou: depois do merge a pasta tem `fontes/`, `out/` e `.capataz-work/`; fontes conferidas por hash |
+| Narração | voz, transcrição, linha do tempo, render e checagem do som rodaram; as 19 palavras transcritas são as do pedido |
+| Guarda contra regressão do crítico | **não agiu**: nenhum reparo piorou. Só há teste automático |
+
+### O que continua aberto
+
+1. **Média.** Num vídeo narrado, a duração pedida é ignorada: vale o tamanho da voz, e nada avisa a diferença.
+2. **Baixa.** A voz do narrado tem 5,40 s e o filme, 5,33 s: os últimos 0,06 s são cortados.
+3. **Baixa.** Com o `opencode` fora do ar, subtarefas em paralelo pagam a espera cada uma: o circuito só abre na terceira falha.
+4. **Baixa.** `capataz run` não adota pasta sem git; pela API, `adoptFolder` funciona.
+5. **Não verificado.** A guarda contra regressão, `scene_container_collapsed` e `output_misplaced` num job real.

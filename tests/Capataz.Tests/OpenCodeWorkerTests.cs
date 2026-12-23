@@ -307,16 +307,16 @@ public class OpenCodeWorkerTests
 
     [Fact]
     [Trait("Category", "Slow")]
-    public async Task Two_dead_models_in_a_row_end_the_list()
+    public async Task Two_dead_models_end_the_list_even_with_a_quick_refusal_between_them()
     {
         using var dir = new TempDir("capataz-opencode-dead");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
         var result = await RunAsync(
-            Worker(exe, "openrouter/a/failing500:free", "openrouter/b/failing500:free", "openrouter/c/good:free"), dir.Path);
+            Worker(exe, "openrouter/a/failing500:free", "openrouter/b/missing:free", "openrouter/c/failing500:free", "openrouter/d/good:free"), dir.Path);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/failing500:free", "openrouter/b/failing500:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/failing500:free", "openrouter/b/missing:free", "openrouter/c/failing500:free" }, Calls(dir.Path));
         Assert.StartsWith("service unavailable:", result.FailureReason);
         Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(result.FailureReason).Class);
     }

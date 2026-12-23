@@ -352,13 +352,13 @@ O job entrega também vídeo, PDF, texto e dados, inclusive em pasta sem git. Co
 - [x] **Arquivo fora do lugar.** Só bloqueia quando a entrega falta e o pedido não fala do arquivo; no resto, avisa e deixa o
   job sem verificação. ❓ Não agiu em job real.
 - [x] **Narração.** Quem decide se há voz é o plano, e não as palavras do pedido; sem o pacote de voz o job para antes dos
-  workers. ❓ Nenhum vídeo narrado saiu até o fim: falta o pacote de voz na máquina.
+  workers. O primeiro vídeo narrado saiu verificado na 3ª rodada; a duração pedida ainda é ignorada.
 - [x] **Ajustes depois da 2ª rodada:** o crítico visual sabe qual quadro é entrada de cena (reprovou 2 de 3 vídeos bons por
-  um deles), e o de texto recebe os arquivos da pasta citada com barra. ❓ Sem job real depois disso.
-- [ ] `opencode` fora do ar segura cerca de 9 minutos por chamada.
-- [ ] Contato que ninguém deu vira "procure na reunião ou no grupo", e nenhum crítico barra.
+  um deles), e o de texto recebe os arquivos da pasta citada com barra. Conferidos na 3ª rodada, um job de cada.
+- [x] **`opencode` fora do ar.** Desiste em até 90 s: 82 s na primeira chamada e 30 s na seguinte, contra cerca de 9 minutos.
+- [x] **Contato que ninguém deu** fica "a confirmar", sem canal inventado: 3 de 3 jobs reais.
 - [x] **Contrato e partes fora da raiz.** O `BRIEF.md` e as partes de um texto longo ficam em `.capataz-work/`; o `BRIEF.md`
-  do usuário é lido e não muda. ❓ Sem job real depois disso.
+  do usuário é lido e não muda. Conferido num job real de 5 partes.
 
 ## 8. Custos e provedores
 

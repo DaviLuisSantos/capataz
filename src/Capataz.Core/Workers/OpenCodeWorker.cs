@@ -30,7 +30,7 @@ public sealed partial class OpenCodeWorker(
     /// <summary>How many times a run that found the database of OpenCode locked starts again.</summary>
     private const int MaxLockedStarts = 5;
 
-    /// <summary>Dead models in a row (no tokens, stalled or only failed calls) that end the list: the service is down.</summary>
+    /// <summary>Dead models (no tokens, stalled or only failed calls) that end the list: each costs a whole wait, and the service is down.</summary>
     private const int MaxDeadModelsPerRun = 2;
 
     /// <summary>How long a model that just failed is left out of the next runs, while another one is not cooling down.</summary>
@@ -211,8 +211,9 @@ public sealed partial class OpenCodeWorker(
                 _coolingUntil[ready[i]] = dailyLimit
                     ? (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
                     : (clock.GetUtcNow() + ModelCooldown, false);
-                // A quick refusal (404, 429, an exit with an error) says nothing about the others: only dead ones in a row do.
-                dead = !dailyLimit && run.Tokens is null && (stalled || run.FailedCalls >= MaxFailedCalls) ? dead + 1 : 0;
+                // A quick refusal (404, 429, an exit with an error) costs no wait: it neither counts nor clears the count.
+                if (!dailyLimit && run.Tokens is null && (stalled || run.FailedCalls >= MaxFailedCalls))
+                    dead++;
                 if (dead >= MaxDeadModelsPerRun)
                     break;
                 var next = ready.Skip(i + 1).FirstOrDefault();
@@ -248,7 +249,7 @@ public sealed partial class OpenCodeWorker(
             FailureReason: spent == models.Count
                 ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({all}). Last error: {lastError}"
                 : dead >= MaxDeadModelsPerRun
-                ? $"service unavailable: {dead} opencode models in a row did not answer, so no other was tried ({all}). Last error: {lastError}"
+                ? $"service unavailable: {dead} opencode models did not answer, so no other was tried ({all}). Last error: {lastError}"
                 // Part of the list is only down or briefly limited: the quota circuit, which stays open for hours, is not for it.
                 : spent > 0
                 ? down
