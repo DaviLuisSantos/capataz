@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Capataz.Cli;
 using Capataz.Client.I18n;
 
 namespace Capataz.Tests;
@@ -68,6 +69,19 @@ public sealed class TextsTests : IDisposable
         Assert.Equal(expected, Texts.Detect());
         Texts.Use("auto");
         Assert.Equal(expected, Texts.Language);
+    }
+
+    [Fact]
+    public void A_merge_says_in_the_active_language_what_was_renamed()
+    {
+        Texts.Use("pt");
+
+        var text = MergeNotice.Translate("Merged capataz/job-1 into main. What was there was kept as out/a.anterior.md. These could not get their name back: b.anterior.md (in use).");
+
+        Assert.Contains("foi mantido como out/a.anterior.md. ", text);
+        Assert.Contains("nome original: b.anterior.md (in use).", text);
+        Assert.DoesNotContain("What was there", text);
+        Assert.Equal("Nothing to see.", MergeNotice.Translate("Nothing to see."));
     }
 
     [Fact]

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using Capataz.Cli;
-using Capataz.Client.I18n;
 using Capataz.Core.Api;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -389,21 +388,17 @@ public class InteractiveSessionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Merge_says_in_the_language_of_the_interface_what_was_renamed()
+    public async Task Merge_says_what_was_renamed()
     {
         var (runner, server, stdout, _) = Setup("first\n/merge\n/sair\n");
         server.Routes["POST jobs/job-1/merge"] = _ => FakeCapatazHandler.Json(
             new MergeResponse(MergeStatuses.Merged, "capataz/job-1", "0123456789abcdef",
                 "Merged capataz/job-1 into main. What was there was kept as out/a.anterior.md. These could not get their name back: b.anterior.md (in use)."));
 
-        Texts.Use("pt");
-        try { await runner.RunAsync(["chat"], CancellationToken.None); }
-        finally { Texts.Use("en"); }
+        await runner.RunAsync(["chat"], CancellationToken.None);
 
-        Assert.Contains("foi mantido como out/a.anterior.md. ", stdout.ToString());
-        Assert.Contains("nome original: b.anterior.md (in use).", stdout.ToString());
-        Assert.DoesNotContain("What was there", stdout.ToString());
-        Assert.Equal("Nothing to see.", MergeNotice.Translate("Nothing to see."));
+        // Only the interface's own text; the other languages are in TextsTests.
+        Assert.Contains("What was already in the folder was kept as out/a.anterior.md.", stdout.ToString());
     }
 
     [Fact]
