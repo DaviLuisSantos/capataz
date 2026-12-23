@@ -31,7 +31,7 @@ internal static class DocumentKind
         - In a Typst document, a literal dollar sign in the text is written \$ (R\$ 2.700,00), since a bare one opens a formula; inside a quoted string it takes no backslash.
         - A Typst document sets its language once, at the top, as in #set text(lang: "pt", region: "br"): captions, the outline and the hyphens follow it, and without it a table is "Table 1".
         - In Typst, a list item starts with "- " and a numbered one with "+ ", never "* ": the asterisk opens bold, and it stays unclosed.
-        - Typst has no locate: what depends on the page is read in context, as in #context counter(page).display().
+        - In Typst, #locate(loc => ...) no longer works: what depends on the page is read in context, as in #context counter(page).display().
         - Do not compile the document: the checks run afterwards and come back to you as findings.
         """;
 
