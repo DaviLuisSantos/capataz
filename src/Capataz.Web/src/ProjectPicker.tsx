@@ -193,7 +193,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
         {offered?.refusal && <p class="field-err" role="alert">{serverLine(offered.refusal)}</p>}
         {offered && !offered.refusal && (
           <div>
-            {/* While browsing the folder, the action is the first row of the list. */}
+            {/* While browsing the folder, the action is the last row of the list. */}
             {plain && <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(plain.path); choose(plain.path); }}>{t('shell.shared.useAnyway')}</button>}
             <p class="muted">{t('shell.shared.historyOutside')}</p>
           </div>

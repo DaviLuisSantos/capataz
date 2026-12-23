@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  decodeText, formatJson, markdownPreview, MAX_BYTES, MAX_ROWS, parseTable, readText, textKind,
+  decodeText, formatJson, markdownPreview, MAX_BYTES, MAX_MARKDOWN, MAX_ROWS, parseTable, readText, textKind,
 } from './filePreview';
 
 describe('preview of text files', () => {
@@ -34,6 +34,13 @@ describe('preview of text files', () => {
     expect(markdownPreview(`${'>'.repeat(5_000)}a`)).toBeNull();
     expect(markdownPreview('_a'.repeat(50_000))).toBeNull();
     expect(markdownPreview('Um parágrafo comum. '.repeat(900))).toContain('<p>');
+  });
+
+  it('Markdown with too many emphasis marks is not parsed, and a long report full of bold is', () => {
+    expect(markdownPreview('*a_'.repeat(6_600)) === null).toBe(true);
+    const line = '- **Item**: valor de **30 reais**, com _nota_ do setor.\n';
+    const report = line.repeat(Math.floor(MAX_MARKDOWN / line.length));
+    expect(markdownPreview(report)).toContain('<strong>30 reais</strong>');
   });
 
   it('a CSV with a semicolon or a tab, quotes and a byte order mark', () => {

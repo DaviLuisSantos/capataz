@@ -10,6 +10,8 @@ export const MAX_BYTES = 512 * 1024;
 export const MAX_CHARS = 100_000;
 /** Longer Markdown is shown as text: some patterns take the parser a time that grows with the square of the length. */
 export const MAX_MARKDOWN = 20_000;
+/** The same for Markdown with more `*`, `_` and `~`: each one that closes nothing is compared with all the others. */
+export const MAX_EMPHASIS = 4_000;
 export const MAX_ROWS = 500;
 export const MAX_COLUMNS = 50;
 export const MAX_CELL = 1_000;
@@ -67,11 +69,11 @@ const files = new Marked({
 });
 
 /**
- * Markdown as HTML with no tag, image or unsafe link of the file's own; null when it is too long, or nested too deep for the
- * parser. Pass it through safeHtml before showing it.
+ * Markdown as HTML with no tag, image or unsafe link of the file's own; null when it is too long, has too many emphasis marks
+ * or is nested too deep for the parser. Pass it through safeHtml before showing it.
  */
 export function markdownPreview(text: string): string | null {
-  if (text.length > MAX_MARKDOWN) return null;
+  if (text.length > MAX_MARKDOWN || (text.match(/[*_~]/g)?.length ?? 0) > MAX_EMPHASIS) return null;
   try {
     return files.parse(text, { async: false });
   } catch {
