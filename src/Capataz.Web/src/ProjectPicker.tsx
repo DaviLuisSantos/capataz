@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, getJson } from './api';
 import { baseName } from './fmt';
 import { t } from './i18n';
+import { pickerRows, selectedRow } from './pickerRows';
 import { serverLine } from './serverText';
 import { acceptFolder, addFolder, folderAccepted, folders, picker, pickFolder, refreshProject } from './store';
 import type { FolderEntry, FolderListing, ProjectInfo } from './types';
@@ -28,7 +29,8 @@ export function ProjectPicker() {
 
 function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const [query, setQuery] = useState('');
-  const [index, setIndex] = useState(0);
+  /** Null: the default selection. */
+  const [index, setIndex] = useState<number | null>(null);
   const [repos, setRepos] = useState<FolderEntry[] | null>(null);
   const [listing, setListing] = useState<{ dir: string; data: FolderListing | null; error: string } | null>(null);
   const [error, setError] = useState('');
@@ -73,12 +75,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
     if (!unversioned) return;
     let stale = false;
     refreshProject(unversioned)
-      .then((info) => {
-        if (stale) return;
-        setBrowsed({ dir: unversioned, info });
-        // The row of the action goes first: a selection the user already moved stays on its folder.
-        if (!info.isRepo && !info.refusal) setIndex((i) => (i > 0 ? i + 1 : 0));
-      })
+      .then((info) => { if (!stale) setBrowsed({ dir: unversioned, info }); })
       .catch(() => { /* no offer */ });
     return () => { stale = true; };
   }, [unversioned]);
@@ -102,14 +99,15 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
     items = data.entries.filter((e) => e.name.toLowerCase().includes(f))
       .sort((a, b) => Number(b.name.toLowerCase().startsWith(f)) - Number(a.name.toLowerCase().startsWith(f)));
     if (!f && data.path && data.isRepo) items.unshift({ name: t('shell.picker.use', { name: baseName(data.path) }), path: data.path, isRepo: true });
-    if (here && !here.refusal) items.unshift({ name: t('shell.shared.useAnyway'), path: here.path, isRepo: false, adopt: true });
-    if (!f && data.parent != null) items.push({ name: '..', path: data.parent!, isRepo: false, up: true });
+    items = pickerRows<Item>(items,
+      !f && data.parent != null ? { name: '..', path: data.parent, isRepo: false, up: true } : null,
+      here && !here.refusal ? { name: t('shell.shared.useAnyway'), path: here.path, isRepo: false, adopt: true } : null);
   }
-  const cur = Math.min(index, Math.max(0, items.length - 1));
+  const cur = selectedRow(items, index);
 
   useEffect(() => { list.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }, [cur, items.length]);
 
-  const type = (q: string) => { setQuery(q); setIndex(0); setError(''); setPlain(null); };
+  const type = (q: string) => { setQuery(q); setIndex(null); setError(''); setPlain(null); };
   const enter = (item: Item) => { type(item.path ? withSeparator(item.path) : '~'); input.current?.focus(); };
 
   const use = (path: string) => {
@@ -149,13 +147,13 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const onKey = (e: KeyboardEvent) => {
     const item = items[cur];
     if (e.key === 'ArrowDown') { e.preventDefault(); if (items.length) setIndex((cur + 1) % items.length); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); if (items.length) setIndex((cur + items.length - 1) % items.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (items.length) setIndex(cur < 0 ? items.length - 1 : (cur + items.length - 1) % items.length); }
     else if (e.key === 'Tab' && !e.shiftKey && browsing && item) { e.preventDefault(); enter(item); }
     else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       if (item) activate(item);
       // A server that cannot list folders (remote access) still accepts a typed path.
-      else if (browsing) choose(query);
+      else if (browsing && !items.length) choose(query);
     }
   };
 
@@ -169,7 +167,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
       <div class="modal picker" role="dialog" aria-modal="true" aria-label={t('shell.picker.label')}>
         <input ref={input} class="field mono" value={query} spellcheck={false} autocomplete="off"
           placeholder={t('shell.picker.placeholder')} aria-label={t('shell.picker.placeholder')}
-          role="combobox" aria-expanded="true" aria-controls="picker-list" aria-activedescendant={items.length ? `picker-${cur}` : undefined}
+          role="combobox" aria-expanded="true" aria-controls="picker-list" aria-activedescendant={cur >= 0 ? `picker-${cur}` : undefined}
           onInput={(e) => type(e.currentTarget.value.replace(/^\s*"|"\s*$/g, ''))} onKeyDown={onKey} />
         <div class="picker-where">
           <span class="mono">{browsing ? current?.data?.path ?? dir : ''}</span>
