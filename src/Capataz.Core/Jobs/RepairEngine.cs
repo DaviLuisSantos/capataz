@@ -29,7 +29,7 @@ namespace Capataz.Core.Jobs;
 /// <c>Repair.CleanCrossFamilyReset</c>, when the next attempt is of another model family: the branch goes back to where
 /// it was before the failed attempt, whose diff is only shown in the prompt as a diagnostic.
 /// With <see cref="RepairRequest.FailedCheck"/> the branch only moves forward to an attempt the check finds no worse: any other goes
-/// back to the best commit so far, and the next prompt says what it broke.
+/// back to the best commit so far, and the next prompt says what it broke. One it finds strictly better is kept across families too.
 /// An attempt sets the worktree up (<c>.capataz.json</c>) before the worker runs, streams the worker's output and activity
 /// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck,
 /// and runs inside a <paramref name="slots"/> slot when one is given.
@@ -566,6 +566,7 @@ public sealed class RepairEngine(
             var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);
             string? discarded = null;
             if (o.Repair.CleanCrossFamilyReset
+                && run.Best is not { Improved: true }
                 && run.Previous is { Base: { } start } previous
                 && before is not null && before != start
                 && !string.Equals(previous.Family, family, StringComparison.OrdinalIgnoreCase))
@@ -582,7 +583,7 @@ public sealed class RepairEngine(
             }
             run.Previous = (family, before);
             if (request is { Kind: RepairKind.CheckFindings, SubtaskId: null, FailedCheck: { } failedCheck } && before is not null)
-                run.Best ??= new BestAttempt(before, failedCheck, request.FailureOutputTail, IsStart: true);
+                run.Best ??= new BestAttempt(before, failedCheck, request.FailureOutputTail, IsStart: true, Improved: false);
             run.BestBefore = run.Best;
 
             IReadOnlyList<string> conflicts = [];
@@ -874,7 +875,7 @@ public sealed class RepairEngine(
                     var order = CheckScore.Of(now).CompareTo(CheckScore.Of(bestRun));
                     ranked = order >= 0;
                     if (ranked)
-                        run.Best = new BestAttempt(commit, check, output, IsStart: best.IsStart && order == 0);
+                        run.Best = new BestAttempt(commit, check, output, IsStart: best.IsStart && order == 0, Improved: order > 0);
                     else
                         output = [.. best.Tail, CheckScore.Regression(bestRun, now)];
                 }
@@ -1041,7 +1042,8 @@ public sealed class RepairEngine(
     }
 
     /// <param name="IsStart">Nothing better than the commit the repair started from yet.</param>
-    private sealed record BestAttempt(string Commit, CheckFinished Check, IReadOnlyList<string> Tail, bool IsStart);
+    /// <param name="Improved">Its attempt left the check strictly better than the best before it.</param>
+    private sealed record BestAttempt(string Commit, CheckFinished Check, IReadOnlyList<string> Tail, bool IsStart, bool Improved);
 
     private sealed class RunState(IReadOnlyList<string> initialOutput)
     {

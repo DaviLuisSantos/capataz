@@ -74,6 +74,23 @@ public sealed class RepairStatsTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task A_repair_taken_off_the_branch_did_not_work()
+    {
+        var scope = new EventScope("j", null);
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            await _store.AppendAsync("j", JobEventTypes.RepairStarted, new RepairStarted("integration", 1, attempt, "dsh", "check_findings"), scope);
+            await _store.AppendAsync("j", JobEventTypes.RepairFinished,
+                new RepairFinished("integration", 1, attempt, true, "dsh", null, 0, 1000, null), scope);
+        }
+        await _store.AppendAsync("j", JobEventTypes.RepairUndone, new RepairUndone("c1", 1), scope);
+
+        var arm = Assert.Single((await Stats().GetAsync(CancellationToken.None)).Arms);
+
+        Assert.Equal((2, 1), (arm.Attempts, arm.Successes));
+    }
+
     private ModelPolicy Policy()
     {
         var registry = new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n })));

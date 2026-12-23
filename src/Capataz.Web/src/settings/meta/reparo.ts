@@ -23,7 +23,7 @@ export const META: Record<string, PartialMeta> = {
   'Repair.RaceAfterRung2': { group: tries, tier: 'essential', control: 'switch', label: 'Corrida se o reparo reforçado falhar', description: 'Se as tentativas acabarem, dois workers de famílias diferentes tentam em paralelo e fica o trabalho que passar na verificação.' },
 
   'Repair.Rung1Worker': { group: models, tier: 'advanced', control: 'select', label: 'Worker fixo do reparo barato', description: 'Fixa qual worker faz a primeira etapa do reparo.' },
-  'Repair.CleanCrossFamilyReset': { group: models, tier: 'advanced', control: 'switch', label: 'Recomeçar do zero ao trocar de família', description: 'Quando a próxima tentativa é de outra família de modelo, a branch volta ao ponto de partida antes dela.' },
+  'Repair.CleanCrossFamilyReset': { group: models, tier: 'advanced', control: 'switch', label: 'Recomeçar do zero ao trocar de família', description: 'Quando a próxima tentativa é de outra família de modelo, a branch volta ao ponto de partida antes dela, a não ser que uma checagem tenha visto melhora na última tentativa.' },
   'Repair.ClaudeRung1Model': { group: models, tier: 'advanced', control: 'text', label: 'Modelo do Claude no reparo barato', description: 'Modelo usado quando o Claude faz a primeira etapa do reparo.' },
   'Repair.ClaudeRung1Effort': { group: models, tier: 'advanced', control: 'select', label: 'Esforço do Claude no reparo barato', description: 'Nível de raciocínio pedido ao Claude na primeira etapa do reparo.', choiceLabels: EFFORT_LABELS },
   'Repair.ClaudeRung2Model': { group: models, tier: 'advanced', control: 'text', label: 'Modelo do Claude no reparo reforçado', description: 'Modelo usado quando o Claude faz a segunda etapa do reparo.' },

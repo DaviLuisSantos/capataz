@@ -184,6 +184,33 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Contains("contrast", await _worktrees.DiffAsync(_repo.Path, _repo.InitialCommit, Branch));
     }
 
+    [Theory]
+    [InlineData("""[{"severity":"warning","rule":"contrast","message":"m"}]""", true)]
+    [InlineData("""[{"severity":"blocking","rule":"off_frame","message":"m"}]""", false)]
+    public async Task Another_family_builds_on_an_attempt_only_when_the_check_got_strictly_better(string report, bool kept)
+    {
+        var found = new List<string>();
+        StubWorker Writes(string name, string content) => new(name, async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add((await File.ReadAllTextAsync(file, ct)).Trim());
+            await File.WriteAllTextAsync(file, content + "\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        });
+        var engine = Engine(Writes("codex", report), Writes("claude", "nothing readable"),
+            o => { o.CleanCrossFamilyReset = true; o.Rung1Attempts = 1; o.Rung2Attempts = 1; });
+
+        await engine.RepairAsync(
+            Request("job1", "codex") with
+            {
+                SubtaskId = null, Kind = RepairKind.CheckFindings, FailureOutputTail = ["[overlap]: m"],
+                FailedCheck = new CheckFinished("geometry", false, 1, false, 0, [new CheckFinding("blocking", "overlap", "m")], []),
+                VerifyCommand = OperatingSystem.IsWindows() ? "type build.txt & exit /b 1" : "cat build.txt; exit 1",
+            }, null, CancellationToken.None);
+
+        Assert.Equal(["broken", kept ? report : "broken"], found);
+    }
+
     [Fact]
     public async Task A_repair_of_a_video_gets_the_rules_its_workers_had()
     {

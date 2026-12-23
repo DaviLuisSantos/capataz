@@ -145,6 +145,23 @@ public class CheckStepTests : IDisposable
         Assert.True(Score(new CheckFinding("blocking", "output", "Killed")).CompareTo(found) < 0);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_a_failed_repair_left_stays_only_when_the_stages_agree_that_it_is_better(bool agree)
+    {
+        var left = agree ? """[{"severity":"warning","rule":"contrast","message":"low"}]""" : OverlapAndFrozen;
+
+        var (result, requests, runner) = await RunAsync(commit => Exit(1, commit == "left" ? left : Overlap),
+            new RepairOutcome(false, null, 2, 1, ["[contrast]: low"], null, 0, 0, "needs_human", BestCommit: "left"));
+
+        Assert.Null(result.Commit);
+        Assert.Single(requests);
+        Assert.Equal(2, runner.Ran.Count);
+        Assert.Equal(agree ? [] : [("c1", null)], _rolledBack);
+        Assert.Equal([agree ? "[contrast]: low" : "[overlap] .a @ 3.2s: boxes overlap"], result.LastOutput);
+    }
+
     [Fact]
     public async Task After_the_round_limit_the_step_fails_with_the_last_findings()
     {

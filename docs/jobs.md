@@ -364,8 +364,9 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     the branch is left at the best commit. "Best" looks only at the stages, not at the result of the `testCommand`; a stage that
     failed with no readable finding (it broke or ran out of time) counts as the worst.
   - The same holds for the attempts inside one repair, when the stage reports findings: one that leaves the stage worse is taken
-    off the branch before the next attempt. With `Capataz:Repair:CleanCrossFamilyReset`, an attempt of another model family still
-    starts from where the previous attempt started, better or not.
+    off the branch before the next attempt. With `Capataz:Repair:CleanCrossFamilyReset`, an attempt of another model family
+    builds on the previous one only when that one left the stage strictly better; after any other, and in every repair not compared
+    this way (subtask, test, conflict), it starts from where the previous attempt started.
   - What was recorded of a discarded commit does not stand for the delivery: `repair.undone` says where the branch went back to, the
     files kept from the discarded commit are pruned, and the stages and the last test run of the commit that stayed are recorded
     again.

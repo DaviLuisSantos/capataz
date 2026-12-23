@@ -108,7 +108,7 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns, do
 /// <summary>
 /// Reads the repair attempts of the last <c>Repair.HistoryDays</c> days. An attempt that ended for a reason that says
 /// nothing about the worker's ability (no credit, cancelled, a provider quota or rate limit, infrastructure trouble,
-/// context overflow, a run that got stuck) is left out. The rest weigh less the older they are
+/// context overflow, a run that got stuck) is left out. One taken off the branch later (<c>repair.undone</c>) did not work. The rest weigh less the older they are
 /// (<c>Repair.HalfLifeDays</c>) and are also summed per repository. The reading is kept for a few minutes.
 /// </summary>
 public sealed class RepairStats(
@@ -133,7 +133,7 @@ public sealed class RepairStats(
 
         var repair = options.Value.Repair;
         var from = now.AddDays(-Math.Max(1, repair.HistoryDays));
-        var events = await store.ReadByTypesAsync([JobEventTypes.RepairStarted, JobEventTypes.RepairFinished],
+        var events = await store.ReadByTypesAsync([JobEventTypes.RepairStarted, JobEventTypes.RepairFinished, JobEventTypes.RepairUndone],
             from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
 
         // The repository of a job comes from its JobCreated event, read once; a job may be older than the repairs it holds.
@@ -151,6 +151,8 @@ public sealed class RepairStats(
 
         var triggers = new Dictionary<(string, string, int, int), string>();
         var runs = new List<RepairRun>();
+        // Per job, where in the runs its integration repairs that worked are, the latest on top.
+        var standing = new Dictionary<string, Stack<int>>();
         foreach (var e in events)
         {
             var job = e.JobId ?? e.TaskId;
@@ -161,12 +163,28 @@ public sealed class RepairStats(
                 continue;
             }
 
+            if (e.Type == JobEventTypes.RepairUndone)
+            {
+                for (var left = e.GetPayload<RepairUndone>().Repairs;
+                    left > 0 && standing.TryGetValue(job, out var stack) && stack.TryPop(out var i); left--)
+                    runs[i] = runs[i] with { Ok = false };
+                continue;
+            }
+
             var finished = e.GetPayload<RepairFinished>();
             if (!finished.Succeeded && SaysNothingAboutTheWorker(finished.Reason))
                 continue;
             if (triggers.TryGetValue((job, finished.Target, finished.Rung, finished.Attempt), out var trigger))
+            {
+                if (finished.Succeeded && finished.Target == "integration")
+                {
+                    if (!standing.TryGetValue(job, out var stack))
+                        standing[job] = stack = new Stack<int>();
+                    stack.Push(runs.Count);
+                }
                 runs.Add(new RepairRun(finished.Worker, trigger, finished.Rung, finished.Succeeded, (double)(finished.CostUsd ?? 0),
                     repos.GetValueOrDefault(job), e.OccurredAt));
+            }
         }
 
         var history = new RepairHistory(Summarize(runs, now, repair.HalfLifeDays), Math.Max(1, repair.MinRunsToJudge),

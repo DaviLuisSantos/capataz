@@ -16,7 +16,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Repair.RaceAfterRung2': { group: TRIES, label: 'Race if the reinforced repair fails', description: 'If the attempts run out, two workers from different families try in parallel and the work that passes verification is kept.' },
 
   'Repair.Rung1Worker': { group: MODELS, label: 'Fixed worker for cheap repair', description: 'Pins which worker does the first repair stage.' },
-  'Repair.CleanCrossFamilyReset': { group: MODELS, label: 'Start over when switching family', description: 'When the next attempt is from another model family, the branch goes back to its starting point before it.' },
+  'Repair.CleanCrossFamilyReset': { group: MODELS, label: 'Start over when switching family', description: 'When the next attempt is from another model family, the branch goes back to its starting point before it, unless a check found that the last attempt improved the delivery.' },
   'Repair.ClaudeRung1Model': { group: MODELS, label: 'Claude model in cheap repair', description: 'Model used when Claude does the first repair stage.' },
   'Repair.ClaudeRung1Effort': { group: MODELS, label: 'Claude effort in cheap repair', description: 'Reasoning level asked of Claude in the first repair stage.' },
   'Repair.ClaudeRung2Model': { group: MODELS, label: 'Claude model in reinforced repair', description: 'Model used when Claude does the second repair stage.' },
