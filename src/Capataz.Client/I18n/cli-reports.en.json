@@ -35,6 +35,7 @@
   "cli-reports.reports.integrationBranch": "  integration branch: {value}",
   "cli-reports.reports.mergeWith": "  merge with:         {value}",
   "cli-reports.reports.cost": "  cost: lead {lead}, workers {workers}, repair {repair}, escalation {escalation}; total {total}",
+  "cli-reports.reports.reviewCost": "  review of the delivery (in the total above): {value}",
   "cli-reports.reports.duration": "  duration: {value}",
   "cli-reports.reports.serverMemory": "server {mb} MB",
   "cli-reports.reports.workersMemory": "workers {mb} MB ({count})",

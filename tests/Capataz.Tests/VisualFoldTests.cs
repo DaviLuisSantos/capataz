@@ -49,6 +49,28 @@ public class VisualFoldTests
         Assert.Equal(expected, state.Unverified);
     }
 
+    /// <summary>The first two costs are the ones of a real job, whose total was 0.000398.</summary>
+    [Fact]
+    public void Every_review_of_the_delivery_is_in_the_cost_of_the_job()
+    {
+        static CriticReview Review(decimal? cost) => new(true, "", [], "claude", 1, CostUsd: cost);
+
+        var state = JobProjection.Fold(
+        [
+            Created("document"),
+            Event(2, JobEventTypes.VisualFinished, new VisualFinished(Review(0.0731266m))),
+            Event(3, JobEventTypes.RepairFinished, new RepairFinished("integration", 1, 1, true, "gemini", null, 0.000398m, 1, null)),
+            Event(4, JobEventTypes.VisualFinished, new VisualFinished(Review(0.0451396m))),
+            Event(5, JobEventTypes.VisualFinished, new VisualFinished(null, "skipped", true)),
+            Event(6, JobEventTypes.TextFinished, new TextFinished(Review(0.02m), null, false, "abc",
+                Unused: [new CriticCall("gemini", null, 1, null, 0.01m)])),
+            Completed(7),
+        ], Start);
+
+        Assert.Equal(0.1482662m, state.CostByRole.Review);
+        Assert.Equal(0.1486642m, state.EstimatedCostUsd);
+    }
+
     [Fact]
     public void A_code_job_with_a_test_command_is_still_verified()
     {

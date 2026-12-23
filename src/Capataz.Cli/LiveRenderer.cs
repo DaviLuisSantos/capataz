@@ -70,7 +70,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     /// <summary>True when a status line is being rewritten (a real console).</summary>
     public bool Live => live;
 
-    /// <summary>Cost accumulated from the events seen so far (lead attempts, workers, repairs).</summary>
+    /// <summary>Cost accumulated from the events seen so far (lead attempts, workers, repairs, reviews).</summary>
     public decimal CostUsd
     {
         get
@@ -268,6 +268,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.TextFinished:
                 if (p.TryGetProperty("review", out var delivery))
                     _cost += Dec(delivery, "costUsd");
+                if (p.TryGetProperty("unused", out var unused) && unused.ValueKind == JsonValueKind.Array)
+                    _cost += unused.EnumerateArray().Sum(call => Dec(call, "costUsd"));
                 break;
         }
     }

@@ -32,8 +32,8 @@ public sealed record SubtaskState
     public FailureCategory? FailureCategory { get; init; }
 }
 
-/// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2).</summary>
-public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair, decimal Scout = 0m);
+/// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2); Review = the visual and the text review of the delivery.</summary>
+public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair, decimal Scout = 0m, decimal Review = 0m);
 
 public sealed record JobRoute(string Target, RouteResolution Route);
 
@@ -242,6 +242,7 @@ public static class JobProjection
         var repairCost = 0m;
         var escalationCost = 0m;
         var scoutCost = 0m;
+        var reviewCost = 0m;
         var scouts = new List<ScoutFinished>();
         var waveReviews = new List<WaveReviewed>();
         var repairTokens = ZeroTokens;
@@ -363,12 +364,14 @@ public static class JobProjection
             if (e.Type == JobEventTypes.VisualFinished)
             {
                 visual = e.GetPayload<VisualFinished>();
+                reviewCost += visual.Review?.CostUsd ?? 0m;
                 continue;
             }
 
             if (e.Type == JobEventTypes.TextFinished)
             {
                 textReview = e.GetPayload<TextFinished>();
+                reviewCost += (textReview.Review?.CostUsd ?? 0m) + (textReview.Unused ?? []).Sum(c => c.CostUsd ?? 0m);
                 continue;
             }
 
@@ -695,8 +698,8 @@ public static class JobProjection
             Tokens = tokens,
             LeadCostUsd = leadCost,
             WorkerCostUsd = workerCost,
-            EstimatedCostUsd = leadCost + workerCost + repairCost + escalationCost + scoutCost,
-            CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost, scoutCost),
+            EstimatedCostUsd = leadCost + workerCost + repairCost + escalationCost + scoutCost + reviewCost,
+            CostByRole = new CostByRole(leadCost, workerCost, escalationCost, repairCost, scoutCost, reviewCost),
             IntegrationBranch = integrationBranch,
             IntegrationCommit = integrationCommit,
             AutoMerge = autoMerge,

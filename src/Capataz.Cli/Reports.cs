@@ -142,6 +142,9 @@ public static class Reports
             w.WriteLine(Texts.T("cli-reports.reports.mergeWith", ("value", s.SuggestedMergeCommand)));
         var c = s.CostByRole;
         w.WriteLine(Texts.T("cli-reports.reports.cost", ("lead", EventRenderer.Usd(c.Lead)), ("workers", EventRenderer.Usd(c.Workers)), ("repair", EventRenderer.Usd(c.Repair)), ("escalation", EventRenderer.Usd(c.Escalation)), ("total", EventRenderer.Usd(s.EstimatedCostUsd))));
+        // Only the deliveries of some kinds are reviewed: without this line the parts would not add up to the total.
+        if (c.Review > 0)
+            w.WriteLine(Texts.T("cli-reports.reports.reviewCost", ("value", EventRenderer.Usd(c.Review))));
         w.WriteLine(Texts.T("cli-reports.reports.duration", ("value", EventRenderer.Duration(s.DurationMs))));
     }
 
