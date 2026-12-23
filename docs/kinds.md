@@ -43,7 +43,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 | Engine | `subtask` | `integration` | `final` |
 |---|---|---|---|
 | `hyperframes` | `lint` | `geometry`, `stills` | `render` |
-| `remotion` | `lint` | `stills` | `render` |
+| `remotion` | `lint` | `types`, `stills` | `render` |
 | `typst`, `marp` | | `compile`, `pages` | `render` |
 
 Only `geometry` measures the layout. Without it (Remotion and documents) nobody but a model looked at the result, so the job

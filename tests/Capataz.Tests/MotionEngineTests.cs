@@ -39,6 +39,7 @@ public sealed class MotionEngineTests
 
         var stages = new RemotionEngine().Stages(new MotionProject("Main", "src/index.ts"), samples, 0.5);
 
+        Assert.Equal(["types", "stills"], stages.Where(s => s.When == "integration").Select(s => s.Id));
         var stills = Assert.Single(stages, s => s.Id == "stills");
         Assert.Equal(
             "npx remotion render Main out/.capataz/frames --sequence --frames=0,9,45 --scale=0.5 --image-format=jpeg",

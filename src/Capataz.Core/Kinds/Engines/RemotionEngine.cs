@@ -24,6 +24,8 @@ public sealed class RemotionEngine(int? renderTimeoutSeconds = null) : IMotionEn
         return
         [
             new("lint", "npx tsc --noEmit", "subtask"),
+            // A subtask gets one repair for its lint and goes on: a type error left here renders an empty frame, not a failure.
+            new("types", "npx tsc --noEmit --noUnusedLocals false", "integration"),
             new("stills",
                 $"npx remotion render {project.Composition} out/.capataz/frames --sequence --frames={frames} --scale={size} --image-format=jpeg",
                 "integration", Collect: ["out/.capataz/frames/**"],
