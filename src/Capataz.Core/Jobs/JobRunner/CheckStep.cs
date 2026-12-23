@@ -6,8 +6,8 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Runs the integration stages on the integrated commit, sending what they find back to be repaired. A repair that leaves the
 /// commit worse than the best one so far (<see cref="CheckScore"/>) is taken off the branch, and one that passes the stages must
-/// also pass the job's test command. One that solved every error and uncovered others is where the next round starts, even
-/// when the repair itself failed: each of these rounds counts towards <c>Checks.MaxRepairRounds</c>.
+/// also pass the job's test command. One that solved every error and uncovered others (<see cref="CheckScore.NextLayer"/>)
+/// is where the next round starts, even when the repair itself failed: each of these rounds counts towards <c>Checks.MaxRepairRounds</c>.
 /// </summary>
 public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, RepairUndo undo, IOptions<CapatazOptions> options)
 {
@@ -87,6 +87,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         // What the stages said of a commit already judged after a failed repair.
         CheckRun? judged = null;
         var past = new HashSet<string>(StringComparer.Ordinal);
+        var uncovered = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             for (var round = 0; ; round++)
@@ -124,7 +125,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
                 // The next repair starts from the tip of the branch: a worse commit must not be there, nor stay after a failure.
                 string? regression = null;
-                if (best is not null && CheckScore.Compare(best.Run, run, past) < 0)
+                if (best is not null && CheckScore.Compare(best.Run, run, past, await FilesAsync(best, commit, run).ConfigureAwait(false)) < 0)
                 {
                     if (!await repairs.RollBack(job.RepoPath, branch, best.Commit, commit).ConfigureAwait(false))
                         throw Moved(branch, best.Commit);
@@ -156,12 +157,14 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         if (kept.Cancelled)
                             return await CancelledAsync().ConfigureAwait(false);
                         past.UnionWith(outcome.PastErrors ?? []);
-                        if (outcome.Cause is null && CheckScore.NextLayer(best.Run, kept, past))
+                        uncovered.UnionWith(outcome.UncoveredErrors ?? []);
+                        var files = await FilesAsync(best, left, kept).ConfigureAwait(false);
+                        if (outcome.Cause is null && CheckScore.NextLayer(best.Run, kept, past, files))
                         {
                             (commit, judged, repaired) = (left, kept, new RepairedCommit(left, false, []));
                             continue;
                         }
-                        if (CheckScore.Compare(best.Run, kept, past) > 0)
+                        if (CheckScore.Compare(best.Run, kept, past, files) > 0)
                             return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput };
                     }
 
@@ -191,6 +194,11 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         {
             return await CancelledAsync().ConfigureAwait(false);
         }
+
+        // Only a commit whose errors are all others needs them.
+        async Task<AttemptFiles?> FilesAsync(Attempt from, string to, CheckRun now) => CheckScore.OnlyOtherErrors(from.Run, now)
+            ? await pipeline.ChangesAsync(job, from.Commit, to, ct).ConfigureAwait(false) with { Uncovered = uncovered }
+            : null;
 
         // Once something was repaired, what is on the branch may be worse than the best commit, or not judged yet.
         async Task<CheckStepResult> CancelledAsync()

@@ -245,42 +245,89 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(["broken", kept ? report : "broken"], found);
     }
 
-    /// <summary>Round by round: other errors, the first ones again, the uncovered ones moved, none.</summary>
-    [Fact]
-    public async Task An_attempt_that_uncovers_the_next_typst_errors_stays_and_one_that_brings_back_the_first_is_undone()
+    private const string Broken3 = "error: expected content\n  ┌─ C:\\verify\\p3.typ:1:1\n";
+    private const string Broken6 = "error: unclosed delimiter\n  ┌─ C:\\verify\\p6.typ:4:2\nerror: unknown variable: x\n  ┌─ C:\\verify\\p6.typ:4:9\n";
+    private const string Broken1 = "error: unclosed delimiter\n  ┌─ C:\\verify\\p1.typ:3:9\n";
+
+    /// <summary>
+    /// Repairs a document of parts p1, p3 and p6 whose p3 has the error of <see cref="Broken3"/>. Each attempt writes what Typst will
+    /// say (a file of the test's own) and edits the parts it names.
+    /// </summary>
+    private async Task<(RepairOutcome Outcome, List<string> Found, List<string> Prompts)> RepairTypstAsync(params (string Report, string[] Edited)[] attempts)
     {
-        static string Error(string message, string place) => $"error: {message}\n  ┌─ C:\\verify\\{place}\n";
-        var first = Error("expected content", "a.typ:1:1");
-        var next = Error("unclosed delimiter", "build.txt:4:2") + Error("unknown variable: x", "build.txt:4:9");
-        var found = new List<string>();
-        var prompts = new List<string>();
-        var reports = new Queue<string>([next, first, "ok"]);
+        var seed = Path.Combine(_data.Path, "parts");
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
+        await File.WriteAllTextAsync(Path.Combine(seed, "build.txt"), Broken3);
+        foreach (var part in new[] { "p1.typ", "p3.typ", "p6.typ" })
+            await File.WriteAllTextAsync(Path.Combine(seed, part), part);
+        await _worktrees.CommitAllAsync(seed, "parts");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, seed);
+
+        var (found, prompts, next) = (new List<string>(), new List<string>(), 0);
         StubWorker Writes(string name) => new(name, async (worktree, ct) =>
         {
             var file = Path.Combine(worktree, "build.txt");
-            found.Add(await File.ReadAllTextAsync(file, ct));
-            await File.WriteAllTextAsync(file, reports.Dequeue(), ct);
+            found.Add((await File.ReadAllTextAsync(file, ct)).ReplaceLineEndings("\n"));
+            var (report, edited) = attempts[next++];
+            await File.WriteAllTextAsync(file, report, ct);
+            foreach (var part in edited)
+                await File.WriteAllTextAsync(Path.Combine(worktree, part), $"attempt {next}", ct);
             return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
         }, prompts.Add);
         var engine = Engine(Writes("codex"), Writes("claude"),
-            o => { o.CleanCrossFamilyReset = true; o.Rung1Attempts = 1; o.Rung2Attempts = 2; });
+            o => { o.CleanCrossFamilyReset = true; o.Rung1Attempts = 1; o.Rung2Attempts = attempts.Length - 1; });
 
         var outcome = await engine.RepairAsync(
             Request("job1", "codex") with
             {
-                SubtaskId = null, Kind = RepairKind.CheckFindings, FailureOutputTail = ["[typst_error]: a.typ:1:1: expected content"],
+                SubtaskId = null, Kind = RepairKind.CheckFindings, FailureOutputTail = ["[typst_error]: p3.typ:1:1: expected content"],
                 FailedCheck = new CheckFinished("compile", false, 1, false, 0,
-                    [new CheckFinding("blocking", "typst_error", "a.typ:1:1: expected content", "a.typ")], []),
+                    [new CheckFinding("blocking", "typst_error", "p3.typ:1:1: expected content", "p3.typ")], []),
                 CheckParse = Capataz.Core.Kinds.CheckStage.TypstParse,
                 VerifyCommand = OperatingSystem.IsWindows()
                     ? "type build.txt & findstr /b /c:ok build.txt >nul" : "cat build.txt; grep -q ^ok build.txt",
             }, null, CancellationToken.None);
+        return (outcome, found, prompts);
+    }
+
+    /// <summary>Round by round: other errors in a part left alone, the first ones again, none.</summary>
+    [Fact]
+    public async Task An_attempt_that_uncovers_the_next_typst_errors_stays_and_one_that_brings_back_the_first_is_undone()
+    {
+        var (outcome, found, prompts) = await RepairTypstAsync((Broken6, ["p3.typ"]), (Broken3, ["p6.typ"]), ("ok", ["p6.typ"]));
 
         Assert.True(outcome.Succeeded);
-        Assert.Equal(["broken\n", next, next], found.Select(f => f.ReplaceLineEndings("\n")));
-        Assert.Contains("[typst_error]: build.txt:4:2: unclosed delimiter", prompts[1]);
+        Assert.Equal([Broken3, Broken6, Broken6], found);
+        Assert.Contains("[typst_error]: p6.typ:4:2: unclosed delimiter", prompts[1]);
         Assert.DoesNotContain("┌─", prompts[1]);
         Assert.Contains("brought back 1 error(s) that had been solved", prompts[2]);
+    }
+
+    /// <summary>The first attempt breaks p1, and Typst no longer gets to p3: nothing was solved, so the second starts where it did.</summary>
+    [Fact]
+    public async Task An_attempt_that_hides_the_typst_errors_behind_one_of_its_own_is_undone()
+    {
+        var (outcome, found, prompts) = await RepairTypstAsync((Broken1, ["p1.typ"]), (Broken3, ["p1.typ"]));
+
+        Assert.False(outcome.Succeeded);
+        Assert.Null(outcome.BestCommit);
+        Assert.Equal([Broken3, Broken3], found);
+        Assert.Contains("p3.typ:1:1: expected content", prompts[1]);
+        Assert.Contains("left 1 new error(s) in the compile stage that may hide the earlier ones (p1.typ: unclosed delimiter)", prompts[1]);
+        Assert.DoesNotContain("had been solved", prompts[1]);
+    }
+
+    /// <summary>What the step that asked for the repair cannot see from the last commit alone.</summary>
+    [Fact]
+    public async Task A_failed_repair_tells_which_typst_errors_it_uncovered_and_which_it_solved()
+    {
+        var one = Broken6[Broken6.LastIndexOf("error:", StringComparison.Ordinal)..];
+
+        var (outcome, _, _) = await RepairTypstAsync((Broken6, ["p3.typ"]), (one, ["p6.typ"]));
+
+        Assert.NotNull(outcome.BestCommit);
+        Assert.Equal(["p6.typ: unclosed delimiter", "p6.typ: unknown variable: x"], outcome.UncoveredErrors!.Order());
+        Assert.Equal(["p3.typ: expected content", "p6.typ: unclosed delimiter"], outcome.PastErrors!.Order());
     }
 
     [Fact]

@@ -55,4 +55,15 @@ public class TypstDiagnosticsTests
         Assert.Equal(("blocking", (string?)null), (error.Severity, error.File));
         Assert.Empty(TypstDiagnostics.Parse("'typst' is not recognized as an internal or external command", []));
     }
+
+    /// <summary>Each check runs in a worktree of its own, and Typst puts its path in this message.</summary>
+    [Fact]
+    public void A_file_that_was_not_found_is_the_same_error_in_every_worktree()
+    {
+        static string Identity(string worktree) => TypstDiagnostics.Identity(Assert.Single(TypstDiagnostics.Parse(
+            $"error: file not found (searched at \\\\?\\{worktree}\\parts\\03.typ)\n  ┌─ \\\\?\\{worktree}\\main.typ:1:9\n", ["main.typ"])));
+
+        Assert.Equal("main.typ: file not found (searched at 03.typ)", Identity(@"C:\verify\0"));
+        Assert.Equal(Identity(@"C:\verify\0"), Identity(@"C:\verify\1"));
+    }
 }

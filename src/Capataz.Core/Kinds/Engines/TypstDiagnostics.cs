@@ -43,10 +43,11 @@ public static partial class TypstDiagnostics
     }
 
     /// <summary>
-    /// The same error wherever it is in its file: an edit above it moves it, and fixing some of its places leaves the others.
+    /// The same error wherever it is in its file: an edit above it moves it, and fixing some of its places leaves the others. A file that
+    /// was not found comes with its full path in the worktree of the check, which is another one each time: only its name counts.
     /// </summary>
     public static string Identity(CheckFinding finding) =>
-        Position().Replace(OtherPlaces().Replace(finding.Message, ""), "");
+        Position().Replace(Searched().Replace(OtherPlaces().Replace(finding.Message, ""), "$1"), "");
 
     private static List<Diagnostic> Read(string output, IReadOnlyList<string> files)
     {
@@ -90,6 +91,9 @@ public static partial class TypstDiagnostics
 
     [GeneratedRegex(@" \(also at [^()]*\)$")]
     private static partial Regex OtherPlaces();
+
+    [GeneratedRegex(@"(\(searched at )[^()]*[\\/]")]
+    private static partial Regex Searched();
 
     [GeneratedRegex(@":\d+:\d+")]
     private static partial Regex Position();

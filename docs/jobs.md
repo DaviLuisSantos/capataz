@@ -372,7 +372,9 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     this way (subtask, test, conflict), it starts from where the previous attempt started.
   - Typst stops at the first part with errors, so solving them may uncover those of a later part. In its `compile` stage, a commit
     where none of the reported errors is left and only others appeared counts as better, even with more errors, inside one repair and
-    between two. When a repair fails but leaves such a commit, the next round starts from it instead of ending the job, within the
+    between two, when every new error is in a file the repair did not change (nor names one it changed, renamed or deleted): it was
+    already there, hidden. Otherwise the repair may have hidden the first errors behind its own, and its commit counts as worse, even
+    with fewer errors. When a repair fails but leaves such a commit, the next round starts from it instead of ending the job, within the
     same `MaxRepairRounds` (and `Capataz:Repair:MaxClaudeCalls`). An error is the same wherever it is in its file, and one solved in
     an earlier commit that comes back makes the commit worse. A stage that reports everything at once (`geometry`) has no such exception.
   - What was recorded of a discarded commit does not stand for the delivery: `repair.undone` says where the branch went back to, the

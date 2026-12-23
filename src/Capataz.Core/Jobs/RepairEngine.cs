@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Kinds;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -194,7 +195,8 @@ public sealed class RepairEngine(
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause,
             BestCommit: run.Best is { IsStart: false } best ? best.Commit : null,
-            PastErrors: run.Best is { } last ? [.. run.PastErrors.Except(CheckScore.Errors(RunOf(last.Check)))] : null);
+            PastErrors: run.Best is { } last ? [.. run.PastErrors.Except(CheckScore.Errors(RunOf(last.Check)))] : null,
+            UncoveredErrors: run.UncoveredErrors);
     }
 
     /// <summary>
@@ -588,6 +590,7 @@ public sealed class RepairEngine(
             run.Previous = (family, before);
             if (request is { Kind: RepairKind.CheckFindings, SubtaskId: null, FailedCheck: { } failedCheck } && before is not null)
             {
+                run.Start ??= before;
                 run.Best ??= new BestAttempt(before, failedCheck, request.FailureOutputTail, IsStart: true, Improved: false);
                 run.PastErrors.UnionWith(CheckScore.Errors(RunOf(failedCheck)));
             }
@@ -888,7 +891,16 @@ public sealed class RepairEngine(
                     var check = new CheckFinished(best.Check.Stage, false, verification.ExitCode, verification.TimedOut,
                         (long)verification.Duration.TotalMilliseconds, findings, tail);
                     var (bestRun, now) = (RunOf(best.Check), RunOf(check));
-                    var order = CheckScore.Compare(bestRun, now, run.PastErrors);
+                    var files = CheckScore.OnlyOtherErrors(bestRun, now)
+                        ? await ChangesAsync(request.RepoPath, best.Commit, commit, ct).ConfigureAwait(false) : null;
+                    if (files is not null && CheckScore.NextLayer(bestRun, now, run.PastErrors, files))
+                    {
+                        // An earlier attempt may have changed the file: then the error is not known to be older than the repair.
+                        var since = run.Start is { } first && first != best.Commit
+                            ? await ChangesAsync(request.RepoPath, first, commit, ct).ConfigureAwait(false) : files;
+                        run.UncoveredErrors.UnionWith(findings.Where(f => f.Severity == "blocking" && since.Hid(f)).Select(TypstDiagnostics.Identity));
+                    }
+                    var order = CheckScore.Compare(bestRun, now, run.PastErrors, files);
                     ranked = order >= 0;
                     if (ranked)
                     {
@@ -1084,6 +1096,10 @@ public sealed class RepairEngine(
     /// <summary>A failed check alone, to be compared with another of the same stage.</summary>
     private static CheckRun RunOf(CheckFinished check) => new(false, false, [check]);
 
+    private async Task<AttemptFiles> ChangesAsync(string repo, string from, string to, CancellationToken ct) => new(
+        (await worktrees.ChangedFilesAsync(repo, from, to, ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal),
+        (await worktrees.ListFilesAsync(repo, to, ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal));
+
     private sealed class RunState(IReadOnlyList<string> initialOutput)
     {
         public int RungUsed;
@@ -1100,6 +1116,10 @@ public sealed class RepairEngine(
         public BestAttempt? BestBefore;
         /// <summary>The errors of the commits that were on the branch (<see cref="CheckScore.Errors"/>), the current one's included.</summary>
         public readonly HashSet<string> PastErrors = new(StringComparer.Ordinal);
+        /// <summary>With <see cref="Best"/>, the commit the repair started from.</summary>
+        public string? Start;
+        /// <summary>The errors that were in <see cref="Start"/> already, hidden (<see cref="RepairOutcome.UncoveredErrors"/>).</summary>
+        public readonly HashSet<string> UncoveredErrors = new(StringComparer.Ordinal);
         /// <summary>The earlier job like this one, recalled by the first attempt that needs it; shared by the race.</summary>
         public Task<string?>? SimilarJob;
         /// <summary>Set when an attempt changed a file of the user's folder (see <see cref="LinkedOriginals.Damage"/>).</summary>

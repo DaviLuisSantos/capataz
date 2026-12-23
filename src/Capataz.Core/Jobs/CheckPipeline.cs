@@ -137,6 +137,15 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         };
     }
 
+    /// <summary>What a repair did to the files between two commits.</summary>
+    internal async Task<AttemptFiles> ChangesAsync(JobCreated job, string from, string to, CancellationToken ct)
+    {
+        var present = (await runner.ListFilesAsync(job.RepoPath, to, ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        var removed = (await runner.ListFilesAsync(job.RepoPath, from, ct).ConfigureAwait(false)).Where(f => !present.Contains(f));
+        var changed = await runner.ChangedFilesAsync(job.RepoPath, from, to, ct).ConfigureAwait(false);
+        return new AttemptFiles(changed.Concat(removed).ToHashSet(StringComparer.Ordinal), present);
+    }
+
     private async Task<IReadOnlyList<CheckFinding>> FindingsAsync(JobCreated job, CheckStage stage, string commit, StageRun run,
         CancellationToken ct)
     {

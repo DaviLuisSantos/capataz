@@ -46,6 +46,10 @@ public sealed record RepairRequest(
 /// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
 /// <param name="OriginalsChanged">A file of the user's folder changed during the repair (<see cref="Git.LinkedOriginals"/>); the cause names it.</param>
 /// <param name="PastErrors">With <paramref name="BestCommit"/>, the errors the attempts solved on the way to it.</param>
+/// <param name="UncoveredErrors">
+/// With <paramref name="BestCommit"/>, the errors that were already in the commit the repair started from, hidden: they appeared in files
+/// no attempt had changed until then.
+/// </param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -59,7 +63,8 @@ public sealed record RepairOutcome(
     string? Cause = null,
     bool OriginalsChanged = false,
     string? BestCommit = null,
-    IReadOnlyCollection<string>? PastErrors = null);
+    IReadOnlyCollection<string>? PastErrors = null,
+    IReadOnlyCollection<string>? UncoveredErrors = null);
 
 public interface IRepairEngine
 {
