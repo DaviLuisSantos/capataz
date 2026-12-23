@@ -338,11 +338,11 @@ public sealed class CliRunner(
                 repo = RepoConfig.Load(WorkingDirectory);
             
             // Create a merged repo config with workspace defaults
-            repo = repo with
+            repo = (repo ?? new RepoConfig(null, null, null)) with
             {
-                TestCommand = repo.TestCommand ?? ws.TestCommand,
-                BuildCommand = repo.BuildCommand ?? ws.BuildCommand,
-                Workers = repo.Workers?.Count > 0 ? repo.Workers : (ws.DefaultWorker is not null ? [ws.DefaultWorker] : repo.Workers),
+                TestCommand = repo?.TestCommand ?? ws.TestCommand,
+                BuildCommand = repo?.BuildCommand ?? ws.BuildCommand,
+                Workers = repo?.Workers?.Count > 0 ? repo.Workers : (ws.DefaultWorker is not null ? [ws.DefaultWorker] : repo?.Workers),
             };
             
             stdout.WriteLine(Texts.T("cli-run.run.usingWorkspace", ("name", ws.Name), ("id", ws.Id)));
@@ -362,7 +362,7 @@ public sealed class CliRunner(
             // The server inherits repo, commands and workers from the job it continues.
             if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
                 return 2;
-            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout, kind: args.Get("kind")).ConfigureAwait(false);
+            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout, kind: args.Get("kind"), workspaceId: workspaceId).ConfigureAwait(false);
         }
         if (settings.DetectedKind is not null)
             stdout.WriteLine(Texts.T("cli-run.run.detected", ("kind", settings.DetectedKind), ("build", settings.BuildCommand ?? "-"), ("test", settings.TestCommand ?? "-")));
@@ -419,25 +419,28 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer"), kind: args.Get("kind")).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer"), kind: args.Get("kind"), workspaceId: workspaceId).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null, string? workspaceId = null)
     {
+        workspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim();
+        // A project whose sessions are chats does not make a chat of a run.
+        bool? chat = workspaceId is null ? null : false;
         var request = continuesFrom is not null
             ? new CreateJobRequest(
                 null, prompt, null, null, s.ExplicitWorkers ? s.Workers : null, null,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null, WorkspaceId: workspaceId, Chat: chat,
                 Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null)
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
-                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null,
+                Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null, WorkspaceId: workspaceId, Chat: chat,
                 Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null

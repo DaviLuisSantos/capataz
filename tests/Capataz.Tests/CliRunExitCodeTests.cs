@@ -136,6 +136,25 @@ public class CliRunExitCodeTests : IAsyncLifetime
         Assert.Contains("lead: planning (attempt 1)", text);
     }
 
+    [Theory]
+    [InlineData("run", "do it", "--workspace", "w1")]
+    [InlineData("run", "do it", "--workspace", "w1", "--continue", "job-0")]
+    public async Task The_workspace_reaches_the_request_and_a_chat_one_does_not_turn_the_run_into_a_chat(params string[] args)
+    {
+        var (runner, server, _, _) = Setup(JobStatus.Completed);
+        server.Routes["GET workspaces/w1"] = _ => FakeCapatazHandler.Json(new
+        {
+            workspace = new { id = "w1", name = "Oficina", memoryMode = "default", defaultMode = "chat" },
+            contextItems = Array.Empty<object>(),
+        });
+
+        Assert.Equal(0, await runner.RunAsync(args, CancellationToken.None));
+
+        using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+        Assert.Equal("w1", body.RootElement.GetProperty("workspaceId").GetString());
+        Assert.False(body.RootElement.GetProperty("chat").GetBoolean());
+    }
+
     [Fact]
     public async Task Plan_only_planned_counts_as_success_and_is_sent_as_plan_only()
     {

@@ -8,7 +8,7 @@ namespace Capataz.Tests;
 public class CliKindAndArtifactsTests
 {
     [Fact]
-    public async Task The_kind_argument_reaches_the_request()
+    public async Task The_kind_and_the_workspace_reach_the_request()
     {
         var server = new FakeCapatazHandler();
         server.Routes["GET health"] = _ => FakeCapatazHandler.Json(new { status = "ok", version = "1", pid = 1, workingSetBytes = 1 });
@@ -23,11 +23,13 @@ public class CliKindAndArtifactsTests
         await mcp.HandleLineAsync(JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0", id = 1, method = "tools/call",
-            @params = new { name = "capataz_create_job", arguments = new { repoPath = "r", prompt = "p", question = false, kind = "motion" } },
+            @params = new { name = "capataz_create_job", arguments = new { repoPath = "r", prompt = "p", question = false, kind = "motion", workspaceId = "w1" } },
         }), CancellationToken.None);
 
         using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
         Assert.Equal("motion", body.RootElement.GetProperty("kind").GetString());
+        Assert.Equal("w1", body.RootElement.GetProperty("workspaceId").GetString());
+        Assert.False(body.RootElement.GetProperty("chat").GetBoolean());
     }
 
     [Fact]

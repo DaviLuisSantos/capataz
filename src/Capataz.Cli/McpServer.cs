@@ -270,6 +270,7 @@ public sealed class McpServer(
         var sessionId = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
         if (string.IsNullOrWhiteSpace(sessionId))
             sessionId = null;
+        var workspaceId = OptionalString(args, "workspaceId");
         var req = new CreateJobRequest(
             RepoPath: RequiredString(args, "repoPath"),
             Prompt: RequiredString(args, "prompt"),
@@ -292,6 +293,9 @@ public sealed class McpServer(
             ForceClaude: OptionalBool(args, "forceClaude"),
             Origin: new JobOrigin("mcp", _mcpClientName, sessionId),
             Kind: OptionalString(args, "kind"),
+            WorkspaceId: workspaceId,
+            // A project whose sessions are chats does not make a chat of a job.
+            Chat: workspaceId is null ? null : false,
             AdoptFolder: OptionalBool(args, "adoptFolder"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
