@@ -152,8 +152,8 @@ public class UiCapture
             foreach (var (name, picture, ready) in new[]
             {
                 ("abertura.mp4", "video", "video"),
-                // Edge blocks its PDF viewer inside the iframe with sandbox="", and the picture shows the icon of that. This
-                // only proves that the frame is there, not that the document can be read.
+                // Only proves that the frame is there: that the document opened is seen in the picture. The page is cut there
+                // because the emulated viewport gives the PDF reader the width of the window; a real window fits it.
                 ("relatorio.pdf", "pdf", "iframe"),
                 ("resumo.md", "markdown", ".file-text h1"), ("vendas.csv", "csv", ".file-text table"),
             })

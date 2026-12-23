@@ -19,7 +19,8 @@ function Media({ a, alone = false }: { a: Artifact; alone?: boolean }) {
   if (a.mime.startsWith('video/')) return <video controls preload="metadata" src={src} style={style} />;
   if (a.mime.startsWith('audio/')) return <audio controls preload="metadata" src={src} style={style} />;
   if (a.mime.startsWith('image/')) return <img src={src} alt={a.name} loading="lazy" style={style} />;
-  if (a.mime === 'application/pdf') return <iframe sandbox="" src={src} title={a.name} style={{ ...style, height: '60vh', border: 0 }} />;
+  // No sandbox attribute: with it Edge and Chrome refuse to open their PDF reader. The server sends the file with CSP "sandbox".
+  if (a.mime === 'application/pdf') return <iframe src={`${src}#toolbar=0&navpanes=0&view=FitH`} title={a.name} style={{ ...style, height: '60vh', border: 0 }} />;
   return null;
 }
 

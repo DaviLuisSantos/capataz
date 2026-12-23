@@ -93,5 +93,5 @@ As telas de anexos, da aba Prévia e da pasta sem git não precisam de servidor 
 `dotnet test tests/Capataz.Tests --filter UiCapture` sobe um servidor próprio (porta livre, dados temporários) por teste e grava
 `anexos-*`, `previa-*` e `pasta-sem-git-*` nos temas claro e escuro. Pede `ffmpeg` no PATH e o `wwwroot` atual (`npm run build`).
 As imagens mostram caminhos locais: sem `CAPATAZ_UI_OUT`, vão para `capataz-ui` na pasta temporária do sistema (`%TEMP%\capataz-ui`),
-não para `docs/ui`. Na prévia do PDF, o Edge bloqueia o leitor por causa do `sandbox=""` do iframe e a captura mostra o ícone de
-bloqueio: o teste só prova que o quadro existe, não que o documento abre.
+não para `docs/ui`. Na prévia do PDF, o teste só prova que o quadro existe: que o documento abriu se confere
+na imagem.
