@@ -47,7 +47,10 @@ public sealed class BranchMerger(GitClient git)
                 throw;
             }
             var kept = PutBack(repo, aside, merged: result.Status == MergeStatuses.Merged);
-            return kept.Length > 0 ? result with { Message = result.Message + kept } : result;
+            if (kept.Length == 0)
+                return result;
+            var message = result.Status == MergeStatuses.Merged ? result.Message : result.Message.Replace(" Nothing was changed.", "");
+            return result with { Message = message + kept };
         }
         finally
         {
@@ -64,8 +67,8 @@ public sealed class BranchMerger(GitClient git)
     }
 
     /// <summary>
-    /// Gives each file set aside its name again where the merge left that name free. Returns what to say of the others,
-    /// starting with a space; empty when there is nothing to say.
+    /// Gives each file or folder set aside its name again where the merge left that name free; a folder that git restored in
+    /// part gets the rest back. Returns what to say of the others, starting with a space; empty when there is nothing to say.
     /// </summary>
     private static string PutBack(string repo, IReadOnlyList<SetAside> aside, bool merged)
     {
@@ -78,7 +81,7 @@ public sealed class BranchMerger(GitClient git)
                     Move(Path.Combine(repo, other), Path.Combine(repo, name));
                 else if (merged && same)
                     File.Delete(Path.Combine(repo, other));
-                else
+                else if (merged || !Refill(Path.Combine(repo, other), Path.Combine(repo, name)))
                     kept.Add(other);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -86,7 +89,36 @@ public sealed class BranchMerger(GitClient git)
                 failed.Add($"{other} ({e.Message.TrimEnd('.')})");
             }
         return (kept.Count > 0 ? $" What was there was kept as {string.Join(", ", kept)}." : "")
-            + (failed.Count > 0 ? $" These files could not get their name back: {string.Join(", ", failed)}." : "");
+            + (failed.Count > 0 ? $" These could not get their name back: {string.Join(", ", failed)}." : "");
+    }
+
+    /// <summary>
+    /// Moves to <paramref name="to"/> what it does not have of the folder <paramref name="from"/>, and deletes what is the same
+    /// in both. True when nothing is left; false, too, when these are not two folders.
+    /// </summary>
+    private static bool Refill(string from, string to)
+    {
+        if (!IsFolder(from) || !IsFolder(to))
+            return false;
+        foreach (var entry in Directory.GetFileSystemEntries(from))
+        {
+            var target = Path.Combine(to, Path.GetFileName(entry));
+            if (!Path.Exists(target))
+                Move(entry, target);
+            else if (File.Exists(entry) && File.Exists(target) && new FileInfo(entry).Length == new FileInfo(target).Length
+                && File.ReadAllBytes(entry).AsSpan().SequenceEqual(File.ReadAllBytes(target)))
+                File.Delete(entry);
+            else
+                Refill(entry, target);
+        }
+        if (Directory.EnumerateFileSystemEntries(from).Any())
+            return false;
+        Directory.Delete(from);
+        return true;
+
+        // What a link leads to is not looked into.
+        static bool IsFolder(string path) =>
+            Directory.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
     }
 
     /// <summary>
@@ -100,6 +132,8 @@ public sealed class BranchMerger(GitClient git)
         List<SetAside> aside, CancellationToken ct)
     {
         var paths = written.ToList();
+        // What is kept must not take a name the merge writes: it would be replaced after all.
+        var taken = paths.SelectMany(WithParents).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var ignored = new List<string>();
         foreach (var path in paths.SelectMany(WithParents).Distinct(StringComparer.Ordinal))
             if (File.Exists(Path.Combine(repo, path))
@@ -110,9 +144,10 @@ public sealed class BranchMerger(GitClient git)
         if (locked.Count > 0)
             throw new LockedFilesException(locked);
 
+        // Without case, as the folder is found on Windows: "Novo.md" goes where "novo.md" is.
         foreach (var path in paths)
             if (Directory.Exists(Path.Combine(repo, path))
-                && (await git.RunCheckedAsync(repo, ["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path], ct)
+                && (await git.RunCheckedAsync(repo, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", $":(icase,literal){path}"], ct)
                     .ConfigureAwait(false)).Length > 0)
                 ignored.Add(path);
 
@@ -123,7 +158,7 @@ public sealed class BranchMerger(GitClient git)
             var extension = Path.GetExtension(name);
             var stem = name[..^extension.Length];
             var kept = $"{stem}.anterior{extension}";
-            for (var n = 2; Path.Exists(Path.Combine(repo, kept)); n++)
+            for (var n = 2; taken.Contains(kept) || Path.Exists(Path.Combine(repo, kept)); n++)
                 kept = $"{stem}.anterior-{n}{extension}";
             if (!CanMove(name, kept))
                 throw new LockedFilesException([name]);
