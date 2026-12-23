@@ -199,6 +199,7 @@ public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? 
 /// Time from the start of the accepted lead attempt until its first subtask could start: the first early start, or the
 /// moment the plan was accepted. Null for a plan that did not come from the lead.
 /// </param>
+/// <param name="WebResearch">True when the lead was given what a web research found; null when there was none.</param>
 public sealed record PlanCreated(
     int Attempt,
     Plan Plan,
@@ -207,7 +208,8 @@ public sealed record PlanCreated(
     string? CacheKey = null,
     string? ReusedFrom = null,
     IReadOnlyList<string>? EarlySubtasks = null,
-    long? FirstSubtaskMs = null);
+    long? FirstSubtaskMs = null,
+    bool? WebResearch = null);
 
 /// <summary>
 /// A root subtask of a plan still being streamed was started (see <c>Capataz:Lead:StreamPlan</c>).

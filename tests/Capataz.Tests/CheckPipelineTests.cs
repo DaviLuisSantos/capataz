@@ -45,18 +45,21 @@ public class CheckPipelineTests : IDisposable
             return answer(commit, stage);
         }
 
-        /// <summary>What the job wrote; null fails the reading of the changes.</summary>
+        /// <summary>What the job wrote, by path or, for one commit, by commit:path; null fails the reading of the changes.</summary>
         public Dictionary<string, string>? Written { get; init; }
 
         public string Base { get; init; } = "";
 
+        /// <summary>PDF and Office files of the base.</summary>
+        public int Documents { get; init; }
+
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
-            Task.FromResult(Written?.GetValueOrDefault(path));
+            Task.FromResult(Written?.GetValueOrDefault($"{commit}:{path}") ?? Written?.GetValueOrDefault(path));
 
         public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
-            Written is null ? throw new InvalidOperationException("no base commit") : Task.FromResult<IReadOnlyList<string>>([.. Written.Keys]);
+            Written is null ? throw new InvalidOperationException("no base commit") : Task.FromResult<IReadOnlyList<string>>([.. Written.Keys.Where(k => !k.Contains(':'))]);
 
-        public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText(Base, 0));
+        public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText(Base, 0, Documents));
     }
 
     internal static StageRun Exit(int code, string stdout = "", params string[] tail) =>
@@ -69,16 +72,16 @@ public class CheckPipelineTests : IDisposable
         new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options);
 
     internal static async Task<(CheckPipeline Pipeline, IEventStore Store)> NewPipelineAsync(
-        string folder, IStageSource source, IStageRunner runner)
+        string folder, IStageSource source, IStageRunner runner, CapatazOptions? options = null)
     {
+        var configured = Options.Create(options ?? new CapatazOptions());
         var paths = new DataPaths(folder);
         var factory = Database(paths);
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var pipeline = new CheckPipeline(new KindRegistry(), source, runner, Build.ArtifactCollector(paths, store), store,
-            Build.FactualAudit(store, paths, runner, workspaces: Build.SqliteWorkspaceStore(factory)),
-            Options.Create(new CapatazOptions()));
+            Build.FactualAudit(store, paths, runner, configured, Build.SqliteWorkspaceStore(factory)), configured);
         return (pipeline, store);
     }
 
@@ -167,6 +170,33 @@ public class CheckPipelineTests : IDisposable
         Assert.Contains("main.md:5: ", finding.Message);
         Assert.Contains("inventado@aurora.com", finding.Message);
         Assert.Equal(["check.started", "check.finished"], (await store.ReadJobAsync("job", 0, CancellationToken.None)).Select(e => e.Type));
+    }
+
+    [Theory]
+    [InlineData("cartao.jpg", 0, false, false)]
+    [InlineData("reuniao.m4a", 0, false, false)]
+    [InlineData("fonte.ttf", 0, false, true)]
+    [InlineData(null, 2, false, false)]
+    [InlineData(null, 0, true, false)]
+    // The research is on in the options, and the lead did none.
+    [InlineData(null, 0, false, true)]
+    public async Task A_contact_only_warns_when_a_source_was_not_read(string? attachment, int documents, bool researched, bool blocks)
+    {
+        var runner = new FakeRunner((_, _) => Exit(0)) { Documents = documents, Written = new() { ["main.md"] = "oi@aurora.com" } };
+        var options = new CapatazOptions { Lead = new LeadOptions { WebResearch = true } };
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(CheckStage.Facts), runner, options);
+        var workspaces = Build.SqliteWorkspaceStore(Database(new DataPaths(_data.Path)));
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Aurora"))).Workspace.Id;
+        if (attachment is not null)
+            await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate("file", attachment, $"1_{attachment}"));
+        await store.AppendAsync("job", JobEventTypes.PlanCreated, new PlanCreated(1, new Plan([]), [], [], WebResearch: researched ? true : null),
+            new EventScope("job", null), CancellationToken.None);
+        var job = Job(_data.Path, "document") with { Prompt = "Pesquise na web e escreva", WorkspaceId = workspace };
+
+        var run = await pipeline.RunAsync("job", job, "integration", "c1", CancellationToken.None);
+
+        Assert.Equal(!blocks, run.Passed);
+        Assert.Contains("oi@aurora.com", Assert.Single(Assert.Single(run.Stages).Findings).Message);
     }
 
     [Theory]

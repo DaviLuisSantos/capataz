@@ -19,7 +19,8 @@ internal static partial class DeliveredText
             ".md" or ".markdown" => Markdown(text),
             ".html" or ".htm" or ".svg" => Html(text),
             ".typ" => new TypstText(text).Read(),
-            ".json" => SchemaKey().Replace(text, Blank),
+            ".json" => Cells(SchemaKey().Replace(text, Blank), ',', escapes: true),
+            ".csv" => Cells(text, Delimiter(text), escapes: false),
             _ => text,
         };
         return Plain(text);
@@ -32,11 +33,74 @@ internal static partial class DeliveredText
     private static string Markdown(string text)
     {
         // A Marp header or footer is printed on every page; the rest of the front matter is not.
-        text = FrontMatter().Replace(text, m => string.Join('\n', m.Value.Split('\n').Select(l => PrintedField().IsMatch(l) ? l : "")), 1);
+        text = FrontMatter().Replace(text, m => Printed(m.Value), 1);
         text = StyleFence().Replace(text, Blank);
+        // Marp also takes them in a comment, for one page or from it on.
+        text = HtmlComment().Replace(text, m => Gap + Printed(m.Value[4..^3]) + Gap);
         text = Html(text);
         text = ImageText().Replace(text, "!" + Gap);
         return ListNumber().Replace(text, "$1" + Gap);
+    }
+
+    /// <summary>The header and the footer of a block of YAML, with the lines each one takes; the other lines are left empty.</summary>
+    private static string Printed(string yaml)
+    {
+        var lines = yaml.Split('\n');
+        int? owner = null;
+        var printed = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim(' ', '\t');
+            if (line.Length == 0)
+                continue;
+            // What comes after the mark that opens a comment is at its margin.
+            var indent = i == 0 ? 0 : lines[i].Length - lines[i].TrimStart(' ', '\t').Length;
+            if (owner is null || indent <= owner)
+            {
+                owner = indent;
+                printed = PrintedField().IsMatch(line);
+                line = PrintedField().Replace(line, Gap.ToString());
+            }
+            lines[i] = printed ? line : "";
+        }
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>What separates the cells of a table: the mark its first line has the most; a <see cref="Gap"/> when it has none.</summary>
+    private static char Delimiter(string text)
+    {
+        var first = Quoted().Replace(text.TrimStart('\n').Split('\n')[0], "");
+        return new[] { Gap, ',', ';', '\t', '|' }.MaxBy(mark => first.Count(c => c == mark));
+    }
+
+    /// <summary>Puts a <see cref="Gap"/> in the place of each separator that is not inside quotes.</summary>
+    /// <param name="escapes">Whether a quote inside a text comes after a backslash, as in JSON, or is doubled.</param>
+    private static string Cells(string text, char separator, bool escapes)
+    {
+        var cells = text.ToCharArray();
+        var quoted = false;
+        var start = true;
+        for (var i = 0; i < cells.Length; i++)
+        {
+            var c = cells[i];
+            if (quoted)
+            {
+                if (escapes && c == '\\')
+                    i++;
+                else if (c == '"')
+                    quoted = false;
+            }
+            else if (c == '"' && (escapes || start || cells[i - 1] == '"'))
+            {
+                quoted = true;
+            }
+            else if (c == separator)
+            {
+                cells[i] = Gap;
+            }
+            start = !quoted && (c == separator || c == '\n' || (start && c == ' '));
+        }
+        return new string(cells);
     }
 
     private static string Html(string text)
@@ -61,7 +125,7 @@ internal static partial class DeliveredText
     [GeneratedRegex(@"\A---[ \t]*\n.*?\n---[ \t]*(?=\n|\z)", RegexOptions.Singleline, Timeout)]
     private static partial Regex FrontMatter();
 
-    [GeneratedRegex(@"^(?:header|footer)[ \t]*:", RegexOptions.IgnoreCase, Timeout)]
+    [GeneratedRegex(@"^_?(?:header|footer)[ \t]*:", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex PrintedField();
 
     [GeneratedRegex(@"^[ \t]*(?<fence>`{3,}|~{3,})[ \t]*(?:css|scss|sass|less)\b.*?^[ \t]*\k<fence>",
@@ -86,6 +150,9 @@ internal static partial class DeliveredText
 
     [GeneratedRegex(@"\b(?:href|src)\s*=\s*(?:""(?<url>[^""]*)""|'(?<url>[^']*)')", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex Address();
+
+    [GeneratedRegex(@"""[^""]*""", RegexOptions.None, Timeout)]
+    private static partial Regex Quoted();
 
     [GeneratedRegex(@"""\$(?:schema|id|ref)""\s*:\s*""[^""]*""", RegexOptions.None, Timeout)]
     private static partial Regex SchemaKey();

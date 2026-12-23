@@ -176,8 +176,8 @@ internal static partial class FactExtractor
         var host = url.Split('/', '?', ':')[0];
         if (NamespaceHosts.Contains(host) || host.StartsWith("schemas.", StringComparison.Ordinal) || NamespacePath().IsMatch(url))
             return null;
-        // The address of a chat is a phone number.
-        return host is "wa.me" or "api.whatsapp.com" && Digits(url) is { Length: >= 8 } phone
+        // The address of a chat is a phone number; the message it opens with is not part of it.
+        return ChatNumber().Match(Uri.UnescapeDataString(url)) is { Success: true } chat && Digits(chat.Groups["number"].Value) is { Length: >= 8 } phone
             ? new Fact(FactKind.Phone, shown, match.Index, [phone])
             : new Fact(FactKind.Url, shown, match.Index, [url]);
     }
@@ -190,9 +190,20 @@ internal static partial class FactExtractor
         // "2019-2020" is a period, and an ISSN has the form of a local number.
         if (IsYear(digits[^8..^4]) && IsYear(digits[^4..]) && !match.Value.Contains('(') && !match.Value.Contains('+'))
             return null;
-        if (text[..match.Index].TrimEnd(' ', ':').EndsWith("ISSN", StringComparison.OrdinalIgnoreCase))
+        // With no area code it has the form of a range, of an order number, of an ISSN: only what is around it says it is a phone.
+        if (LocalNumber().IsMatch(match.Value) && !HasPhoneCue(text, match))
             return null;
         return new Fact(FactKind.Phone, match.Value.Trim(), match.Index, [digits]);
+    }
+
+    private static bool HasPhoneCue(string text, Match match)
+    {
+        const int Before = 40, After = 15;
+        var start = Math.Max(text.LastIndexOf('\n', Math.Max(match.Index - 1, 0)) + 1, match.Index - Before);
+        var end = match.Index + match.Length;
+        var line = text.IndexOf('\n', end);
+        return PhoneCue().IsMatch(text[Math.Min(start, match.Index)..match.Index])
+            || PhoneCue().IsMatch(text[end..Math.Min(line < 0 ? text.Length : line, end + After)]);
     }
 
     private static Fact? ReadNumber(Match match, string text)
@@ -224,7 +235,7 @@ internal static partial class FactExtractor
 
     // ---- also used to read the sources ----
 
-    [GeneratedRegex(@"(?<!\w)(?:https?://|www\.)[^\s<>""'`|\\^{}\[\]()\u0001]+", Loose, Timeout)]
+    [GeneratedRegex(@"(?<!\w)(?:https?://|www\.)[^\s<>""'`|\\^{}\[\]()\u0001,;/?#]+(?:[/?#][^\s<>""'`|\\^{}\[\]()\u0001]*)?", Loose, Timeout)]
     internal static partial Regex UrlPattern();
 
     [GeneratedRegex(@"(?<![\w.%+-])[\w.%+-]{1,64}@(?:[\w-]+\.)+[a-z]{2,}(?![\w-])", Loose, Timeout)]
@@ -253,14 +264,18 @@ internal static partial class FactExtractor
     internal static partial Regex ClockTime();
 
     [GeneratedRegex(@"(?<![\w.,/+(-])(?:"
-        + @"\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,5}){1,4}"
-        + @"|\(0?\d{2,3}\)[ .-]?(?:9[ .-]?)?\d{3,5}[ .-]?\d{4}"
-        + @"|0[38]00[ .-]?\d{3}[ .-]?\d{3,4}"
-        + @"|(?:0?\d{2}[ .-])?(?:9[ .]?)?\d{4}-\d{4}"
-        + @"|\d{3}[.-]\d{3}[.-]\d{4}"
-        + @"|(?<=\b(?:tel|fone|telefone|phone|whatsapp|celular|cel)[.:]{0,2} {0,2})\d[\d .()-]{6,}\d"
+        + @"\+\d{1,3}[ .‐‑–-]?\(?\d{1,4}\)?(?:[ .‐‑–-]?\d{2,5}){1,4}"
+        + @"|\(0?\d{2,3}\)[ .‐‑–-]?(?:9[ .‐‑–-]?)?\d{3,5}[ .‐‑–-]?\d{4}"
+        + @"|0[38]00[ .‐‑–-]?\d{3}[ .‐‑–-]?\d{3,4}"
+        + @"|0?[1-9]\d[ .‐‑–-]9[ .]?\d{4}[ .]\d{4}"
+        + @"|(?:0?\d{2}[ .‐‑–-])?(?:9[ .]?)?\d{4}[‐‑–-]\d{4}"
+        + @"|\d{3}[.‐‑–-]\d{3}[.‐‑–-]\d{4}"
+        + @"|(?<=\b(?:tel|fone|telefone|phone|whatsapp|celular|cel)[.:]{0,2} {0,2})\d[\d .()‐‑–-]{6,}\d"
         + @")(?![\w/-]|[.,]\d)", Loose, Timeout)]
     internal static partial Regex PhonePattern();
+
+    [GeneratedRegex(@"^(?:9[ .]?)?\d{4}[‐‑–-]\d{4}$", RegexOptions.None, Timeout)]
+    internal static partial Regex LocalNumber();
 
     [GeneratedRegex(@"(?<![\w.,/#])(?:(?<currency>R\$|US\$|\$|€|£|\bUSD|\bBRL|\bEUR)\s?)?(?<![\w.,/#])(?<num>\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
         + @"(?:(?:\s?(?<scale>mil|milh(?:ão|ões|ao|oes)|bilh(?:ão|ões|ao|oes)|thousand|million|billion|mi|bi)|(?<scale>(?-i:[kKM])))(?!\w))?"
@@ -271,9 +286,15 @@ internal static partial class FactExtractor
     // ---- only to audit ----
 
     // With no scheme only the endings of real sites, in lower case: "ASP.NET" and "socket.io" are names of products.
-    [GeneratedRegex(@"(?<![\w@/.-])(?:[a-z0-9][a-z0-9-]*\.)+(?:(?:com|org|edu|gov)(?:\.[a-z]{2})?|net\.[a-z]{2}|[a-z]{2,5}\.br)(?![\w-])"
+    [GeneratedRegex(@"(?<![\w@/.-])(?:[a-z0-9][a-z0-9-]*\.)+(?:(?:com|org|edu|gov)(?:\.[a-z]{2})?|net\.[a-z]{2}|[a-z]{2,5}\.br)(?![\w-]|\.\w)"
         + @"(?:/[^\s<>""'`|\\^{}\[\]()\u0001]*)?", RegexOptions.None, Timeout)]
     private static partial Regex DomainPattern();
+
+    [GeneratedRegex(@"^(?:wa\.me/|(?:api|web)\.whatsapp\.com/[^?]*\?(?:[^&]*&)*?phone=)(?<number>[+\d][\d ().-]*)", RegexOptions.None, Timeout)]
+    private static partial Regex ChatNumber();
+
+    [GeneratedRegex(@"\b(?:tel|fones?|telefones?|celular|cel|whats(?:app)?|zap|lig(?:ue|ar)|contatos?|phones?|call|mobile)\b", Loose, Timeout)]
+    private static partial Regex PhoneCue();
 
     [GeneratedRegex(@"^w3\.org/(?:\d{4}|ns)/", RegexOptions.None, Timeout)]
     private static partial Regex NamespacePath();
@@ -281,14 +302,18 @@ internal static partial class FactExtractor
     [GeneratedRegex(@"^\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?$", RegexOptions.None, Timeout)]
     private static partial Regex Grouped();
 
+    private const string MenuItem = @"(?:[ \t]+(?:Table|Image|Picture|Link|Chart|Row|Column|Comment|Page|Break|Symbol|Shape|File|Video|Tabela|Imagem|Gráfico"
+        + @"|Linha|Coluna|Comentário|Página|Quebra|Símbolo|Forma|Arquivo|Vídeo)(?:[ \t]+\p{Lu}\w*)*)?";
+
     // "todo" is a Portuguese word, also in capitals: TODO is a marker only alone in its place, before a mark, or before a verb.
     [GeneratedRegex(@"(?<=^[ \t>*#|_\u0001-]*|\|[ \t]*)(?<alone>\bTODO\b)(?=[ \t*_.…\u0001]*(?:$|\|))"
         + @"|(?<!\p{Lu}[ \t])\bTODO(?:\([^()\n]*\))?[ \t]*:"
         + @"|\[[ \t]*TODO\b[^\]\n]*\](?!\()"
         + @"|\bTODO[ \t]+(?:add|write|fill|insert|check|review|update|confirm|replace|complete|preencher|inserir|completar|revisar|confirmar|adicionar|escrever|incluir|definir)\b"
-        + @"|\bTB[DC]\b"
+        + @"|\bTBD\b"
         + @"|\b[Ll][Oo][Rr][Ee][Mm][ \t]+[Ii][Pp][Ss][Uu][Mm]\b"
-        + @"|\[[ \t]*(?i:inserir|insira|insert)\b[^\]\n]*\](?!\()", RegexOptions.Multiline, Timeout)]
+        // "[Inserir]" and "[Insert Table]" are buttons of a program.
+        + @"|\[[ \t]*(?i:inserir|insira|insert)\b(?!" + MenuItem + @"[ \t]*\])[^\]\n]*[^\]\s][^\]\n]*\](?!\()", RegexOptions.Multiline, Timeout)]
     private static partial Regex DraftPattern();
 
     [GeneratedRegex(@"\b(?:DOING|DONE|IN PROGRESS|Doing|Done|In progress)\b", RegexOptions.None, Timeout)]

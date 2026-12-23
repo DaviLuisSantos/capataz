@@ -73,15 +73,18 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
         var given = new List<string> { JobPrompts.WithIssues(job).Prompt };
         var unread = new List<string>();
 
-        given.AddRange((await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false))
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        given.AddRange(events
             .Where(e => e.Type == JobEventTypes.SubtaskSteered)
             .Select(e => e.GetPayload<SubtaskSteered>().Text));
 
         // Whole: what was cut from the context of the worker was still said by somebody.
         if (await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, int.MaxValue, ct).ConfigureAwait(false) is { } conversation)
             given.Add(conversation.Text);
+        var request = given.ToList();
 
-        if (options.Value.Lead.WebResearch && GeminiWebResearcher.NeedsExternalResearch(job.Prompt))
+        // What it found went to the lead and is not kept.
+        if (events.Any(e => e.Type == JobEventTypes.PlanCreated && e.GetPayload<PlanCreated>().WebResearch == true))
             unread.Add("the web research of the lead");
 
         if (!string.IsNullOrWhiteSpace(job.WorkspaceId)
@@ -93,11 +96,10 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
                 given.Add(text);
             if (context.InstructionsTruncated || context.Items.Any(i => i.Truncated || i.Overflow))
                 unread.Add("part of the attachments, for their size");
-            // A worker can open a PDF; this check cannot.
-            var pdfs = workspace.ContextItems
-                .Where(i => i.Kind == WorkspaceContextKinds.File && i.Value.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-                .Select(i => i.Label);
-            unread.AddRange(pdfs.Select(label => $"the attachment {label}"));
+            // A worker can open a PDF, see a business card or hear a recording; this check cannot.
+            unread.AddRange(workspace.ContextItems
+                .Where(i => i.Kind == WorkspaceContextKinds.File && MayHoldText(i.Value))
+                .Select(i => $"the attachment {i.Label}"));
         }
 
         var repository = await runner.ReadTextsAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
@@ -105,6 +107,13 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
         if (repository.LeftOut > 0)
             unread.Add($"{repository.LeftOut} text file(s) of the repository, for their size");
 
-        return new FactCorpus(given, unread.Count == 0 ? null : string.Join("; ", unread));
+        // Not the images: a logo is in nearly every repository, and nothing would block.
+        if (repository.Documents > 0)
+            unread.Add($"{repository.Documents} PDF or Office file(s) of the repository");
+
+        return new FactCorpus(given, unread.Count == 0 ? null : string.Join("; ", unread)) { Request = request };
     }
+
+    private static bool MayHoldText(string name) => VerifierStageRunner.IsDocument(name)
+        || (WorkspaceFileStore.IsBinaryName(name) && Path.GetExtension(name).ToLowerInvariant() is not (".ttf" or ".otf" or ".woff2"));
 }

@@ -20,10 +20,18 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
     private static readonly HashSet<string> NoText = new(StringComparer.OrdinalIgnoreCase)
     {
         ".ico", ".bmp", ".tif", ".tiff", ".avif", ".psd", ".ai", ".eps", ".woff", ".eot", ".zip", ".gz", ".7z", ".rar", ".tar", ".jar",
-        ".exe", ".dll", ".so", ".bin", ".db", ".sqlite", ".mov", ".avi", ".mkv", ".flac", ".docx", ".xlsx", ".pptx", ".lock", ".map",
+        ".exe", ".dll", ".so", ".bin", ".db", ".sqlite", ".mov", ".avi", ".mkv", ".flac", ".lock", ".map",
+    };
+
+    private static readonly HashSet<string> Documents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
     };
 
     private readonly GitClient _git = new();
+
+    /// <summary>Whether the file is a document whose text only a worker can read.</summary>
+    internal static bool IsDocument(string path) => Documents.Contains(Path.GetExtension(path));
 
     public async Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
         Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
@@ -95,9 +103,12 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
     {
         // "<mode> blob <object> <size>\t<path>"
         var tree = await _git.RunCheckedAsync(repo, ["ls-tree", "-r", "-l", "-z", commit], ct).ConfigureAwait(false);
-        var files = tree.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+        var entries = tree.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Select(entry => entry.Split('\t', 2))
-            .Where(entry => entry.Length == 2 && !NoText.Contains(Path.GetExtension(entry[1])) && !WorkspaceFileStore.IsBinaryName(entry[1]))
+            .Where(entry => entry.Length == 2)
+            .ToLookup(entry => IsDocument(entry[1]));
+        var files = entries[false]
+            .Where(entry => !NoText.Contains(Path.GetExtension(entry[1])) && !WorkspaceFileStore.IsBinaryName(entry[1]))
             .Select(entry => (Path: entry[1], Fields: entry[0].Split(' ', StringSplitOptions.RemoveEmptyEntries)))
             .Where(file => file.Fields is [_, "blob", _, _])
             .Select(file => (file.Path, Size: long.Parse(file.Fields[3], CultureInfo.InvariantCulture)))
@@ -124,7 +135,7 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
                 throw new GitException($"git grep {commit} failed ({found.ExitCode}): {found.StdErr.Trim()}");
             text.Append(found.StdOut);
         }
-        return new CommitText(text.ToString(), files.Count - wanted.Count);
+        return new CommitText(text.ToString(), files.Count - wanted.Count, entries[true].Count());
     }
 
 

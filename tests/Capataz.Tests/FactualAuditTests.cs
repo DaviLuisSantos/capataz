@@ -9,8 +9,8 @@ namespace Capataz.Tests;
 public class FactualAuditTests
 {
     private static IReadOnlyList<CheckFinding> Audit(string text, string given = "", string path = "main.md", string? unread = null,
-        FactualAuditOptions? options = null) =>
-        FactualAudit.Run([new AuditedText(path, text)], new FactCorpus([given], unread), options ?? new FactualAuditOptions());
+        FactualAuditOptions? options = null, string request = "") =>
+        FactualAudit.Run([new AuditedText(path, text)], new FactCorpus([given, request], unread) { Request = [request] }, options ?? new FactualAuditOptions());
 
     [Theory]
     [InlineData("Escreva para contato@padariaaurora.com.br")]
@@ -23,6 +23,12 @@ public class FactualAuditTests
     [InlineData("WhatsApp: 11912345678")]
     [InlineData("[fale](https://wa.me/5511912345678)")]
     [InlineData("Ligue 0800 123 4567")]
+    [InlineData("Fale: 11 91234 5678")]
+    [InlineData("Fale: (11) 91234–5678")]
+    [InlineData("Telefone: 3456-7890")]
+    [InlineData("[fale](https://api.whatsapp.com/send?text=Oi%20tudo&phone=5511912345678)")]
+    [InlineData("---\nmarp: true\nfooter: |\n  Fale\n  oi@padaria.com\nstyle: |\n  a { width: 40% }\n---\n# Oi")]
+    [InlineData("# Oi\n\n<!-- _header: x -->\n<!-- footer: oi@padaria.com -->")]
     [InlineData("---\nmarp: true\nfooter: oi@padaria.com\n---\n# Padaria")]
     public void An_invented_contact_blocks(string text)
     {
@@ -36,12 +42,20 @@ public class FactualAuditTests
     [InlineData("Escreva para Contato@Aurora.com", "o e-mail é contato@aurora.com.")]
     [InlineData("https://www.aurora.com/menu/", "site: http://aurora.com/menu")]
     [InlineData("aurora.com", "veja https://aurora.com/menu")]
+    [InlineData("https://wa.me/5511912345678?text=Oi%20tudo%2010", "use https://wa.me/5511912345678?text=Oi%20tudo%2010")]
+    [InlineData("https://api.whatsapp.com/send?phone=%2B5511912345678&text=Oi%2010", "whatsapp 11 91234-5678")]
+    [InlineData("https://wa.me/message/ABC123456789", "https://wa.me/message/ABC123456789")]
+    [InlineData("(11) 91234-5678 e (21) 98765-4321", "fones 11 91234 5678 21 98765 4321")]
+    [InlineData("Ligue 3456-7890 ou 4567-8901", "3456-7890 4567-8901")]
+    [InlineData("Contato: consumo de 1500-2500 kcal", "de 1500 a 2500 kcal")]
+    [InlineData("veja https://aurora.com e 45%", "Ana,https://aurora.com,45%")]
     [InlineData("(11) 91234-5678", "fone 11912345678")]
     [InlineData("+55 11 91234-5678", "fone (11) 91234.5678")]
     [InlineData("https://wa.me/5511912345678", "whatsapp (11) 91234-5678")]
     [InlineData("Total de R$ 1.234,56", "total: 1,234.56")]
     [InlineData("Total de R$ 2,5 milhões", "2.500.000 de receita")]
     [InlineData("Subiu 45%", "0,45 de alta")]
+    [InlineData("Custou US$ 0.4106", "custo: US$ 0,4106")]
     [InlineData("Foram 15.000 alunos", "alunos;ano\n15000;2024")]
     [InlineData("Foram 15.000 alunos", "2024,15000,3")]
     [InlineData("Dia 12 de março de 2026", "prazo 12/03/2026")]
@@ -57,6 +71,8 @@ public class FactualAuditTests
     [InlineData("https://aurora.com/loja", "https://aurora.com")]
     [InlineData("aurora.com", "contato@aurora.com")]
     [InlineData("(21) 3456-7890", "3456-7890")]
+    [InlineData("(55) 3456-7890", "(11) 3456-7890")]
+    [InlineData("https://wa.me/5511912345678", "https://wa.me/5511900000000?text=5511912345")]
     public void A_contact_made_from_a_given_one_still_blocks(string text, string given) =>
         Assert.Equal("blocking", Assert.Single(Audit(text, given)).Severity);
 
@@ -77,8 +93,24 @@ public class FactualAuditTests
     [InlineData("[ir](#contato) [parte](partes/a.md) ![w:40% bg right:60%](img/a.png) http://localhost:3000/x")]
     [InlineData("---\nmarp: true\nsize: 16:9\nurl: https://x.com\n---\n<!-- _class: a 40% -->\n<style>a{width:80%;src:url(https://fonts.com/a)}</style>")]
     [InlineData("<div style=\"width: 45%\">Oi</div>\n\n```css\na { width: 45%; background: url(https://x.com/a.png) }\n```")]
+    [InlineData("Machado (1822-1889), páginas 1234-1450, ISSN 1234-5678, Pedido 1234-5678, 1500-2500 kcal")]
+    [InlineData("O pacote java.com.sun.Test e o app.com.exemplo")]
     [InlineData("Feito com ASP.NET, socket.io e Node.js; pacote @marp-team/marp-cli@4.5.1, git@github.com:a/b.git")]
     public void What_only_looks_like_a_fact_is_left_alone(string text) => Assert.Empty(Audit(text));
+
+    [Theory]
+    [InlineData("a.csv", "nome,site,alta\nAna,https://aurora.com,45%\n\"Bia, a \"\"boa\"\"\",(11) 91234-5678,15000")]
+    [InlineData("a.csv", "nome;site;alta\nAna;https://aurora.com;45%\nBia;(11) 91234-5678;15000")]
+    [InlineData("a.json", "[\"https://aurora.com\",45,\"45%\",\"(11) 91234-5678, \\\"oi\\\"\",15000,15000]")]
+    public void Each_cell_is_read_on_its_own(string path, string text)
+    {
+        Assert.Empty(Audit(text, "https://aurora.com 45% (11) 91234-5678 15000", path));
+
+        var unknown = Audit(text, path: path);
+        Assert.Equal(2, unknown.Count(f => f.Severity == "blocking"));
+        Assert.Contains(unknown, f => f.Message.Contains("\"https://aurora.com\""));
+        Assert.Contains(unknown, f => f.Severity == "warning" && f.Message.Contains("\"15000"));
+    }
 
     [Fact]
     public void Typst_code_is_not_read_and_its_content_is()
@@ -121,7 +153,22 @@ public class FactualAuditTests
     [InlineData("| TODO | DOING | DONE |", "")]
     [InlineData("## TODO: comprar pão", "a seção se chama \"TODO: comprar pão\"")]
     [InlineData("[inserir](https://aurora.com)", "https://aurora.com")]
+    [InlineData("Clique em [Inserir] e depois em [Insert Table]. TBC é tuberculose.", "")]
     public void A_word_or_a_given_text_is_no_draft_marker(string text, string given) => Assert.Empty(Audit(text, given));
+
+    [Theory]
+    [InlineData("O estado TBD vem antes", "Documente o fluxo TBD do time", true)]
+    [InlineData("Nome: [inserir nome]", "Um modelo de contrato com campos [inserir ...]", true)]
+    [InlineData("Lorem ipsum dolor", "Explique de onde vem o lorem ipsum", true)]
+    [InlineData("O estado TBD vem antes", "Escreva o relatório e não deixe nenhum TBD", false)]
+    [InlineData("Lorem ipsum dolor", "Documente o fluxo TBD do time", false)]
+    [InlineData("TODO: concluir", "TODO O TIME participa", false)]
+    public void A_marker_the_request_is_about_is_no_gap(string text, string request, bool allowed)
+    {
+        Assert.Equal(allowed, Audit(text, request: request).Count == 0);
+        // The repository having one says nothing about this delivery.
+        Assert.NotEmpty(Audit(text, given: request));
+    }
 
     [Fact]
     public void Sources_that_were_not_read_and_the_options_decide_what_blocks()
@@ -176,6 +223,8 @@ public class FactualAuditTests
         File.WriteAllText(Path.Combine(repo.Path, "ação [1].md"), "fale: oi@aurora.com\n");
         File.WriteAllBytes(Path.Combine(repo.Path, "dados"), [0, 1, 2, 0]);
         File.WriteAllText(Path.Combine(repo.Path, "grande.csv"), new string('1', 600_000));
+        File.WriteAllText(Path.Combine(repo.Path, "contrato.PDF"), "x");
+        File.WriteAllText(Path.Combine(repo.Path, "logo.png"), "x");
         var first = await CommitAsync();
         File.WriteAllText(Path.Combine(repo.Path, "café.md"), "novo\n");
         File.Delete(Path.Combine(repo.Path, "grande.csv"));
@@ -185,7 +234,7 @@ public class FactualAuditTests
 
         Assert.Contains("fale: oi@aurora.com\n", texts.Text);
         Assert.Contains("# Test repo", texts.Text);
-        Assert.Equal(1, texts.LeftOut);
+        Assert.Equal((1, 1), (texts.LeftOut, texts.Documents));
         Assert.Equal(["café.md"], await runner.ChangedFilesAsync(repo.Path, first, second, default));
     }
 }

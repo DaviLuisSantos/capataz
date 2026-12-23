@@ -10,7 +10,11 @@ public sealed record AuditedText(string Path, string Content);
 /// Sources that exist and are not in <paramref name="Texts"/>; null when there are none. While there are, an unknown fact may come
 /// from them, so it never blocks.
 /// </param>
-public sealed record FactCorpus(IReadOnlyList<string> Texts, string? Unread = null);
+public sealed record FactCorpus(IReadOnlyList<string> Texts, string? Unread = null)
+{
+    /// <summary>What people asked for, also part of <see cref="Texts"/>: a draft marker that is its subject is not a gap.</summary>
+    public IReadOnlyList<string> Request { get; init; } = [];
+}
 
 /// <summary>
 /// Looks in the texts of a delivery for facts nobody gave (contacts, dates, figures) and for draft markers. It compares values,
@@ -51,13 +55,14 @@ public static class FactualAudit
         if (corpus.Unread is not null && contacts == "blocking")
             contacts = "warning";
 
+        var subjects = DraftSubjects.Of(corpus.Request);
         var findings = new List<CheckFinding>();
         foreach (var text in texts)
         {
             var content = DeliveredText.Of(text.Path, text.Content);
             var lines = new LineIndex(content);
             findings.AddRange(FactExtractor.DraftMarkers(content)
-                .Where(m => !known.HasLine(lines.TextAt(m.Index)))
+                .Where(m => !subjects.Contains(DraftSubjects.KindOf(m.Text)) && !known.HasLine(lines.TextAt(m.Index)))
                 .GroupBy(m => m.Text, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new CheckFinding("blocking", DraftRule,
                     $"{Where(text.Path, lines, g.Select(m => m.Index))}: \"{g.Key}\" is a draft marker. Write the final text, or leave the passage out.",

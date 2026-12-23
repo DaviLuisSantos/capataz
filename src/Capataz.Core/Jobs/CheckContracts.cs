@@ -32,7 +32,8 @@ public interface IStageRunner
 }
 
 /// <param name="LeftOut">Text files too large to be in <paramref name="Text"/>.</param>
-public sealed record CommitText(string Text, int LeftOut);
+/// <param name="Documents">Files that hold text in a format nothing here reads: PDF and Office.</param>
+public sealed record CommitText(string Text, int LeftOut, int Documents = 0);
 
 /// <summary><paramref name="Passed"/>: no blocking stage failed.</summary>
 public sealed record CheckRun(bool Passed, bool Cancelled, IReadOnlyList<CheckFinished> Stages);

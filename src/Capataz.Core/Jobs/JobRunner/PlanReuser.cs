@@ -35,7 +35,7 @@ internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptio
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
-                new PlanCreated(1, valid, validation.AddedDependencies, [], key, sourceJob)).ConfigureAwait(false);
+                new PlanCreated(1, valid, validation.AddedDependencies, [], key, sourceJob, WebResearch: source.WebResearch)).ConfigureAwait(false);
             return valid;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

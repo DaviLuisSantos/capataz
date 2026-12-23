@@ -743,6 +743,11 @@ public sealed class GeminiIntegrationTests
         Assert.Empty(gemini.Calls);
     }
 
+    private sealed class FoundResearch : IWebResearcher
+    {
+        public Task<string?> ResearchAsync(string prompt, CancellationToken ct) => Task.FromResult<string?>("notes");
+    }
+
     [Fact]
     public async Task JobRunner_falls_back_to_codex_when_gemini_lead_is_unavailable()
     {
@@ -752,6 +757,7 @@ public sealed class GeminiIntegrationTests
         h.Options.Lead.ReusePlans = false;
         h.Options.Lead.Provider = "gemini";
         h.Options.Lead.Fallback = "codex";
+        h.Options.Lead.WebResearch = true;
 
         var unavailableGeminiLead = new GeminiLead(
             Build.GeminiClient(Options.Create(h.Options), environment: _ => null),
@@ -767,12 +773,14 @@ public sealed class GeminiIntegrationTests
             new JobIntegrator(h.Worktrees, h.Paths, h.Store),
             new JobVerifier(new Verifier(h.Worktrees), h.Worktrees, h.Store, options, h.Paths),
             h.Repair, h.Worktrees, h.Paths, h.Guard,
-            fallbackLead: fallbackCodexLead);
+            fallbackLead: fallbackCodexLead, webResearcher: new FoundResearch());
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
 
-        var state = JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow);
-        Assert.Equal(JobStatus.Planned, state.Status);
+        var events = await h.Store.ReadJobAsync(jobId);
+        Assert.Equal(JobStatus.Planned, JobProjection.Fold(events, DateTimeOffset.UtcNow).Status);
         Assert.Single(fallbackCodexLead.Requests);
+        // The factual audit has to know that a source was used and not kept.
+        Assert.True(Assert.Single(events, e => e.Type == JobEventTypes.PlanCreated).GetPayload<PlanCreated>().WebResearch);
     }
 }

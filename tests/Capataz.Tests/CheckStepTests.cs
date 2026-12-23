@@ -29,10 +29,10 @@ public class CheckStepTests : IDisposable
 
     private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
         Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null,
-        Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null)
+        Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null, CheckStage? stage = null, Dictionary<string, string>? written = null)
     {
-        var runner = new FakeRunner((commit, _) => answer(commit));
-        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
+        var runner = new FakeRunner((commit, _) => answer(commit)) { Written = written };
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(stage ?? Geometry), runner);
         var requests = new List<RepairRequest>();
         var step = new CheckStep(pipeline, new BranchRepairs(
             (request, _) =>
@@ -72,6 +72,21 @@ public class CheckStepTests : IDisposable
         Assert.Equal(["canvas_overflow"], request.PromoteWarnings);
         Assert.Equal(["[overlap] .a @ 3.2s: boxes overlap"], request.FailureOutputTail);
         Assert.Equal(["geometry", "geometry"], runner.Ran);
+    }
+
+    /// <summary>It has no command, so the engine can neither verify an attempt nor compare two of them: this step does, by auditing again.</summary>
+    [Fact]
+    public async Task An_invented_fact_goes_to_a_repair_with_no_command_and_the_audit_runs_again()
+    {
+        var (result, requests, _) = await RunAsync(_ => Exit(0), stage: CheckStage.Facts,
+            written: new() { ["main.md"] = "sem contato", ["c1:main.md"] = "oi@aurora.com", ["fix1:main.md"] = "ola@aurora.com" });
+
+        Assert.Equal("fix2", result.Commit);
+        Assert.Equal(2, requests.Count);
+        Assert.All(requests, r => Assert.Equal((RepairKind.CheckFindings, "", null), (r.Kind, r.VerifyCommand, r.FailedCheck)));
+        Assert.Contains("oi@aurora.com", Assert.Single(requests[0].FailureOutputTail));
+        Assert.Contains("ola@aurora.com", Assert.Single(requests[1].FailureOutputTail));
+        Assert.True(Assert.Single(result.Stages!).Passed);
     }
 
     [Fact]

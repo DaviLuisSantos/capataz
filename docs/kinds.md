@@ -71,15 +71,20 @@ Any other extension only has to have content.
 
 - **Audited**: in `general`, the outputs the job added or changed. In `document`, the text files it added or changed (`.md`, `.typ`, `.txt`, `.csv`, `.json`, `.yaml`, `.html`, `.svg`, `.bib`).
   Left out: the contract (`DESIGN.md`, the theme), configuration, the `README.md` of the root, comments, styles, the code of a
-  Typst file and the front matter, except a `header` or `footer`.
-- **Sources**: the request with its issues, what was sent to a running worker, the earlier conversation, the instructions, notes
-  and text attachments of the workspace, and the text files of the commit the job started from (up to 512 KB each and 4 MB in
-  all, the smallest first). A file the job wrote is never a source.
+  Typst file and the front matter, except a Marp `header` or `footer`, also when it is a comment.
+- **Sources**: the request with its issues, what was sent to a running worker, the earlier conversation (with the final message of
+  each earlier worker, so what one of them made up there counts as given), the instructions, notes and text attachments of the
+  workspace, and the text files of the commit the job started from (up to 512 KB each and 4 MB in all, the smallest first). A file
+  the job wrote is never a source.
 - **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
   only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`. A page of a
-  known site is still unknown when only the site was given. `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`).
-- **When a source cannot be read** (a PDF attachment, a file above the limits, the web research of the lead), contacts only warn,
-  and the finding names it. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
+  known site is still unknown when only the site was given, and `1234-5678` is a phone only beside a word such as "phone".
+- **Draft markers**: `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`), except the ones the request or the
+  conversation is about ("document the TBD state", not "leave no TBD"). The repository having one does not count, unless the
+  line is the same.
+- **When a source cannot be read**, contacts only warn, and the finding names it: an attachment that is an image, a PDF, an Office
+  file, audio or video; a PDF or Office file of the repository (not its images); a file above the limits; a web research the lead
+  was given. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
 
 It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
 visual review looks at those. In `general`, that of the text review does. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media));
