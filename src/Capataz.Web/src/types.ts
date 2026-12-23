@@ -294,6 +294,8 @@ export interface JobState extends JobSummary {
   visual?: VisualFinished | null;
   /** Only in a job that delivers text. */
   textReview?: TextFinished | null;
+  /** The request of a video speaks of a voice and the job made none. */
+  voiceNotMade?: boolean;
   /** What the job delivers: code, motion, document or general. */
   kind?: string;
   /** A base sync started and has not finished. */

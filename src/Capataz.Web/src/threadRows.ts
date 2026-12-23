@@ -358,6 +358,7 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
       [t(why === 'untested' ? 'session.thread.noTestCommand' : `session.thread.${why}`), textReviewSaid(j)].filter(Boolean).join(' ')), END);
   }
 
+  if (j.status === 'completed' && j.voiceNotMade) add(notice('voiceNotMade', 'warn', t('job.final.voiceNotMade')), END);
   if (j.status === 'completed' && textCutSaid(j)) add(notice('textCut', 'warn', textCutSaid(j)), END);
 
   const mergedAt = lastIndex(events, (e) => e.type === 'job.merged');

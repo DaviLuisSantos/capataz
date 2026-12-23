@@ -1,6 +1,7 @@
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Workers;
 
 using Capataz.Core.Api;
@@ -66,6 +67,9 @@ public sealed record JobState
     /// the delivered commit is not the one that was read.
     /// </summary>
     public TextFinished? TextReview { get; init; }
+
+    /// <summary>The request of a video speaks of a voice, and the job made none: right when a person records it, and else worth a warning.</summary>
+    public bool VoiceNotMade { get; init; }
 
     /// <summary>A read-only job: it answers a question and changes nothing.</summary>
     public bool Question { get; init; }
@@ -278,6 +282,7 @@ public static class JobProjection
         var checks = new List<CheckFinished>();
         VisualFinished? visual = null;
         TextFinished? textReview = null;
+        var spoke = false;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -388,6 +393,7 @@ public static class JobProjection
                 continue;
             }
 
+            spoke |= e.Type == JobEventTypes.ContractPrepared;
             if (e.Type == JobEventTypes.VisualFinished)
             {
                 visual = e.GetPayload<VisualFinished>();
@@ -692,6 +698,7 @@ public static class JobProjection
             Checks = checks,
             Visual = visual,
             TextReview = textReview,
+            VoiceNotMade = !spoke && status == JobStatus.Completed && !created.Question && !noChanges && NarrationRequest.Asked(created.Kind, created.Prompt),
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,

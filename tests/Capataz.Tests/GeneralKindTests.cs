@@ -52,7 +52,7 @@ public class GeneralKindTests
 
         var finding = Assert.Single(placement.Findings);
         Assert.Equal(("blocking", "output_misplaced", path), (finding.Severity, finding.Rule, finding.File));
-        Assert.Contains($"in out/{path.Split('/')[^1]}", finding.Message);
+        Assert.Contains($"in out/{path}, unless", finding.Message);
         Assert.Empty(placement.Asked);
         // Once the outputs have something, what is left is only pointed out.
         placement = Place(request, path, "out/a.md");
@@ -94,15 +94,74 @@ public class GeneralKindTests
     }
 
     [Fact]
-    public void A_file_of_the_user_is_never_misplaced_and_other_types_are_only_pointed_out()
+    public void A_file_of_the_user_is_never_moved_and_the_files_of_the_plan_are_not_pointed_out()
     {
-        Assert.Empty(StrayFiles.Of(["do-usuario.md"], ["do-usuario.md"], Kind, "Resuma as notas", "/repo").Findings);
+        Assert.Equal("warning", Assert.Single(StrayFiles.Of(["do-usuario.md"], ["do-usuario.md"], Kind, "Resuma as notas", "/repo").Findings).Severity);
         Assert.Equal(["docs/guia.md"], StrayFiles.Delivered(["docs/guia.md"], ["docs/guia.md"], Kind, "Atualize docs/guia.md", "/repo"));
 
         var placement = StrayFiles.Of(["out/a.md", "gerar.py", "BRIEF.md", "parts/a.md", ".x/c.md"], [], Kind, "Resuma as notas", "/repo");
 
-        Assert.Equal(("warning", true), (Assert.Single(placement.Findings).Severity, placement.Verified));
-        Assert.Contains("gerar.py", placement.Findings[0].Message);
+        Assert.Equal(("warning", "gerar.py", false), (Assert.Single(placement.Findings).Severity, placement.Findings[0].File, placement.Verified));
+    }
+
+    [Fact]
+    public void Files_moved_to_the_outputs_keep_their_folders_and_never_share_a_place()
+    {
+        string[] Destinations(KindDefinition kind, IReadOnlyList<string> users, params string[] files) =>
+            [.. StrayFiles.Of(files, users, kind, "Resuma tudo", "/repo").Findings.Select(f =>
+                System.Text.RegularExpressions.Regex.Match(f.Message, @"complete content in (.+?), unless").Groups[1].Value)];
+
+        Assert.Equal(["out/financeiro/a.md", "out/saude/a.md"], Destinations(Kind, [], "financeiro/a.md", "saude/a.md"));
+        // The user already has a file there.
+        Assert.Equal(["out/x-a.md"], Destinations(Kind, ["out/x/a.md"], "x/a.md"));
+        var flat = Kind with { Outputs = [new("saida/*.md", ArtifactRoles.Final)] };
+        Assert.Equal(["saida/financeiro-a.md", "saida/saude-a.md"], Destinations(flat, [], "financeiro/a.md", "saude/a.md"));
+        var one = Destinations(Kind with { Outputs = [new("saida/tudo.md", ArtifactRoles.Final)] }, [], "a.md", "b.md");
+        Assert.Equal("saida/tudo.md", one[0]);
+        Assert.StartsWith("a new file of its own", one[1]);
+    }
+
+    [Theory]
+    [InlineData("Organize as notas em subpastas por tema")]
+    [InlineData("Separe por tema em uma pasta nova")]
+    [InlineData("Escreva um arquivo para cada tema")]
+    [InlineData("Sort it into subfolders")]
+    [InlineData("Write one file per topic")]
+    public void A_request_for_folders_or_many_files_moves_nothing(string request)
+    {
+        var placement = StrayFiles.Of(["financeiro/a.md", "saude/a.md"], [], Kind, request, "/repo");
+
+        Assert.Equal(["financeiro/a.md", "saude/a.md"], placement.Asked);
+        Assert.All(placement.Findings, f => Assert.Equal("warning", f.Severity));
+        Assert.False(placement.Verified);
+    }
+
+    [Theory]
+    [InlineData("Escreva o plano", "notas.md", false)]
+    [InlineData("Escreva o plano", ".github/ci.yml", false)]
+    [InlineData("Escreva o plano e atualize notas.md", "notas.md", true)]
+    public void A_file_of_the_user_that_is_changed_or_deleted_with_no_mention_is_not_verified(string request, string path, bool verified)
+    {
+        var changed = StrayFiles.Of(["out/plano.md", path], [path], Kind, request, "/repo");
+        Assert.Equal(verified, changed.Verified);
+        Assert.Equal(verified ? [] : [path], changed.Findings.Select(f => f.File));
+
+        // A deletion is always said.
+        var deleted = StrayFiles.Of(["out/plano.md"], [path], Kind, request, "/repo", [path]);
+        Assert.Equal(verified, deleted.Verified);
+        Assert.Equal(("warning", path), (Assert.Single(deleted.Findings).Severity, deleted.Findings[0].File));
+        Assert.Contains("deleted", deleted.Findings[0].Message);
+    }
+
+    [Theory]
+    [InlineData("saida/planilha.xlsx")]
+    [InlineData("script.py")]
+    public void A_file_of_another_type_nobody_reviewed_is_not_verified(string path)
+    {
+        var placement = StrayFiles.Of(["out/a.md", path], [], Kind, "Resuma e gere " + path, "/repo");
+
+        Assert.False(placement.Verified);
+        Assert.Equal(path, Assert.Single(placement.Findings).File);
     }
 
     [Fact]

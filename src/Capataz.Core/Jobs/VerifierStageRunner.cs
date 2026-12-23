@@ -89,8 +89,9 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         (await _git.RunCheckedAsync(repo, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", from, to], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
-    public async Task<IReadOnlyList<string>> UserFilesAsync(JobCreated job, string commit, CancellationToken ct)
+    public async Task<JobChanges> JobChangesAsync(JobCreated job, string commit, CancellationToken ct)
     {
+        var since = new List<string>();
         var files = (await ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
         foreach (var branch in new[] { job.BaseRef, "HEAD" }.Distinct(StringComparer.Ordinal))
         {
@@ -98,9 +99,26 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
             // A branch that already has the commit has the work of the job too, and tells nothing apart.
             if (shared.Success && shared.StdOut.Trim() is { Length: > 0 } common && common != job.BaseCommit
                 && common != await worktrees.ResolveCommitAsync(job.RepoPath, commit, ct).ConfigureAwait(false))
+            {
                 files.UnionWith(await ListFilesAsync(job.RepoPath, common, ct).ConfigureAwait(false));
+                if (await worktrees.IsAncestorAsync(job.RepoPath, job.BaseCommit, common, ct).ConfigureAwait(false))
+                    since.Add(common);
+            }
         }
-        return [.. files];
+
+        // Against the user's own version, what they changed themselves is no change; with two, one is enough.
+        if (since.Count == 0)
+            since.Add(job.BaseCommit);
+        IEnumerable<string>? changed = null, deleted = null;
+        foreach (var from in since)
+        {
+            var now = await ChangedFilesAsync(job.RepoPath, from, commit, ct).ConfigureAwait(false);
+            var gone = (await _git.RunCheckedAsync(job.RepoPath, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", from, commit], ct)
+                .ConfigureAwait(false)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            changed = changed?.Intersect(now) ?? now;
+            deleted = deleted?.Intersect(gone) ?? gone;
+        }
+        return new JobChanges([.. changed!], [.. deleted!], [.. files]);
     }
 
     public IReadOnlyList<string> LeftBySetup(string jobId) => worktrees.LeftBySetup(JobIntegrator.BranchPrefix(jobId));

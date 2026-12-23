@@ -138,6 +138,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         {stepWarning}
         {j.unverified && <p class="fbox-text t-warn">{t(`job.final.${unverifiedReason(j)}`)}</p>}
         {j.unverified && textReviewSaid(j) && <p class="fbox-text">{textReviewSaid(j)}</p>}
+        {j.voiceNotMade && <p class="fbox-text t-warn">{t('job.final.voiceNotMade')}</p>}
         {textCutSaid(j) && <p class="fbox-text t-warn">{textCutSaid(j)}</p>}
         <p class="fbox-text">{merged ? t('job.final.branchMerged') : t('job.final.branchUntouched')}</p>
         {held && <p class="fbox-text t-warn">{t('job.final.autoMergeHeld', { reason: held.text })}</p>}

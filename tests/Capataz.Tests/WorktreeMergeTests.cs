@@ -94,7 +94,7 @@ public class WorktreeMergeTests
 
     [Fact]
     [Trait("Category", "Slow")]
-    public async Task The_files_of_the_users_later_commits_are_told_apart_from_those_of_the_job()
+    public async Task The_users_later_commits_are_told_apart_from_the_work_of_the_job()
     {
         using var repo = await TempGitRepo.CreateAsync();
         using var data = new TempDir("capataz-user-files");
@@ -103,16 +103,22 @@ public class WorktreeMergeTests
         await wt.CreateBranchWorktreeAsync(repo.Path, path, "capataz/job-1/integration", repo.InitialCommit);
         await File.WriteAllTextAsync(Path.Combine(path, "do-job.md"), "x\n");
         await wt.CommitAllAsync(path, "work");
-        await File.WriteAllTextAsync(Path.Combine(repo.Path, "do-usuario.md"), "x\n");
+        foreach (var name in new[] { "do-usuario.md", "mudado.md", "apagado.md" })
+            await File.WriteAllTextAsync(Path.Combine(repo.Path, name), $"{name}\n");
         var user = (await wt.CommitAllAsync(repo.Path, "mine"))!.Commit;
         Assert.Empty(await wt.StartMergeAsync(path, user));
-        var synced = await wt.CommitMergeAsync(path, "sync");
+        await wt.CommitMergeAsync(path, "sync");
+        await File.WriteAllTextAsync(Path.Combine(path, "mudado.md"), "do job\n");
+        File.Delete(Path.Combine(path, "apagado.md"));
+        var synced = (await wt.CommitAllAsync(path, "more work"))!.Commit;
         var job = new JobCreated(repo.Path, "Resuma", null, null, [], "HEAD", repo.InitialCommit, false, Kind: "general");
 
-        var files = await new VerifierStageRunner(new Verifier(wt), wt, new DataPaths(data.Path)).UserFilesAsync(job, synced, CancellationToken.None);
+        var changes = await new VerifierStageRunner(new Verifier(wt), wt, new DataPaths(data.Path)).JobChangesAsync(job, synced, CancellationToken.None);
 
-        Assert.Contains("do-usuario.md", files);
-        Assert.DoesNotContain("do-job.md", files);
+        Assert.Equal(["do-job.md", "mudado.md"], changes.Changed.Order(StringComparer.Ordinal));
+        Assert.Equal(["apagado.md"], changes.Deleted);
+        Assert.Contains("do-usuario.md", changes.Users);
+        Assert.DoesNotContain("do-job.md", changes.Users);
         await wt.RemoveWorktreeAsync(repo.Path, path);
     }
 

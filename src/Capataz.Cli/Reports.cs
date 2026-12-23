@@ -37,11 +37,12 @@ public static class Reports
     public static string BehindMessage(RemoteBehind behind) =>
         Texts.T("cli-reports.reports.behind", ("upstream", behind.Upstream), ("commit", Short(behind.RemoteCommit)));
 
-    /// <summary>The job's delivery warnings: partial delivery, cut conversation and checkout behind its remote.</summary>
+    /// <summary>The job's delivery warnings: partial delivery, cut conversation, a voice that was not made and checkout behind its remote.</summary>
     public static IEnumerable<string> DeliveryWarnings(JobState job)
     {
         if (job.Partial is { } left) yield return PartialMessage(left);
         if (job.ContextCut) yield return ContextCutMessage;
+        if (job.VoiceNotMade) yield return Texts.T("cli-reports.reports.voiceNotMade");
         if (job.Behind is { } behind) yield return BehindMessage(behind);
     }
 

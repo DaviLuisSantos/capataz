@@ -27,16 +27,19 @@ public static partial class StrayFiles
     };
 
     /// <param name="changed">All that the job added or changed.</param>
-    /// <param name="users">The files of the commit the job started from and those of the user's own commits: never misplaced.</param>
+    /// <param name="users">The files of the commit the job started from and those of the user's own commits: changed or not.</param>
     /// <param name="request">All a person said of the delivery: the request, what was sent later and the instructions of the project.</param>
     /// <param name="root">The folder of the job, which the request may write in front of a path.</param>
-    public static FilePlacement Of(IReadOnlyList<string> changed, IReadOnlyList<string> users, KindDefinition kind, string request, string root)
+    /// <param name="deleted">The files of the user that the job took out or renamed.</param>
+    public static FilePlacement Of(IReadOnlyList<string> changed, IReadOnlyList<string> users, KindDefinition kind, string request, string root,
+        IReadOnlyList<string>? deleted = null)
     {
         var existed = users.ToHashSet(StringComparer.OrdinalIgnoreCase);
         OutputSpec[] own = [.. kind.Outputs, .. kind.ContractFiles.Concat(kind.WorkingFiles ?? []).Select(g => new OutputSpec(g, ""))];
         var known = OutputFiles.Of(changed, own).ToHashSet(StringComparer.Ordinal);
         var said = new RequestedPlaces(request, root);
-        var others = changed.Where(p => !known.Contains(p) && !IsHidden(p))
+        // A file of the user counts whatever its folder: the merge would overwrite it.
+        var others = changed.Where(p => !known.Contains(p) && (existed.Contains(p) || !IsHidden(p)))
             .Select(p => (Path: p, Created: !existed.Contains(p), Mention: said.Of(p))).ToList();
 
         var missing = kind.Delivered(changed, kind.Outputs.Any(o => o.Role == ArtifactRoles.Final) ? ArtifactRoles.Final : null).Count == 0;
@@ -45,37 +48,43 @@ public static partial class StrayFiles
 
         var findings = new List<CheckFinding>();
         var created = others.Where(f => f.Created && IsText(f.Path)).ToList();
-        if (missing && asked.Count == 0)
+        var moves = missing && asked.Count == 0;
+        if (moves)
         {
+            var taken = users.Concat(changed).ToHashSet(StringComparer.OrdinalIgnoreCase);
             findings.AddRange(created.Take(MaxNamed).Select(f => new CheckFinding("blocking", Rule,
-                $"{f.Path} was created by this job outside the place of the outputs. Move it: put its complete content in {Destination(f.Path, kind.Outputs)}, "
+                $"{f.Path} was created by this job outside the place of the outputs. Move it: put its complete content in {Destination(f.Path, kind.Outputs, taken)}, "
                 + $"unless it is already there, and then overwrite {f.Path} with nothing. Capataz removes the empty file.", f.Path)));
             if (created.Count > MaxNamed)
-                findings.Add(new CheckFinding("blocking", Rule, $"{created.Count - MaxNamed} more files were created outside the place of the outputs."));
-            return new FilePlacement([], [.. findings, .. Others()], true);
+                findings.Add(new CheckFinding("blocking", Rule,
+                    $"{created.Count - MaxNamed} more files were created outside the place of the outputs. Give each one a file of its own there."));
         }
 
-        // A user's file is misplaced by nobody, but one the request says to leave alone is not verified either.
-        var doubtful = others.Where(f => IsText(f.Path) && (f.Mention == Mention.Refused
-            || (f.Created && !(missing && f.Mention is Mention.Place or Mention.Name))
-            || (missing && f.Mention == Mention.Maybe))).ToList();
-        findings.AddRange(doubtful.Take(MaxNamed).Select(f => new CheckFinding("warning", Rule, f.Created
+        // Files nobody reviewed, and files where, or changed when, nobody clearly asked for it.
+        var doubtful = others.Where(f => !IsText(f.Path) || (f.Created
+            ? !moves && !(missing && f.Mention is Mention.Place or Mention.Name)
+            : f.Mention is not (Mention.Place or Mention.Name))).ToList();
+        Warn([.. doubtful.Select(f => (f.Path, f.Created
             ? $"{f.Path} was created by this job outside the place of the outputs, and is delivered with them."
-            : $"{f.Path} was changed by this job, outside the place of the outputs, and the request does not clearly ask for that.", f.Path)));
-        if (doubtful.Count > MaxNamed)
-            findings.Add(new CheckFinding("warning", Rule, $"{doubtful.Count - MaxNamed} more files are outside the place of the outputs, and are delivered with them."));
-        if (missing)
+            : $"{f.Path} is a file of yours that this job changed, and {(IsText(f.Path) ? "the request does not clearly ask for that" : "nobody reviewed it")}."))]);
+
+        // One whose name only changed its case is still there.
+        var kept = changed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var contract = OutputFiles.Of(deleted ?? [], own[kind.Outputs.Count..]).ToHashSet(StringComparer.Ordinal);
+        var gone = (deleted ?? []).Where(p => !kept.Contains(p) && !contract.Contains(p)).ToList();
+        Warn([.. gone.Select(p => (p, $"{p} is a file of yours that this job deleted or renamed: the merge takes it out of your folder."))]);
+
+        if (missing && !moves)
             findings.AddRange(created.Where(f => f.Mention == Mention.Place).Take(MaxNamed).Select(f => new CheckFinding("warning", Rule,
                 $"{f.Path} counts as the delivery because the request mentions its folder or name: it is not in the place of the outputs.", f.Path)));
-        return new FilePlacement([.. asked.Select(f => f.Path)], [.. findings, .. Others()], doubtful.Count == 0);
+        return new FilePlacement([.. asked.Select(f => f.Path)], findings,
+            doubtful.Count == 0 && gone.All(p => said.Of(p) is Mention.Place or Mention.Name));
 
-        IEnumerable<CheckFinding> Others()
+        void Warn(IReadOnlyList<(string Path, string Message)> files)
         {
-            var rest = others.Where(f => f.Created && !IsText(f.Path) && f.Mention is not (Mention.Place or Mention.Name)).Select(f => f.Path).ToList();
-            if (rest.Count > 0)
-                yield return new CheckFinding("warning", Rule,
-                    $"Created by this job outside the place of the outputs, and delivered with them: {string.Join(", ", rest.Take(MaxNamed))}"
-                    + $"{(rest.Count > MaxNamed ? $" and {rest.Count - MaxNamed} more" : "")}.");
+            findings.AddRange(files.Take(MaxNamed).Select(f => new CheckFinding("warning", Rule, f.Message, f.Path)));
+            if (files.Count > MaxNamed)
+                findings.Add(new CheckFinding("warning", Rule, $"The same goes for {files.Count - MaxNamed} more files."));
         }
     }
 
@@ -114,19 +123,28 @@ public static partial class StrayFiles
 
     private static string Name(string path) => path[(path.LastIndexOf('/') + 1)..];
 
-    /// <summary>The same name in the folder of the glob that takes its extension.</summary>
-    private static string Destination(string path, IReadOnlyList<OutputSpec> outputs)
+    /// <summary>
+    /// The path in the folder of the glob that takes its extension: with its folders when the glob goes that deep, and else with
+    /// their names in its own.
+    /// </summary>
+    /// <param name="taken">The files that exist or were already given as a destination; the answer is added.</param>
+    private static string Destination(string path, IReadOnlyList<OutputSpec> outputs, HashSet<string> taken)
     {
-        var name = Name(path);
+        var flat = path.Replace('/', '-');
+        var type = Path.GetExtension(flat);
+        string[] names = [path, flat, .. Enumerable.Range(2, 20).Select(i => $"{flat[..^type.Length]}-{i}{type}")];
         foreach (var output in outputs.OrderByDescending(o => o.Role == ArtifactRoles.Final))
         {
             var glob = output.Glob.Replace('\\', '/');
             var wild = glob.IndexOfAny(['*', '?']);
-            var target = wild < 0 ? glob : glob[..(glob.LastIndexOf('/', wild) + 1)] + name;
-            if (OutputFiles.Of([target], [output]).Count > 0)
-                return target;
+            var places = wild < 0 ? [glob] : names.Select(name => glob[..(glob.LastIndexOf('/', wild) + 1)] + name);
+            if (places.FirstOrDefault(p => OutputFiles.Of([p], [output]).Count > 0 && !taken.Contains(p)) is { } free)
+            {
+                taken.Add(free);
+                return free;
+            }
         }
-        return $"a file that matches one of: {string.Join(", ", outputs.Select(o => o.Glob))}";
+        return $"a new file of its own that matches one of: {string.Join(", ", outputs.Select(o => o.Glob))}";
     }
 
     private enum Mention
@@ -134,7 +152,7 @@ public static partial class StrayFiles
         /// <summary>Nothing in the request may be about the file.</summary>
         None,
 
-        /// <summary>The request speaks of the folder of the project, of a place beside something or of new names, or has the name of the file as a word.</summary>
+        /// <summary>The request speaks of the folder of the project, of a place beside something, of new names, folders or many files, or has the name of the file as a word.</summary>
         Maybe,
 
         /// <summary>The folder or the name is there, only where the request says no.</summary>
@@ -232,6 +250,8 @@ public static partial class StrayFiles
     // Every repetition has a limit, so the time is linear in the text.
     [GeneratedRegex("""(?<![^\s"'`“(])\.{1,2}/?(?![^\s"'`”),;])|"""
         + @"\b(?:raiz|root|renome\w{0,12}|renam\w{0,6}|ao lado|junto (?:d[aeo]s?|ao?s?|com)|next to|beside|alongside"
+        + @"|subpastas?|subdiretorios?|subfolders?|subdirector(?:y|ies)|(?:nov[ao]s?|new)\s{1,3}(?:pastas?|diretorios?|folders?|director(?:y|ies))"
+        + @"|(?:pastas?|diretorios?)\s{1,3}nov[ao]s?|(?:um|1)\s{1,3}arquivo\s{1,3}(?:para\s{1,3}cada|por)|(?:one|a|1)\s{1,3}file\s{1,3}(?:per|for\s{1,3}each)"
         + @"|(?:mesm[ao]|cada|nest[ae]|ness[ae]|same|each|every|this|current|project)\s{1,3}(?:pasta|diretorio|lugar|folder|directory|place)"
         + @"|(?:pasta|diretorio|folder|directory)\s{1,3}(?:\w{1,12}\s{1,3}){0,2}(?:projeto|repositorio|project|repository|repo|atual|cada|each)"
         + @"|(?:mud|troc|alter|chang)\w{0,8}\s{1,3}(?:\w{1,12}\s{1,3}){0,2}(?:nomes?|names?))\b")]

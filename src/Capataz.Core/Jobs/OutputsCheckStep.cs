@@ -23,11 +23,10 @@ internal sealed class OutputsCheckStep(IStageRunner runner, ArtifactCollector co
         var placed = true;
         try
         {
-            var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
-            var users = await runner.UserFilesAsync(job, commit, ct).ConfigureAwait(false);
+            var (changed, deleted, users) = await runner.JobChangesAsync(job, commit, ct).ConfigureAwait(false);
             var request = await readRequest(jobId, job, ct).ConfigureAwait(false);
             var written = new List<AuditedText>();
-            var placement = StrayFiles.Of(changed, users, kind, request, job.RepoPath);
+            var placement = StrayFiles.Of(changed, users, kind, request, job.RepoPath, deleted);
             foreach (var path in kind.Delivered(changed).Concat(placement.Asked))
                 if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is { } content)
                     written.Add(new AuditedText(path, content));

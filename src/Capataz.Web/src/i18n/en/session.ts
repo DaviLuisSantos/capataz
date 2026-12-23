@@ -452,7 +452,7 @@ export default {
   'session.thread.visualUnverified': 'The visuals were not verified: the visual critic or the geometry check was missing.',
   'session.thread.textNotReviewed': 'The text was not verified: nobody reviewed it.',
   'session.thread.textRejected': 'The text was not verified: the review found problems in it.',
-  'session.thread.textMisplaced': 'The text was not verified: the review approved it, but the job left files outside the place of the outputs, and the merge would bring them too.',
+  'session.thread.textMisplaced': 'The text was not verified: the review approved it, but the job created, changed or deleted files outside the place of the outputs, and the merge would do the same in your folder.',
   'session.thread.textPartial': 'The text was not verified: the review approved it, but did not read all of it, because it is too long or a file is not text.',
   'session.thread.textUnchecked': 'The text was not verified: the review approved it, but the checks of structure and facts did not all pass, or the files changed afterwards.',
   'session.thread.autoMergeSkipped': 'Automatic merge not done.',

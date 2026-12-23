@@ -25,11 +25,11 @@ public interface IStageRunner
         Task.FromResult<IReadOnlyList<string>>([]);
 
     /// <summary>
-    /// The files a person had: those of the commit the job started from and, when their later commits were brought into
-    /// <paramref name="commit"/>, those of these commits. What only the commits of the job have is not among them.
+    /// What the job did in <paramref name="commit"/>, apart from the commits of the user that were brought into it meanwhile.
     /// </summary>
-    Task<IReadOnlyList<string>> UserFilesAsync(JobCreated job, string commit, CancellationToken ct) =>
-        ListFilesAsync(job.RepoPath, job.BaseCommit, ct);
+    async Task<JobChanges> JobChangesAsync(JobCreated job, string commit, CancellationToken ct) =>
+        new(await ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false), [],
+            await ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false));
 
     /// <summary>What the setup of the project put in the worktrees of the job where its outputs go, and no commit took.</summary>
     IReadOnlyList<string> LeftBySetup(string jobId) => [];
@@ -40,6 +40,11 @@ public interface IStageRunner
     /// <summary>The content of the text files of a commit, one after the other.</summary>
     Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText("", 0));
 }
+
+/// <param name="Changed">The files the job added or changed: one that is as the user left it is not here.</param>
+/// <param name="Deleted">The files of the user that the job took out, or renamed.</param>
+/// <param name="Users">The files the user had, in the commit the job started from or in later ones that were brought in.</param>
+public sealed record JobChanges(IReadOnlyList<string> Changed, IReadOnlyList<string> Deleted, IReadOnlyList<string> Users);
 
 /// <param name="LeftOut">Text files too large to be in <paramref name="Text"/>.</param>
 /// <param name="Documents">Files that hold text in a format nothing here reads: PDF and Office.</param>

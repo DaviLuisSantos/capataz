@@ -41,7 +41,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
    A request that asks for narration, a voice or a transcription, in Portuguese or English, is always planned, because a video
    run directly has no such step; `skipPlan` still wins. The words of the request decide nothing else: a voice is made only when
    the plan puts `narration/script.md` in the contract, which it does not do when a person records the voice, a file is given or
-   silence is asked for. A film with a voice made here and no sound blocks (`audio_none` in `geometry`, `no_audio` after the
+   silence is asked for. When the request speaks of a voice and none was made, the finished job says so in a warning. A film with a voice made here and no sound blocks (`audio_none` in `geometry`, `no_audio` after the
    render); in any other, silence is a note. The voice needs Python 3 with `kokoro-onnx` and `soundfile`: `capataz doctor` says
    whether they are there, and without them a plan with a script stops before any worker, with the command to install them.
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
@@ -148,16 +148,19 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 - A text or data file the job left anywhere else reaches your folder too, so the `outputs` stage points it out
   (`output_misplaced`). What happens depends on two things, with no verb read: whether the outputs have anything, and whether the
   request, what was sent later or the instructions of the project mention the file.
-  - Nothing in the outputs, and the file, its folder, the root, the folder of the project, a place beside something or new names
-    are mentioned nowhere: it blocks. The repair moves the content to the outputs and leaves the old file empty, and Capataz
-    removes that file, never another.
+  - Nothing in the outputs, and the file, its folder, the root, the folder of the project, a place beside something, new names,
+    subfolders or one file for each thing are mentioned nowhere: it blocks. The repair moves the content to the outputs, with its
+    folders and never over another file, and leaves the old file empty; Capataz removes that file, never another.
   - Nothing in the outputs, and the request has the name or a folder of the file: it is the delivery, checked, audited and
     reviewed like an output. Unless the request has the whole name, a warning says so. When the mention is a refusal ("não grave
     em notas") or only one of the other signs above, the job also ends with `unverified: true`.
   - The outputs have the delivery: the file stays where it is, with a warning, `unverified: true` with the files named, and no
     automatic merge.
-- A file that came from your own commits, also those brought in while the job was open, is never one of these. Files of any other
-  type are only a warning.
+- A file of yours that the job changed, deleted or renamed, in any folder, and that the request does not mention: a warning that
+  names it, `unverified: true` and no automatic merge, since the merge would do the same in your folder. A deletion is always
+  said. What you committed yourself, also while the job was open, is no change of the job.
+- A file of any other type (`.xlsx`, `.py`) outside the outputs is never moved, and nobody reviews it: the same warning and
+  `unverified: true`, asked for or not.
 - `output_unchanged` is a warning that names what `setupCommand` or `copyFiles` left where the delivery goes and the job did not write.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.

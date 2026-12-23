@@ -45,6 +45,7 @@ public static class McpJobView
         NoChanges = True(job.NoChanges),
         Deferred = True(job.Deferred),
         ContextCut = True(job.ContextCut),
+        VoiceNotMade = True(job.VoiceNotMade),
         Syncing = True(job.Syncing),
         Merged = True(job.Merged),
         Discarded = True(job.Discarded),
@@ -158,7 +159,7 @@ public static class McpJobView
         : Reports.Rejects(review)
             ? "the review of the text did not approve it; its findings are in textReview."
         : text.Misplaced is { Count: > 0 } misplaced
-            ? $"the review approved the text, but the job left files outside the place of the outputs, and the merge would bring them: {string.Join(", ", misplaced)}."
+            ? $"the review approved the text, but the job created, changed or deleted files outside the place of the outputs, and the merge would do the same in the folder: {string.Join(", ", misplaced)}."
         : text.Partial ? "the review approved the text, but did not read all of it (too long, or not text): see cut and unread in textReview."
             : "the review approved the text, but the checks of structure and facts did not all pass, or the files changed afterwards.")
         + ReadText;

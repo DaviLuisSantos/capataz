@@ -34,6 +34,23 @@ public class CheckFoldTests
         Assert.True(state.Checks[1].Passed);
     }
 
+    [Theory]
+    [InlineData("A narrated video about compost", false, true)]
+    [InlineData("A narrated video about compost", true, false)]
+    [InlineData("A silent video about compost", false, false)]
+    public void A_voice_the_request_speaks_of_and_the_job_did_not_make_is_a_warning(string prompt, bool spoke, bool warns)
+    {
+        var state = JobProjection.Fold(
+        [
+            Event(1, JobEventTypes.JobCreated, new JobCreated("repo", prompt, null, null, [], "HEAD", "abc", false, Kind: "motion")),
+            .. spoke ? [Event(2, JobEventTypes.ContractPrepared, new ContractPrepared(4, 1, "c1"))] : Array.Empty<TaskEvent>(),
+            Event(3, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], "branch", "c1")),
+        ], Start);
+
+        Assert.Equal(warns, state.VoiceNotMade);
+        Assert.Equal(warns, Capataz.Cli.Reports.DeliveryWarnings(state).Any());
+    }
+
     [Fact]
     public void The_check_phase_is_timed_between_its_two_events()
     {

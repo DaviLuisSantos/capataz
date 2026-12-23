@@ -126,6 +126,12 @@ describe('threadRows: what the cards show', () => {
     expect(detail({ review: { ...review, approved: true }, unverified: true, commit: 'c1', partial: true })).toContain('não leu tudo');
   });
 
+  it('a voice the request speaks of and nobody made is a notice', () => {
+    const { job, events } = FINALS.approved;
+    expect(threadRows({ ...job, voiceNotMade: true }, events).find((r) => r.id === 'voiceNotMade')?.title).toContain('nenhuma voz foi gerada');
+    expect(threadRows(job, events).some((r) => r.id === 'voiceNotMade')).toBe(false);
+  });
+
   it('behind, cut context and auto merge that did not happen', () => {
     const { job, events } = FINALS.approved;
     const rows = threadRows({
