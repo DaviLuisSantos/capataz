@@ -88,3 +88,7 @@ Procedimento (um repositório git qualquer em `<repo>`, um diretório de dados t
 1. Subir o servidor com os dados temporários, numa porta que não seja a do servidor em uso: `Capataz__DataDirectory=<dados> Capataz__Port=5318 dotnet run --project src/Capataz.Server` (`--urls` não troca a porta).
 2. Semear: `CAPATAZ_UI_SEED=<dados>` e `CAPATAZ_UI_REPO=<repo>`, depois `dotnet test tests/Capataz.Tests --filter UiDemoSeeder`. Semear depois de subir o servidor: reiniciá-lo marca o pedido "rodando" como interrompido.
 3. Capturar: `CAPATAZ_UI_CAPTURE=http://127.0.0.1:5318` e `CAPATAZ_UI_SEED=<dados>`, depois `dotnet test tests/Capataz.Tests --filter UiCapture`. Opcional: `CAPATAZ_UI_OUT=<pasta>` troca o destino das imagens.
+
+As telas de anexos, da aba Prévia e da pasta sem git não precisam de servidor nem de semeadura: com `CAPATAZ_UI_CAPTURE=self`,
+`dotnet test tests/Capataz.Tests --filter UiCapture` sobe um servidor próprio (porta livre, dados temporários) por teste e grava
+`anexos-*`, `previa-*` e `pasta-sem-git-*` nos temas claro e escuro. Pede `ffmpeg` no PATH e o `wwwroot` atual (`npm run build`).
