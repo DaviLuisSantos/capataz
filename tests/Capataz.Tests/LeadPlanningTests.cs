@@ -33,6 +33,15 @@ public class LeadPlanningTests
         Assert.NotEqual(key, PlanCache.Key("Add a Slug.Truncate method", "abc123", ["dsh", "codex"], "claude", "sonnet", "dotnet build", reproTest: true));
     }
 
+    [Fact]
+    public void A_plan_made_under_older_kind_rules_is_not_reused()
+    {
+        string Key(string? rules) => PlanCache.Key("p", "abc", ["dsh"], "claude", "opus", kind: "motion", kindRules: rules);
+
+        Assert.Equal(Key("large text"), Key("large text"));
+        Assert.NotEqual(Key("small text"), Key("large text"));
+    }
+
     private static string KindKey(string? kind) => PlanCache.Key("p", "abc", ["dsh"], "claude", "opus", kind: kind);
 
     [Fact]

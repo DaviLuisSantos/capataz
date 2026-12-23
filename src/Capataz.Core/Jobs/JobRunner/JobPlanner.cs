@@ -60,11 +60,11 @@ internal sealed class JobPlanner(
         // The map, the workers and the checkout do not depend on each other. A reused plan needs only the workers, so the
         // map and the checkout start after the lookup.
         var workersTask = workerList.LeadWorkersAsync(job, ct);
+        var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
         var cacheKey = PlanCache.Key(
             leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
             job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
-            job.ExecutesPlan, job.Kind);
-        var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
+            job.ExecutesPlan, job.Kind, kind.LeadRules);
         if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = preparation.RepoMapAsync(job, ct);

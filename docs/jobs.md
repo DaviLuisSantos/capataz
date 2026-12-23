@@ -304,7 +304,8 @@ file the job stored (name, role, type and size); `--save <dir>` also downloads t
 
 A kind can carry its own rules (`motion` and `document` do; `code` has none, and its prompts and plan cache key stay as they are). The
 lead gets the kind's rules right after the request, and each worker gets its own rules before the final instruction of its
-prompt. The plan cache is keyed by the kind too, so plans of different kinds are never reused for each other.
+prompt. The plan cache is keyed by the kind and its lead rules too: plans of different kinds are never
+reused for each other, nor is a plan made under older rules.
 
 **Contract first.** The contract of a `motion` job is `DESIGN.md`, `timeline.json`, `**/*.motion.json` and
 `narration/**`. The first subtask writes it and then comes one subtask per scene. The plan validator rejects an atomic
