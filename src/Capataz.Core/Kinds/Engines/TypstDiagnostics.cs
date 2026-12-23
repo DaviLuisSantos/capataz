@@ -39,7 +39,8 @@ public static partial class TypstDiagnostics
                 return new CheckFinding(g.Key.Error ? "blocking" : "warning", g.Key.Error ? ErrorRule : WarningRule, text, g.Key.File);
             })
             .ToList();
-        return findings.Count <= MaxFindings ? findings : findings.Take(MaxFindings).ToList();
+        return findings.Count <= MaxFindings ? findings
+            : [.. findings.Take(MaxFindings), new CheckFinding("warning", WarningRule, $"and {findings.Count - MaxFindings} more")];
     }
 
     private static List<Diagnostic> Read(string output, IReadOnlyList<string> files)
@@ -88,13 +89,28 @@ public static partial class TypstDiagnostics
     /// </summary>
     private static string? Root(string path, IReadOnlyList<string> files, string? known)
     {
+        if (PackageFile(path, files) is not null)
+            return known;
         var full = path.Replace('\\', '/');
         var file = files.Where(f => full.EndsWith("/" + f, StringComparison.OrdinalIgnoreCase)).MaxBy(f => f.Length);
         return file is null || known?.Length <= path.Length - file.Length ? known : path[..^file.Length];
     }
 
+    /// <summary><c>@namespace/name/version/file</c> for a file of a package Typst keeps outside the repository; null for any other.</summary>
+    private static string? PackageFile(string path, IReadOnlyList<string> files)
+    {
+        if (path.StartsWith('@'))
+            return path.Replace('\\', '/');
+        var package = Package().Match(path.Replace('\\', '/'));
+        return package.Success && !files.Any(f => $"/{f}".EndsWith(package.Value, StringComparison.OrdinalIgnoreCase))
+            ? "@" + package.Groups[1].Value
+            : null;
+    }
+
     private static string Relative(string path, IReadOnlyList<string> files)
     {
+        if (PackageFile(path, files) is { } package)
+            return package;
         var full = path.Replace('\\', '/');
         return files.Where(f => full == f || full.EndsWith("/" + f, StringComparison.OrdinalIgnoreCase)).MaxBy(f => f.Length)
             ?? full[(full.LastIndexOf('/') + 1)..];
@@ -105,6 +121,9 @@ public static partial class TypstDiagnostics
 
     [GeneratedRegex(@"^\s*┌─ (.+?):(\d+:\d+)\s*$")]
     private static partial Regex Location();
+
+    [GeneratedRegex("/typst/packages/([^/]+/[^/]+/[^/]+/.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex Package();
 
     [GeneratedRegex(@"^\s*= hint: (.+)$")]
     private static partial Regex Hint();

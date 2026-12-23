@@ -56,6 +56,37 @@ public class TypstDiagnosticsTests
         Assert.Empty(TypstDiagnostics.Parse("'typst' is not recognized as an internal or external command", []));
     }
 
+    [Fact]
+    public void A_file_of_a_package_is_named_by_the_package_even_when_the_repository_has_one_like_it()
+    {
+        const string output = """
+            error: unknown variable: foo
+              ┌─ \\?\C:\Users\ana maria\AppData\Local\typst\packages\preview\cetz\0.3.2\src\lib.typ:7:3
+
+              while calling `canvas` at \\?\C:\data\0\main.typ:4:1
+
+            """;
+
+        var finding = Assert.Single(TypstDiagnostics.Parse(output, ["main.typ", "src/lib.typ", "lib.typ"]));
+
+        Assert.Equal("@preview/cetz/0.3.2/src/lib.typ:7:3: unknown variable: foo (while calling `canvas` at main.typ:4:1)", finding.Message);
+        Assert.NotEqual("src/lib.typ", finding.File);
+        // A package kept in the repository is one of its files.
+        const string own = "typst/packages/local/tema/1.0.0/lib.typ";
+        Assert.Equal(own, Assert.Single(TypstDiagnostics.Parse($"error: x\n  ┌─ C:\\data\\0\\{own.Replace('/', '\\')}:1:1\n", ["lib.typ", own])).File);
+    }
+
+    [Fact]
+    public void The_findings_past_the_limit_are_counted()
+    {
+        var output = string.Concat(Enumerable.Range(1, 23).Select(n => $"error: problem {n}\n"));
+
+        var findings = TypstDiagnostics.Parse(output, []);
+
+        Assert.Equal((21, "and 3 more", "warning"), (findings.Count, findings[^1].Message, findings[^1].Severity));
+        Assert.Equal(20, TypstDiagnostics.Parse(string.Concat(Enumerable.Range(1, 20).Select(n => $"error: problem {n}\n")), []).Count);
+    }
+
     /// <summary>Each check runs in a worktree of its own, and Typst puts its path in this message.</summary>
     [Fact]
     public void A_file_that_was_not_found_is_the_same_error_in_every_worktree_and_another_one_in_another_folder()
