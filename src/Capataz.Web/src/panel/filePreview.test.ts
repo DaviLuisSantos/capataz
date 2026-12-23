@@ -41,6 +41,9 @@ describe('preview of text files', () => {
     const line = '- **Item**: valor de **30 reais**, com _nota_ do setor.\n';
     const report = line.repeat(Math.floor(MAX_MARKDOWN / line.length));
     expect(markdownPreview(report)).toContain('<strong>30 reais</strong>');
+    // A run of marks counts once: the lines of a form and a table full of bold are cheap.
+    expect(markdownPreview(`Nome: ${'_'.repeat(60)}\n\n`.repeat(290))).toContain('<p>');
+    expect(markdownPreview(`| a | b |\n|---|---|\n${'| **x** | **y** |\n'.repeat(700)}`)).toContain('<strong>x</strong>');
   });
 
   it('a CSV with a semicolon or a tab, quotes and a byte order mark', () => {
