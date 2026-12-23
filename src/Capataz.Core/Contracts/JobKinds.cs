@@ -13,6 +13,11 @@ public static class JobKinds
     /// </summary>
     public static bool CommitsOutputs(string? kind) => Normalize(kind) == General;
 
+    /// <summary>
+    /// Whether a test command is what verifies the delivery: only for code. The other kinds have their own checks and reviews.
+    /// </summary>
+    public static bool VerifiedByTests(string? kind) => Normalize(kind) == Code || !IsKnown(kind);
+
     public static string Normalize(string? kind) =>
         string.IsNullOrWhiteSpace(kind) ? Code : kind.ToLowerInvariant();
 }

@@ -57,6 +57,25 @@ public class InteractiveSessionTests : IAsyncLifetime
         server.Requests.Where(r => r.Method == HttpMethod.Post && r.Path == "jobs")
             .Select(r => JsonDocument.Parse(r.Body)).ToList();
 
+    [Theory]
+    [InlineData("run|x", null, true)]
+    [InlineData("run|x|--kind|motion", null, false)]
+    [InlineData("run|x", "motion", false)]
+    [InlineData("run|x|--kind|code", "motion", true)]
+    [InlineData("chat", null, true)]
+    [InlineData("chat", "motion", false)]
+    public async Task Only_code_is_warned_about_a_missing_test_command(string args, string? folderKind, bool warned)
+    {
+        if (folderKind is not null)
+            File.WriteAllText(Path.Combine(_repo.Path, ".capataz.json"), $$"""{"kind":"{{folderKind}}"}""");
+        var (runner, _, _, stderr) = Setup("/sair\n");
+
+        await runner.RunAsync(args.Split('|'), CancellationToken.None);
+
+        // The warning of the start; the job of the fake server is of code and may say it again at the end.
+        Assert.Equal(warned, stderr.ToString().Contains("Warning: no test command", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_request_creates_a_job_and_prints_the_outcome()
     {

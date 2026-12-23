@@ -25,6 +25,7 @@
   "cli-reports.text.rejected": "Texto não verificado: a revisão não o aprovou: {summary}",
   "cli-reports.text.partial": "Texto não verificado: a revisão o aprovou, mas não leu tudo, porque é longo demais ou há arquivo que não é texto.",
   "cli-reports.text.unchecked": "Texto não verificado: a revisão o aprovou, mas nem todas as checagens de estrutura e fatos passaram, ou os arquivos mudaram depois.",
+  "cli-reports.visual.unchecked": "Não verificado: o visual não pôde ser conferido, ou a revisão não o aprovou.",
   "cli-reports.reports.warning": "  AVISO:     {warning}",
   "cli-reports.reports.repo": "  repo:      {value}",
   "cli-reports.reports.prompt": "  pedido:    {value}",

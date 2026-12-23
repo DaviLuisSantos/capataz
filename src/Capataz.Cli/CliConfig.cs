@@ -1,4 +1,5 @@
 using Capataz.Core.Config;
+using Capataz.Core.Contracts;
 using Capataz.Core.Projects;
 
 namespace Capataz.Cli;
@@ -22,8 +23,12 @@ public sealed record RunSettings(
     bool ExplicitWorkers = false,
     string? Model = null,
     string? Effort = null,
-    bool AdoptFolder = false)
+    bool AdoptFolder = false,
+    string? Kind = null)
 {
+    /// <summary>Whether a job with these settings ends without verification for lack of a test command.</summary>
+    public bool LacksTests => TestCommand is null && JobKinds.VerifiedByTests(Kind);
+
     public static RunSettings Resolve(CliArgs args, RepoConfig? repo, string? workingDirectory = null)
     {
         var test = Pick(args.Get("test"), repo?.TestCommand);
@@ -52,7 +57,8 @@ public sealed record RunSettings(
             CliArgs.SplitList(args.Get("workers")) is not null,
             Pick(args.Get("model"), null),
             Pick(args.Get("effort"), null),
-            args.Has("adopt-folder"));
+            args.Has("adopt-folder"),
+            Pick(args.Get("kind"), repo?.Kind));
     }
 
     private static string? Pick(string? cli, string? repo) =>

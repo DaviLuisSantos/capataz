@@ -126,10 +126,12 @@ public static class McpJobView
             return "Waiting for the user to approve a tool call in the Capataz UI. Tell the user; you cannot approve it.";
         if (!job.IsTerminal)
         {
-            // While preparing it is not known yet whether a continuation inherits a test command or the job is a question.
-            var untested = string.IsNullOrWhiteSpace(job.TestCommand) && !job.Question && job.ContinuesFrom is null;
+            // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
+            // asks for another kind.
+            var untested = string.IsNullOrWhiteSpace(job.TestCommand) && !job.Question && job.ContinuesFrom is null
+                && JobKinds.VerifiedByTests(job.Kind);
             return "Still running: call capataz_wait_job."
-                + (untested ? " It has no testCommand: if it changes files, the result will NOT be verified." : "");
+                + (untested ? " It has no testCommand: if it changes code, the result will NOT be verified." : "");
         }
 
         return job.Status switch
@@ -149,7 +151,7 @@ public static class McpJobView
 
     private static string Notice(JobState job) =>
         job.Kind == JobKinds.General ? TextNotice(job.TextReview)
-        : string.IsNullOrWhiteSpace(job.TestCommand) ? UnverifiedNotice : VisualUnverifiedNotice;
+        : string.IsNullOrWhiteSpace(job.TestCommand) && JobKinds.VerifiedByTests(job.Kind) ? UnverifiedNotice : VisualUnverifiedNotice;
 
     private static string TextNotice(TextFinished? text) => "NOT VERIFIED: " + (text?.Review is not { } review
         ? $"nobody reviewed the text ({text?.Skipped ?? "there was no review"})."

@@ -39,6 +39,19 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void Only_code_is_said_to_lack_a_test_command()
+    {
+        var running = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with { Kind = "motion" };
+        var unverified = FakeCapatazHandler.Job("job-1", JobStatus.Completed);
+
+        Assert.DoesNotContain("testCommand", McpJobView.NextStep(running));
+        Assert.Equal(McpJobView.VisualUnverifiedNotice, McpJobView.NextStep(unverified with { Kind = "motion" }));
+        Assert.Equal(McpJobView.UnverifiedNotice, McpJobView.NextStep(unverified));
+        Assert.DoesNotContain("test command", Reports.TextUnverified(unverified with { Kind = "motion" }));
+        Assert.Null(Reports.TextUnverified(unverified));
+    }
+
+    [Fact]
     public async Task A_wrong_argument_is_refused_before_any_request()
     {
         var server = Server(_ => throw new InvalidOperationException("The server must not be called."));

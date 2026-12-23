@@ -16,7 +16,8 @@ public sealed record SessionSettings(
     bool ForceClaude,
     string? DetectedKind,
     bool Live,
-    TimeSpan ReconnectDelay);
+    TimeSpan ReconnectDelay,
+    bool LacksTests);
 
 /// <summary>
 /// The conversational CLI: every line is a job request (or a slash command). While the last job of the session is
@@ -166,7 +167,7 @@ public sealed class InteractiveSession(
         stdout.WriteLine($"  build: {settings.BuildCommand ?? "-"}   test: {settings.TestCommand ?? "-"}{detected}");
         if (settings.Workers is { Count: > 0 } workers)
             stdout.WriteLine($"  workers: {string.Join(", ", workers)}");
-        if (settings.TestCommand is null)
+        if (settings.LacksTests)
             stderr.WriteLine(Text("noTestCommand"));
         stdout.WriteLine(Text("intro"));
     }

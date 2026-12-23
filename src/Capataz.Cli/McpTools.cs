@@ -21,7 +21,7 @@ public static class McpTools
 
         - When you already read the code and wrote a specification that names the files, pass skipPlan: true and leave review out (it is off by default).
         - Read a result in two steps: the stat first (from capataz_wait_all, or capataz_diff_job with stat: true), then the diff of only the files the stat does not explain (capataz_diff_job with files).
-        - Always pass testCommand for a change. Without it nothing is tested and the job still ends "completed", with unverified: true.
+        - Always pass testCommand for a change to code. Without it nothing is tested and the job still ends "completed", with unverified: true. The other kinds (motion, document, general) have checks of their own.
         - The worker does not see this conversation: name the files, the expected result and what must not change.
         - The worker starts from a commit (baseRef, default HEAD): uncommitted changes are not included.
         - question is required: false for a change, true for a read-only question.
@@ -40,12 +40,12 @@ public static class McpTools
     [
         Tool("capataz_create_job",
             "Create and start a job: a worker does the request in an isolated worktree of a git repository. Returns at once with the job id; "
-            + "then call capataz_wait_job. Pass testCommand for any change: without it the result is not verified.",
+            + "then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
             Effect.Write, ["repoPath", "prompt", "question"], new()
             {
                 ["repoPath"] = Text("Absolute path of the git repository, on the machine of the Capataz server."),
                 ["prompt"] = Text("The complete request. The worker does not see your conversation: name the files, the expected result and what must not change."),
-                ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it the job ends completed but unverified."),
+                ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."),
                 ["buildCommand"] = Text("Build command run before the tests, e.g. \"dotnet build App.sln\"."),
                 ["allowedWorkers"] = new { type = "array", items = new { type = "string" }, description = "Names from capataz_workers that may do the job. Omit to let the router choose." },
                 ["baseRef"] = Text("Branch or commit to start from (default HEAD). Uncommitted changes are not included."),

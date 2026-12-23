@@ -259,7 +259,7 @@ public sealed class CliRunner(
             client, Input ?? ConsoleStreams.Input(), stdout, stderr,
             new SessionSettings(
                 WorkingDirectory, settings.TestCommand, settings.BuildCommand, settings.Workers,
-                settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay));
+                settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay, settings.LacksTests));
         return await session.RunAsync().ConfigureAwait(false);
     }
 
@@ -366,7 +366,7 @@ public sealed class CliRunner(
         }
         if (settings.DetectedKind is not null)
             stdout.WriteLine(Texts.T("cli-run.run.detected", ("kind", settings.DetectedKind), ("build", settings.BuildCommand ?? "-"), ("test", settings.TestCommand ?? "-")));
-        if (settings.TestCommand is null && settings.SingleWorker is null && !settings.PlanOnly && !question)
+        if (settings.LacksTests && settings.SingleWorker is null && !settings.PlanOnly && !question)
             stderr.WriteLine(Texts.T("cli-run.run.noTest"));
 
         if (args.Get("workers") is { } rawWorkers && CliArgs.SplitList(rawWorkers) is null)

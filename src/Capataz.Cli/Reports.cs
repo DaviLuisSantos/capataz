@@ -84,11 +84,13 @@ public static class Reports
             w.WriteLine($"{j.Id,-32} {(j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{OneLine(j.Prompt)}");
     }
 
-    /// <summary>Why the text a job delivers is not verified; null for a job of another kind.</summary>
+    /// <summary>Why the text, video or document a job delivers is not verified; null for code, which a test command verifies.</summary>
     public static string? TextUnverified(JobState job)
     {
-        if (job.Kind != JobKinds.General)
+        if (JobKinds.VerifiedByTests(job.Kind))
             return null;
+        if (job.Kind != JobKinds.General)
+            return Texts.T("cli-reports.visual.unchecked");
         if (job.TextReview?.Review is not { } review)
             return Texts.T("cli-reports.text.notReviewed", ("reason", OneLine(job.TextReview?.Skipped ?? Texts.T("cli-reports.text.noReview"))));
         return Rejects(review)

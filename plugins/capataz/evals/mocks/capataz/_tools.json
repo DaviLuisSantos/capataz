@@ -2,7 +2,7 @@
  "tools": [
   {
    "name": "capataz_create_job",
-   "description": "Create and start a job: a worker does the request in an isolated worktree of a git repository. Returns at once with the job id; then call capataz_wait_job. Pass testCommand for any change: without it the result is not verified.",
+   "description": "Create and start a job: a worker does the request in an isolated worktree of a git repository. Returns at once with the job id; then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -16,7 +16,7 @@
      },
      "testCommand": {
       "type": "string",
-      "description": "Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it the job ends completed but unverified."
+      "description": "Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."
      },
      "buildCommand": {
       "type": "string",
