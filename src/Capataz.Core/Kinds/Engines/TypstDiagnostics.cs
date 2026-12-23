@@ -43,16 +43,16 @@ public static partial class TypstDiagnostics
     }
 
     /// <summary>
-    /// The same error wherever it is in its file: an edit above it moves it, and fixing some of its places leaves the others. A file that
-    /// was not found comes with its full path in the worktree of the check, which is another one each time: only its name counts.
+    /// The same error wherever it is in its file: an edit above it moves it, and fixing some of its places leaves the others.
     /// </summary>
     public static string Identity(CheckFinding finding) =>
-        Position().Replace(Searched().Replace(OtherPlaces().Replace(finding.Message, ""), "$1"), "");
+        Position().Replace(OtherPlaces().Replace(finding.Message, ""), "");
 
     private static List<Diagnostic> Read(string output, IReadOnlyList<string> files)
     {
         var found = new List<Diagnostic>();
         Diagnostic? current = null;
+        string? root = null;
         foreach (var line in output.ReplaceLineEndings("\n").Split('\n'))
         {
             if (Header().Match(line) is { Success: true } header)
@@ -66,6 +66,7 @@ public static partial class TypstDiagnostics
             }
             else if (current.Place is null && Location().Match(line) is { Success: true } location)
             {
+                root = Root(location.Groups[1].Value, files, root);
                 current.File = Relative(location.Groups[1].Value, files);
                 current.Place = location.Groups[2].Value;
             }
@@ -76,10 +77,26 @@ public static partial class TypstDiagnostics
             // An error inside a function of the theme says in which part the call is.
             else if (Trace().Match(line) is { Success: true } trace)
             {
+                root = Root(trace.Groups[2].Value, files, root);
                 current.Notes.Add($"{trace.Groups[1].Value} at {Relative(trace.Groups[2].Value, files)}:{trace.Groups[3].Value}");
             }
         }
+        // A file that was not found comes with its full path in the message, and the worktree is another one in each check.
+        if (root is { Length: > 0 })
+            foreach (var diagnostic in found)
+                diagnostic.Message = diagnostic.Message.Replace(root, "", StringComparison.OrdinalIgnoreCase);
         return found;
+    }
+
+    /// <summary>
+    /// The folder of the commit's files, with its last separator, as Typst wrote it; the shortest one, since a file that is not in the
+    /// commit may be named like one that is.
+    /// </summary>
+    private static string? Root(string path, IReadOnlyList<string> files, string? known)
+    {
+        var full = path.Replace('\\', '/');
+        var file = files.Where(f => full.EndsWith("/" + f, StringComparison.OrdinalIgnoreCase)).MaxBy(f => f.Length);
+        return file is null || known?.Length <= path.Length - file.Length ? known : path[..^file.Length];
     }
 
     private static string Relative(string path, IReadOnlyList<string> files)
@@ -91,9 +108,6 @@ public static partial class TypstDiagnostics
 
     [GeneratedRegex(@" \(also at [^()]*\)$")]
     private static partial Regex OtherPlaces();
-
-    [GeneratedRegex(@"(\(searched at )[^()]*[\\/]")]
-    private static partial Regex Searched();
 
     [GeneratedRegex(@":\d+:\d+")]
     private static partial Regex Position();
