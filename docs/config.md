@@ -119,6 +119,7 @@ directory.
 | `Capataz:PlainFolders:Enabled` | bool | Accepts jobs on a folder without git (default: `false`). |
 | `Capataz:PlainFolders:MaxFiles` | int | Most files a folder may have to be adopted (default: `20000`). |
 | `Capataz:PlainFolders:MaxTrackedFileMb` | int | Files above this size are left out of the history, in MB (default: `50`). |
+| `Capataz:PlainFolders:MaxCopiedFileMb` | int | Files left out of the history are copied into the worktree of a worker up to this size, in MB; a larger one is a link to the original (default: `200`; `0` = always a link). |
 
 ## Checks and media
 

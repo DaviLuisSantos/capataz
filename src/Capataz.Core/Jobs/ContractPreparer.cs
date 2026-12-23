@@ -73,12 +73,14 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
         try
         {
             await worktrees.CreateWorktreeOnBranchAsync(job.RepoPath, worktree, branch, ct).ConfigureAwait(false);
-            WorktreeAssets.SyncAdopted(job.RepoPath, worktree);
+            var originals = new LinkedOriginals();
+            WorktreeAssets.SyncAdoptedForWriting(job.RepoPath, worktree, options.Value.PlainFolders, originals);
 
             foreach (var command in engine.NarrationCommands(voice, language))
             {
-                if (await RunCommandAsync(command, worktree, ct).ConfigureAwait(false) is { } failure)
-                    return Failed(failure);
+                var failure = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+                if ((originals.Damage() ?? failure) is { } reason)
+                    return Failed(reason);
             }
 
             var words = Path.Combine(worktree, WordsFile);

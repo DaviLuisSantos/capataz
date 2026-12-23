@@ -45,4 +45,10 @@ export const META: Record<string, PartialMeta> = {
     description: 'Arquivos acima deste tamanho ficam fora do histórico da pasta.',
     min: 1, step: 1, unit: 'MB',
   },
+  'PlainFolders.MaxCopiedFileMb': {
+    group: 'Pastas sem git', tier: 'advanced', control: 'number',
+    label: 'Maior arquivo copiado para o worker',
+    description: 'Dos arquivos fora do histórico, o worker recebe uma cópia até este tamanho. Acima dele, recebe um link para o arquivo original.',
+    min: 0, step: 50, unit: 'MB',
+  },
 };

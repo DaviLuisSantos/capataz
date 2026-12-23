@@ -104,8 +104,10 @@ public sealed class RepairEngine(
         }
 
         // Before any model: the repository's own fix command, when the failure is of a kind it can fix.
-        if (await DeterministicFixAsync(request, target, trigger, o, log, ct).ConfigureAwait(false) is { } fixedCommit)
+        if (await DeterministicFixAsync(request, target, trigger, run, o, log, ct).ConfigureAwait(false) is { } fixedCommit)
             return Succeeded(run, fixedCommit);
+        if (run.Damage is not null)
+            return Damaged(run);
 
         // Rung 1: the cheap worker, plus an optional cross-model cheap attempt when configured.
         var rung1Name = request.RepairedWorkerName;
@@ -133,6 +135,8 @@ public sealed class RepairEngine(
                 request, target, trigger, 1, attempt, choice.Route, workers.Find(rung1Name), run, o, log, ct, choice.Value).ConfigureAwait(false);
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
+            if (run.Damage is not null)
+                return Damaged(run);
             if (!attemptedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
                 attemptedRung1.Add(rung1Name);
             if (outcome.Reason?.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase) == true
@@ -169,12 +173,17 @@ public sealed class RepairEngine(
             var outcome = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
+            if (run.Damage is not null)
+                return Damaged(run);
             if (outcome.Reason == WorkerFailures.ClaudeLoginExpired)
                 cause = outcome.Reason;
         }
 
         // Rung 3, when configured: two workers of different model families race on the subtask.
-        if (await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false) is { } raced)
+        var raced = await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false);
+        if (run.Damage is not null)
+            return Damaged(run);
+        if (raced is not null)
             return Succeeded(run, raced);
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause);
@@ -297,6 +306,7 @@ public sealed class RepairEngine(
                 if (r.Tokens is not null)
                     run.Tokens = run.Tokens is null ? r.Tokens : run.Tokens.Add(r.Tokens);
                 run.CostUsd += r.CostUsd;
+                run.Damage ??= r.Damage;
                 if (!ReferenceEquals(r.LastOutput, run.LastOutput) && r.LastOutput.Count > 0)
                     run.LastOutput = r.LastOutput;
             }
@@ -322,12 +332,18 @@ public sealed class RepairEngine(
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
 
     /// <summary>
+    /// The repair ends there: another attempt would neither bring the user's file back nor be a reason to hide the change.
+    /// </summary>
+    private static RepairOutcome Damaged(RunState run) =>
+        new(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, run.Damage);
+
+    /// <summary>
     /// Runs the fix command on the branch and verifies again; returns the verified commit, or null when there is no
     /// command, it changed nothing or the verification still fails (the branch then goes back to where it was).
     /// Recorded as a repair of rung 0 by <see cref="FixCommands.WorkerName"/>, with no tokens and no cost.
     /// </summary>
     private async Task<string?> DeterministicFixAsync(
-        RepairRequest request, string target, string trigger, CapatazOptions o, ILogger? log, CancellationToken ct)
+        RepairRequest request, string target, string trigger, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct)
     {
         if (!o.Repair.DeterministicFix || string.IsNullOrWhiteSpace(request.VerifyCommand)
             || request.Kind is not (RepairKind.SubtaskBuild or RepairKind.IntegrationTest))
@@ -358,6 +374,7 @@ public sealed class RepairEngine(
         var created = false;
         string? before = null;
         var moved = false;
+        var originals = new LinkedOriginals();
         IDisposable? lease = null;
         try
         {
@@ -366,7 +383,7 @@ public sealed class RepairEngine(
             created = true;
             before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
-            WorktreeAssets.SyncAdopted(request.RepoPath, worktree);
+            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals);
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(
@@ -386,6 +403,8 @@ public sealed class RepairEngine(
                 // The exit code says little (a linter exits non-zero for what it could not fix): what counts is the verification.
                 if (ran.TimedOut)
                     reason = "fix command timed out";
+                run.Damage = originals.Damage();
+                reason = run.Damage ?? reason;
             }
 
             // Whatever the command left is committed or thrown away, so the branch is clean for the next attempt.
@@ -468,7 +487,14 @@ public sealed class RepairEngine(
         await AppendAsync(request, JobEventTypes.RepairStarted, new RepairStarted(target, rung, attempt, workerName, trigger, route, value)).ConfigureAwait(false);
         var started = _clock.GetTimestamp();
 
-        var result = await ExecuteAsync(request, route, worker, run, o, log, ct).ConfigureAwait(false);
+        var originals = new LinkedOriginals();
+        var result = await ExecuteAsync(request, route, worker, run, originals, o, log, ct).ConfigureAwait(false);
+        if (originals.Damage() is { } damage)
+        {
+            log?.LogError("Repair of {Target} in job {JobId} with {Worker}: {Damage}", target, request.JobId, workerName, damage);
+            run.Damage = damage;
+            result = result with { Commit = null, Reason = damage };
+        }
 
         var elapsedMs = (long)_clock.GetElapsedTime(started).TotalMilliseconds;
         if (result.Tokens is not null)
@@ -491,7 +517,7 @@ public sealed class RepairEngine(
     }
 
     private async Task<AttemptResult> ExecuteAsync(
-        RepairRequest request, RouteResolution route, IWorker? worker, RunState run,
+        RepairRequest request, RouteResolution route, IWorker? worker, RunState run, LinkedOriginals originals,
         CapatazOptions o, ILogger? log, CancellationToken ct)
     {
         var workerName = route.Worker;
@@ -515,7 +541,7 @@ public sealed class RepairEngine(
             started = true;
             var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
-            WorktreeAssets.SyncAdopted(request.RepoPath, worktree);
+            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals);
 
             // Before any merge is started: the reset would drop it.
             var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);
@@ -875,6 +901,8 @@ public sealed class RepairEngine(
         public (string Family, string? Base)? Previous;
         /// <summary>The earlier job like this one, recalled by the first attempt that needs it; shared by the race.</summary>
         public Task<string?>? SimilarJob;
+        /// <summary>Set when an attempt changed a file of the user's folder (see <see cref="LinkedOriginals.Damage"/>).</summary>
+        public string? Damage;
     }
 
     /// <summary>

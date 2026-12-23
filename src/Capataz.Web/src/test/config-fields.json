@@ -285,6 +285,7 @@
   {"path":"PlainFolders.Enabled","type":"bool","description":"Accepts jobs on a folder that is not a git repository, keeping its history in the data directory.","nullable":false,"secret":false},
   {"path":"PlainFolders.MaxFiles","type":"int","description":"Most files a folder may have to be adopted.","nullable":false,"secret":false},
   {"path":"PlainFolders.MaxTrackedFileMb","type":"int","description":"Files above this size, in MB, are left out of the folder's history.","nullable":false,"secret":false},
+  {"path":"PlainFolders.MaxCopiedFileMb","type":"int","description":"Largest untracked file, in MB, copied into the worktree of a worker; a larger one is linked to the original.","nullable":false,"secret":false},
   {"path":"Kinds.Motion.CommandPolicy","type":"string","description":"allowlist: the worker only runs the commands listed; open: any command, as in jobs of code.","choices":["allowlist","open"],"nullable":false,"secret":false},
   {"path":"Kinds.Motion.Commands","type":"list","description":"Beginnings of the commands the worker may run, such as ffprobe; empty = none.","nullable":false,"secret":false},
   {"path":"Kinds.Motion.McpServers","type":"list","description":"MCP servers the workers may receive, among those the workspace or the job already uses; empty = none.","nullable":false,"secret":false},

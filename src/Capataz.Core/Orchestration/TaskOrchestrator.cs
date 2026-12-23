@@ -57,10 +57,11 @@ public sealed class TaskOrchestrator(
 
         using var span = CapatazTelemetry.StartTask(state);
         var worktreePath = paths.TaskWorktree(taskId);
+        var originals = new LinkedOriginals();
         Terminal terminal;
         try
         {
-            terminal = await ExecuteAsync(state, worktreePath, cancellationToken).ConfigureAwait(false);
+            terminal = await ExecuteAsync(state, worktreePath, originals, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -72,6 +73,13 @@ public sealed class TaskOrchestrator(
         {
             logger.LogError(ex, "Task {TaskId} failed", taskId);
             terminal = Failed($"Unexpected error: {ex.Message}");
+        }
+
+        // Whatever the run ended as: a file of the user's folder was written through its link.
+        if (originals.Damage() is { } damage)
+        {
+            logger.LogError("Task {TaskId}: {Damage}", taskId, damage);
+            terminal = terminal.Type == EventTypes.TaskCancelled ? new Terminal(EventTypes.TaskCancelled, new TaskCancelled(damage)) : Failed(damage);
         }
 
         // Clean up before the terminal event, so "finished" always means "worktree removed".
@@ -161,7 +169,8 @@ public sealed class TaskOrchestrator(
             : new WorkerSettings(state.Model, state.Effort, session);
     }
 
-    private async Task<Terminal> ExecuteAsync(TaskState state, string worktreePath, CancellationToken cancellationToken)
+    private async Task<Terminal> ExecuteAsync(
+        TaskState state, string worktreePath, LinkedOriginals originals, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         var branch = state.Branch;
@@ -196,7 +205,8 @@ public sealed class TaskOrchestrator(
         if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
         {
             // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
-            WorktreeAssets.SyncAdopted(state.RepoPath, worktreePath);
+            WorktreeAssets.SyncAdoptedForWriting(
+                state.RepoPath, worktreePath, options?.Value.PlainFolders ?? new PlainFolderOptions(), originals);
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
                 workspaces, paths, (await JobOfAsync(state).ConfigureAwait(false))?.WorkspaceId, cancellationToken).ConfigureAwait(false));
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }

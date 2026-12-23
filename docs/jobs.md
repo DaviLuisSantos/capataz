@@ -278,9 +278,12 @@ directory of its own, and a folder Capataz cannot write to.
 **What stays out of the commits.** The output globs of the job's kind (or of `.capataz.json`), `node_modules/`,
 `.capataz/`, `out/` and every file larger than `Capataz:PlainFolders:MaxTrackedFileMb`. Your own `.gitignore` applies too.
 
-**Large files.** The worktree of a subtask that changes files gets the files left out for their size as hard links, or as
-copies when a link is not possible (another volume, for one). A link is the same file: a worker that edits it in place
-changes the one in your folder.
+**Large files.** The worktree of a subtask that changes files, or of a repair, gets a copy of the files left out for their
+size, up to `Capataz:PlainFolders:MaxCopiedFileMb` each. A larger one is a hard link (or a copy too, when a link is not
+possible: another volume, for one). A link is the same file: a worker that edits it in place changes the one in your folder.
+Capataz checks the size and the date of those originals after each run; when one changed, the run fails with
+`original file changed during the run: <file>` and is not repaired. It does not undo the change. The clean worktrees that
+only verify always use links.
 
 **Merge and delivery.** A merge you ask for commits the state of the folder first, so what you changed while the job ran
 does not block it (the same lines changed on both sides are a conflict, and nothing is merged). After a merge, the latest

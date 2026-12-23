@@ -1,3 +1,4 @@
+using Capataz.Core;
 using Capataz.Core.Git;
 using Capataz.Tests.Support;
 
@@ -26,6 +27,30 @@ public class WorktreeAssetsTests
         Assert.Equal(["media/a.bin"], sync.Linked);
         Assert.Equal(["media/b.bin"], sync.Copied);
         Assert.Equal("b", File.ReadAllText(Path.Combine(worktree.Path, "media", "b.bin")));
+    }
+
+    [Fact]
+    public void A_worktree_that_is_written_gets_copies_and_a_changed_original_behind_a_link_is_named()
+    {
+        using var folder = new TempDir("capataz-assets-src");
+        using var git = new TempDir("capataz-assets-git");
+        using var worktree = new TempDir("capataz-assets-wt");
+        File.WriteAllText(Path.Combine(folder.Path, ".git"), $"gitdir: {git.Path}");
+        File.WriteAllText(Path.Combine(git.Path, "capataz-folder"), "");
+        File.WriteAllLines(Path.Combine(git.Path, "capataz-large-files"), ["small.bin", "big.bin"]);
+        File.WriteAllText(Path.Combine(folder.Path, "small.bin"), "small");
+        File.WriteAllBytes(Path.Combine(folder.Path, "big.bin"), new byte[1024 * 1024 + 1]);
+
+        var originals = new LinkedOriginals();
+        WorktreeAssets.SyncAdoptedForWriting(folder.Path, worktree.Path, new PlainFolderOptions { MaxCopiedFileMb = 1 }, originals);
+        File.WriteAllText(Path.Combine(worktree.Path, "small.bin"), "edited");
+
+        Assert.Equal("small", File.ReadAllText(Path.Combine(folder.Path, "small.bin")));
+        Assert.Null(originals.Damage());
+
+        File.WriteAllText(Path.Combine(worktree.Path, "big.bin"), "overwritten");
+
+        Assert.StartsWith("original file changed during the run: big.bin (", originals.Damage());
     }
 
     [Fact]

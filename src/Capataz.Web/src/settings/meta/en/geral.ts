@@ -40,4 +40,9 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Largest file in the history',
     description: 'Files above this size are left out of the folder\'s history.',
   },
+  'PlainFolders.MaxCopiedFileMb': {
+    group: 'Folders without git',
+    label: 'Largest file copied for the worker',
+    description: 'Of the files left out of the history, the worker gets a copy up to this size. Above it, it gets a link to the original file.',
+  },
 };
