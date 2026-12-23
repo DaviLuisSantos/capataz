@@ -13,12 +13,15 @@ public sealed class ScenePages
 
     // Linear in the length of the page, which a model wrote.
     private static readonly Regex Token = new(
-        """<!--.*?-->|<style\b[^>]*>(?<css>.*?)</style\s*>|<script\b[^>]*>.*?</script\s*>|<(?<close>/?)(?<tag>[a-zA-Z][\w-]*)(?<rest>(?:"[^"]*"|'[^']*'|[^>"'])*)>|(?<text>[^<]+)""",
+        """<!--.*?-->|<style\b[^>]*>(?<css>.*?)</style\s*>|<script\b[^>]*>(?<js>.*?)</script\s*>|<(?<close>/?)(?<tag>[a-zA-Z][\w-]*)(?<rest>(?:"[^"]*"|'[^']*'|[^>"'])*)>|(?<text>[^<]+)""",
         RegexOptions.NonBacktracking | RegexOptions.Singleline | RegexOptions.IgnoreCase);
 
     private static readonly Regex Attribute = new("""(?<name>[^\s"'=/]+)(?:\s*=\s*(?:"(?<a>[^"]*)"|'(?<b>[^']*)'|(?<c>[^\s"']+)))?""", RegexOptions.NonBacktracking);
     private static readonly Regex Comment = new(@"/\*.*?\*/", RegexOptions.NonBacktracking | RegexOptions.Singleline);
     private static readonly Regex Rule = new(@"(?<selectors>[^{};]+)\{(?<body>[^{}]*)\}", RegexOptions.NonBacktracking);
+    private static readonly Regex Import = new(@"@import[^;]*", RegexOptions.NonBacktracking);
+    private static readonly Regex Size = new(@"\b(height|width|minHeight|minWidth|inset|cssText)\b", RegexOptions.NonBacktracking);
+    private static readonly Regex StyleSize = new(@"\.style\.(height|width|minHeight|minWidth|inset|cssText)\b|setProperty\(\s*[""'](height|width|min-height|min-width|inset)[""']", RegexOptions.NonBacktracking);
     private static readonly Regex Pseudo = new(@":[\w-]+(\([^)]*\))?", RegexOptions.NonBacktracking);
     private static readonly Regex Part = new("""\[(?<attr>[\w-]+)(?:\s*=\s*["']?(?<value>[^"'\]]*)["']?)?\s*\]|(?<kind>[#.]?)(?<name>[\w-]+)""", RegexOptions.NonBacktracking);
 
@@ -26,6 +29,8 @@ public sealed class ScenePages
         { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
 
     private readonly List<(string Path, Element Root, List<(string Selector, Dictionary<string, string> Set)> Rules)> _pages = [];
+    private readonly List<(string Path, string Text)> _scripts = [];
+    private readonly HashSet<string> _linked = [];
 
     public sealed class Element(string tag, Element? parent)
     {
@@ -69,8 +74,14 @@ public sealed class ScenePages
         var open = root;
         foreach (Match token in Token.Matches(html))
         {
-            if (token.Groups["css"].Success)
+            if (token.Groups["js"].Success)
             {
+                _scripts.Add((path, token.Groups["js"].Value));
+            }
+            else if (token.Groups["css"].Success)
+            {
+                if (Import.Matches(Comment.Replace(token.Groups["css"].Value, " ")).Any(i => !IsFont(i.Value)))
+                    _linked.Add(path);
                 foreach (Match rule in Rule.Matches(Comment.Replace(token.Groups["css"].Value, " ")))
                     rules.AddRange(rule.Groups["selectors"].Value.Split(',').Select(s => (s.Trim(), Declarations(rule.Groups["body"].Value))));
             }
@@ -93,6 +104,9 @@ public sealed class ScenePages
                 foreach (Match a in Attribute.Matches(token.Groups["rest"].Value))
                     element.Attributes.TryAdd(a.Groups["name"].Value, a.Groups["a"].Value + a.Groups["b"].Value + a.Groups["c"].Value);
                 open.Children.Add(element);
+                if (element.Tag == "link" && (element.Attributes.GetValueOrDefault("rel") ?? "").Contains("stylesheet", StringComparison.OrdinalIgnoreCase)
+                    && !IsFont(element.Attributes.GetValueOrDefault("href") ?? ""))
+                    _linked.Add(path);
                 if (!Void.Contains(tag) && !token.Groups["rest"].Value.EndsWith('/'))
                     open = element;
             }
@@ -112,6 +126,24 @@ public sealed class ScenePages
             .Select(r => r.Set[property]);
         return Declarations(element.Attributes.GetValueOrDefault("style") ?? "").TryGetValue(property, out var own) ? [.. values, own] : [.. values];
     }
+
+    /// <summary>
+    /// Whether something this reader does not follow may give the element a size: a stylesheet the page links, or a script that
+    /// names the element and sets one.
+    /// </summary>
+    public bool MayBeSizedElsewhere(string path, Element element)
+    {
+        if (_linked.Contains(path) || _linked.Contains(Index))
+            return true;
+        string[] names = [.. (element.Attributes.GetValueOrDefault("class") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), .. element.Id is { Length: > 0 } id ? [id] : Array.Empty<string>()];
+        return names.Length > 0 && _scripts.Where(s => s.Path == path || s.Path == Index).Any(s =>
+            (Names(s.Text) && StyleSize.IsMatch(s.Text)) || s.Text.Split(';').Any(statement => Names(statement) && Size.IsMatch(statement)));
+
+        bool Names(string text) => names.Any(n => Regex.IsMatch(text, $@"(?<![\w-]){Regex.Escape(n)}(?![\w-])"));
+    }
+
+    // A sheet of typefaces sets no size.
+    private static bool IsFont(string address) => address.Contains("fonts.googleapis.com", StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, string> Declarations(string body)
     {

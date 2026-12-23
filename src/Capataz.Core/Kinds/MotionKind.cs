@@ -17,7 +17,7 @@ internal static class MotionKind
 
     private const string LeadRules = """
         This is a video made with code. Plan it contract first; where these rules differ from the general ones above, these win.
-        - The first subtask is the contract, with no dependsOn. Only it lists contract files in "files": DESIGN.md, timeline.json, **/*.motion.json and narration/**.
+        - The first subtask is the contract, with no dependsOn. Only it lists contract files in "files": DESIGN.md, timeline.json, **/*.motion.json and, only with a voice made here, narration/script.md.
         - Then one subtask per scene, each owning exactly one file.
         - No scene defines a color, font, margin or duration outside the contract.
         - The message of a scene is large: a word alone uses "display", a sentence uses "title" (smaller only when it does not fit two lines). "body" and "caption" are for what supports it.
@@ -29,7 +29,8 @@ internal static class MotionKind
         - The assembly (root composition, transitions) is the last subtask and depends on every scene.
         - Never return an atomic plan.
         - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id (#intro-title) and name elements inside the scene, never the root of the scene. bySec is a time of the video, the start of the scene plus the time inside it. "before" names two elements that come in, never a container that is on screen before its content. keepsMoving appears once, without withinSelector: with a selector it counts the whole film, so a scene that starts later always fails.
-        - With narration, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). The scene times are then unknown: do not use appearsBy. The voice is written to narration/voice.wav before the scenes start, and the assembly plays it from the start of the video.
+        - narration/script.md is what makes Capataz speak the text (tts): put it in "files" of the contract only when the request wants a voice that nobody has yet. Not when the person records the voice, gives an audio file, wants silence or music only, or when narration is just the subject.
+        - With that voice, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). The scene times are then unknown: do not use appearsBy. The voice is written to narration/voice.wav before the scenes start, and the assembly plays it from the start of the video.
         - The contract worker does not see these rules: its description gives the format of every file it writes (this one description may be longer than the limit).
 
         Model of DESIGN.md:

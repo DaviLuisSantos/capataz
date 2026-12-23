@@ -132,15 +132,21 @@ public class FinalRenderTests : IDisposable
         Assert.Equal([("c1", null)], setup.RolledBack);
     }
 
-    [Fact]
-    public async Task A_narrated_video_rendered_without_sound_is_not_accepted()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_video_rendered_without_sound_is_refused_only_when_the_job_made_its_voice(bool spoke)
     {
-        var setup = await SetupAsync(RenderStage, prompt: "A narrated video about compost");
+        var setup = await SetupAsync(RenderStage, prompt: "Silent video: I will record the narration later");
+        if (spoke)
+            await setup.Store.AppendAsync(setup.Delivery.JobId, JobEventTypes.ContractPrepared, new ContractPrepared(4, 1, "c1"),
+                new EventScope(setup.Delivery.JobId, null));
 
         var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", CancellationToken.None);
 
-        Assert.Null(result.Commit);
-        Assert.Contains(Assert.Single(setup.Repairs).FailureOutputTail, line => line.Contains("no_audio"));
+        Assert.Equal(spoke ? null : "c1", result.Commit);
+        if (spoke)
+            Assert.Contains(Assert.Single(setup.Repairs).FailureOutputTail, line => line.Contains("no_audio"));
     }
 
     private static CheckStage RenderStage => new("render", "render", "final", Collect: ["out/**/*.mp4"]);

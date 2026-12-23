@@ -58,7 +58,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 if (run.Cancelled || ct.IsCancellationRequested)
                     return new CheckRun(false, true, finished);
 
-                var (findings, ran) = await FindingsAsync(job, stage, commit, run, ct).ConfigureAwait(false);
+                var (findings, ran) = await FindingsAsync(jobId, job, stage, commit, run, ct).ConfigureAwait(false);
                 var check = new CheckFinished(stage.Id, ran && findings.All(f => f.Severity != "blocking"), run.ExitCode,
                     run.TimedOut, (long)run.Duration.TotalMilliseconds, findings, run.OutputTail,
                     artifacts.Count > 0 ? artifacts : null);
@@ -138,7 +138,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         };
     }
 
-    private async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> FindingsAsync(JobCreated job, CheckStage stage, string commit, StageRun run,
+    private async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> FindingsAsync(string jobId, JobCreated job, CheckStage stage, string commit, StageRun run,
         CancellationToken ct)
     {
         if (stage.Parse == "findings-json")
@@ -146,7 +146,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
 
         if (stage.Parse == CheckStage.HyperFramesParse)
             return await CheckFindings.ParseHyperFramesAsync(run.StdOut, stage.PromoteWarnings,
-                path => runner.ReadFileAsync(job.RepoPath, commit, path, ct), run.Passed, run.TimedOut, job.Prompt).ConfigureAwait(false);
+                path => runner.ReadFileAsync(job.RepoPath, commit, path, ct), run.Passed, run.TimedOut, await ContractPreparer.SpokeAsync(store, jobId, ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         if (stage.Parse == CheckStage.TypstParse)
         {

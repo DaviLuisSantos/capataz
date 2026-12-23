@@ -290,6 +290,13 @@ public sealed class JobRunner
                 return;
             }
 
+            // The plan, not the wording of the request, says whether there is a voice to make.
+            if (await VoiceMissingReasonAsync(job, plan, ct).ConfigureAwait(false) is { } voiceless)
+            {
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(voiceless, completed, CommandNotFound, null, FailureCategoryClassifier.Classify(voiceless))).ConfigureAwait(false);
+                return;
+            }
+
             var repoMap = job.Question || options.Value.ContextPacket.Enabled
                 ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false)
                 : null;
@@ -387,12 +394,18 @@ public sealed class JobRunner
             if (Processes.ExecutableResolver.Resolve(program) is null)
                 return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {program})";
         }
-        // A film that already has its voice, in a thread, does not need a new one.
-        if (NarrationRequest.Asked(job.Kind, job.Prompt)
-            && await stageRunner.ReadFileAsync(job.RepoPath, job.BaseCommit, "narration/words.json", ct).ConfigureAwait(false) is null
-            && await NarrationVoice.MissingAsync(commands, job.RepoPath, ct).ConfigureAwait(false) is { } voice)
-            return $"narration cannot be made: this machine has no {voice}. Run: {NarrationVoice.Install} (or point HYPERFRAMES_PYTHON at a venv python that has them)";
         return null;
+    }
+
+    /// <summary>Why the voice the plan asks for cannot be made on this machine; null when it can, or the plan asks for none.</summary>
+    private async Task<string?> VoiceMissingReasonAsync(JobCreated job, Plan plan, CancellationToken ct)
+    {
+        if (!options.Value.ValidateCommands || job.Question || JobKinds.Normalize(job.Kind) != JobKinds.Motion || !plan.Subtasks.Any(ContractPreparer.Speaks))
+            return null;
+        // A film that already has its voice, in a thread, may not need a new one: the contract tells.
+        return await stageRunner.ReadFileAsync(job.RepoPath, job.BaseCommit, "narration/words.json", ct).ConfigureAwait(false) is null
+            && await NarrationVoice.MissingAsync(commands, job.RepoPath, ct).ConfigureAwait(false) is { } voice
+            ? NarrationVoice.Message(voice) : null;
     }
 
     private static RepoConfig? LoadConfig(string repo)

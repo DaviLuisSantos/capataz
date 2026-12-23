@@ -96,6 +96,15 @@ public sealed class ContractPreparerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_voice_that_fails_for_what_the_machine_lacks_says_what_to_install()
+    {
+        await CreateContractAsync();
+        (_narrator.FailOn, _narrator.Python) = ("tts", 3);
+
+        Assert.Contains("Run: pip install kokoro-onnx soundfile", (await PrepareAsync("job-1")).Failure);
+    }
+
+    [Fact]
     public async Task A_timeline_already_bound_is_not_bound_again()
     {
         await CreateContractAsync();
@@ -141,10 +150,13 @@ public sealed class ContractPreparerTests : IAsyncLifetime
 
         public List<IReadOnlyList<string>> Commands { get; } = [];
         public string? FailOn { get; set; }
+        public int Python { get; set; }
 
         public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct)
         {
+            if (arguments is ["-c", ..])
+                return new CommandResult(Python, false, false, TimeSpan.Zero, "", "");
             Commands.Add(arguments);
             var failed = FailOn is not null && arguments.Contains(FailOn);
             if (!failed)

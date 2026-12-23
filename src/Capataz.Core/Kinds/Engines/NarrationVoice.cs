@@ -9,6 +9,11 @@ public static class NarrationVoice
     /// <summary>What to run when the voice is missing.</summary>
     public const string Install = "pip install kokoro-onnx soundfile";
 
+    /// <summary>What a job that cannot be narrated says.</summary>
+    /// <param name="missing">What <see cref="MissingAsync"/> found.</param>
+    public static string Message(string missing) =>
+        $"narration cannot be made: this machine has no {missing}. Run: {Install} (or point HYPERFRAMES_PYTHON at a venv python that has them)";
+
     private const string PythonVariable = "HYPERFRAMES_PYTHON";
 
     // Without importing them, which takes seconds. The other exit codes are those of a Python that does not work.

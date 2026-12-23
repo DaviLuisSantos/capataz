@@ -17,12 +17,12 @@ public static partial class HyperFramesFindings
     private static readonly string[] Unseen = ["style", "script", "link", "meta", "audio", "br"];
     private static readonly string[] Paint = ["background", "background-color", "background-image", "border", "box-shadow", "outline"];
 
-    /// <param name="narrated">Whether the request asks for a voice, so that a film with no sound is not what was asked.</param>
+    /// <param name="narrated">Whether the job generated a voice, so that a film with no sound lost it.</param>
     public static IReadOnlyList<CheckFinding> Refine(IReadOnlyList<CheckFinding> found, ScenePages pages, bool narrated = false) =>
         [.. found.Select(f => narrated && f.Rule == SilentRule ? f with
         {
             Severity = "blocking",
-            Message = "The request asks for narration and the film has no sound. Play narration/voice.wav in index.html, with an <audio> that has an id, data-start=\"0\" and data-duration; a silent file does not count.",
+            Message = "The film has a narration of its own and no sound. Play narration/voice.wav in index.html, with an <audio> that has an id, data-start=\"0\" and data-duration; a silent file does not count.",
         } : IsTieWithContainer(f, pages) ? f with
         {
             Severity = "warning",
@@ -99,9 +99,11 @@ public static partial class HyperFramesFindings
                 : box.Attributes.GetValueOrDefault("class")?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [var first, ..] ? $".{first}"
                 : box.Tag;
             var sides = string.Join(" and no ", missing.Select(m => m.Split(':')[0]));
-            return new CheckFinding("blocking", CollapsedRule,
+            var elsewhere = Pages.MayBeSizedElsewhere(Path, box);
+            return new CheckFinding(elsewhere ? "warning" : "blocking", CollapsedRule,
                 $"{name} centers its content but has no {sides} of its own: the box is only as large as the content, which stays at the edge of the frame instead of in the middle. "
-                + $"On {name} set {string.Join("; ", missing)}; box-sizing: border-box. class=\"clip\" gives an element no size.", Path, name);
+                + $"On {name} set {string.Join("; ", missing)}; box-sizing: border-box. class=\"clip\" gives an element no size."
+                + (elsewhere ? " Not blocking: a linked stylesheet or a script may set the size." : ""), Path, name);
         }
 
         private bool CentersBothWays(Element e)
@@ -130,13 +132,31 @@ public static partial class HyperFramesFindings
         private bool Free(Element e) => Of(e, "position").Any(v => v is "absolute" or "fixed");
 
         private bool Sized(Element e, bool height) =>
-            (height ? Of(e, "height", "min-height", "block-size", "min-block-size", "aspect-ratio", "inset")
-                : Of(e, "width", "min-width", "inline-size", "min-inline-size", "aspect-ratio", "inset"))
+            (height ? Of(e, "height", "min-height", "block-size", "min-block-size", "aspect-ratio", "inset", "inset-block")
+                : Of(e, "width", "min-width", "inline-size", "min-inline-size", "aspect-ratio", "inset", "inset-inline"))
                 .Any(v => v is not ("" or "auto" or "none" or "initial" or "unset" or "fit-content" or "min-content" or "max-content"))
-            || (Of(e, height ? "top" : "left").Count > 0 && Of(e, height ? "bottom" : "right").Count > 0);
+            || (Of(e, height ? "top" : "left").Count > 0 && Of(e, height ? "bottom" : "right").Count > 0)
+            || Padded(e, height) || (height && Of(e, "line-height").Any(v => !v.EndsWith('%') && Length(v) >= Height / 2));
+
+        /// <summary>Whether equal padding on both sides holds the content away from the edges, as a size would.</summary>
+        private bool Padded(Element e, bool height)
+        {
+            var (from, to) = height ? ("top", "bottom") : ("left", "right");
+            var large = (height ? Height : Width) / 4;
+            return Of(e, "padding").Select(v => Sides(v, height)).Concat(Of(e, height ? "padding-block" : "padding-inline").Select(Ends))
+                    .Any(s => s.From == s.To && Length(s.From) >= large)
+                || (Of(e, $"padding-{from}").Any(v => Length(v) >= large) && Of(e, $"padding-{to}").Any(v => Length(v) >= large));
+        }
+
+        // A percentage of a padding is of the width, on all four sides; a line-height without a unit is no length.
+        private double? Length(string value) =>
+            value.EndsWith("vh", StringComparison.Ordinal) ? Number(value[..^2]) * Height / 100
+            : value.EndsWith("vw", StringComparison.Ordinal) ? Number(value[..^2]) * Width / 100
+            : value.EndsWith("px", StringComparison.Ordinal) ? Number(value[..^2])
+            : value.EndsWith('%') ? Number(value[..^1]) * Width / 100 : null;
 
         private bool Fills(Element e, bool height) =>
-            Of(e, "inset").Any(Zero)
+            Of(e, "inset", height ? "inset-block" : "inset-inline").Any(Zero)
             || Of(e, height ? "height" : "width").Any(v => v is "100%" or "100vh" or "100vw" || Pixels(v) >= (height ? Height : Width) * 0.95);
 
         /// <summary>Whether it is pushed along that axis on purpose: an offset, a margin, a transform or uneven padding.</summary>
@@ -144,17 +164,22 @@ public static partial class HyperFramesFindings
         {
             var (from, to) = vertical ? ("top", "bottom") : ("left", "right");
             return Of(e, from, to, $"margin-{from}", $"margin-{to}", vertical ? "margin-block" : "margin-inline", "transform", "translate").Any(v => !Zero(v))
-                || Of(e, "margin").Select(Sides).Any(s => !Zero(s.From) || !Zero(s.To))
-                || Of(e, "padding").Select(Sides).Any(s => s.From != s.To)
+                || Of(e, "margin").Select(v => Sides(v, vertical)).Any(s => !Zero(s.From) || !Zero(s.To))
+                || Of(e, "padding").Select(v => Sides(v, vertical)).Any(s => s.From != s.To)
+                || Of(e, vertical ? "padding-block" : "padding-inline").Select(Ends).Any(s => s.From != s.To)
                 || !Of(e, $"padding-{from}").SequenceEqual(Of(e, $"padding-{to}"));
+        }
 
-            (string From, string To) Sides(string value)
-            {
-                var parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                // Top, right, bottom, left; a side that is not given is the one across from it.
-                string At(int side) => parts.Length > side ? parts[side] : side < 2 ? parts[0] : At(side - 2);
-                return parts.Length == 0 ? ("0", "0") : vertical ? (At(0), At(2)) : (At(3), At(1));
-            }
+        /// <summary>The two values of a property such as padding-block; one alone is of both.</summary>
+        private static (string From, string To) Ends(string value) =>
+            value.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var from, .. var rest] ? (from, rest.LastOrDefault() ?? from) : ("0", "0");
+
+        private static (string From, string To) Sides(string value, bool vertical)
+        {
+            var parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            // Top, right, bottom, left; a side that is not given is the one across from it.
+            string At(int side) => parts.Length > side ? parts[side] : side < 2 ? parts[0] : At(side - 2);
+            return parts.Length == 0 ? ("0", "0") : vertical ? (At(0), At(2)) : (At(3), At(1));
         }
 
         // Half of the frame, or a picture whose size the source does not say.

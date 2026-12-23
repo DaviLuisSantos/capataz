@@ -1,3 +1,5 @@
+using Capataz.Core.Contracts;
+using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Processes;
@@ -52,6 +54,14 @@ public sealed class NarrationRequestTests
         Assert.False(NarrationRequest.Asked("motion", "Transcreva o áudio e mostre as palavras na tela"));
         Assert.False(NarrationRequest.NeedsVoiceSteps("motion", "No transcription needed"));
     }
+
+    [Theory]
+    [InlineData("narration/script.md", true)]
+    [InlineData("./narration/script.md", true)]
+    [InlineData("narration/**", false)]
+    [InlineData("DESIGN.md", false)]
+    public void Only_a_contract_with_the_script_makes_a_voice(string file, bool speaks) =>
+        Assert.Equal(speaks, ContractPreparer.Speaks(new Subtask("A", "Contract", "Write it", [file], [], "done", "fake")));
 
     [Theory]
     [InlineData(0, null)]

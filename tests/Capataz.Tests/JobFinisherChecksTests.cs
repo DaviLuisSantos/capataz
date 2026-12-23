@@ -75,14 +75,30 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_narrated_video_stops_before_the_plan_on_a_machine_that_has_no_voice()
+    public async Task A_plan_that_makes_a_voice_stops_before_any_worker_on_a_machine_that_has_none()
     {
-        var events = await RunJobAsync("motion", "A narrated video about compost", new NoVoice());
+        var events = await RunJobAsync("motion", "A video about compost", new NoVoice(), "narration/script.md");
 
         var failed = Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>();
         Assert.Contains("Run: pip install kokoro-onnx soundfile", failed.Reason);
         Assert.Empty(_repair.Calls);
-        Assert.DoesNotContain(events, e => e.Type is JobEventTypes.PlanCreated or JobEventTypes.SubtaskScheduled);
+        Assert.Contains(events, e => e.Type == JobEventTypes.PlanCreated);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.SubtaskClaimed);
+    }
+
+    [Fact]
+    public async Task The_words_of_a_request_stop_nothing_when_the_plan_makes_no_voice()
+    {
+        var events = await RunJobAsync("motion", """
+            Vídeo mudo: a narração eu gravo depois
+            Leave room for a voiceover I will record
+            Use a narração do arquivo audio/narracao.mp3
+            Anúncio do curso de narração, com trilha
+            Promo of our text-to-speech app, music only
+            The text narrates the story on screen, silent
+            """, new NoVoice());
+
+        Assert.Contains(events, e => e.Type == JobEventTypes.SubtaskClaimed);
     }
 
     private sealed class NoVoice : Capataz.Core.Processes.ICommandRunner
@@ -91,7 +107,7 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
             TimeSpan timeout, CancellationToken ct) => Task.FromResult(new Capataz.Core.Processes.CommandResult(3, false, false, TimeSpan.Zero, "", ""));
     }
 
-    private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null)
+    private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null, string file = "a.txt")
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, prompt, null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
@@ -103,7 +119,7 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
         var options = Options.Create(settings);
         var stages = new FailingStages();
         var runner = Build.JobRunner(
-            new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", ["a.txt"], [], "done", "fake")])),
+            new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", [file], [], "done", "fake")])),
             Build.JobScheduler(new OneFileSubtaskRunner(this), _store, _repair, paths: _paths),
             _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_worktrees, _paths, _store),

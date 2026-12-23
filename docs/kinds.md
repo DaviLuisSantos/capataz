@@ -39,10 +39,11 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
    may change it. A document needs one only when the plan has more than one subtask.
 2. **Narration** (video, when the contract has a script): the voice is made and measured, and sets the times of the scenes.
    A request that asks for narration, a voice or a transcription, in Portuguese or English, is always planned, because a video
-   run directly has no such step; `skipPlan` still wins, and "sem narração" or "no voiceover" asks for nothing. Then a film
-   without sound blocks (`audio_none` in `geometry`, `no_audio` after the render). The voice needs Python 3 with `kokoro-onnx`
-   and `soundfile`: `capataz doctor` says whether they are there, and without them the job stops before the plan with the
-   command to install them.
+   run directly has no such step; `skipPlan` still wins. The words of the request decide nothing else: a voice is made only when
+   the plan puts `narration/script.md` in the contract, which it does not do when a person records the voice, a file is given or
+   silence is asked for. A film with a voice made here and no sound blocks (`audio_none` in `geometry`, `no_audio` after the
+   render); in any other, silence is a note. The voice needs Python 3 with `kokoro-onnx` and `soundfile`: `capataz doctor` says
+   whether they are there, and without them a plan with a script stops before any worker, with the command to install them.
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
 4. **`integration` stages** on the merged commit; blocking findings go to a repair.
 5. **Visual critic**: a model that takes images looks at the stills (each with its edge outlined) or pages, with up to 3 images attached to the project as
@@ -76,6 +77,8 @@ To what HyperFrames reports, `geometry` adds what the HTML and CSS of the film s
   `class="clip"` gives no size. A container with an offset, a margin, a width or a background of its own, one that shares the scene
   with something else and one that holds something as tall as half the frame are not reported, so text that is off center for
   another reason is still up to the visual review.
+  Large equal padding or a line-height as tall as the frame counts as a size. It only warns when the page links a stylesheet, or a
+  script sets a size on the container, since neither is followed.
 - `motion_out_of_order` only warns when both elements appear in the same frame and the second is a container with no text or paint
   of its own: it is there before what it holds comes in.
 

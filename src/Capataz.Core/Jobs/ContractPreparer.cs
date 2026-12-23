@@ -29,6 +29,14 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
 
     private static readonly ContractPreparation Nothing = new(null, null);
 
+    /// <summary>Whether this job made the voice of its film: only a script in the contract its plan asked for does that.</summary>
+    internal static async Task<bool> SpokeAsync(IEventStore store, string jobId, CancellationToken ct) =>
+        (await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false)).Any(e => e.Type == JobEventTypes.ContractPrepared);
+
+    /// <summary>Whether the contract of the plan has the script that is spoken before the scenes start.</summary>
+    public static bool Speaks(Subtask subtask) =>
+        (subtask.Files ?? []).Any(f => f.Replace('\\', '/').TrimStart('.', '/').Equals(ScriptFile, StringComparison.OrdinalIgnoreCase));
+
     public async Task<ContractPreparation> RunAsync(string jobId, JobCreated job, string branch, CancellationToken ct)
     {
         if (!new KindRegistry().Resolve(JobKinds.Normalize(job.Kind), null).RequiresContract) return Nothing;
@@ -80,7 +88,12 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
             {
                 var failure = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
                 if ((originals.Damage() ?? failure) is { } reason)
-                    return Failed(reason);
+                {
+                    // The plan may not have named the script: what the machine lacks is said here too.
+                    return failure is not null && await NarrationVoice.MissingAsync(commands, worktree, ct).ConfigureAwait(false) is { } lacking
+                        ? new ContractPreparation(null, NarrationVoice.Message(lacking))
+                        : Failed(reason);
+                }
             }
 
             var words = Path.Combine(worktree, WordsFile);

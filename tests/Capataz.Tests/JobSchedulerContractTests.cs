@@ -130,6 +130,8 @@ public sealed class JobSchedulerContractTests : IDisposable
         public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct)
         {
+            if (arguments is ["-c", ..])
+                return new CommandResult(0, false, false, TimeSpan.Zero, "", "");
             Commands.Add(arguments);
             if (ExitCode == 0)
                 await File.WriteAllTextAsync(Path.Combine(workingDirectory, "narration", "words.json"), Words, ct);

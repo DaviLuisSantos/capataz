@@ -55,11 +55,24 @@ public sealed class HyperFramesFindingsTests
     [InlineData("#stage { width: 600px; " + Centered + " }", Stage)]
     [InlineData("#stage { background: #123; " + Centered + " }", Stage)]
     [InlineData("#stage { display: flex; align-items: center; }", Stage)]
+    [InlineData("#stage { position: absolute; inset-block: 0; inset-inline: 0; " + Centered + " }", Stage)]
+    [InlineData("#stage { padding: 480px 0; " + Centered + " }", Stage)]
+    [InlineData("#stage { padding-block: 45vh; " + Centered + " }", Stage)]
+    [InlineData("#stage { line-height: 1080px; " + Centered + " }", Stage)]
     // A data scene: the row shares the scene with a header, or holds a chart that takes most of the frame.
     [InlineData("#stage { " + Centered + " }", "<h2>Sales</h2>" + Stage)]
     [InlineData("#stage { " + Centered + " } #title { height: 800px; }", Stage)]
     public async Task A_place_chosen_on_purpose_and_a_box_with_a_size_are_not_reported(string css, string body) =>
         Assert.Empty(await RefineAsync(Film(css, body)));
+
+    [Theory]
+    [InlineData("<link rel=\"stylesheet\" href=\"assets/film.css\">", "warning")]
+    [InlineData("<script>gsap.set('#stage', { height: 1080 });</script>", "warning")]
+    [InlineData("<script>const s = document.querySelector('.clip'); s.style.height = '1080px';</script>", "warning")]
+    [InlineData("<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Inter\">", "blocking")]
+    [InlineData("<script>tl.from('#stage', { opacity: 0 }); tl.to('#bar', { width: 300 });</script>", "blocking")]
+    public async Task A_size_that_may_come_from_a_sheet_or_a_script_only_warns(string extra, string severity) =>
+        Assert.Equal(severity, Assert.Single(await RefineAsync(Film("#stage { " + Centered + " padding: 6%; line-height: 120%; }", Stage + extra))).Severity);
 
     [Theory]
     [InlineData("<div id=\"bars\"></div>", 0, 0, "warning")]
@@ -77,7 +90,7 @@ public sealed class HyperFramesFindingsTests
     [Theory]
     [InlineData(true, "blocking")]
     [InlineData(false, "note")]
-    public async Task A_silent_film_blocks_only_when_a_voice_was_asked_for(bool narrated, string severity)
+    public async Task A_silent_film_blocks_only_when_the_job_made_a_voice(bool narrated, string severity)
     {
         var silent = new CheckFinding("note", "audio_none", "The film has no sound: no clip in it plays audio.");
 

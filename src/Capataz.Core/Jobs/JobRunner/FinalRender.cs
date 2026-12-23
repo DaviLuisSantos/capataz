@@ -123,7 +123,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             .Select(e => e.GetPayload<ArtifactStored>())
             .Where(a => collected.Contains(a.Id) && a.Role == ArtifactRoles.Final && a.Mime is "video/mp4" or "video/webm")
             .ToList();
-        if (videos.Count == 0 || await ExpectationAsync(job, commit, ct).ConfigureAwait(false) is not { } expected)
+        if (videos.Count == 0 || await ExpectationAsync(jobId, job, commit, ct).ConfigureAwait(false) is not { } expected)
             return null;
 
         var clock = Stopwatch.StartNew();
@@ -147,14 +147,15 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
     }
 
     /// <summary>What the timeline of the commit promises; null when there is no readable one to compare with.</summary>
-    private async Task<MediaExpectation?> ExpectationAsync(JobCreated job, string commit, CancellationToken ct)
+    private async Task<MediaExpectation?> ExpectationAsync(string jobId, JobCreated job, string commit, CancellationToken ct)
     {
         if (await runner.ReadFileAsync(job.RepoPath, commit, "timeline.json", ct).ConfigureAwait(false) is not { } json)
             return null;
         try
         {
             var timeline = TimelineFile.Parse(json);
-            return new MediaExpectation(timeline.DurationSeconds, timeline.Width, timeline.Height, timeline.Fps, NarrationRequest.Asked(job.Kind, job.Prompt));
+            return new MediaExpectation(timeline.DurationSeconds, timeline.Width, timeline.Height, timeline.Fps,
+                await ContractPreparer.SpokeAsync(store, jobId, ct).ConfigureAwait(false));
         }
         catch (InvalidDataException)
         {

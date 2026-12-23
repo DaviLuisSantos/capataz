@@ -30,12 +30,13 @@ public static class CheckFindings
     /// What <c>hyperframes check</c> reported, corrected and completed from the source of the film, and whether the stage passed:
     /// the command exits with an error for a finding that turned out not to block.
     /// </summary>
+    /// <param name="narrated">Whether the plan of the job generated a voice (<see cref="ContractPreparer.SpokeAsync"/>).</param>
     internal static async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> ParseHyperFramesAsync(string stdout,
-        IReadOnlyList<string>? promoteWarnings, Func<string, Task<string?>> readFile, bool passed, bool timedOut, string? prompt)
+        IReadOnlyList<string>? promoteWarnings, Func<string, Task<string?>> readFile, bool passed, bool timedOut, bool narrated)
     {
         var reported = Parse(stdout, promoteWarnings);
         var findings = HyperFramesFindings.Refine(reported, await ScenePages.ReadAsync(readFile).ConfigureAwait(false),
-            NarrationRequest.Asked(JobKinds.Motion, prompt));
+            narrated);
         var excused = !timedOut && reported.Any(f => f.Severity == "blocking") && findings.All(f => f.Severity != "blocking");
         return (findings, passed || excused);
     }
