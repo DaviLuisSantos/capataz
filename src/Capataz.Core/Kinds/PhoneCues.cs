@@ -4,6 +4,7 @@ namespace Capataz.Core.Kinds;
 
 /// <summary>
 /// Whether something says that a number is a phone: a word of its sentence, the title of its column (Markdown, CSV) or its key (JSON).
+/// The heuristic is frozen (no real error found in 23 measured jobs): a new case needs a measured real error.
 /// </summary>
 internal sealed partial class PhoneCues
 {

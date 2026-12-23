@@ -44,6 +44,16 @@ public sealed class JobSchedulerContractTests : IDisposable
     }
 
     [Fact]
+    public async Task A_voice_the_machine_lacks_is_the_failure_kind_of_the_job()
+    {
+        (_narrator.ExitCode, _narrator.Python) = (1, 3);
+
+        var (result, _) = await RunAsync("motion");
+
+        Assert.Equal(JobRunner.VoiceMissing, result.FailureKind);
+    }
+
+    [Fact]
     public async Task A_code_job_runs_no_contract_step()
     {
         var (result, runner) = await RunAsync(kind: null);
@@ -126,12 +136,13 @@ public sealed class JobSchedulerContractTests : IDisposable
 
         public List<IReadOnlyList<string>> Commands { get; } = [];
         public int ExitCode { get; set; }
+        public int Python { get; set; }
 
         public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct)
         {
             if (arguments is ["-c", ..])
-                return new CommandResult(0, false, false, TimeSpan.Zero, "", "");
+                return new CommandResult(Python, false, false, TimeSpan.Zero, "", "");
             Commands.Add(arguments);
             if (ExitCode == 0)
                 await File.WriteAllTextAsync(Path.Combine(workingDirectory, "narration", "words.json"), Words, ct);

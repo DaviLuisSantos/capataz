@@ -64,11 +64,11 @@ public sealed class GeneralDeliveryTests : IDisposable
         File.WriteAllText(path, content);
     };
 
-    private async Task<JobState> RunAsync(string repo, string? testCommand = null)
+    private async Task<JobState> RunAsync(string repo, string? testCommand = null, CallerPlanRequest? plan = null)
     {
         var service = _host.Services.GetRequiredService<JobService>();
-        var id = (await service.AcceptAsync(new CreateJobRequest(repo, "Resuma as notas", testCommand, null, ["dsh"], null, null, SkipPlan: true,
-            AdoptFolder: true, Kind: "general"))).Id;
+        var id = (await service.AcceptAsync(new CreateJobRequest(repo, "Resuma as notas", testCommand, null, ["dsh"], null, null,
+            SkipPlan: plan is null ? true : null, AdoptFolder: true, Kind: "general", Plan: plan))).Id;
         var deadline = DateTime.UtcNow + TestTimeouts.Flow;
         JobState job;
         while (!(job = (await service.GetAsync(id))!).IsTerminal)
@@ -81,6 +81,40 @@ public sealed class GeneralDeliveryTests : IDisposable
 
     private Task<MergeResponse> MergeAsync(JobState job) =>
         _host.Services.GetRequiredService<JobMerger>().MergeAsync(job.Id, CancellationToken.None);
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("\uFEFFpublico: diretoria\r\nsem jargao", ".*\n")]
+    public async Task The_contract_and_the_parts_of_a_long_text_stay_out_of_the_root(string? brief, string? ignored)
+    {
+        using var folder = new TempDir("capataz-general");
+        Write("notas.txt", "Tudo certo.\n")(folder.Path);
+        // The parts reach the next worker by the commit, whatever the project ignores.
+        if (ignored is not null)
+            File.WriteAllText(Path.Combine(folder.Path, ".gitignore"), ignored);
+        var own = Path.Combine(folder.Path, "BRIEF.md");
+        if (brief is not null)
+            File.WriteAllText(own, brief);
+        var before = brief is null ? null : File.ReadAllBytes(own);
+        string[] files = [".capataz-work/BRIEF.md", ".capataz-work/parts/a.md", ".capataz-work/parts/b.md", "out/resumo.md"];
+        foreach (var file in files)
+            _writer.Steps.Enqueue(Write(file, "# Resumo\n"));
+        CallerSubtaskRequest Subtask(int i, params string[] dependsOn) =>
+            new($"s{i}", $"Escrever {files[i]}", $"Escreva {files[i]} a partir de notas.txt.", [files[i]], dependsOn, $"{files[i]} existe.", "dsh");
+
+        // Each one after the other, so each takes its own step.
+        var job = await RunAsync(folder.Path, plan: new CallerPlanRequest([Subtask(0), Subtask(1, "s0"), Subtask(2, "s1"), Subtask(3, "s2")]));
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        var merge = await MergeAsync(job);
+
+        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        Assert.Equal("out/resumo.md", Assert.Single(job.Artifacts).Name);
+        Assert.StartsWith("# Resumo", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.md")));
+        Assert.False(Directory.Exists(Path.Combine(folder.Path, "parts")));
+        Assert.Equal(before, File.Exists(own) ? File.ReadAllBytes(own) : null);
+        Assert.Equal(files[..3], (await _git.RunCheckedAsync(folder.Path, ["ls-files", ".capataz-work"])).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
 
     [Fact]
     public async Task In_a_folder_without_git_the_text_is_repaired_kept_delivered_and_seen_by_the_next_job()

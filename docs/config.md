@@ -31,6 +31,8 @@ equal to the code default. To change a default, change the code; to change the p
 | `Gemini.FreeTierOnly`, `Gemini.FreeLimits` | the free-tier guardrail and limits |
 | `Gemini.*Model`, `OpenCode.Models`, `OpenRouter.Models`, `OpenRouter.RouterModel` | which models are used |
 
+`OpenCode.FirstOutputTimeoutSeconds` (default `30`; 0 = `OpenCode.IdleTimeoutSeconds` applies) is how long an OpenCode model may take to send its first event before the next of `OpenCode.Models` takes the run.
+
 Provider choices, Antigravity profiles, worker switches and call allowances are personal: they go in the machine file,
 `<DataDirectory>/config.json`. For example:
 
@@ -178,7 +180,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Checks:PromoteWarnings` | string[] | Rules of the HyperFrames `geometry` stage whose warnings block (default: `motion_frozen`, `sweep_static`, `canvas_overflow`, `panel_out_of_canvas`; `[]` = none). |
 | `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a `document` or `general` delivery for facts that no source has and for draft markers (default: `true`). Off, neither is checked: a `TODO` left in the text no longer blocks. Turn it off for made-up content, such as a template or a fictional example. |
 | `Capataz:Checks:FactualAudit:Contacts` | string | What an unknown e-mail, site or phone number does: `blocking` (default), `warning` or `off`. |
-| `Capataz:Checks:FactualAudit:DatesAndNumbers` | string | The same for dates, times, amounts of money and other figures (default: `warning`). |
+| `Capataz:Checks:FactualAudit:DatesAndNumbers` | string | The same for dates, times, amounts of money and other figures (default: `warning`). Unless `blocking`, the list of figures not found in the sources is only a note, which no repair reads. |
 | `Capataz:Media:FfmpegPath` | string | The ffmpeg program (default: `ffmpeg`, looked up on PATH). |
 | `Capataz:Media:FfprobePath` | string | The ffprobe program (default: `ffprobe`, looked up on PATH). |
 | `Capataz:Media:MaxFreezeSeconds` | number | Longest frozen picture accepted (default: `3`). |

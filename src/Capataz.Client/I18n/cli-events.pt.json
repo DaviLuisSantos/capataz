@@ -224,7 +224,7 @@
   "cli-events.session.uncommitted": "Aviso: {count} alteracao(oes) nao commitada(s) NAO ficam visiveis para os workers (commite antes, ou use 'capataz run --include-uncommitted').",
   "cli-events.session.lostStream": "Perdi o fluxo de eventos; veja com /status {id}.",
   "cli-events.session.escalated": "Escalado para o job planejado {id}",
-  "cli-events.session.unverified": "Aviso: concluido SEM verificacao: nao havia comando de teste ou o visual nao pode ser conferido.",
+  "cli-events.session.unverified": "Aviso: concluído SEM verificação: não havia comando de teste ou o visual não pôde ser conferido.",
   "cli-events.session.partial": "Aviso: entregue PARCIALMENTE, falta: {left}",
   "cli-events.session.contextCut": "Aviso: a conversa anterior era longa demais e foi cortada: os workers viram so a parte mais recente.",
   "cli-events.session.reason": "motivo: {reason}",

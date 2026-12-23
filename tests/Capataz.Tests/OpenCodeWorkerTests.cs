@@ -284,6 +284,59 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_model_silent_before_its_first_event_is_stopped_at_the_short_limit()
+    {
+        using var dir = new TempDir("capataz-opencode-first-output");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        // With the idle limit off, only the limit of the first event can stop the silent model.
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions
+            {
+                Executable = exe, Models = ["openrouter/a/silent:free", "openrouter/c/good:free"],
+                FirstOutputTimeoutSeconds = 5, IdleTimeoutSeconds = 0,
+            },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.False(result.TimedOut);
+        Assert.Equal(new[] { "openrouter/a/silent:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Two_dead_models_in_a_row_end_the_list()
+    {
+        using var dir = new TempDir("capataz-opencode-dead");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(
+            Worker(exe, "openrouter/a/failing500:free", "openrouter/b/failing500:free", "openrouter/c/good:free"), dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/failing500:free", "openrouter/b/failing500:free" }, Calls(dir.Path));
+        Assert.StartsWith("service unavailable:", result.FailureReason);
+        Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(result.FailureReason).Class);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_model_cooling_down_is_not_called_while_another_is_healthy()
+    {
+        using var dir = new TempDir("capataz-opencode-cooldown");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = Worker(exe, "openrouter/a/limited:free", "openrouter/c/good:free");
+
+        await RunAsync(worker, dir.Path);
+        var second = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, second.ExitCode);
+        Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/c/good:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Fact]
     public async Task Without_the_api_key_it_fails_before_starting_the_cli()
     {
         using var dir = new TempDir("capataz-opencode-nokey");

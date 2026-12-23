@@ -94,6 +94,15 @@ public class FactualAuditTests
     [InlineData("Custa R$ 49,90")]
     [InlineData("Faturou 3 milhões")]
     [InlineData("Atende 12.500 clientes")]
+    public void An_unknown_figure_is_only_a_note_that_no_repair_reads(string text)
+    {
+        var findings = Audit(text, "Faça um folheto");
+
+        Assert.Equal("note", Assert.Single(findings).Severity);
+        Assert.Empty(CheckFindings.ForRepair(findings, []));
+    }
+
+    [Theory]
     [InlineData("Dia 12 de março de 2026")]
     [InlineData("Dia 12/03/2026")]
     [InlineData("Aberto às 14h30")]
@@ -151,7 +160,7 @@ public class FactualAuditTests
         var unknown = Audit(text, path: path);
         Assert.Equal(2, unknown.Count(f => f.Severity == "blocking"));
         Assert.Contains(unknown, f => f.Message.Contains("\"https://aurora.com\""));
-        Assert.Contains(unknown, f => f.Severity == "warning" && f.Message.Contains("\"15000"));
+        Assert.Contains(unknown, f => f.Severity == "note" && f.Message.Contains("\"15000"));
     }
 
     [Theory]
@@ -184,7 +193,7 @@ public class FactualAuditTests
 
         Assert.Equal(3, findings.Count(f => f.Severity == "blocking"));
         Assert.All(findings.Where(f => f.Severity == "blocking"), f => Assert.StartsWith("main.typ:5: ", f.Message));
-        Assert.Contains("\"37%\"", Assert.Single(findings, f => f.Severity == "warning").Message);
+        Assert.Contains("\"37%\"", Assert.Single(findings, f => f.Severity == "note").Message);
     }
 
     [Theory]
@@ -311,14 +320,14 @@ public class FactualAuditTests
     }
 
     [Fact]
-    public void The_other_figures_come_in_one_warning_with_their_places()
+    public void The_other_figures_come_in_one_note_with_their_places()
     {
         const string Text = "Total de 1.072,9 horas\n\nO Norte tem 98% das horas\n\n5 x 88,04 dá R$ 440,20\n\nDia 12/03/2026";
 
         var findings = Audit(Text, $"5;88,04\n{Calls}");
 
         Assert.Equal(2, findings.Count);
-        Assert.All(findings, f => Assert.Equal("warning", f.Severity));
+        Assert.Equal(["note", "warning"], findings.Select(f => f.Severity));
         Assert.StartsWith("Calculated or not found in the sources, check: main.md:1 \"1.072,9\", 3 \"98%\", 5 \"R$ 440,20\".", findings[0].Message);
     }
 

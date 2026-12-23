@@ -195,7 +195,8 @@ public sealed class JobRunner
     }
 
     /// <summary>
-    /// Until disposed, the commits of the job take the outputs git ignores, for a kind whose workers write them; null for any other.
+    /// Until disposed, the commits of the job take the outputs and the working files git ignores, for a kind whose workers write
+    /// them; null for any other.
     /// </summary>
     internal static IDisposable? CommitOutputs(WorktreeManager worktrees, IKindRegistry kinds, string jobId, string? jobKind, string repo)
     {
@@ -215,7 +216,8 @@ public sealed class JobRunner
         }
         // What the setup put in the worktree is there to be read, not delivered.
         string[] copied = [.. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? [], .. config?.LinkDirectories ?? []];
-        return worktrees.CommitIgnored(JobIntegrator.BranchPrefix(jobId), [.. kind.Outputs.Select(o => o.Glob)],
+        return worktrees.CommitIgnored(JobIntegrator.BranchPrefix(jobId),
+            [.. kind.Outputs.Select(o => o.Glob), .. kind.ContractFiles, .. kind.WorkingFiles ?? []],
             [.. FolderAdoption.LargeFiles(repo), .. copied], copied);
     }
 
@@ -330,7 +332,7 @@ public sealed class JobRunner
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
-                if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit))
+                if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit or VoiceMissing))
                     await ender.EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason))).ConfigureAwait(false);
             }

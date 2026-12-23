@@ -396,6 +396,12 @@ export const META: Record<string, PartialMeta> = {
     label: 'Tempo máximo sem resposta',
     description: 'Se um modelo fica esse tempo sem produzir saída, o próximo da lista assume; 0 = desligado.',
   },
+  'OpenCode.FirstOutputTimeoutSeconds': {
+    group: 'Limites', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 10,
+    label: 'Tempo máximo até a primeira resposta',
+    description: 'Se um modelo não começa a responder nesse tempo, o próximo da lista assume; 0 = vale o tempo máximo sem resposta.',
+  },
   'OpenCode.MaxContextTokens': {
     group: 'Limites', tier: 'expert', control: 'number',
     min: 1024, step: 1024, unit: 'tokens',

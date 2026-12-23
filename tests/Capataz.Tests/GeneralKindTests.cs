@@ -25,7 +25,7 @@ public class GeneralKindTests
         options.Checks.FactualAudit.Enabled = false;
         Assert.Equal(["outputs"], (await Stages()).Select(s => s.Id));
         Assert.Null(Kind.ContractOf(1));
-        Assert.Equal(["BRIEF.md"], Kind.ContractOf(3)!);
+        Assert.Equal([".capataz-work/BRIEF.md"], Kind.ContractOf(3)!);
         Assert.NotNull(options.Kinds.For("general"));
     }
 
@@ -99,7 +99,7 @@ public class GeneralKindTests
         Assert.Equal("warning", Assert.Single(StrayFiles.Of(["do-usuario.md"], ["do-usuario.md"], Kind, "Resuma as notas", "/repo").Findings).Severity);
         Assert.Equal(["docs/guia.md"], StrayFiles.Delivered(["docs/guia.md"], ["docs/guia.md"], Kind, "Atualize docs/guia.md", "/repo"));
 
-        var placement = StrayFiles.Of(["out/a.md", "gerar.py", "BRIEF.md", "parts/a.md", ".x/c.md"], [], Kind, "Resuma as notas", "/repo");
+        var placement = StrayFiles.Of(["out/a.md", "gerar.py", ".capataz-work/BRIEF.md", ".capataz-work/parts/a.md", ".x/c.md"], [], Kind, "Resuma as notas", "/repo");
 
         Assert.Equal(("warning", "gerar.py", false), (Assert.Single(placement.Findings).Severity, placement.Findings[0].File, placement.Verified));
     }
@@ -198,6 +198,15 @@ public class GeneralKindTests
     }
 
     [Fact]
+    public void Gaps_and_contradictions_of_the_sources_are_in_the_rules_and_in_the_rubric()
+    {
+        Assert.Contains(DeclaredGaps.WriterRule, Kind.WorkerRules);
+        Assert.Contains(DeclaredGaps.ContradictionRule, Kind.WorkerRules);
+        Assert.Contains(DeclaredGaps.ReviewChannelRule, Kind.TextRubric);
+        Assert.Contains(DeclaredGaps.ReviewContradictionRule, Kind.TextRubric);
+    }
+
+    [Fact]
     public void A_preview_alone_is_not_the_delivery_and_an_output_of_any_extension_is()
     {
         OutputSpec[] outputs = [new("saida/*.log", ArtifactRoles.Final), new("previa/*", ArtifactRoles.Preview)];
@@ -261,26 +270,28 @@ public class GeneralKindTests
 
     [Fact]
     public void The_contract_is_no_delivery_even_where_the_globs_match_it() =>
-        Assert.Equal(["notas.md", "out/BRIEF.md"],
-            (Kind with { Outputs = [new OutputSpec("**/*.md", ArtifactRoles.Final)] }).Delivered(["brief.md", "notas.md", "out/BRIEF.md"]));
+        Assert.Equal(["BRIEF.md", "notas.md", "out/BRIEF.md"],
+            (Kind with { Outputs = [new OutputSpec("**/*.md", ArtifactRoles.Final)] }).Delivered([".capataz-work/brief.md", "BRIEF.md", "notas.md", "out/BRIEF.md"]));
 
     [Theory]
     [InlineData("**/*.md", "notas.md", "out/BRIEF.md", "out/parts/a.md")]
-    [InlineData("parts/**/*.md", "parts/a.md")]
-    [InlineData("./Parts/a.md", "parts/a.md")]
-    [InlineData("BRIEF.md", "BRIEF.md")]
+    [InlineData(".capataz-work/parts/**/*.md", ".capataz-work/parts/a.md")]
+    [InlineData("./.capataz-work/Parts/a.md", ".capataz-work/parts/a.md")]
+    [InlineData(".capataz-work/BRIEF.md", ".capataz-work/BRIEF.md")]
     public void The_working_files_are_a_delivery_only_where_the_project_names_them(string glob, params string[] delivered)
     {
         var kind = new KindRegistry().Resolve(JobKinds.General, new RepoConfig(null, null, null, Outputs: [new RepoOutput(glob)]));
 
-        Assert.Equal(delivered, kind.Delivered(["BRIEF.md", "parts/a.md", "notas.md", "out/BRIEF.md", "out/parts/a.md"]));
+        Assert.Equal(delivered, kind.Delivered([".capataz-work/BRIEF.md", ".capataz-work/parts/a.md", "notas.md", "out/BRIEF.md", "out/parts/a.md"]));
     }
 
     [Theory]
     [InlineData(new[] { "parts/engine.md", "notas.md" }, new[] { "parts/engine.md", "notas.md" })]
     [InlineData(new[] { "parts/engine.md" }, new[] { "parts/engine.md" })]
-    [InlineData(new[] { "brief.md", "parts/engine.md", "notas.md" }, new[] { "notas.md" })]
-    public void A_folder_of_parts_is_the_projects_own_unless_the_job_wrote_a_brief(string[] changed, string[] delivered) =>
+    [InlineData(new[] { ".capataz-work/brief.md", "parts/engine.md", "notas.md" }, new[] { "parts/engine.md", "notas.md" })]
+    [InlineData(new[] { ".capataz-work/brief.md", ".capataz-work/parts/engine.md", "notas.md" }, new[] { "notas.md" })]
+    [InlineData(new[] { ".capataz-work/parts/engine.md" }, new string[0])]
+    public void A_folder_of_parts_is_the_projects_own_and_the_work_folder_is_never_a_delivery(string[] changed, string[] delivered) =>
         Assert.Equal(delivered, (Kind with { Outputs = [new OutputSpec("**/*.md", ArtifactRoles.Final)] }).Delivered(changed, ArtifactRoles.Final));
 
     [Theory]

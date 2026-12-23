@@ -55,7 +55,7 @@ export function reasonShort(kind?: string | null, reason?: string | null): strin
   if (kind === 'needs_human') return t('session.derive.reasonNeedsHuman');
   if (kind === 'budget_exceeded') return t('session.derive.reasonBudget');
   if (kind === 'worker_out_of_credit') return t('session.derive.reasonNoBalance');
-  return clip(reason || kind || '', 48);
+  return clip(serverText(reason || kind).text, 48);
 }
 
 export interface StatusInfo {

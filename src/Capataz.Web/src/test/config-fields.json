@@ -439,6 +439,7 @@
   {"path":"OpenCode.Models","type":"list","nullable":false,"secret":false},
   {"path":"OpenCode.TimeoutSeconds","type":"int","nullable":false,"secret":false},
   {"path":"OpenCode.IdleTimeoutSeconds","type":"int","description":"Seconds a model may go without any output before the next one of Models takes the run; 0 = off. A free model that hangs would otherwise hold the run for all of TimeoutSeconds.","nullable":false,"secret":false},
+  {"path":"OpenCode.FirstOutputTimeoutSeconds","type":"int","description":"Seconds a model may take to send its first event before the next one of Models takes the run; 0 = IdleTimeoutSeconds applies. After the first event, IdleTimeoutSeconds is the limit.","nullable":false,"secret":false},
   {"path":"OpenCode.MaxContextTokens","type":"int","nullable":false,"secret":false},
   {"path":"OpenCode.Arguments","type":"list","nullable":false,"secret":false},
   {"path":"Notifiers","type":"list","description":"(valor oculto)","nullable":false,"secret":true},

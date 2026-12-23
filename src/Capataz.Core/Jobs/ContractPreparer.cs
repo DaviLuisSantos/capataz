@@ -12,8 +12,8 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Both null when there was nothing to prepare.</summary>
-public sealed record ContractPreparation(string? Commit, string? Failure);
+/// <summary>Commit and failure are both null when there was nothing to prepare.</summary>
+public sealed record ContractPreparation(string? Commit, string? Failure, string? FailureKind = null);
 
 /// <summary>
 /// Finishes the contract of a delivery before the other subtasks start: narrates the script and gives the draft
@@ -91,7 +91,7 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
                 {
                     // The plan may not have named the script: what the machine lacks is said here too.
                     return failure is not null && await NarrationVoice.MissingAsync(commands, worktree, ct).ConfigureAwait(false) is { } lacking
-                        ? new ContractPreparation(null, NarrationVoice.Message(lacking))
+                        ? new ContractPreparation(null, NarrationVoice.Message(lacking), JobRunner.VoiceMissing)
                         : Failed(reason);
                 }
             }

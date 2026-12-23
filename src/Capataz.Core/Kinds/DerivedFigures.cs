@@ -7,6 +7,7 @@ namespace Capataz.Core.Kinds;
 /// The figures that a simple sum over the sources gives, though none of them has it written: the total, the average and the row
 /// count of a table, those of a group named beside the figure, and the share one given number is of another. Not when the line
 /// leaves something out, nor the total of rows of more than one status. What it cannot confirm may still be right: a person has to look.
+/// The heuristic is frozen (no real error found in 23 measured jobs): a new case needs a measured real error.
 /// </summary>
 internal sealed partial class DerivedFigures
 {

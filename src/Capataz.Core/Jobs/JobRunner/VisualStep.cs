@@ -51,6 +51,9 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
 
     protected override CriticReview? ReviewOf(VisualFinished finished) => finished.Review;
 
+    protected override VisualFinished Restated(VisualFinished finished) =>
+        finished with { Review = finished.Review is { } review ? review with { DurationMs = 0, Tokens = null, CostUsd = null } : null };
+
     protected override async Task<VisualFinished> ReviewAsync(JobDelivery delivery, string commit, KindDefinition kind,
         IReadOnlyList<CheckFinished> stages, CancellationToken ct)
     {

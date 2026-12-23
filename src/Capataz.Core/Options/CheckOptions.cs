@@ -32,6 +32,7 @@ public sealed class CheckOptions
 
 /// <summary>
 /// The severity of each group of facts that no source has: "blocking" sends it to a repair, "warning" only shows it, "off" ignores it.
+/// The list of the figures (not dates or times) found nowhere is only a note, which no repair reads, unless figures block.
 /// </summary>
 public sealed class FactualAuditOptions
 {

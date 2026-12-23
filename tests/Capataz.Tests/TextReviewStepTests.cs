@@ -21,6 +21,7 @@ public sealed class TextReviewStepTests : IDisposable
     private readonly TempDir _data = new("capataz-text-step");
     private readonly CapatazOptions _options = new();
     private readonly List<RepairRequest> _repairs = [];
+    private readonly List<(string Commit, string? Discarded)> _rolledBack = [];
     private readonly Critic _critic = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Commits _commits = new();
@@ -46,11 +47,22 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Equal((RepairKind.CriticFeedback, "[completeness] out/a.md: the table is missing"), (repair.Kind, Assert.Single(repair.FailureOutputTail)));
         var request = _critic.Requests[0];
         Assert.Equal(["out/a.md"], request.Files.Select(f => f.Name));
-        Assert.Equal(("BRIEF.md", true), (request.Contract!.Name, request.OldContract));
+        Assert.Equal((".capataz-work/BRIEF.md", true), (request.Contract!.Name, request.OldContract));
         Assert.Contains("the files of the folder: notas.txt", request.Unseen);
         Assert.Equal(["c1", "c2"], (await EventsAsync(JobEventTypes.TextFinished)).Select(e => e.GetPayload<TextFinished>().Commit));
         // A commit made after the review is one nobody read.
         Assert.True(await FoldAsync("c3") is { Unverified: true, TextReview.Unverified: true });
+    }
+
+    [Fact]
+    public async Task Without_a_contract_in_the_work_folder_the_brief_of_the_root_is_read()
+    {
+        _commits.Missing.Add(".capataz-work/BRIEF.md");
+        _critic.Answers.Enqueue([]);
+
+        await RunAsync();
+
+        Assert.Equal("BRIEF.md", Assert.Single(_critic.Requests).Contract!.Name);
     }
 
     [Fact]
@@ -102,6 +114,27 @@ public sealed class TextReviewStepTests : IDisposable
 
         Assert.True(state.Unverified);
         Assert.Equal((2, 3), (_repairs.Count, _critic.Requests.Count));
+    }
+
+    [Fact]
+    public async Task A_repair_that_leaves_more_to_block_is_undone_and_the_commit_before_it_is_delivered_unverified()
+    {
+        var wrong = new CriticFinding("blocking", "out/a.md", "wrong", Criterion: "grounding");
+        _critic.Cost = 0.5m;
+        _critic.Answers.Enqueue([wrong]);
+        _critic.Answers.Enqueue([wrong, wrong, wrong]);
+
+        var state = await RunAsync();
+
+        Assert.Equal(("c1", true), (state.IntegrationCommit, state.Unverified));
+        Assert.Equal(("c1", "c2"), Assert.Single(_rolledBack));
+        Assert.Equal((1, 2), (_repairs.Count, _critic.Requests.Count));
+        var finished = (await EventsAsync(JobEventTypes.TextFinished)).Select(e => e.GetPayload<TextFinished>()).ToList();
+        Assert.Equal(["c1", "c2", "c1"], finished.Select(f => f.Commit));
+        Assert.True(finished[^1].Unverified);
+        Assert.Single(finished[^1].Review!.Findings);
+        // Two reviews were paid for, not three.
+        Assert.Equal(1m, state.CostByRole.Review);
     }
 
     [Theory]
@@ -296,7 +329,11 @@ public sealed class TextReviewStepTests : IDisposable
                     return Task.FromResult(_repair?.Invoke(request) ?? Repaired($"c{_repairs.Count + 1}"));
                 },
                 (_, _, _) => Task.FromResult<VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
-                (_, _, _, _) => Task.FromResult(true)),
+                (_, _, commit, discarded) =>
+                {
+                    _rolledBack.Add((commit, discarded));
+                    return Task.FromResult(true);
+                }),
             new RepairUndo(_store, Build.ArtifactStore(paths, _store), (_, _, _, result) => Task.FromResult(result)), options);
         var step = new TextReviewStep(_critic, checks, kinds, runner, _store, null!, paths, options);
         var delivery = new JobDelivery("job", job, [], job.Prompt, "fake");
@@ -315,13 +352,16 @@ public sealed class TextReviewStepTests : IDisposable
     private async Task<IReadOnlyList<TaskEvent>> EventsAsync(string type) =>
         [.. (await _store.ReadJobAsync("job")).Where(e => e.Type == type)];
 
-    /// <summary>Every commit delivers out/a.md, next to a part and a BRIEF.md that was already there.</summary>
+    /// <summary>Every commit delivers out/a.md, next to a part and a contract that was already there.</summary>
     private sealed class Commits : IStageRunner
     {
         public bool AuditFails { get; set; }
 
         /// <summary>Files delivered next to out/a.md, with their content; null when it cannot be read.</summary>
         public Dictionary<string, string?> Files { get; } = [];
+
+        /// <summary>The paths no commit has.</summary>
+        public HashSet<string> Missing { get; } = [];
 
         /// <summary>The files of every commit.</summary>
         public IReadOnlyList<string> Folder { get; set; } = ["notas.txt", ".gitignore"];
@@ -336,13 +376,13 @@ public sealed class TextReviewStepTests : IDisposable
             Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
-            Task.FromResult(Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : Text);
+            Task.FromResult(Missing.Contains(path) ? null : Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : Text);
 
         public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
             Task.FromResult(Folder);
 
         public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(["out/a.md", "parts/a.md", .. Files.Keys]);
+            Task.FromResult<IReadOnlyList<string>>(["out/a.md", ".capataz-work/parts/a.md", .. Files.Keys]);
 
         public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) =>
             AuditFails ? throw new IOException("git broke") : Task.FromResult(new CommitText("", 0));
@@ -354,6 +394,7 @@ public sealed class TextReviewStepTests : IDisposable
         public bool Skips { get; set; }
         public IReadOnlyList<string>? Cut { get; set; }
         public Action? OnReview { get; set; }
+        public decimal? Cost { get; set; }
 
         /// <summary>The findings of each review, in order.</summary>
         public Queue<IReadOnlyList<CriticFinding>> Answers { get; } = new();
@@ -370,7 +411,7 @@ public sealed class TextReviewStepTests : IDisposable
                 return Task.FromResult(new CriticVerdict(null, "fake", null, "not a review", Unused: [new CriticCall("gemini", null, 5, null, 0.25m)]));
             var findings = Answers.Dequeue();
             return Task.FromResult(new CriticVerdict(
-                new CriticReview(findings.All(f => f.Severity != "blocking"), "read", findings, "fake", 1), "fake", null, null, Cut));
+                new CriticReview(findings.All(f => f.Severity != "blocking"), "read", findings, "fake", 1, null, Cost), "fake", null, null, Cut));
         }
     }
 }

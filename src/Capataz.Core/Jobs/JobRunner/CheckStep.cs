@@ -78,6 +78,23 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         return back ? accepted : throw Moved(branch, commit);
     }
 
+    /// <summary>The point of the log <see cref="UndoAsync"/> goes back to.</summary>
+    internal Task<long> MarkAsync(string jobId, CancellationToken ct) => undo.MarkAsync(jobId, ct);
+
+    /// <summary>
+    /// Takes an accepted repair off the branch, which goes back to <paramref name="best"/>, and has the log say again what it said
+    /// of that commit. Not cancellable: half of it would mix two commits.
+    /// </summary>
+    /// <param name="mark">Where the log was before the repair (<see cref="MarkAsync"/>).</param>
+    /// <param name="discarded">The commit taken off: the tip of the branch.</param>
+    internal async Task UndoAsync(JobDelivery delivery, string branch, CheckStepResult best, long mark, string discarded)
+    {
+        var commit = best.Commit!;
+        if (!await repairs.RollBack(delivery.Job.RepoPath, branch, commit, discarded).ConfigureAwait(false))
+            throw Moved(branch, commit);
+        await undo.RestoreAsync(delivery.JobId, mark, commit, best.Stages ?? []).ConfigureAwait(false);
+    }
+
     /// <param name="repaired">The repair that made <paramref name="commit"/>; null when the test command already accepted it.</param>
     private async Task<CheckStepResult> RunAsync(JobDelivery delivery, string branch, string commit, RepairedCommit? repaired,
         CancellationToken ct)

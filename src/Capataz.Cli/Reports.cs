@@ -124,7 +124,7 @@ public static class Reports
         foreach (var route in s.Routes.Where(x => x.Route.Diverged))
             w.WriteLine(Texts.T("cli-reports.reports.route", ("value", RouteLine(route))));
         if (s.Reason is not null)
-            w.WriteLine(Texts.T("cli-reports.reports.reason", ("value", s.Reason + (s.FailureKind is not null ? $" [{s.FailureKind}]" : ""))));
+            w.WriteLine(Texts.T("cli-reports.reports.reason", ("value", EventRenderer.Reason(s.Reason) + (s.FailureKind is not null ? $" [{s.FailureKind}]" : ""))));
         foreach (var t in s.Subtasks)
             w.WriteLine($"  {t.Id,-6} {t.Status,-10} [{t.Worker}] {Clip(t.Title, 60)}{(t.CostUsd is { } c ? " " + EventRenderer.Usd(c) : "")}");
         WriteJobFooter(w, s);

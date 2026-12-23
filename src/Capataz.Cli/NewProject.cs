@@ -78,8 +78,8 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         {
             await WriteAsync(folder, "main.md", $"---\nmarp: true\n---\n\n# {Path.GetFileName(folder)}").ConfigureAwait(false);
         }
-        // No BRIEF.md for general: it is the contract of one task, and every worker reads the one it finds. Nor is out/ ignored: it
-        // holds what the user asked for, not something a command can make again.
+        // No BRIEF.md for general: every worker reads the one of the root, and a task writes its contract in .capataz-work/, which is
+        // committed. Nor is out/ ignored: it holds what the user asked for, not something a command can make again.
         string[] ignored = kind == JobKinds.General ? [".capataz/"]
             : engine == HyperFramesEngine.EngineName ? [.. Ignored, ".hyperframes/"] : Ignored;
         await IgnoreAsync(Path.Combine(folder, ".gitignore"), ignored).ConfigureAwait(false);

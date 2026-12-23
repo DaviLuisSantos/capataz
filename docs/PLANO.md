@@ -357,7 +357,8 @@ O job entrega também vídeo, PDF, texto e dados, inclusive em pasta sem git. Co
   um deles), e o de texto recebe os arquivos da pasta citada com barra. ❓ Sem job real depois disso.
 - [ ] `opencode` fora do ar segura cerca de 9 minutos por chamada.
 - [ ] Contato que ninguém deu vira "procure na reunião ou no grupo", e nenhum crítico barra.
-- [ ] `BRIEF.md` e `parts/` ficam na pasta do usuário depois do merge de um texto em partes.
+- [x] **Contrato e partes fora da raiz.** O `BRIEF.md` e as partes de um texto longo ficam em `.capataz-work/`; o `BRIEF.md`
+  do usuário é lido e não muda. ❓ Sem job real depois disso.
 
 ## 8. Custos e provedores
 

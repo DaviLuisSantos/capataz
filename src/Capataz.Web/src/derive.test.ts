@@ -1,7 +1,7 @@
 import { canContinue } from './derive';
 // What the interface says about a request in each of its endings.
 import { describe, expect, it } from 'vitest';
-import { attentionOf, describeEvent, pipeline, statusOf, summaryOf } from './derive';
+import { attentionOf, describeEvent, pipeline, reasonShort, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
 import { FINALS } from './test/fixtures';
 import type { AttentionKind } from './types';
@@ -163,4 +163,10 @@ describe('describeEvent: memory', () => {
     expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
     expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });
+});
+
+it('translates a reason of the server before cutting it', () => {
+  const reason = 'narration cannot be made: this machine is missing the Python packages kokoro-onnx and soundfile. '
+    + 'Run: pip install kokoro-onnx soundfile (or point HYPERFRAMES_PYTHON at a venv python that has them)';
+  expect(reasonShort('narration_voice_missing', reason)).toContain('a narração não pode ser feita');
 });

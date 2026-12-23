@@ -103,7 +103,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Checks.FactualAudit.DatesAndNumbers': {
     group: 'Verification',
     label: 'Date or figure with no source',
-    description: 'What happens to a date, time, amount or percentage with no source; it may be the result of a sum.',
+    description: 'What happens to a date, time, amount or percentage with no source; it may be the result of a sum. The list of figures not found only blocks when this is set to Blocks; otherwise it is a note.',
   },
   'Media.FfmpegPath': {
     group: 'Media',

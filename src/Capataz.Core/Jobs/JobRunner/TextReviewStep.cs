@@ -14,7 +14,8 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
     IWorkspaceStore workspaces, DataPaths paths, IOptions<CapatazOptions> options)
     : ReviewStep<TextStarted, TextFinished>(checks, kinds, store, options)
 {
-    private const string ContractFile = "BRIEF.md";
+    // The contract of a conversation from before it had a folder of its own, and the briefing a user keeps.
+    private const string RootBrief = "BRIEF.md";
     private const int MaxSourceChars = 1_000_000;
 
     private const int MaxNames = 40;
@@ -44,6 +45,12 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
 
     protected override CriticReview? ReviewOf(TextFinished finished) => finished.Review;
 
+    protected override TextFinished Restated(TextFinished finished) => finished with
+    {
+        Review = finished.Review is { } review ? review with { DurationMs = 0, Tokens = null, CostUsd = null } : null,
+        Unused = null,
+    };
+
     protected override string Format(CriticFinding finding) =>
         $"[{finding.Criterion}] {(finding.File.Length > 0 ? finding.File + ": " : "")}{finding.Message}";
 
@@ -68,8 +75,7 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
             return unread.Count == 0 ? Skipped(commit, "no text to review")
                 : Skipped(commit, $"no text to review, could not be read as text: {Names(unread)}") with { Unread = unread };
 
-        var brief = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
-        var contract = string.IsNullOrWhiteSpace(brief) ? null : new ReviewedText(ContractFile, brief);
+        var contract = await ContractAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
         var sent = (await store.ReadJobAsync(delivery.JobId, 0, ct).ConfigureAwait(false))
             .Where(e => e.Type == JobEventTypes.SubtaskSteered)
             .Select(e => e.GetPayload<SubtaskSteered>().Text)
@@ -80,7 +86,7 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
         var sources = await SourcesAsync(job, unseen, ct).ConfigureAwait(false);
 
         var verdict = await critic.ReviewAsync(new TextRequest(prompt, contract, kind.TextRubric!, files, sources, unseen,
-            OldContract: !changed.Contains(ContractFile)), ct).ConfigureAwait(false);
+            OldContract: contract is not null && !changed.Contains(contract.Name)), ct).ConfigureAwait(false);
         if (verdict.Review is not { } review)
             return Skipped(commit, verdict.Skipped ?? "the text critic gave no review") with { Unused = verdict.Unused };
 
@@ -90,6 +96,17 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
         var partial = unread.Count > 0 || (verdict.Cut ?? []).Any(name => !IsData(name));
         return new TextFinished(review, null, !approved || partial || !Checked(stages), commit, verdict.Cut, partial,
             unread.Count > 0 ? unread : null, verdict.Unused, Misplaced(stages));
+    }
+
+    private async Task<ReviewedText?> ContractAsync(string repo, string commit, CancellationToken ct)
+    {
+        foreach (var path in (string[])[GeneralKind.ContractFile, RootBrief])
+        {
+            var content = await runner.ReadFileAsync(repo, commit, path, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(content))
+                return new ReviewedText(path, content);
+        }
+        return null;
     }
 
     /// <summary>What the outputs stage let through where it is; null when nothing was.</summary>

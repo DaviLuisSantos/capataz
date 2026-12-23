@@ -101,7 +101,10 @@ public sealed class ContractPreparerTests : IAsyncLifetime
         await CreateContractAsync();
         (_narrator.FailOn, _narrator.Python) = ("tts", 3);
 
-        Assert.Contains("Run: pip install kokoro-onnx soundfile", (await PrepareAsync("job-1")).Failure);
+        var preparation = await PrepareAsync("job-1");
+
+        Assert.Contains("Run: pip install kokoro-onnx soundfile", preparation.Failure);
+        Assert.Equal(JobRunner.VoiceMissing, preparation.FailureKind);
     }
 
     [Fact]

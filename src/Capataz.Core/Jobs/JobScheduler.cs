@@ -148,6 +148,7 @@ public sealed class JobScheduler(
                 succeeded.Remove(contractOwner);
                 firstFailed = contractOwner;
                 failureReason = $"subtask {contractOwner} failed: {narration}";
+                failureKind = kept.FailureKind;
                 failureCause = narration;
                 foreach (var id in topo.Where(pending.Contains).ToList())
                     await SkipAsync(id, $"dependency {contractOwner} failed").ConfigureAwait(false);
@@ -557,6 +558,7 @@ public sealed class JobScheduler(
                     underlyingReason = reviewCause;
             }
             // Before the success is reported: the dependents merge the branch of the contract when they start.
+            string? preparationKind = null;
             if (final.Succeeded && request.ContractOwner && !job.Question && !ct.IsCancellationRequested)
             {
                 var preparation = await contract.RunAsync(request.JobId, job, request.Branch, ct).ConfigureAwait(false);
@@ -564,6 +566,7 @@ public sealed class JobScheduler(
                 {
                     final = final with { Succeeded = false, Reason = failure };
                     underlyingReason = failure;
+                    preparationKind = preparation.FailureKind;
                 }
                 else if (preparation.Commit is { } commit)
                 {
@@ -574,7 +577,8 @@ public sealed class JobScheduler(
             return new Attempt(
                 final,
                 null,
-                !final.Succeeded && final.Reason is NeedsHuman or WorkerFailures.ClaudeLoginExpired ? NeedsHuman : null,
+                preparationKind
+                    ?? (!final.Succeeded && final.Reason is NeedsHuman or WorkerFailures.ClaudeLoginExpired ? NeedsHuman : null),
                 final.Reason == WorkerFailures.ClaudeLoginExpired ? final.Reason : underlyingReason ?? final.Reason);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

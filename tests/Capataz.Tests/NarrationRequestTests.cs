@@ -1,3 +1,5 @@
+using Capataz.Cli;
+using Capataz.Client.I18n;
 using Capataz.Core.Contracts;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
@@ -74,5 +76,25 @@ public sealed class NarrationRequestTests
     {
         public Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct) =>
             Task.FromResult(new CommandResult(exit, false, false, TimeSpan.Zero, "", ""));
+    }
+}
+
+[Collection(TextsCollection.Name)]
+public sealed class NarrationReasonTests : IDisposable
+{
+    public void Dispose() => Texts.Use("en");
+
+    [Theory]
+    [InlineData("en", "this machine is missing the Python packages kokoro-onnx and soundfile")]
+    [InlineData("pt", "esta máquina não tem os pacotes Python kokoro-onnx e soundfile")]
+    public void The_detail_of_a_job_says_the_missing_voice_in_the_language_of_the_user(string language, string expected)
+    {
+        Texts.Use(language);
+        var output = new StringWriter();
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Failed) with { Reason = NarrationVoice.Message(NarrationVoice.Packages) };
+
+        Reports.WriteJobDetail(output, job);
+
+        Assert.Contains(expected, output.ToString());
     }
 }

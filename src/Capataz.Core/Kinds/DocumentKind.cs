@@ -23,10 +23,13 @@ internal static class DocumentKind
         - The worker does not see these rules: its description gives the format of every file it writes.
         """;
 
-    private const string WorkerRules = """
+    private const string WorkerRules = $"""
         - Read DESIGN.md and the theme, when they exist, before writing anything, and take fonts, sizes and colors from them.
         - Write the content the request asks for, in its language, with no placeholder text; never make up data, sources or quotes.
-        - A fact nobody gave (an e-mail, a site, a phone number, a date, a price, a figure) is left out, or the text says it is not available. A made-up one is found by a check.
+        - A fact nobody gave (an e-mail, a site, a phone number, a date, a price, a figure) is never made up: a made-up one is found by a check.
+        - {DeclaredGaps.WriterRule}
+        - Any other fact nobody gave is left out, or the text says it is not available.
+        - {DeclaredGaps.ContradictionRule}
         - Every image and data file the document uses is in the repository and referenced by a relative path.
         - In a Typst document, a literal dollar sign in the text is written \$ (R\$ 2.700,00), since a bare one opens a formula; inside a quoted string it takes no backslash.
         - A Typst document sets its language once, at the top, as in #set text(lang: "pt", region: "br"): captions, the outline and the hyphens follow it, and without it a table is "Table 1".
@@ -43,6 +46,6 @@ internal static class DocumentKind
         4. contrast: all text reads against its background.
         5. figures: figures and tables are readable at this size of page.
         6. content: the document covers what the request listed. Pages may have been left out of the sheet: do not fail what they could hold.
-        7. grounding: every contact, date, time, price, statistic, quote or source shown is in the request or follows from it. One that contradicts the request, or that is specific and nobody gave, is invented and fails. An invented rule, condition or policy (a deadline, a fee, a requirement, a right) is an invented fact too. When something listed as not shown to you may hold it, that you did not find it proves nothing: it is a warning that asks to check it there. Common knowledge needs no source, nor does content the request asks to be invented. A blank left to be filled in or a draft marker fails, except a blank the request wants, as in a form, a template or the line of a signature. {DeclaredGaps.ReviewRule}
+        7. grounding: every contact, date, time, price, statistic, quote or source shown is in the request or follows from it. One that contradicts the request, or that is specific and nobody gave, is invented and fails. An invented rule, condition or policy (a deadline, a fee, a requirement, a right) is an invented fact too. {DeclaredGaps.ReviewChannelRule} {DeclaredGaps.ReviewContradictionRule} When something listed as not shown to you may hold it, that you did not find it proves nothing: it is a warning that asks to check it there. Common knowledge needs no source, nor does content the request asks to be invented. A blank left to be filled in or a draft marker fails, except a blank the request wants, as in a form, a template or the line of a signature. {DeclaredGaps.ReviewRule}
         """;
 }

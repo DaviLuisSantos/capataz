@@ -74,6 +74,15 @@ public class DocumentKindTests
     }
 
     [Fact]
+    public void Gaps_and_contradictions_of_the_sources_are_in_the_rules_and_in_the_rubric()
+    {
+        Assert.Contains(DeclaredGaps.WriterRule, Kind.WorkerRules);
+        Assert.Contains(DeclaredGaps.ContradictionRule, Kind.WorkerRules);
+        Assert.Contains(DeclaredGaps.ReviewChannelRule, Kind.VisualRubric);
+        Assert.Contains(DeclaredGaps.ReviewContradictionRule, Kind.VisualRubric);
+    }
+
+    [Fact]
     public void A_single_subtask_document_needs_no_contract()
     {
         Assert.Null(Kind.ContractOf(1));

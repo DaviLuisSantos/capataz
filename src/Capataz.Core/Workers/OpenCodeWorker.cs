@@ -7,8 +7,9 @@ namespace Capataz.Core.Workers;
 /// <summary>
 /// OpenCode CLI as a worker over free OpenRouter models (<c>opencode run --format json</c>). The prompt goes on stdin;
 /// stdout carries one JSON event per line, while model and provider errors come as plain text on stderr. A model that is
-/// rate limited or not found hands the run to the next one in <see cref="OpenCodeOptions.Models"/>; when none is left the
-/// run fails as an exhausted quota. The models are free, so the cost is always zero. With <paramref name="databasePath"/>
+/// rate limited, not found or not answering hands the run to the next one in <see cref="OpenCodeOptions.Models"/>; the run
+/// fails as an exhausted quota only when none is left because of limits or missing models, not because one is down or was
+/// left untried. The models are free, so the cost is always zero. With <paramref name="databasePath"/>
 /// the CLI keeps its sessions there (OPENCODE_DB) instead of the user's own database, which another version may have migrated.
 /// </summary>
 public sealed partial class OpenCodeWorker(
@@ -29,11 +30,15 @@ public sealed partial class OpenCodeWorker(
     /// <summary>How many times a run that found the database of OpenCode locked starts again.</summary>
     private const int MaxLockedStarts = 5;
 
-    /// <summary>How long a model that just failed goes after the others in the next runs.</summary>
+    /// <summary>Dead models in a row (no tokens, stalled or only failed calls) that end the list: the service is down.</summary>
+    private const int MaxDeadModelsPerRun = 2;
+
+    /// <summary>How long a model that just failed is left out of the next runs, while another one is not cooling down.</summary>
     private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _coolingUntil =
-        new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>When each model that failed may be tried again, and whether it is out of its daily allowance until then.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, bool Daily)>
+        _coolingUntil = new(StringComparer.OrdinalIgnoreCase);
 
     public string Name => WorkerName;
     public string Executable => options.Executable;
@@ -78,11 +83,32 @@ public sealed partial class OpenCodeWorker(
         var limit = cap > TimeSpan.Zero && cap < timeLimit ? cap : timeLimit;
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
-        // A model that failed moments ago would fail again and cost every run the same wait: it goes last, not out.
+        // A model that failed moments ago would fail again and cost every run the same wait: it is left out. With all
+        // of them cooling down, only the one that is back first is tried.
         var now = clock.GetUtcNow();
-        models = [.. models.OrderBy(m => _coolingUntil.TryGetValue(m, out var until) && until > now ? 1 : 0)];
+        var ready = new List<string>();
+        var cooling = new List<(string Model, DateTimeOffset Until, bool Daily)>();
+        foreach (var model in models)
+        {
+            if (_coolingUntil.TryGetValue(model, out var cool) && cool.Until > now)
+                cooling.Add((model, cool.Until, cool.Daily));
+            else
+                ready.Add(model);
+        }
+        if (ready.Count == 0)
+        {
+            var soonest = cooling.MinBy(c => c.Until);
+            cooling.Remove(soonest);
+            ready.Add(soonest.Model);
+        }
+        var skippedDaily = cooling.Count(c => c.Daily);
+        var skippedBriefly = cooling.Count - skippedDaily;
         var idleLimit = options.IdleTimeoutSeconds > 0
             ? TimeSpan.FromSeconds(options.IdleTimeoutSeconds) : Timeout.InfiniteTimeSpan;
+        // Until the model sends its first event, a shorter limit applies: one that hangs on the request never sends it.
+        var firstLimit = options.FirstOutputTimeoutSeconds > 0
+            ? TimeSpan.FromSeconds(options.FirstOutputTimeoutSeconds) : idleLimit;
+        var dead = 0;
         var limited = false;
         var down = false;
         TokenUsage? tokens = null;
@@ -93,7 +119,7 @@ public sealed partial class OpenCodeWorker(
         string? otherError = null;
         var lockedStarts = 0;
 
-        for (var i = 0; i < models.Count; i++)
+        for (var i = 0; i < ready.Count; i++)
         {
             var remaining = limit - clock.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
@@ -104,7 +130,7 @@ public sealed partial class OpenCodeWorker(
             // shows in the log, while OpenCode keeps retrying without ever exiting.
             List<string> arguments =
             [
-                "run", "--format", "json", "-m", models[i], "--dir", workingDirectory, "--dangerously-skip-permissions",
+                "run", "--format", "json", "-m", ready[i], "--dir", workingDirectory, "--dangerously-skip-permissions",
                 "--title", "capataz", "--print-logs", "--log-level", "ERROR",
             ];
             arguments.AddRange(options.Arguments);
@@ -119,14 +145,16 @@ public sealed partial class OpenCodeWorker(
             };
 
             var run = new Transcript();
-            var free = OpenRouterLimits.IsFreeModel(models[i]);
+            var free = OpenRouterLimits.IsFreeModel(ready[i]);
             using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var stalled = false;
+            var stalledAfter = TimeSpan.Zero;
             using var idle = clock.CreateTimer(_ =>
             {
                 stalled = true;
+                stalledAfter = run.Answered ? idleLimit : firstLimit;
                 try { giveUp.Cancel(); } catch (ObjectDisposedException) { }
-            }, null, idleLimit, Timeout.InfiniteTimeSpan);
+            }, null, firstLimit, Timeout.InfiniteTimeSpan);
             var process = await ProcessRunner.RunAsync(
                 spec,
                 async line =>
@@ -136,7 +164,7 @@ public sealed partial class OpenCodeWorker(
                     run.Read(line);
                     if (!isLog)
                     {
-                        idle.Change(idleLimit, Timeout.InfiniteTimeSpan);
+                        idle.Change(run.Answered ? idleLimit : firstLimit, Timeout.InfiniteTimeSpan);
                         await onProgress(line).ConfigureAwait(false);
                     }
                     // OpenCode keeps retrying a 429: a used-up daily allowance will not come back during this run.
@@ -168,26 +196,30 @@ public sealed partial class OpenCodeWorker(
             var interrupted = !gaveUp && (process.TimedOut || process.Cancelled);
             var succeeded = !interrupted && run.Stopped && !run.HasError;
             if (succeeded)
-                _coolingUntil.TryRemove(models[i], out _);
+                _coolingUntil.TryRemove(ready[i], out _);
             if (!succeeded && !interrupted && (run.ModelUnavailable || run.ServerError || dailyLimit || gaveUp))
             {
                 limited |= run.ModelUnavailable;
                 if (stalled)
-                    lastError = $"{models[i]} gave no output for {options.IdleTimeoutSeconds}s {lastError}".TrimEnd();
+                    lastError = $"{ready[i]} gave no output for {(int)stalledAfter.TotalSeconds}s {lastError}".TrimEnd();
                 if (!dailyLimit)
                 {
                     otherError = lastError;
                     down |= !run.ModelUnavailable;
                 }
-                // The free allowance comes back at 00:00 UTC: until then the model goes last.
-                _coolingUntil[models[i]] = dailyLimit
-                    ? new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero)
-                    : clock.GetUtcNow() + ModelCooldown;
-                var next = models.Skip(i + 1).FirstOrDefault();
+                // The free allowance comes back at 00:00 UTC: until then the model is left out.
+                _coolingUntil[ready[i]] = dailyLimit
+                    ? (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
+                    : (clock.GetUtcNow() + ModelCooldown, false);
+                // A quick refusal (404, 429, an exit with an error) says nothing about the others: only dead ones in a row do.
+                dead = !dailyLimit && run.Tokens is null && (stalled || run.FailedCalls >= MaxFailedCalls) ? dead + 1 : 0;
+                if (dead >= MaxDeadModelsPerRun)
+                    break;
+                var next = ready.Skip(i + 1).FirstOrDefault();
                 if (next is not null)
                     await onProgress(new OutputLine(OutputStream.StdErr, dailyLimit
-                        ? $"opencode: the free allowance of {models[i]} is used up, trying {next}"
-                        : $"opencode: model {models[i]} is unavailable, trying {next}")).ConfigureAwait(false);
+                        ? $"opencode: the free allowance of {ready[i]} is used up, trying {next}"
+                        : $"opencode: model {ready[i]} is unavailable, trying {next}")).ConfigureAwait(false);
                 continue;
             }
 
@@ -208,18 +240,25 @@ public sealed partial class OpenCodeWorker(
                 FailureReason: reason);
         }
 
+        // Skipped models count as out of their allowance only when that is why they are cooling down.
+        var spent = usedUp + skippedDaily;
+        var all = string.Join(", ", models);
         return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
             EstimatedCostUsd: 0m, ErrorTail: lastError,
-            FailureReason: usedUp == models.Count
-                ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({string.Join(", ", models)}). Last error: {lastError}"
+            FailureReason: spent == models.Count
+                ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({all}). Last error: {lastError}"
+                : dead >= MaxDeadModelsPerRun
+                ? $"service unavailable: {dead} opencode models in a row did not answer, so no other was tried ({all}). Last error: {lastError}"
                 // Part of the list is only down or briefly limited: the quota circuit, which stays open for hours, is not for it.
-                : usedUp > 0
+                : spent > 0
                 ? down
-                    ? $"service unavailable: no opencode model answered; {usedUp} of {models.Count} are out of their free allowance. Last error: {otherError}"
-                    : $"HTTP 429: no opencode model answered; {usedUp} of {models.Count} are out of their free allowance. Last error: {otherError}"
-                : !limited
-                ? $"service unavailable: every opencode model failed or stopped answering ({string.Join(", ", models)}). Last error: {lastError}"
-                : $"quota exceeded: every opencode model is rate limited or unavailable ({string.Join(", ", models)}). Last error: {lastError}");
+                    ? $"service unavailable: no opencode model answered; {spent} of {models.Count} are out of their free allowance. Last error: {otherError}"
+                    : $"HTTP 429: no opencode model answered; {spent} of {models.Count} are out of their free allowance. Last error: {otherError}"
+                : !limited || down
+                ? $"service unavailable: every opencode model failed or stopped answering ({all}). Last error: {lastError}"
+                : skippedBriefly > 0
+                ? $"HTTP 429: no opencode model answered; {skippedBriefly} of {models.Count} were left cooling down ({all}). Last error: {lastError}"
+                : $"quota exceeded: every opencode model is rate limited or unavailable ({all}). Last error: {lastError}");
     }
 
     private static WorkerResult Failed(string reason) =>
@@ -235,6 +274,9 @@ public sealed partial class OpenCodeWorker(
 
         public TokenUsage? Tokens { get; private set; }
         public bool Stopped { get; private set; }
+
+        /// <summary>The model sent an event that is not an error: it is answering.</summary>
+        public bool Answered { get; private set; }
         public bool HasError { get; private set; }
         public bool ModelUnavailable { get; private set; }
         public int RateLimitHits { get; private set; }
@@ -380,6 +422,7 @@ public sealed partial class OpenCodeWorker(
                 return;
             }
 
+            Answered = true;
             FailedCalls = 0;
             if (type == "text" && part is { } textPart && Text(textPart, "text") is { Length: > 0 } said)
                 _texts.Add(said);

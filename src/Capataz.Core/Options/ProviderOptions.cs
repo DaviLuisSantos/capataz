@@ -237,6 +237,12 @@ public sealed class OpenCodeOptions
     /// </summary>
     public int IdleTimeoutSeconds { get; set; } = 180;
 
+    /// <summary>
+    /// Seconds a model may take to send its first event before the next one of <see cref="Models"/> takes the run;
+    /// 0 = IdleTimeoutSeconds applies. After the first event, IdleTimeoutSeconds is the limit.
+    /// </summary>
+    public int FirstOutputTimeoutSeconds { get; set; } = 30;
+
     public int MaxContextTokens { get; set; } = 128000;
     public List<string> Arguments { get; set; } = [];
 }

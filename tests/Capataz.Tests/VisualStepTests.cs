@@ -82,6 +82,23 @@ public class VisualStepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repair_that_leaves_more_to_block_is_undone()
+    {
+        var finding = new CriticFinding("blocking", "legibility", "glued words");
+        var setup = await SetupAsync(new FakeCritic { Findings = [finding], LaterFindings = [finding, finding, finding] });
+
+        var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
+
+        Assert.Equal("c1", result.Commit);
+        Assert.Single(setup.Repairs);
+        Assert.Equal(("c1", "c2"), Assert.Single(setup.RolledBack));
+        var finished = (await setup.VisualEventsAsync()).Where(e => e.Type == JobEventTypes.VisualFinished)
+            .Select(e => e.GetPayload<VisualFinished>()).ToList();
+        Assert.Equal([1, 3, 1], finished.Select(f => f.Review!.Findings.Count));
+        Assert.Equal((true, finished[0].Sheet), (finished[^1].Unverified, finished[^1].Sheet));
+    }
+
+    [Fact]
     public async Task With_no_provider_that_takes_images_the_job_ends_unverified()
     {
         var setup = await SetupAsync(new FakeCritic { Available = false });
@@ -150,6 +167,7 @@ public class VisualStepTests : IDisposable
         var kinds = new RubricKinds();
         var runner = new FakeStageRunner();
         var repairs = new List<RepairRequest>();
+        var rolledBack = new List<(string Commit, string? Discarded)>();
         var ffmpeg = new FakeFfmpeg();
         Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair = (request, _) =>
         {
@@ -158,14 +176,20 @@ public class VisualStepTests : IDisposable
         };
         var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
         var step = new VisualStep(critic, new CheckStep(pipeline, new BranchRepairs(repair,
-                (_, _, _) => Task.FromResult<Capataz.Core.Verification.VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]), (_, _, _, _) => Task.FromResult(true)),
+                (_, _, _) => Task.FromResult<Capataz.Core.Verification.VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                (_, _, commit, discarded) =>
+                {
+                    rolledBack.Add((commit, discarded));
+                    return Task.FromResult(true);
+                }),
             new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, result) => Task.FromResult(result)), options), kinds, Build.ContactSheet(options, ffmpeg),
             artifacts, runner, store, options, (_, _) => Task.FromResult<IReadOnlyList<Capataz.Core.Workspaces.WorkspaceAttachment>>([]));
         var job = new JobCreated(_data.Path, "prompt", "npm test", null, [], "HEAD", "base", false, Kind: kind);
-        return new Setup(step, new JobDelivery("job", job, [], "prompt", "fake"), still!.Id, repairs, store, ffmpeg);
+        return new Setup(step, new JobDelivery("job", job, [], "prompt", "fake"), still!.Id, repairs, rolledBack, store, ffmpeg);
     }
 
-    private sealed record Setup(VisualStep Step, JobDelivery Delivery, string Still, List<RepairRequest> Repairs, IEventStore Store, FakeFfmpeg Ffmpeg)
+    private sealed record Setup(VisualStep Step, JobDelivery Delivery, string Still, List<RepairRequest> Repairs,
+        List<(string Commit, string? Discarded)> RolledBack, IEventStore Store, FakeFfmpeg Ffmpeg)
     {
         public CheckStepResult Accepted(bool geometry)
         {
@@ -186,6 +210,9 @@ public class VisualStepTests : IDisposable
 
         public IReadOnlyList<CriticFinding> Findings { get; init; } = [];
 
+        /// <summary>What the looks after the first one report; null when it is the same.</summary>
+        public IReadOnlyList<CriticFinding>? LaterFindings { get; init; }
+
         /// <summary>Looks that report <see cref="Findings"/>; the ones after them approve.</summary>
         public int BlockingLooks { get; init; } = int.MaxValue;
 
@@ -203,7 +230,7 @@ public class VisualStepTests : IDisposable
             Request = request;
             OnReview?.Invoke();
             ct.ThrowIfCancellationRequested();
-            var findings = Reviews <= BlockingLooks ? Findings : [];
+            var findings = Reviews > BlockingLooks ? [] : Reviews > 1 ? LaterFindings ?? Findings : Findings;
             var approved = findings.All(f => f.Severity != "blocking");
             var review = new CriticReview(approved, "seen", findings, "fake", 1, null, null);
             return Task.FromResult(new CriticVerdict(review, "fake", null, null));

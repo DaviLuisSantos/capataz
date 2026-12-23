@@ -64,6 +64,7 @@ public class InteractiveSessionTests : IAsyncLifetime
     [InlineData("chat", null, true)]
     [InlineData("chat", "motion", false)]
     [InlineData("chat", "general", false)]
+    [InlineData("chat", "document", false)]
     public async Task Only_code_is_warned_about_a_missing_test_command(string args, string? folderKind, bool warned)
     {
         if (folderKind is not null)

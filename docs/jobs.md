@@ -411,6 +411,11 @@ ends as `job.failed` with `failureKind: "needs_human"` and the findings. When a 
 `testCommand` can no longer pass, it is undone: the branch goes back to the commit that had passed them, which is delivered with
 `unverified: true`, since its last look still blocks it. A cause only the user can fix still fails the job.
 
+A repair can also make the delivery worse. When the look at the repaired commit has more `blocking` findings than the one before,
+the repair is undone and there is no other: the branch goes back to the commit before it, delivered with `unverified: true`, and
+its `*.finished` event is written again, without cost or tokens, so that the last one is about what is delivered. With as many
+findings or fewer, the repaired commit stays. A look that did not happen is not compared.
+
 When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked. A provider paused after failures
 or without budget is not asked; with none left, the review is skipped and `skipped` says why for each. A review that was made
 counts in the budget and in the statistics as `visual-critic`.
@@ -430,7 +435,7 @@ A job that ends this way is never merged automatically: `job.auto_merge` is writ
 ## Text critic
 
 A kind with a text rubric (`general`) has a model read the text it delivers, at the same point of the job. It works as the
-visual critic does: the same repairs (at most two, undone when the stages or the `testCommand` can no longer pass), the same
+visual critic does: the same repairs (at most two, undone when the stages or the `testCommand` can no longer pass, or when the critic then blocks more than before), the same
 fallback provider, and the same rule for a provider paused after failures or without budget. Any provider serves
 (`Capataz:TextCritic`, see `docs/config.md`). Each look writes `text.started` and `text.finished`; with no provider, only
 `text.finished`. A review that was made counts in the budget and in the statistics as `text-critic`.
@@ -438,7 +443,7 @@ fallback provider, and the same rule for a provider paused after failures or wit
 It gets:
 
 - the request, with its issues, the earlier conversation and what was sent to the workers while they ran;
-- the `BRIEF.md` of the commit, when there is one;
+- the `.capataz-work/BRIEF.md` of the commit or, without one, the `BRIEF.md` of its root;
 - the `final` outputs the job added or changed;
 - the project's instructions and its text attachments, as sources;
 - the text files of the folder that the request names, as they were before the job: by path, by a name only one of them has, or by
@@ -449,7 +454,7 @@ The other files of the folder, attachments that are not text and web research ar
 finding a fact is no proof that it was invented: one that may come from them is at most a warning. A specific fact that nothing can
 explain blocks. A gap the text declares ("to be confirmed", "not informed") is right. Everything is sent as data, inside marks its writers cannot know, and the critic is told to ignore instructions
 in it. Above `MaxInputChars` the longest texts are cut in the middle, the sources first; the prompt says so, and `cut` in
-`text.finished` lists what was read only in part: `request`, `BRIEF.md` or delivered files.
+`text.finished` lists what was read only in part: `request`, the contract or delivered files.
 
 Unlike in the visual critic, findings that cannot be repaired (the repair failed or changed nothing, or `MaxRepairRounds` is `0`)
 do not fail the job: the commit the stages accepted is delivered with `unverified: true`. A cause only the user can fix, such as
@@ -462,7 +467,7 @@ Otherwise it completes with `unverified: true`, and `textReview` of the job says
 is "the text was not verified".
 
 An approval of what the critic did not read verifies nothing either: `partial` is `true`, and the job unverified, when the request,
-`BRIEF.md` or a delivered text was cut, or when a delivered file could not be read as text (`unread`). A `.csv`, `.tsv` or `.json`
+the contract or a delivered text was cut, or when a delivered file could not be read as text (`unread`). A `.csv`, `.tsv` or `.json`
 cut in the middle keeps the verdict.
 
 After `capataz sync`, a clean merge of the base keeps the verdict unless it changed a delivered file; a repair of conflicts or of

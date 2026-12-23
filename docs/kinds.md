@@ -110,15 +110,17 @@ Any other extension only has to have content.
   each earlier worker, so what one of them made up there counts as given), the instructions, notes and text attachments of the
   workspace, and the text files of the commit the job started from (up to 512 KB each and 4 MB in all, the smallest first). A file
   the job wrote is never a source.
-- **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
-  only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`, and `05-09-26` is
+- **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a number
+  with the form of a local phone only warns, and the figures are only a note, since they may be the result of a sum. Values are
+  compared, not spellings: `R$ 1.234,56` is `1,234.56`, and `05-09-26` is
   `5 de setembro de 2026`. It is also `9 de maio de 2026`: a date that can be read both ways confirms both, so an exchange of day and
   month there is not found. A figure is also known when a simple sum over the tables of the sources (CSV, TSV or Markdown) gives it: the
   total, the average or the row count of a table; those of a group named in the same line, or its share; and the share one given
   number of the sentence is of another. With more than one group in the line, each figure is of the group beside it. Nothing is
   confirmed when the line leaves something out ("sem canceladas", "excluding refunds"), nor the total of a table whose rows have more
-  than one status (paid, canceled). The other figures come in one warning, "calculated or not found in the sources, check",
-  with the place of each: the product of two columns, or a total after rows were dropped, is there even when it is right. A page of a
+  than one status (paid, canceled). The other figures come in one note, "calculated or not found in the sources, check",
+  which no repair reads (it blocks when `DatesAndNumbers` is `blocking`), with the place of each: the product of two columns,
+  or a total after rows were dropped, is there even when it is right. A page of a
   known site is still unknown when only the site was given, and `1234-5678` is a phone only
   when its sentence, its column title or its JSON key has a word such as "phone", or right after "contato" or "reservas";
   otherwise it warns, unless it is a range of years or pages.
@@ -131,7 +133,9 @@ Any other extension only has to have content.
   was given. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
 
 It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
-visual review looks at those. In `general`, that of the text review does. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media));
+visual review looks at those. In `general`, that of the text review does. There, sending the reader to a channel, place or
+person nobody gave blocks, and a contradiction of the sources delivered with no note to the reader is a warning, or blocks when
+it changes what the reader would do. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media));
 turning it off also turns off the check of draft markers.
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
@@ -147,8 +151,8 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 - **They are part of the commits**, even when the repository ignores `out/`, and reach your folder with the merge. From then on git
   tracks them, and the next job can read and change them. An output whose glob starts with a wildcard (`**/*.md`) is not taken from
   an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot. What `setupCommand`
-  or `copyFiles` put in the worktree and nobody changed is not committed, ignored or not. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
-  unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
+  or `copyFiles` put in the worktree and nobody changed is not committed, ignored or not. The contract (`.capataz-work/BRIEF.md`) and the parts (`.capataz-work/parts/`)
+  are no output, unless a glob starts by that folder (`.capataz-work/parts/**/*.md`): `**/*.md` does not count them.
 - A text or data file the job left anywhere else reaches your folder too, so the `outputs` stage points it out
   (`output_misplaced`). What happens depends on two things, with no verb read: whether the outputs have anything, and whether the
   request, what was sent later or the instructions of the project mention the file.
@@ -173,14 +177,15 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 - When a file the merge has to replace is open in another program, nothing is changed and the answer, `locked`, names the file.
 - They are kept as `final` files of the job too, when the `outputs` stage passes.
 
-A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository.
+A long task has `.capataz-work/BRIEF.md` as its contract and its parts in `.capataz-work/parts/`. Both are committed and reach your
+folder with the merge, out of the way of your own files: a `BRIEF.md` of yours in the root is read by the workers and left as it is.
 
 The job is verified when the `outputs` and `facts` stages passed and the text critic read and approved the delivered commit, for
 `completeness`, `grounding`, `structure`, `tone` and `no_placeholders`. With `Checks:FactualAudit:Enabled` off there is no `facts`
 stage, and the other two are enough. Without that it ends with `unverified: true`
 ([jobs.md](jobs.md#text-critic)).
 
-The text review sends the request with its conversation, `BRIEF.md`, the delivered files, and the instructions, notes, text
+The text review sends the request with its conversation, `.capataz-work/BRIEF.md` (without one, the `BRIEF.md` of the root), the delivered files, and the instructions, notes, text
 attachments and repository files of the project's context to the provider in `Capataz:TextCritic:Provider` (Gemini by default) or,
 when that one cannot serve, to `FallbackProvider` (Claude); of the files of the folder it sends the text ones the request names, by themselves or by their folder
 with a slash at the end ("the minutes in atas/"), and only the names of the others.

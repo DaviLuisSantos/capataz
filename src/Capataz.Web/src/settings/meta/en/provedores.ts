@@ -364,6 +364,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Maximum time without a response',
     description: 'If a model goes this long without producing output, the next one on the list takes over; 0 = off.',
   },
+  'OpenCode.FirstOutputTimeoutSeconds': {
+    group: 'Limits',
+    label: 'Maximum time until the first response',
+    description: 'If a model does not start answering within this time, the next one on the list takes over; 0 = the maximum time without a response applies.',
+  },
   'OpenCode.MaxContextTokens': {
     group: 'Limits',
     label: 'Maximum context',

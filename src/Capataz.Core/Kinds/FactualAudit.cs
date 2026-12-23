@@ -119,17 +119,22 @@ public static class FactualAudit
             }
         }
 
-        // One for all of them, and first: most are the result of a sum, and a long list would hide the one that is not.
+        // One for all of them: most are the result of a sum, so it is only a note, which no repair reads, unless figures block.
         if (unknownFigures.Count > 0)
         {
             var more = unknownFigures.Count > MaxFigures ? $" and {unknownFigures.Count - MaxFigures} more" : "";
-            findings.Insert(0, new CheckFinding(figures!, UngroundedRule,
+            findings.Insert(0, new CheckFinding(figures == "blocking" ? figures : "note", UngroundedRule,
                 $"Calculated or not found in the sources, check: {string.Join(", ", unknownFigures.Take(MaxFigures).Select(f => f.Text))}{more}.{unread} "
                 + "Keep only those that follow from what was given.",
                 unknownFigures.Select(f => f.Path).Distinct().Count() == 1 ? unknownFigures[0].Path : null));
         }
 
-        return [.. Capped(findings, "blocking", MaxBlocking), .. Capped(findings, "warning", MaxOthers)];
+        // The note before the warnings: it stays where a person looks first, and takes none of their places.
+        return
+        [
+            .. Capped(findings, "blocking", MaxBlocking), .. Capped(findings, "note", MaxOthers),
+            .. Capped(findings, "warning", MaxOthers),
+        ];
     }
 
     /// <summary>Null when the group is not looked at; a value nobody knows counts as the default.</summary>

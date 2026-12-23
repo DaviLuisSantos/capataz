@@ -4,7 +4,7 @@ namespace Capataz.Core.Jobs;
 public sealed record ReviewedText(string Name, string Content);
 
 /// <param name="Prompt">The request, with its issues, the earlier conversation and what was sent to the workers while they ran.</param>
-/// <param name="Contract">The BRIEF.md of the delivery, when it has one.</param>
+/// <param name="Contract">The contract of the delivery (.capataz-work/BRIEF.md), or the BRIEF.md of the root, when there is one.</param>
 /// <param name="Files">The text files being delivered.</param>
 /// <param name="Sources">What the writer was given besides the request.</param>
 /// <param name="Unseen">What the writer was given, or delivers, that the critic cannot be shown.</param>
