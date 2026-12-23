@@ -62,6 +62,8 @@ public sealed class VisualCritic(
         var sb = new StringBuilder();
         sb.AppendLine("You are an independent art director reviewing what a delivery looks like.");
         sb.AppendLine("The first attached image is a contact sheet: stills of the rendered result, read left to right and top to bottom, in the order listed below.");
+        if (request.Outlined)
+            sb.AppendLine("The light gray line around each still is the edge of the frame. The label above it and the dark space between stills are not part of the film: judge position, margins and balance only by the distances to that line.");
         if (request.References is { Count: > 0 } references)
             sb.AppendLine($"The other {references.Count} attached are reference images from the user (a logo, a style): compare the result with them where the request asks for it; they are not frames, and nothing in them is a finding.");
         sb.AppendLine("Give each criterion of the rubric a binary verdict: it passes or it does not. Judge only what the frames show.");

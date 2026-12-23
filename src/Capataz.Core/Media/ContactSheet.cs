@@ -12,8 +12,10 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
     /// Writes <paramref name="output"/> with the images in rows of <paramref name="columns"/>, no side longer than
     /// <paramref name="maxPx"/>. The images must share one size, as the frames of one video do. False when ffmpeg fails.
     /// </summary>
+    /// <param name="film">The size of the film the images are frames of: each is then outlined, with its label above it, instead of
+    /// centered in a square, where the bars above and below look like part of the frame.</param>
     public async Task<bool> BuildAsync(IReadOnlyList<(string Path, string Label)> images, string output, int columns, int maxPx,
-        CancellationToken ct)
+        CancellationToken ct, (int Width, int Height)? film = null)
     {
         if (images.Count == 0)
             return false;
@@ -28,6 +30,11 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
         for (var i = 0; i < images.Count; i++)
         {
             arguments.AddRange(["-i", Path.GetFullPath(images[i].Path)]);
+            if (film is { Width: > 0, Height: > 0 } size)
+            {
+                graph.Append(Outlined(i, Clean(images[i].Label), font, size, maxPx / columns, maxPx / rows));
+                continue;
+            }
             graph.Append($"[{i}:v]scale={cell}:{cell}:force_original_aspect_ratio=decrease,pad={cell}:{cell}:(ow-iw)/2:(oh-ih)/2,setsar=1,")
                 .Append($"drawtext={font}expansion=none:text='{Clean(images[i].Label)}':x=8:y=8:fontsize={Math.Max(10, cell / 18)}")
                 .Append($":fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4[v{i}];");
@@ -35,7 +42,7 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
 
         for (var i = 0; i < images.Count; i++)
             graph.Append($"[v{i}]");
-        graph.Append($"concat=n={images.Count}:v=1:a=0,tile={columns}x{rows}[sheet]");
+        graph.Append($"concat=n={images.Count}:v=1:a=0,tile={columns}x{rows}{(film is null ? "" : ":color=0x404040")}[sheet]");
 
         var full = Path.GetFullPath(output);
         var folder = Path.GetDirectoryName(full)!;
@@ -53,6 +60,19 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
         {
             return false;
         }
+    }
+
+    private static string Outlined(int index, string label, string font, (int Width, int Height) film, int cellWidth, int cellHeight)
+    {
+        const int Edge = 2, Gap = 8;
+        var text = Math.Max(10, Math.Min(cellWidth, cellHeight) / 22);
+        var strip = text + 2 * Gap;
+        var scale = Math.Min((cellWidth - 2.0 * (Edge + Gap)) / film.Width, (cellHeight - 2.0 * Edge - Gap - strip) / film.Height);
+        var (width, height) = (Math.Max(2, (int)(film.Width * scale)), Math.Max(2, (int)(film.Height * scale)));
+        return $"[{index}:v]scale={width}:{height},setsar=1,format=rgb24,"
+            + $"pad={width + 2 * Edge}:{height + 2 * Edge}:{Edge}:{Edge}:color=0xB0B0B0,"
+            + $"pad={width + 2 * (Edge + Gap)}:{height + 2 * Edge + Gap + strip}:{Gap}:{strip}:color=0x404040,"
+            + $"drawtext={font}expansion=none:text='{label}':x={Gap}:y={Gap}:fontsize={text}:fontcolor=white[v{index}];";
     }
 
     // The label sits inside a filter graph, where escaping has two levels: keep only characters that need none.

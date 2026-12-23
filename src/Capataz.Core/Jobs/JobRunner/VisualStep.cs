@@ -66,7 +66,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var output = Path.Combine(folder, SheetFile);
             var images = frames.Select((frame, i) => (frame.Path, Label(frame.Sample, i))).ToList();
             var columns = (int)Math.Ceiling(Math.Sqrt(frames.Count));
-            var built = await sheet.BuildAsync(images, output, columns, options.Value.VisualCritic.MaxImagePx, ct).ConfigureAwait(false);
+            var film = frames[0].Film;
+            var built = await sheet.BuildAsync(images, output, columns, options.Value.VisualCritic.MaxImagePx, ct, film).ConfigureAwait(false);
             if (!built || !File.Exists(output))
                 return NotSeen("the contact sheet could not be built");
 
@@ -79,7 +80,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var verdict = await critic.ReviewAsync(
                 new VisualRequest(delivery.OriginalPrompt, contract, kind.VisualRubric!, output, frames.Select(f => f.Sample).ToList(),
                     references.Count > 0 ? references : null,
-                    kind.Name == JobKinds.Document ? await UnseenAsync(job, attached, ct).ConfigureAwait(false) : null), ct)
+                    kind.Name == JobKinds.Document ? await UnseenAsync(job, attached, ct).ConfigureAwait(false) : null,
+                    Outlined: film is not null), ct)
                 .ConfigureAwait(false);
 
             if (verdict.Review is not { } review)
@@ -131,7 +133,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         {
             if (stored.TryGetValue(id, out var artifact) && artifact.Mime.StartsWith("image/", StringComparison.Ordinal)
                 && artifacts.PathOf(artifact.Sha256) is { } path)
-                stills.Add(new VisualFrame(path, PageSample(pages, id) ?? Sample(artifact.Meta)));
+                stills.Add(new VisualFrame(path, PageSample(pages, id) ?? Sample(artifact.Meta), Film(artifact.Meta)));
         }
 
         return stills;
@@ -142,6 +144,15 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         var index = pages.ToList().IndexOf(id);
         return index < 0 ? null : new FrameSample(index, 0, $"p{index + 1}", PageReason);
     }
+
+    // Only the frames of a film are stored with the size of the composition.
+    private static (int Width, int Height)? Film(IReadOnlyDictionary<string, string>? meta) =>
+        meta is not null
+        && int.TryParse(meta.GetValueOrDefault("width"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var width)
+        && int.TryParse(meta.GetValueOrDefault("height"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var height)
+        && width > 0 && height > 0
+            ? (width, height)
+            : null;
 
     private static FrameSample Sample(IReadOnlyDictionary<string, string>? meta) =>
         meta is not null

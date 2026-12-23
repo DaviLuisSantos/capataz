@@ -106,6 +106,8 @@ public class VisualStepTests : IDisposable
         Assert.Empty(setup.Repairs);
         Assert.Equal(new FrameSample(42, 1.4, "intro", "middle"), Assert.Single(critic.Request!.Frames));
         Assert.False(File.Exists(critic.Request.SheetPath));
+        Assert.Contains("is the edge of the frame", VisualCritic.BuildPrompt(critic.Request));
+        Assert.DoesNotContain("is the edge of the frame", VisualCritic.BuildPrompt(critic.Request with { Outlined = false }));
         var finished = (await setup.VisualEventsAsync())[^1].GetPayload<VisualFinished>();
         Assert.True(finished.Unverified);
         Assert.True(finished.Review!.Approved);
@@ -141,7 +143,7 @@ public class VisualStepTests : IDisposable
         var file = Path.Combine(_data.Path, "frame-42.png");
         await File.WriteAllBytesAsync(file, Png);
         var still = await artifacts.StoreAsync("job", file, "out/frame-42.png", ArtifactRoles.Preview, null, "stills",
-            new Dictionary<string, string> { ["frame"] = "42", ["seconds"] = "1.4", ["scene"] = "intro", ["reason"] = "middle" },
+            new Dictionary<string, string> { ["frame"] = "42", ["seconds"] = "1.4", ["scene"] = "intro", ["reason"] = "middle", ["width"] = "1920", ["height"] = "1080" },
             CancellationToken.None);
 
         var kinds = new RubricKinds();
