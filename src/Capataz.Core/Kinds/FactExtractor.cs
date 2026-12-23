@@ -210,7 +210,7 @@ internal static partial class FactExtractor
                 return Range;
             if (!cues.Has(match))
             {
-                if (from < to && to - from <= MaxPages)
+                if (from < to && to - from <= MaxPages && !cues.HasWeak(match))
                     return Range;
                 kind = FactKind.LocalNumber;
             }

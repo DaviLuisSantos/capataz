@@ -32,6 +32,11 @@ public class FactualAuditTests
     [InlineData("**Reservas:** 3456-7890")]
     [InlineData("Reservas: 3456-7890")]
     [InlineData("Contato pelo 3456-7890")]
+    [InlineData("Contato: 3456-7890 ou no balcão")]
+    [InlineData("Reservas: 3456-7890 ou no balcão")]
+    [InlineData("Atendimento: 3456-7890 todos os dias")]
+    [InlineData("Central de atendimento: 4002-8922 de segunda a sexta")]
+    [InlineData("| Nome | Contato |\n|---|---|\n| Ana | 3456-3890 |")]
     [InlineData("Ana. Tel. 3456-7890")]
     [InlineData("| Nome | Telefone |\n| --- | --- |\n| Ana | 98765-4321 |")]
     [InlineData("[fale](https://api.whatsapp.com/send?text=Oi%20tudo&phone=5511912345678)")]
@@ -80,6 +85,7 @@ public class FactualAuditTests
     [InlineData("aurora.com", "contato@aurora.com")]
     [InlineData("(21) 3456-7890", "3456-7890")]
     [InlineData("(55) 3456-7890", "(11) 3456-7890")]
+    [InlineData("Contatos: 3456-7890 e 3456-9999", "3456-9999")]
     [InlineData("https://wa.me/5511912345678", "https://wa.me/5511900000000?text=5511912345")]
     public void A_contact_made_from_a_given_one_still_blocks(string text, string given) =>
         Assert.Equal("blocking", Assert.Single(Audit(text, given)).Severity);
@@ -99,6 +105,17 @@ public class FactualAuditTests
     [InlineData("A central atende 1000-5000 pessoas por dia")]
     [InlineData("Central hidrelétrica: 2500-3500 MW")]
     [InlineData("Reservas: 1500-2500 toneladas")]
+    [InlineData("Reservas: 1500-2500 ou mais")]
+    [InlineData("Reservas: 1500-2500 de soja")]
+    [InlineData("O contato com 1500-2500 clientes")]
+    [InlineData("Atendimento: 2500-4000 casos")]
+    [InlineData("Atendimento: 2500-4000 de janeiro a março")]
+    [InlineData("Contato: 4004-4321 Ana")]
+    [InlineData("Atendimento ao cliente: 4002-4321")]
+    [InlineData("A central de atendimento da nossa loja mais antiga funciona no 4002-4321")]
+    [InlineData("4002-4321 é o número novo da nossa central")]
+    [InlineData("| Nome | Contatos |\n|---|---|\n| Ana | 3456-3890 |")]
+    [InlineData("| Canal | Custo por contato |\n|---|---|\n| Loja | 1500-2500 |")]
     [InlineData("Banco Central, processo 4521-8890")]
     [InlineData("| Local | Atendimento |\n|---|---|\n| Loja | 2500-4000 |")]
     [InlineData("De 1500-2500 kcal")]
@@ -138,9 +155,15 @@ public class FactualAuditTests
     [InlineData("a.csv", "nome,telefone,pedido\nAna,98765-4321,1234-5678")]
     [InlineData("a.tsv", "nome\ttelefone_1\tpedido\nAna\t98765-4321\t1234-5678")]
     [InlineData("a.json", "{\"phoneNumbers\": [\n\"98765-4321\"],\n\"pedido\": \"1234-5678\"}")]
+    [InlineData("a.json", "{\"contato_comercial\": \"98765-4321\",\n\"contatos\": \"3456-3890\"}")]
+    [InlineData("a.csv", "nome,contato,reservas\nAna,98765-4321,3456-3890")]
     public void The_name_of_a_value_says_whether_it_is_a_phone(string path, string text) =>
         Assert.Equal([("blocking", true), ("warning", false)],
             Audit(text, path: path).Select(f => (f.Severity, f.Message.Contains("98765-4321"))));
+
+    [Fact]
+    public void Two_ranges_of_the_same_measure_only_warn() =>
+        Assert.All(Audit("Reservas: 1500-2500 e 3000-4000 toneladas"), f => Assert.Equal("warning", f.Severity));
 
     [Fact]
     public void Typst_code_is_not_read_and_its_content_is()

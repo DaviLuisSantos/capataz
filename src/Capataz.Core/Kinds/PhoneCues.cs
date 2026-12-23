@@ -8,7 +8,7 @@ namespace Capataz.Core.Kinds;
 internal sealed partial class PhoneCues
 {
     private const int Timeout = 5000;
-    private const int Before = 40, After = 15;
+    private const int Before = 40, After = 15, Sentence = 200;
 
     private readonly string _text;
     private readonly LineIndex _lines;
@@ -35,23 +35,33 @@ internal sealed partial class PhoneCues
 
     public bool Has(Match number)
     {
-        var end = number.Index + number.Length;
-        var start = Math.Max(0, number.Index - Before);
-        if (KeyOf(number.Index) is { } key)
-        {
-            if (IsCue(key.Name))
-                return true;
-            // What comes before the key belongs to another value.
-            start = Math.Max(start, key.End);
-        }
+        var (before, after) = Around(number, Before, After);
+        return IsCue(before) || IsCue(after) || NamesOf(number.Index).Any(name => IsCue(name) || ContactName().IsMatch(Spaced(name)))
+            || (WeakCue().IsMatch(Spaced(before)) && !IsMeasure(number));
+    }
 
+    /// <summary>Whether a common word that may speak of a phone is in the sentence, the title of the column or the key.</summary>
+    public bool HasWeak(Match number)
+    {
+        var (before, after) = Around(number, Sentence, Sentence);
+        return NamesOf(number.Index).Append(before).Append(after).Any(text => WeakWord().IsMatch(Spaced(text)));
+    }
+
+    private string[] NamesOf(int index) => [KeyOf(index)?.Name ?? "", ColumnOf(index)];
+
+    /// <summary>What the sentence says before and after the number, up to a number of characters.</summary>
+    private (string Before, string After) Around(Match number, int most, int mostAfter)
+    {
+        var end = number.Index + number.Length;
+        // What comes before the key belongs to another value.
+        var start = Math.Max(Math.Max(0, number.Index - most), KeyOf(number.Index)?.End ?? 0);
         var before = _text[start..number.Index];
         before = before[(before.LastIndexOf('\n') + 1)..];
         if (SentenceEnd().Matches(before) is { Count: > 0 } ends)
             before = before[(ends[^1].Index + 1)..];
-        var after = _text[end..Math.Min(_text.Length, end + After)];
+        var after = _text[end..Math.Min(_text.Length, end + mostAfter)];
         after = after[..(AfterEnd().Match(after) is { Success: true } stop ? stop.Index : after.Length)];
-        return IsCue(before) || IsCue(after) || IsCue(ColumnOf(number.Index)) || (WeakCue().IsMatch(Spaced(before)) && !IsMeasure(number, end));
+        return (before, after);
     }
 
     private (int End, string Name)? KeyOf(int index)
@@ -102,9 +112,9 @@ internal sealed partial class PhoneCues
     private static bool IsCue(string text) => Cue().IsMatch(Spaced(text));
 
     /// <summary>"1500-2500 toneladas": from less to more, of something.</summary>
-    private bool IsMeasure(Match number, int end) =>
+    private bool IsMeasure(Match number) =>
         number.Length == 9 && string.CompareOrdinal(number.Value, 0, number.Value, 5, 4) < 0
-        && NextWord().IsMatch(_text[end..Math.Min(_text.Length, end + After)]);
+        && NextWord().IsMatch(Around(number, 0, Before).After);
 
     [GeneratedRegex(@"\b(?:tel|fones?|telefones?|celular|cel|whats(?:app)?|zap|lig(?:ue|ar)|phones?|call|mobile|sac|disque"
         + @"|fale[ \t]+conosco)\b", RegexOptions.IgnoreCase, Timeout)]
@@ -115,7 +125,17 @@ internal sealed partial class PhoneCues
         + @"(?:[ \t*]*:[ \t*]*|[ \t*]+(?:(?:pelo|no|via)[ \t*]+)?)$", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex WeakCue();
 
-    [GeneratedRegex(@"^[ \t]+\p{L}", RegexOptions.None, Timeout)]
+    [GeneratedRegex(@"\b(?:central|atendimento|reservas?|contatos?)\b", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex WeakWord();
+
+    // "Contato", "contato_comercial"; "Custo por contato" is a figure.
+    [GeneratedRegex(@"^\W*contato\b", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex ContactName();
+
+    // A connective is no measure: "ou no balcão", "de segunda a sexta". "De" anything else is one: "de soja", "de janeiro a março".
+    [GeneratedRegex(@"^(?:[ \t]+(?:e|ou)[ \t]+\d{4}[‐‑–-]\d{4})*[ \t]+(?!(?:e|ou(?![ \t]+(?:mais|menos)\b)|com|para|todos|todas)\b"
+        + @"|(?:d(?:e|as)[ \t]+)?(?:(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|seg|ter|qua|qui|sex|s[áa]b|dom)\b"
+        + @"|\d{1,2}(?:[ \t]*h|:|[ \t]+[àa]s\b)))\p{L}", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex NextWord();
 
     [GeneratedRegex(@"(?<=\p{Ll})(?=\p{Lu})", RegexOptions.None, Timeout)]
