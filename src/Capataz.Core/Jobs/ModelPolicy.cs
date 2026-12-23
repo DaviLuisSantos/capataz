@@ -197,7 +197,7 @@ public sealed class ModelPolicy(
     /// </summary>
     public static RouteAction ActionOf(CallRole role, JobCreated? created) =>
         role == CallRole.Subtask && created is not null
-            ? created.Question ? RouteAction.Answer : created.SkipPlan ? RouteAction.Direct : RouteAction.Subtask
+            ? created.Question ? RouteAction.Answer : created.SkipPlan && created.Caller?.Plan is null ? RouteAction.Direct : RouteAction.Subtask
             : RouteActions.From(role);
 
     private static RouteResolution Annotate(

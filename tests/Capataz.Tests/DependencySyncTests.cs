@@ -76,4 +76,40 @@ public class DependencySyncTests
         var lockOnBranch = await repo.Git.RunCheckedAsync(repo.Path, ["show", $"{branch}:deps.lock"]);
         Assert.Equal("new-dependency", lockOnBranch.Trim());
     }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Linked_packages_become_copies_before_the_sync_command_writes_in_them()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var repo = await TempGitRepo.CreateAsync();
+        using var main = new TempDir("capataz-deps-main");
+        WorktreeSetupTests.SeedPackages(main.Path);
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".gitignore"), "node_modules/\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "deps.txt"), "new\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "deps.lock"), "old\n");
+        var modules = Path.Combine(repo.Path, "node_modules");
+        var sync = new DependencySync(
+            new DependencySyncOptions
+            {
+                Rules = [new DependencySyncRule { Manifest = "deps.txt", Lockfile = "deps.lock", Command = @"echo written> node_modules\pkg\index.js" }],
+            },
+            new WorktreeManager(repo.Git, Build.Reaper()));
+        try
+        {
+            Assert.True(DirectoryLinks.TryLinkPackages(Path.Combine(main.Path, "node_modules"), modules, out _));
+
+            var outcome = await sync.SyncAndCommitAsync(
+                repo.Path, new CommitInfo(repo.InitialCommit, ["deps.txt"]), null, CancellationToken.None);
+
+            Assert.True(Assert.Single(outcome.Runs).Succeeded);
+            Assert.Equal("written", (await File.ReadAllTextAsync(Path.Combine(modules, "pkg", "index.js"))).Trim());
+            WorktreeSetupTests.AssertSourceIntact(main.Path);
+        }
+        finally
+        {
+            DirectoryLinks.RemoveLinksUnder(repo.Path);
+        }
+    }
 }

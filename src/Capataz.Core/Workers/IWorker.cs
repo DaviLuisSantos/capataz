@@ -141,12 +141,24 @@ public static class WorkerFailures
     public const string ClaudeLoginExpired =
         "The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.";
 
+    private static readonly string[] LoginCues =
+        ["login expired", "run /login", "please login", "please log in", "token expired", "re-authenticate", "claude auth login"];
+
     /// <summary>
     /// Whether the text is a CLI asking for a sign-in: "Login expired · Run /login to sign in again" or
-    /// "Not logged in · Please run /login".
+    /// "Not logged in · Please run /login" or "Run `claude auth login` to sign in again". A rejected build or verification quotes the user's code, so it never is; nor
+    /// is the "session expired" of a session that cannot be resumed.
     /// </summary>
-    public static bool SaysLoginExpired(string? reason) =>
-        reason is not null && reason.Contains("run /login", StringComparison.OrdinalIgnoreCase);
+    public static bool SaysLoginExpired(string? reason)
+    {
+        if (reason is null
+            || reason.StartsWith("build failed", StringComparison.OrdinalIgnoreCase)
+            || reason.StartsWith("verification ", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return LoginCues.Any(c => reason.Contains(c, StringComparison.OrdinalIgnoreCase))
+            || (reason.Contains("session expired", StringComparison.OrdinalIgnoreCase)
+                && !ClaudeWorker.IsSessionUnusable(reason));
+    }
 
     private static readonly Regex OutOfCreditPattern = new(
         @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit",

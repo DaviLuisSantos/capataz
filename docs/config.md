@@ -122,6 +122,46 @@ directory.
 | `Capataz:PlainFolders:MaxTrackedFileMb` | int | Files above this size are left out of the history, in MB (default: `50`). |
 | `Capataz:PlainFolders:MaxCopiedFileMb` | int | Files left out of the history are copied into the worktree of a worker up to this size, in MB; a larger one is a link to the original (default: `200`; `0` = always a link). |
 
+## Worker questions (`WorkerQuestions`)
+
+Questions a running worker asks whoever created its job.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:WorkerQuestions:Enabled` | bool | Lets a worker ask a question while it runs (default: `true`). |
+| `Capataz:WorkerQuestions:TimeoutSeconds` | int | Seconds a question waits for an answer before the worker goes on without it (default: `300`). |
+| `Capataz:WorkerQuestions:InjectCapatazMcp` | bool | Gives the worker the Capataz MCP server, through which it asks (default: `false`). |
+
+Only a job created over MCP has someone to answer. `InjectCapatazMcp` is off by default, and the server is only given
+to a code subtask (not a question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP servers.
+For `claude`, turning it on drops `--safe-mode` from those runs (`--safe-mode` also switches off the servers of
+`--mcp-config`); with `Lean`, `--setting-sources project` is passed instead, so the project's settings and hooks load.
+
+## Linked directories (`linkDirectories`)
+
+`linkDirectories` in the `.capataz.json` of a repository is a list of directories, relative to its root (for example
+`["node_modules"]`), whose packages a task worktree links to instead of copying. It is the repository's choice, not a
+key of the server configuration.
+
+The folder in the worktree is a real one; each package (and `@scope/package`) in it is a junction to the package of the
+**main repository**, and its files and dot folders are copied (`.cache` and `.vite` are not). **A worker that writes
+inside a linked package changes the main repository.**
+
+The `node_modules` folders of `copyDirectories` are also linked automatically, only when no copy-on-write clone is
+possible and there is no `setupCommand`. The folders listed in `linkDirectories` do not depend on either condition.
+
+Nothing is linked (the folder is copied) when:
+
+- the task declares `package.json` or a lockfile among its files, or what it declares could not be read;
+- git does not ignore the folder;
+- the folder has a `.pnpm` layout, is not on the same NTFS volume as the worktree, the system is not Windows, or a
+  junction fails;
+- a copy kept from a removed worktree can be reused;
+- it is the verification worktree, which never links.
+
+Entries of the folder that are already links (workspace packages) are left out. Before a dependency sync runs the
+package manager, the links become copies.
+
 ## Checks and media
 
 Verification stages of jobs that do not deliver code, and the tools that inspect what they render.

@@ -129,4 +129,33 @@ public class WorktreeManagerTests
         var worktrees = await repo.Git.RunCheckedAsync(repo.Path, ["worktree", "list", "--porcelain"]);
         Assert.Single(worktrees.Split('\n'), l => l.StartsWith("worktree "));
     }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Removing_a_worktree_with_linked_packages_keeps_every_file_of_the_repository()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-wt-links");
+        WorktreeSetupTests.SeedPackages(repo.Path);
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".capataz.json"), """{ "copyDirectories": ["node_modules"] }""");
+        var reaper = Build.Reaper();
+        var wt = new WorktreeManager(repo.Git, reaper);
+        var path = Path.Combine(data.Path, "task");
+        await wt.CreateBranchWorktreeAsync(repo.Path, path, "capataz/links", repo.InitialCommit);
+        Assert.True(DirectoryLinks.TryLinkPackages(
+            Path.Combine(repo.Path, "node_modules"), Path.Combine(path, "node_modules"), out _));
+
+        await wt.RemoveWorktreeAsync(repo.Path, path);
+        await reaper.DrainAsync();
+
+        Assert.False(Directory.Exists(path));
+        var trash = Path.Combine(data.Path, WorktreeReaper.TrashFolder);
+        Assert.True(!Directory.Exists(trash) || Directory.GetDirectories(trash).Length == 0);
+        // A folder with links is not kept for the next worktree.
+        var shelf = Path.Combine(data.Path, DependencyShelf.Folder);
+        Assert.True(!Directory.Exists(shelf) || Directory.GetDirectories(shelf).Length == 0);
+        WorktreeSetupTests.AssertSourceIntact(repo.Path);
+    }
 }

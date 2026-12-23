@@ -737,6 +737,8 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
                     Directory.Delete(path);
                     return;
                 }
+                // Junctions go first, alone: the recursive delete below fails on one.
+                DirectoryLinks.RemoveLinksUnder(path);
                 // Links (npm workspaces, junctions) are not followed: their targets are not ours to change.
                 var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
                 // Only Windows refuses to delete a read-only file. Its attribute is not cleared: a file with a hard link shares it

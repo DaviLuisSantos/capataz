@@ -23,6 +23,8 @@ public sealed class JobEscalator(Lazy<JobService> service) : IJobEscalator
             EscalatedFrom = jobId,
             PriorFailure = failure,
             Origin = job.Origin,
+            // The retry is planned by the lead: the caller's plan is the one that failed.
+            Caller = job.Caller is { Plan: not null } spec ? spec with { Plan = null } : job.Caller,
         };
         if (job.Decision is { } decision)
         {

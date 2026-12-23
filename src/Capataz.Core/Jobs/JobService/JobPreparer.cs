@@ -58,7 +58,7 @@ internal sealed class JobPreparer(
 
         // Pull and push are done by the server itself: no router, lead or worker. Like a question, such a job leaves
         // nothing to build on; the commands are kept to verify what gets pushed.
-        if (!chat && settings.GitSync && !planOnly && request.Question != true
+        if (!chat && settings.GitSync && !planOnly && request.Question != true && request.Plan is null
             && GitSyncRequest.Parse(request.Prompt) is { } sync)
         {
             if (FolderAdoption.IsAdopted(repoRoot))
@@ -162,13 +162,14 @@ internal sealed class JobPreparer(
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt, previous.Answer);
         // A kind other than code asks for a delivery, like a request that says it is a change. When the kind comes from the
         // folder or the thread, the router still decides on what may be a question.
-        var declaredChange = request.Question == false || (validated.Kind != JobKinds.Code
+        var declaredChange = request.Question == false || request.Plan is not null || (validated.Kind != JobKinds.Code
             && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.MayBeQuestion(request.Prompt)));
         // The voice is made between the contract and the scenes: a video run directly has no such step.
         var narrated = !chat && !racing && request.SkipPlan is null && declaredChange
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && NarrationRequest.NeedsVoiceSteps(validated.Kind, request.Prompt);
-        var askedSkipPlan = executesPlan || narrated ? false : request.SkipPlan;
+        // A plan of the caller takes the place of the lead.
+        var askedSkipPlan = request.Plan is not null ? true : executesPlan || narrated ? false : request.SkipPlan;
 
         // When Capataz chooses the worker and quota leaves it nobody, the job ends here, before any call is paid for. A
         // direct worker (`claude`) is never part of a plan, so it does not count when the request asks for one.
@@ -280,9 +281,12 @@ internal sealed class JobPreparer(
         var skipPlan = racing || question
             || (askedSkipPlan
                 ?? (route is null ? autoSkipped : !route.Plan || (given is null && catalog.Get(route.Worker).Direct)));
-        // A routed change that runs directly is retried through the lead if it fails.
+        // A routed change that runs directly is retried through the lead if it fails. An AI client that asked to skip the
+        // plan, or wrote it, decides by itself what to do with a failure.
+        var callerDecides = request.Plan is not null
+            || (request.SkipPlan == true && validated.Origin?.Channel == JobOrigin.Mcp);
         var escalateOnFailure = !racing && !question && (request.EscalateOnFailure
-            ?? (route is null ? autoSkipped : skipPlan && (given is null || request.SkipPlan is null)));
+            ?? (!callerDecides && (route is null ? autoSkipped : skipPlan && (given is null || request.SkipPlan is null))));
 
         if (given is null && !racing)
         {
@@ -381,8 +385,10 @@ internal sealed class JobPreparer(
         // Duel mode: a plain change that would run on one worker, while a subscription of another family has idle quota,
         // becomes (with the chance of Duel.Rate) a two-way race. Nothing named by the request is overridden.
         var duel = false;
-        if (settings.Duel.Enabled && !racing && !planOnly && !question && skipPlan && given is null && model is null
-            && effort is null && previous is null && !forceClaude && allowed.Count == 1)
+        // A race would drop what the caller already decided.
+        var caller = CallerOf(request);
+        if (settings.Duel.Enabled && caller is null && request.Plan is null && !racing && !planOnly && !question && skipPlan
+            && given is null && model is null && effort is null && previous is null && !forceClaude && allowed.Count == 1)
         {
             var (candidates, _) = await Eligible([.. catalog.All.Select(e => e.Name)], promptTokens).ConfigureAwait(false);
             if (DuelPlanner.Pick(settings.Duel, candidates, catalog.Get(allowed[0]), read.Quotas, Random.Shared.NextDouble()) is { } pair)
@@ -390,6 +396,24 @@ internal sealed class JobPreparer(
                 (race, duel, decision, escalateOnFailure) = (2, true, null, false);
                 allowed = [.. pair.Select(e => e.Name)];
             }
+        }
+
+        // The subtasks of the caller that name no worker get the chosen one; those named join the workers of the job.
+        if (request.Plan is { } theirs)
+        {
+            var plan = JobRequestValidator.PlanOf(theirs, allowed[0]);
+            var named = selection.ResolveWorkers([.. plan.Subtasks.Select(s => s.Worker)], (_, message) => Error("plan", message));
+            if (errors.Count > 0)
+                throw new JobValidationException(errors);
+            plan = plan with
+            {
+                Subtasks = [.. plan.Subtasks.Select(s => s with
+                {
+                    Worker = named.First(n => string.Equals(n, s.Worker, StringComparison.OrdinalIgnoreCase)),
+                })],
+            };
+            allowed = [.. allowed.Union(named, StringComparer.OrdinalIgnoreCase)];
+            caller = new CallerSpec(Plan: plan);
         }
 
         var testCommand = string.IsNullOrWhiteSpace(request.TestCommand) ? sameFolder?.TestCommand : request.TestCommand.Trim();
@@ -451,7 +475,22 @@ internal sealed class JobPreparer(
             McpServers: request.McpServers,
             Origin: validated.Origin,
             ReviewOff: request.Review == false,
-            Kind: question || validated.Kind == JobKinds.Code ? null : validated.Kind);
+            Kind: question || validated.Kind == JobKinds.Code ? null : validated.Kind,
+            Caller: caller);
+    }
+
+    /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>
+    private static CallerSpec? CallerOf(CreateJobRequest request)
+    {
+        static IReadOnlyList<string>? Some(IEnumerable<string>? values) =>
+            values?.ToList() is { Count: > 0 } list ? list : null;
+
+        var spec = new CallerSpec(
+            Some(request.Files?.Select(ContextPacket.Normalize)),
+            Some(request.ContextFiles?.Select(ContextPacket.Normalize)),
+            Some(request.Decisions?.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim())),
+            string.IsNullOrWhiteSpace(request.Acceptance) ? null : request.Acceptance.Trim());
+        return spec == new CallerSpec() ? null : spec;
     }
 
     /// <summary>

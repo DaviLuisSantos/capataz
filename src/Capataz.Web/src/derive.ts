@@ -343,6 +343,13 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
     case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',
       t(p.allowed ? 'session.event.allowed' : 'session.event.denied', { tool: p.tool, server: p.server }));
+    case 'worker.question.asked': return mk(t('session.tag.question'), 'warn',
+      t('session.event.questionAsked', { sub: p.subtaskId, question: clip(p.question, 120) }));
+    case 'worker.question.answered': return mk(t('session.tag.question'), p.timedOut ? 'muted' : 'ok',
+      p.timedOut ? t('session.event.questionTimedOut', { sub: p.subtaskId })
+        : t('session.event.questionAnswered', { sub: p.subtaskId, answer: clip(p.answer, 120) }));
+    case 'tests.updated': return mk(t('session.tag.tests'), 'warn',
+      t('session.event.testsUpdated', { files: (p.files || []).join(', ') }));
     case 'mcp.skipped': return mk(t('session.tag.mcp'), 'warn',
       t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') }));
     case 'subtask.steered': {

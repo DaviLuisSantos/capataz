@@ -1,27 +1,29 @@
 namespace Capataz.Tests;
 
 /// <summary>
-/// The Codex plugin lives in its own folder, because the Claude directory refuses another tool's files inside the submitted
-/// one; its copy of the skill must stay the same as the Claude plugin's.
+/// The Codex and Antigravity plugins live in their own folders, because the Claude directory refuses another tool's files
+/// inside the submitted one; their copies of the skill must stay the same as the Claude plugin's.
 /// </summary>
 public sealed class PluginSkillSyncTests
 {
-    [Fact]
-    public void CodexSkillMatchesClaudeSkill()
+    [Theory]
+    [InlineData("capataz-codex")]
+    [InlineData("capataz-antigravity")]
+    public void CopiedSkillMatchesClaudeSkill(string plugin)
     {
         var plugins = Path.Combine(RepoRoot(), "plugins");
         var claude = Path.Combine(plugins, "capataz", "skills");
-        var codex = Path.Combine(plugins, "capataz-codex", "skills");
+        var copy = Path.Combine(plugins, plugin, "skills");
 
         var files = Directory.GetFiles(claude, "*", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(claude, f)).Order().ToList();
-        Assert.Equal(files, Directory.GetFiles(codex, "*", SearchOption.AllDirectories)
-            .Select(f => Path.GetRelativePath(codex, f)).Order().ToList());
+        Assert.Equal(files, Directory.GetFiles(copy, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(copy, f)).Order().ToList());
 
         foreach (var file in files)
             Assert.True(
-                Normalize(File.ReadAllText(Path.Combine(claude, file))) == Normalize(File.ReadAllText(Path.Combine(codex, file))),
-                $"plugins/capataz-codex/skills/{file} differs from plugins/capataz/skills/{file}: copy it over.");
+                Normalize(File.ReadAllText(Path.Combine(claude, file))) == Normalize(File.ReadAllText(Path.Combine(copy, file))),
+                $"plugins/{plugin}/skills/{file} differs from plugins/capataz/skills/{file}: copy it over.");
     }
 
     private static string Normalize(string text) => text.Replace("\r\n", "\n");

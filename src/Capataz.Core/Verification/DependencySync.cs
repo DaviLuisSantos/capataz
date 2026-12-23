@@ -67,6 +67,19 @@ public sealed class DependencySync(DependencySyncOptions options, WorktreeManage
         var runs = new List<DependencySyncRun>();
         foreach (var (dir, command) in plan)
         {
+            // The package manager writes in node_modules: linked packages become copies first, or it would write in the repository's.
+            var modules = Path.Combine(worktree, dir, "node_modules");
+            try
+            {
+                if (DirectoryLinks.LinkedSource(modules, worktree) is { } source)
+                    DirectoryLinks.Materialize(source, modules);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                runs.Add(new DependencySyncRun(dir, command, -1, false, 0, [ex.Message]));
+                continue;
+            }
+
             var tail = new Queue<string>();
             var result = await ProcessRunner.RunAsync(
                 Shell.Command(command, Path.Combine(worktree, dir), ToolEnvironment.Clean),

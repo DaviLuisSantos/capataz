@@ -242,6 +242,14 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("approvalRequested", ("server", Str(p, "server")), ("tool", Str(p, "tool")));
             case JobEventTypes.ApprovalDecided:
                 return Event(Bool(p, "allowed") ? "approved" : "refused", ("server", Str(p, "server")), ("tool", Str(p, "tool")));
+            case JobEventTypes.WorkerQuestionAsked:
+                return Event("questionAsked", ("id", Str(p, "subtaskId")), ("question", Clip(Str(p, "question").ReplaceLineEndings(" "))));
+            case JobEventTypes.WorkerQuestionAnswered:
+                return Bool(p, "timedOut")
+                    ? Event("questionTimedOut", ("id", Str(p, "subtaskId")))
+                    : Event("questionAnswered", ("id", Str(p, "subtaskId")), ("answer", Clip(Str(p, "answer").ReplaceLineEndings(" "))));
+            case JobEventTypes.TestsUpdated:
+                return Event("testsUpdated", ("files", string.Join(", ", Strings(p, "files"))));
             case JobEventTypes.McpSkipped:
                 return Event("mcpSkipped", ("worker", Str(p, "worker")), ("servers", string.Join(", ", Strings(p, "servers"))));
             case JobEventTypes.SubtaskSteered:

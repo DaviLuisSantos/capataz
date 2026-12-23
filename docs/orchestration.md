@@ -27,11 +27,42 @@ out of the plan unless no other remains, and the routed worker is listed first.
 The lead also receives the paths the workers cannot edit in this job (CI files and lockfiles, according to the effective
 `ProtectedFiles` policy), so it does not plan edits to them.
 
+## Plan of the caller
+
+A job created with `plan` (HTTP `POST /jobs` or `capataz_create_job`) never calls the lead nor reuses an earlier plan.
+A subtask that names no worker gets the routed one, and the named workers join the allowed ones. The plan passes the
+same `PlanValidator` as the lead's (which adds the order of subtasks that share files) and is recorded as
+`plan.created` with attempt `0` and `source: "caller"`; if it is refused, or a read-only subtask would be dropped, the
+job fails with the reason. A failure is not retried with a lead unless `escalateOnFailure: true`; the same applies to a
+job created over MCP with `skipPlan: true`. With `skipPlan: true` and no plan, `files`, `contextFiles`, `decisions` and
+`acceptance` of the request go into the single subtask.
+
+## Questions of a worker
+
+A running subtask of a job created over MCP may ask its caller (`POST /jobs/{id}/subtasks/{subtaskId}/question`,
+through `capataz_ask_caller`). The job records `worker.question.asked`, `capataz_wait_job` returns, and the answer
+(`capataz_reply_question`) goes back to the worker; `worker.question.answered` closes it, with `timedOut: true` after
+`WorkerQuestions:TimeoutSeconds`, when the worker goes on with its own assumption. A job from any other channel gets
+`noCaller` at once. One question per subtask waits at a time; the waiting does not count as idleness, and the subtask
+limit is raised by `TimeoutSeconds`. The worker only has the tool with `WorkerQuestions:InjectCapatazMcp`
+([config.md](config.md#worker-questions-workerquestions)).
+
+## Live session for code
+
+With `Workers:claude` `LiveSessions` and `ResumeSessions` on (the defaults), a code subtask that may be repaired warm
+(it has a test or check command) keeps one `claude` process between its rounds. A correction
+(`capataz_steer_job`) then interrupts the current turn and goes as the next message of the same process, without a
+restart; when the interrupt is not accepted within 10 s or the process dies, the worker is restarted with the
+correction. The parked process is ended with the task, so its worktree can be removed.
+
 ## Guard, repair and tool environment
 
 - When the job verification or the repair ran with the TestGuard overlay (tests restored), Capataz verifies the final
   commit again without the overlay. If the branch fails its own tests, the job ends `needs_human`. If the repair
   reverted a production change the worker had made, the job also ends `needs_human`, naming the files.
+- Updated tests: when the run with restored tests fails only because those tests no longer compile against a new
+  signature (compiler errors of that kind, all in restored files) and the branch's own tests pass in full, the commit is
+  accepted. The job records `tests.updated` (`commit, files, warning`) and shows the warning.
 - `NODE_ENV` is removed from the environment of setup, verification and fix commands, so a value inherited from the
   Capataz process (such as `production`) does not skip dev dependencies or change test behaviour.
 

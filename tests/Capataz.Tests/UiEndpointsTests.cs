@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Builder;
@@ -392,5 +393,33 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
         Assert.Equal("subscription", agy.GetProperty("billing").GetString());
         Assert.Equal(30, agy.GetProperty("costRank").GetInt32());
         Assert.Equal("Antigravity CLI", agy.GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public async Task Get_workers_says_why_an_unhealthy_worker_is_out()
+    {
+        var reason = "Login expired " + new string('x', 300) + "\nsecond line";
+        using var sick = _root.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.AddSingleton<IWorkerHealth>(new SickWorker("dsh", reason))));
+        using var client = sick.CreateClient();
+
+        var list = await client.GetFromJsonAsync<JsonElement>("/ui/workers", CapatazJson.Options);
+
+        var dsh = list.EnumerateArray().Single(w => w.GetProperty("name").GetString() == "dsh");
+        Assert.False(dsh.GetProperty("healthy").GetBoolean());
+        Assert.Equal(reason[..200], dsh.GetProperty("unhealthyReason").GetString());
+        Assert.All(list.EnumerateArray().Where(w => w.GetProperty("name").GetString() != "dsh"),
+            w => Assert.False(w.TryGetProperty("unhealthyReason", out var other) && other.ValueKind == JsonValueKind.String));
+    }
+
+    private sealed class SickWorker(string name, string reason) : IWorkerHealth
+    {
+        public bool IsAvailable(string worker, string? model = null) => worker != name;
+        public bool TryAcquire(string worker, string? model = null) => worker != name;
+        public void RecordSuccess(string worker, string? model = null) { }
+        public void RecordFailure(string worker, string reason, string? model = null) { }
+
+        public WorkerHealthStatus GetStatus(string worker, string? model = null) =>
+            new(worker, worker != name, 1, null, reason, model);
     }
 }

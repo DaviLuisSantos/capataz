@@ -217,6 +217,32 @@ public class TestGuardTests
         Assert.Contains("Assert.True(x);", text);
     }
 
+    [Theory]
+    [InlineData(@"C:\verify\job-1\tests\ATests.cs(12,5): error CS7036: missing argument [C:\verify\job-1\tests\A.csproj]")]
+    [InlineData("tests/a.test.ts(3,5): error TS2554: Expected 2 arguments, but got 1.")]
+    [InlineData("tests/a.test.ts:3:5 - error TS2345: Argument of type 'string' is not assignable.")]
+    [InlineData("error[E0061]: this function takes 2 arguments\n  --> tests/a.rs:4:9\nerror: could not compile `a`")]
+    public void Restored_tests_that_no_longer_compile_are_a_mismatch(string output)
+    {
+        string[] tail = [.. output.Split('\n'), "Build FAILED.", "    1 Error(s)"];
+
+        Assert.True(TestGuard.IsOverlayCompileMismatch(tail, ["tests/ATests.cs", "tests/a.test.ts", "tests/a.rs"]));
+    }
+
+    [Theory]
+    [InlineData("src/App.cs(3,1): error CS7036: missing argument")]
+    [InlineData("tests/ATests.cs(3,1): error CS0246: type not found")]
+    [InlineData("The log mentions CS7036 and nothing else")]
+    [InlineData("  Assert.Equal() Failure: Values differ")]
+    public void Anything_else_is_not_a_mismatch(string line)
+    {
+        const string mismatch = "tests/ATests.cs(1,1): error CS1501: no overload";
+
+        Assert.False(TestGuard.IsOverlayCompileMismatch([line], ["tests/ATests.cs"]));
+        if (!line.StartsWith("The log", StringComparison.Ordinal))
+            Assert.False(TestGuard.IsOverlayCompileMismatch([mismatch, line], ["tests/ATests.cs"]));
+    }
+
     [Fact]
     public void Empty_input_gives_an_empty_report()
     {

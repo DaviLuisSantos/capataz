@@ -63,6 +63,12 @@ public static class JobEventTypes
     public const string ApprovalRequested = "approval.requested";
     /// <summary>The user (or the time limit) answered: see <see cref="Events.ApprovalDecided"/>.</summary>
     public const string ApprovalDecided = "approval.decided";
+    /// <summary>A worker asked whoever created the job: see <see cref="Events.WorkerQuestionAsked"/>.</summary>
+    public const string WorkerQuestionAsked = "worker.question.asked";
+    /// <summary>The question was answered, or its time ran out: see <see cref="Events.WorkerQuestionAnswered"/>.</summary>
+    public const string WorkerQuestionAnswered = "worker.question.answered";
+    /// <summary>Existing tests were replaced by the version of the branch: see <see cref="Events.TestsUpdated"/>.</summary>
+    public const string TestsUpdated = "tests.updated";
     /// <summary>MCP servers left out of a run: see <see cref="Events.McpSkipped"/>.</summary>
     public const string McpSkipped = "mcp.skipped";
     /// <summary>The upstream has commits the checkout of the job lacks: payload <see cref="RemoteBehind"/>.</summary>
@@ -157,7 +163,9 @@ public sealed record JobCreated(
     /// <summary>The request said <c>review: false</c>: no critic, whatever the configuration (<see cref="Review"/> false alone leaves it to the configuration).</summary>
     bool ReviewOff = false,
     /// <summary>What the job delivers (see <see cref="Contracts.JobKinds"/>); null means code.</summary>
-    string? Kind = null);
+    string? Kind = null,
+    /// <summary>What the caller of the job already decided.</summary>
+    CallerSpec? Caller = null);
 
 /// <summary><paramref name="Version"/> counts the files stored under one <paramref name="Name"/> in a job.</summary>
 public sealed record ArtifactStored(string Id, string Name, string Role, string Mime, long Size, string Sha256,
@@ -200,6 +208,7 @@ public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? 
 /// moment the plan was accepted. Null for a plan that did not come from the lead.
 /// </param>
 /// <param name="WebResearch">True when the lead was given what a web research found; null when there was none and in a job of code.</param>
+/// <param name="Source">"caller" for a plan written by whoever created the job (<paramref name="Attempt"/> 0); null otherwise.</param>
 public sealed record PlanCreated(
     int Attempt,
     Plan Plan,
@@ -209,7 +218,8 @@ public sealed record PlanCreated(
     string? ReusedFrom = null,
     IReadOnlyList<string>? EarlySubtasks = null,
     long? FirstSubtaskMs = null,
-    bool? WebResearch = null);
+    bool? WebResearch = null,
+    string? Source = null);
 
 /// <summary>
 /// A root subtask of a plan still being streamed was started (see <c>Capataz:Lead:StreamPlan</c>).
@@ -493,6 +503,15 @@ public sealed record SubtaskSteered(string SubtaskId, string TaskId, string Text
 public sealed record ApprovalRequested(string ApprovalId, string Server, string Tool, string Input);
 
 public sealed record ApprovalDecided(string ApprovalId, string Server, string Tool, bool Allowed, string? Reason = null);
+
+/// <summary>A question of a worker that waits for an answer until <paramref name="ExpiresAt"/>.</summary>
+public sealed record WorkerQuestionAsked(string QuestionId, string SubtaskId, string Question, IReadOnlyList<string>? Options = null,
+    DateTimeOffset? ExpiresAt = null);
+
+public sealed record WorkerQuestionAnswered(string QuestionId, string SubtaskId, string? Answer, bool TimedOut = false);
+
+/// <summary>Existing tests did not compile against the new signature, and the version of the branch, which passed in full, was accepted.</summary>
+public sealed record TestsUpdated(string Commit, IReadOnlyList<string> Files, string Warning);
 
 /// <summary>The servers <paramref name="Worker"/> did not receive.</summary>
 /// <param name="Reason">

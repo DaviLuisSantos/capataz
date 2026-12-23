@@ -14,7 +14,7 @@ public sealed class McpNestingTests
     }
 
     [Fact]
-    public async Task A_worker_only_sees_the_read_only_tools_and_the_advisor()
+    public async Task A_worker_only_sees_the_read_only_tools_the_advisor_and_the_question_to_the_caller()
     {
         var response = await Server(true, []).HandleLineAsync(
             """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None);
@@ -25,7 +25,7 @@ public sealed class McpNestingTests
         Assert.Equal(
             new[]
             {
-                "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
+                "capataz_ask_advisor", "capataz_ask_caller", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
                 "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
             },
             names);
@@ -40,8 +40,11 @@ public sealed class McpNestingTests
     [InlineData("capataz_resume_job")]
     [InlineData("capataz_discard_job")]
     [InlineData("capataz_execute_plan")]
+    [InlineData("capataz_job_activity")]
+    [InlineData("capataz_job_artifacts")]
     [InlineData("capataz_create_workspace")]
     [InlineData("capataz_refresh_instructions")]
+    [InlineData("capataz_reply_question")]
     public async Task A_worker_cannot_call_a_tool_that_changes_anything(string tool)
     {
         var calls = new List<string>();
@@ -61,13 +64,29 @@ public sealed class McpNestingTests
     }
 
     [Fact]
-    public async Task Outside_a_worker_every_tool_is_listed()
+    public async Task Outside_a_worker_every_tool_but_the_question_to_the_caller_is_listed()
     {
         var response = await Server(false, []).HandleLineAsync(
             """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None);
 
         using var doc = JsonDocument.Parse(response!);
-        Assert.Equal(22,doc.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+        var tools = doc.RootElement.GetProperty("result").GetProperty("tools");
+        Assert.Equal(25, tools.GetArrayLength());
+        Assert.DoesNotContain("capataz_ask_caller", tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()));
+    }
+
+    [Fact]
+    public async Task Outside_a_worker_the_question_to_the_caller_is_refused()
+    {
+        var calls = new List<string>();
+
+        var response = await Server(false, calls).HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"capataz_ask_caller","arguments":{"question":"q","jobId":"j","subtaskId":"s"}}}""",
+            CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(response!);
+        Assert.True(doc.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Empty(calls);
     }
 
     [Fact]

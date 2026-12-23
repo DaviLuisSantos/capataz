@@ -150,6 +150,69 @@ public static partial class TestGuard
         return Analyze(nameStatus, diff, isTest, protect);
     }
 
+    // Codes a compiler gives when a call no longer matches the signature it targets.
+    private static readonly HashSet<string> SignatureMismatchCodes =
+        ["CS7036", "CS1501", "CS1729", "CS0117", "CS1061", "TS2554", "TS2345", "TS2339", "E0061"];
+
+    /// <summary>
+    /// Whether a failed run with restored tests failed only because they no longer compile against the new signature:
+    /// at least one error in the compiler's own format, every one with a signature mismatch code and in a file of
+    /// <paramref name="restorePaths"/>, and no failed assertion.
+    /// </summary>
+    public static bool IsOverlayCompileMismatch(IReadOnlyList<string> outputTail, IReadOnlyList<string> restorePaths)
+    {
+        var lines = outputTail.SelectMany(l => l.Split('\n')).Select(l => AnsiRegex().Replace(l, "").TrimEnd('\r')).ToList();
+        var found = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (TestFailureRegex().IsMatch(line))
+                return false;
+
+            string code, path;
+            var error = LocatedErrorRegex().Match(line);
+            if (!error.Success)
+                error = PrettyTsErrorRegex().Match(line);
+            if (error.Success)
+                (code, path) = (error.Groups["code"].Value, error.Groups["path"].Value);
+            else if (RustErrorRegex().Match(line) is { Success: true } rust)
+            {
+                var arrow = i + 1 < lines.Count ? RustLocationRegex().Match(lines[i + 1]) : Match.Empty;
+                // "error: could not compile" and the like: a summary, with no location.
+                if (!rust.Groups["code"].Success && !arrow.Success)
+                    continue;
+                if (!arrow.Success)
+                    return false;
+                (code, path) = (rust.Groups["code"].Value, arrow.Groups["path"].Value);
+            }
+            else if (OtherErrorRegex().IsMatch(line))
+                return false;
+            else
+                continue;
+
+            if (!SignatureMismatchCodes.Contains(code) || !IsOneOf(path, restorePaths))
+                return false;
+            found = true;
+        }
+        return found;
+    }
+
+    // Compilers report absolute paths or paths relative to their project: either side may be the suffix of the other.
+    private static bool IsOneOf(string path, IReadOnlyList<string> restorePaths)
+    {
+        var reported = Normalized(path);
+        return restorePaths.Select(Normalized).Any(restored => EndsWithPath(reported, restored) || EndsWithPath(restored, reported));
+
+        static string Normalized(string p)
+        {
+            var normalized = p.Trim().Replace('\\', '/');
+            return normalized.StartsWith("./", StringComparison.Ordinal) ? normalized[2..] : normalized;
+        }
+
+        static bool EndsWithPath(string longer, string shorter) =>
+            ("/" + longer).EndsWith("/" + shorter, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Whether the request explicitly talks about CI, workflows or pipelines (then CI files may change).</summary>
     public static bool MentionsCi(string? prompt) => !string.IsNullOrWhiteSpace(prompt) && CiMentionRegex().IsMatch(prompt);
 
@@ -379,4 +442,26 @@ public static partial class TestGuard
         @"|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.skip\(" +
         @"|@Disabled\b|\bt\.Skip(?:f|Now)?\(")]
     private static partial Regex SkipRegex();
+
+    [GeneratedRegex(@"\x1B\[[0-9;]*m")]
+    private static partial Regex AnsiRegex();
+
+    [GeneratedRegex(@"^\s*(?:\d+>)?\s*(?<path>.+?)\(\d+,\d+(?:,\d+,\d+)?\)\s*:\s*error\s+(?<code>(?:CS|TS)\d+)\s*:")]
+    private static partial Regex LocatedErrorRegex();
+
+    [GeneratedRegex(@"^\s*(?<path>.+?):\d+:\d+\s+-\s+error\s+(?<code>TS\d+)\b")]
+    private static partial Regex PrettyTsErrorRegex();
+
+    [GeneratedRegex(@"^\s*error(?:\[(?<code>E\d+)\])?:")]
+    private static partial Regex RustErrorRegex();
+
+    [GeneratedRegex(@"^\s*-->\s+(?<path>.+?):\d+:\d+")]
+    private static partial Regex RustLocationRegex();
+
+    // Any other error of a compiler or build tool; the summary ("Build FAILED", "1 Error(s)") does not match.
+    [GeneratedRegex(@"(?::|\s-)\s*error(?:\s+[A-Za-z]+\d+)?\s*:|^\s*error\s+[A-Za-z]+\d+\s*:")]
+    private static partial Regex OtherErrorRegex();
+
+    [GeneratedRegex(@"\[FAIL\]|^\s*Failed!\s|\) Failure\b|AssertionError|\bpanicked at\b|^\s*test result: FAILED")]
+    private static partial Regex TestFailureRegex();
 }

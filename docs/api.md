@@ -84,6 +84,30 @@ $task = Invoke-RestMethod -Method Post http://127.0.0.1:5317/tasks -ContentType 
 curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ```
 
+### Jobs
+
+Fields of `POST /jobs` for a caller that already read the code (all optional):
+
+- `files`, `contextFiles`, `decisions`, `acceptance`: go to the single worker; they need `skipPlan: true`.
+- `plan`: `{ subtasks: [{ id, title, description, files?, dependsOn?, acceptance?, worker?, verifyAlone?, decisions?,
+  contextFiles? }], summary?, atomic? }`, run instead of the lead's. The four fields above are refused with it (they go in
+  the subtasks), and so are `planOnly`, `question`, `race` above 1, a chat and `skipPlan: false`.
+- `includeUncommitted`: the worker also sees what is not committed (default `baseRef` only).
+- `escalateOnFailure`: retry a failed job once with a lead; off by default with `plan`, and over MCP with `skipPlan: true`.
+
+Every path in `files` and `contextFiles` is relative and stays inside the repository. See
+[orchestration.md](orchestration.md#plan-of-the-caller).
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/jobs/{id}/activity` | The tool calls of the job's workers |
+| `POST` | `/jobs/{id}/subtasks/{subtaskId}/question` | Body `{ question, options? }`; waits and answers `200 { status: "answered" \| "timedOut" \| "noCaller", answer?, detail? }`; `400` empty or over 8000 characters, `404` unknown job or subtask, `409` finished or questions off |
+| `POST` | `/jobs/{id}/questions/{questionId}/reply` | Body `{ answer }`; `200`, `400` empty or over 8000 characters, `409` no longer pending |
+
+The job state has `pendingQuestions` and `waitingInput`; the job list has `waitingInput`. Job events:
+`worker.question.asked` (`questionId, subtaskId, question, options?, expiresAt?`), `worker.question.answered`
+(`questionId, subtaskId, answer?, timedOut`) and `tests.updated` (`commit, files, warning`).
+
 ### Job timing
 
 `GET /jobs/{id}/timing` returns `{ totalMs, phases: [{ phase, ms, count }] }` (`404` for an unknown job), measured
@@ -146,6 +170,17 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_create_batch` | `jobs`: 1 to 8 objects with the arguments of `capataz_create_job` | `{ jobs: [{ jobId, status, duplicate }] }`, in order; an invalid item is `{ error }` and the others are still created |
 | `capataz_wait_all` | `jobIds`, `timeoutSeconds?`, `any?` | `{ jobs: [{ jobId, status, isTerminal, branch?, unverified, stat?, answer?, nextStep? }] }`; `any: true` returns when the first job ends; an unknown job is `{ jobId, error }` |
 | `capataz_diff_job` | `jobId`, `stat?`, `files?` | The unified diff; `stat: true` gives only the lines added and removed per file (at most 2000 characters), `files` keeps only those files or folders |
+| `capataz_wait_job` | `jobId`, `timeoutSeconds?`, `full?`, `includeStat?` | The job state; returns when it ends or asks for an approval or an answer; a finished job with a branch has `stat` (`includeStat: false` leaves it out) |
+| `capataz_sync_base` | `jobId`, `timeoutSeconds?` (default 300, at most 3600) | The result of the sync |
+| `capataz_job_activity` | `jobId`, `subtaskId?`, `sinceSeq?`, `limit?` (default 30, at most 200) | The latest tool calls, oldest first, and `lastSeq` for the next call |
+| `capataz_job_artifacts` | `jobId`, `artifactId?`, `saveTo?` | The files of the job; a text of up to 32 KB; or the file written to the absolute path `saveTo`, never over an existing one |
+| `capataz_reply_question` | `jobId`, `questionId`, `answer` | Answers a worker's question; only for a client outside the worker |
+| `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
+
+`capataz_create_job` takes the fields of `POST /jobs` above. A call may be cancelled with `notifications/cancelled` (it
+then gets no response). While `capataz_wait_job`, `capataz_wait_all` or `capataz_sync_base` waits, the server sends
+`notifications/progress` when the call has a `progressToken` (every 15 s, and on milestones of the waited jobs), and
+otherwise `notifications/message` on milestones only; `logging/setLevel` above `info` silences them.
 
 `stat` and `files` are read by the MCP server from the diff of `GET /jobs/{id}/diff`; the HTTP API has no parameter for
 them.

@@ -1,6 +1,11 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
 
 namespace Capataz.Cli;
 
@@ -10,17 +15,46 @@ namespace Capataz.Cli;
 /// </summary>
 /// <param name="insideWorker">
 /// True when this process was started by a worker of the Capataz server. Such a client only gets the tools that read
-/// and the advisor: with the others a worker could create jobs inside its own job, or merge them.
+/// the advisor and the question to the caller: with the others a worker could create jobs inside its own job, or merge them.
 /// </param>
+/// <param name="time">Clock of the progress heartbeat; the system one when null.</param>
+/// <param name="environment">Reads the environment variables that name the client session; the process ones when null.</param>
 public sealed class McpServer(
-    CapatazClient client, TextReader input, TextWriter output, Func<CancellationToken, Task<bool>>? insideWorker = null)
+    CapatazClient client, TextReader input, TextWriter output, Func<CancellationToken, Task<bool>>? insideWorker = null,
+    TimeProvider? time = null, Func<string, string?>? environment = null)
 {
+    /// <summary>The one tool a client outside a worker does not get.</summary>
+    private const string AskCaller = "capataz_ask_caller";
+
+    /// <summary>What a worker reads when its question ends without an answer.</summary>
+    private const string GoOn = "Go on with the most reasonable assumption and state it in your final message.";
+
     private static readonly HashSet<string> WorkerTools = new(StringComparer.Ordinal)
     {
-        "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
+        AskCaller, "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
         "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
     };
 
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
+
+    /// <summary>Where the session id of the client is looked for, in this order.</summary>
+    private static readonly string[] SessionVariables =
+        ["CAPATAZ_MCP_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_SESSION_ID", "CODEX_SESSION_ID"];
+
+    private const int DefaultActivity = 30;
+    private const int MaxActivity = 200;
+    private const int MaxArtifactText = 32 * 1024;
+
+    /// <summary>The session of a client that names none: the same for the whole connection.</summary>
+    private readonly string _connectionId = Guid.NewGuid().ToString();
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    /// <summary>Requests being answered, by the raw JSON of their id.</summary>
+    private readonly ConcurrentDictionary<string, Call> _calls = new(StringComparer.Ordinal);
+    /// <summary>Approvals and questions this client has already been shown: they do not end another wait.</summary>
+    private readonly ConcurrentDictionary<string, bool> _shown = new(StringComparer.Ordinal);
+    private volatile bool _muted;
     private string? _mcpClientName;
 
     private async Task<bool> InsideWorkerAsync(CancellationToken ct) =>
@@ -29,7 +63,7 @@ public sealed class McpServer(
     private async Task<IReadOnlyList<JsonElement>> VisibleToolsAsync(CancellationToken ct) =>
         await InsideWorkerAsync(ct).ConfigureAwait(false)
             ? [.. McpTools.All.Where(t => WorkerTools.Contains(McpTools.NameOf(t)))]
-            : McpTools.All;
+            : [.. McpTools.All.Where(t => McpTools.NameOf(t) != AskCaller)];
 
     /// <summary>
     /// Reads requests until the input ends. Every line is handled on its own task so a slow tool (a job wait, a sync)
@@ -37,7 +71,6 @@ public sealed class McpServer(
     /// </summary>
     public async Task<int> RunAsync(CancellationToken ct = default)
     {
-        var writeLock = new SemaphoreSlim(1, 1);
         var pending = new List<Task>();
         try
         {
@@ -50,7 +83,9 @@ public sealed class McpServer(
                     continue;
 
                 pending.RemoveAll(t => t.IsCompleted);
-                pending.Add(Task.Run(() => DispatchAsync(line, writeLock, ct), CancellationToken.None));
+                // Received here, in the order of the input: a cancellation must find the call it names.
+                var answer = Receive(line, ct);
+                pending.Add(Task.Run(() => DispatchAsync(answer, ct), CancellationToken.None));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -60,23 +95,22 @@ public sealed class McpServer(
         return 0;
     }
 
-    private async Task DispatchAsync(string line, SemaphoreSlim writeLock, CancellationToken ct)
+    private async Task DispatchAsync(Func<Task<string?>> answer, CancellationToken ct)
     {
         try
         {
-            string? response = await HandleLineAsync(line, ct).ConfigureAwait(false);
+            string? response = await answer().ConfigureAwait(false);
             if (response is null)
                 return;
 
-            await writeLock.WaitAsync(ct).ConfigureAwait(false);
+            await _writeLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await output.WriteLineAsync(response.AsMemory(), ct).ConfigureAwait(false);
-                await output.FlushAsync(ct).ConfigureAwait(false);
+                await WriteLineAsync(response, ct).ConfigureAwait(false);
             }
             finally
             {
-                writeLock.Release();
+                _writeLock.Release();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -88,68 +122,125 @@ public sealed class McpServer(
         }
     }
 
-    public async Task<string?> HandleLineAsync(string line, CancellationToken ct)
+    /// <summary>Only under <see cref="_writeLock"/>.</summary>
+    private async Task WriteLineAsync(string line, CancellationToken ct)
     {
-        JsonDocument doc;
+        await output.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+        await output.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task<string?> HandleLineAsync(string line, CancellationToken ct) => Receive(line, ct)();
+
+    /// <summary>
+    /// Reads one line, registers its request (or cancels the one it names) before returning, and gives back the work of
+    /// answering it: null when there is nothing to answer.
+    /// </summary>
+    private Func<Task<string?>> Receive(string line, CancellationToken ct)
+    {
+        static Func<Task<string?>> Ready(string? response) => () => Task.FromResult(response);
+
+        JsonElement root;
         try
         {
-            doc = JsonDocument.Parse(line);
+            using var doc = JsonDocument.Parse(line);
+            root = doc.RootElement.Clone();
         }
         catch (JsonException ex)
         {
-            return SerializeError(null, -32700, $"Parse error: {ex.Message}");
+            return Ready(SerializeError(null, -32700, $"Parse error: {ex.Message}"));
         }
 
-        using (doc)
+        if (root.ValueKind != JsonValueKind.Object)
+            return Ready(SerializeError(null, -32600, "Invalid Request"));
+
+        var hasId = root.TryGetProperty("id", out var id) && id.ValueKind != JsonValueKind.Null;
+        var method = root.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String
+            ? mEl.GetString()
+            : null;
+
+        if (!hasId)
         {
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                return SerializeError(null, -32600, "Invalid Request");
+            // Notifications expect no response.
+            if (method == "notifications/cancelled")
+                CancelCall(root);
+            return Ready(null);
+        }
 
-            var hasId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind != JsonValueKind.Null;
-            var id = hasId ? JsonSerializer.Deserialize<JsonElement>(idEl.GetRawText()) : (JsonElement?)null;
-            var method = root.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String
-                ? mEl.GetString()
-                : null;
+        if (method is null)
+            return Ready(SerializeError(id, -32600, "Missing method"));
 
-            if (!hasId)
-                return null; // Notifications expect no response.
-
-            if (method is null)
-                return SerializeError(id, -32600, "Missing method");
-
+        var key = id.GetRawText();
+        var call = new Call(CancellationTokenSource.CreateLinkedTokenSource(ct));
+        _calls[key] = call;
+        return async () =>
+        {
             try
             {
-                object result = method switch
-                {
-                    "initialize" => Initialize(root),
-                    "ping" => new { },
-                    "tools/list" => new { tools = await VisibleToolsAsync(ct).ConfigureAwait(false) },
-                    "tools/call" => await CallToolAsync(
-                        root.TryGetProperty("params", out var p) ? p : default, ct).ConfigureAwait(false),
-                    _ => throw new KeyNotFoundException($"Method not found: {method}"),
-                };
+                if (call.CancelledByClient)
+                    return null;
+                var response = await RespondAsync(root, id, method, call.Cancellation.Token, ct).ConfigureAwait(false);
+                // A cancelled request is not answered.
+                return call.CancelledByClient ? null : response;
+            }
+            finally
+            {
+                _calls.TryRemove(KeyValuePair.Create(key, call));
+                call.Cancellation.Dispose();
+            }
+        };
+    }
 
-                return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result }, CapatazJson.Options);
-            }
-            catch (KeyNotFoundException ex)
+    private void CancelCall(JsonElement root)
+    {
+        if (root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+            && p.TryGetProperty("requestId", out var requestId) && _calls.TryGetValue(requestId.GetRawText(), out var call))
+            call.Cancel();
+    }
+
+    /// <param name="ct">Of this call: the client can cancel it.</param>
+    /// <param name="serverCt">Of the whole server.</param>
+    private async Task<string> RespondAsync(JsonElement root, JsonElement id, string method, CancellationToken ct, CancellationToken serverCt)
+    {
+        try
+        {
+            object result = method switch
             {
-                return SerializeError(id, -32601, ex.Message);
-            }
-            catch (ArgumentException ex)
-            {
-                return SerializeError(id, -32602, ex.Message);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                var errPayload = new
-                {
-                    content = new[] { new { type = "text", text = ex.Message } },
-                    isError = true,
-                };
-                return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = errPayload }, CapatazJson.Options);
-            }
+                "initialize" => Initialize(root),
+                "ping" => new { },
+                "logging/setLevel" => SetLogLevel(root),
+                "tools/list" => new { tools = await VisibleToolsAsync(ct).ConfigureAwait(false) },
+                "tools/call" => await CallToolAsync(
+                    root.TryGetProperty("params", out var p) ? p : default, ct).ConfigureAwait(false),
+                _ => throw new KeyNotFoundException($"Method not found: {method}"),
+            };
+
+            return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result }, CapatazJson.Options);
         }
+        catch (KeyNotFoundException ex)
+        {
+            return SerializeError(id, -32601, ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            return SerializeError(id, -32602, ex.Message);
+        }
+        catch (Exception ex) when (!serverCt.IsCancellationRequested)
+        {
+            var errPayload = new
+            {
+                content = new[] { new { type = "text", text = ex.Message } },
+                isError = true,
+            };
+            return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = errPayload }, CapatazJson.Options);
+        }
+    }
+
+    /// <summary>Messages are sent at level info: a client that asks for a higher one gets none.</summary>
+    private object SetLogLevel(JsonElement root)
+    {
+        var level = root.TryGetProperty("params", out var p) ? OptionalString(p, "level") : null;
+        _muted = level is not (null or "debug" or "info");
+        return new { };
     }
 
     private object Initialize(JsonElement root)
@@ -162,7 +253,7 @@ public sealed class McpServer(
         return new
         {
             protocolVersion = ProtocolVersion(p),
-            capabilities = new { tools = new { } },
+            capabilities = new { tools = new { }, logging = new { } },
             serverInfo = new { name = "capataz", version = "1.0.0" },
             instructions = McpTools.Instructions,
         };
@@ -189,11 +280,16 @@ public sealed class McpServer(
 
         if (!WorkerTools.Contains(toolName) && await InsideWorkerAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException($"'{toolName}' is not available to a worker of a Capataz job. Do the subtask yourself.");
+        if (toolName == AskCaller && !await InsideWorkerAsync(ct).ConfigureAwait(false))
+            throw new InvalidOperationException($"'{AskCaller}' is only for a worker of a Capataz job. Ask the user directly.");
 
         @params.TryGetProperty("arguments", out var args);
         // A tool result, not a protocol error: the model reads it and can correct the call.
         if (McpTools.ArgumentError(toolName, args) is { } argumentError)
             throw new InvalidOperationException(argumentError);
+
+        // Disposed before the result is returned: no notification follows the response.
+        await using var notifier = new Notifier(this, ProgressToken(@params), ct);
 
         string text = toolName switch
         {
@@ -205,8 +301,8 @@ public sealed class McpServer(
             "capataz_diff_job" => await ToolDiffJobAsync(args, ct).ConfigureAwait(false),
             "capataz_merge_job" => JsonSerializer.Serialize(
                 await client.MergeAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false), CapatazJson.Options),
-            "capataz_wait_job" => await ToolWaitJobAsync(args, ct).ConfigureAwait(false),
-            "capataz_wait_all" => await ToolWaitAllAsync(args, ct).ConfigureAwait(false),
+            "capataz_wait_job" => await ToolWaitJobAsync(args, notifier, ct).ConfigureAwait(false),
+            "capataz_wait_all" => await ToolWaitAllAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_steer_job" => (await client.SteerAsync(RequiredString(args, "jobId"), OptionalString(args, "subtaskId"), RequiredString(args, "text"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_resume_job" => JobText(await client.ResumeJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
@@ -214,11 +310,14 @@ public sealed class McpServer(
                 new { deleted = await client.DiscardAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false) }, CapatazJson.Options),
             "capataz_execute_plan" => JobText(
                 await client.ExecutePlanAsync(RequiredString(args, "jobId"), OptionalStringMap(args, "workers"), ct).ConfigureAwait(false), args),
-            "capataz_sync_base" => JsonSerializer.Serialize(
-                await client.SyncBaseAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), CapatazJson.Options),
+            "capataz_sync_base" => await ToolSyncBaseAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
+            AskCaller => await ToolAskCallerAsync(args, notifier, ct).ConfigureAwait(false),
+            "capataz_reply_question" => await ToolReplyQuestionAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
             "capataz_recall" => await ToolRecallAsync(args, ct).ConfigureAwait(false),
+            "capataz_job_activity" => await ToolJobActivityAsync(args, ct).ConfigureAwait(false),
+            "capataz_job_artifacts" => await ToolJobArtifactsAsync(args, ct).ConfigureAwait(false),
             "capataz_errors" => (await client.GetErrorsJsonAsync(OptionalInt(args, "days") ?? 7, OptionalString(args, "worker"), OptionalString(args, "origin"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
             "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
@@ -267,9 +366,8 @@ public sealed class McpServer(
 
     private async Task<JobState> CreateJobAsync(JsonElement args, CancellationToken ct)
     {
-        var sessionId = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
-        if (string.IsNullOrWhiteSpace(sessionId))
-            sessionId = null;
+        var readVariable = environment ?? Environment.GetEnvironmentVariable;
+        var sessionId = SessionVariables.Select(readVariable).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? _connectionId;
         var workspaceId = OptionalString(args, "workspaceId");
         var req = new CreateJobRequest(
             RepoPath: RequiredString(args, "repoPath"),
@@ -296,7 +394,14 @@ public sealed class McpServer(
             WorkspaceId: workspaceId,
             // A project whose sessions are chats does not make a chat of a job.
             Chat: workspaceId is null ? null : false,
-            AdoptFolder: OptionalBool(args, "adoptFolder"));
+            AdoptFolder: OptionalBool(args, "adoptFolder"),
+            IncludeUncommitted: OptionalBool(args, "includeUncommitted"),
+            EscalateOnFailure: OptionalBool(args, "escalateOnFailure"),
+            Files: OptionalStringList(args, "files"),
+            ContextFiles: OptionalStringList(args, "contextFiles"),
+            Decisions: OptionalStringList(args, "decisions"),
+            Acceptance: OptionalString(args, "acceptance"),
+            Plan: OptionalPlan(args));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 
@@ -312,23 +417,43 @@ public sealed class McpServer(
         return OptionalBool(args, "stat") == true ? McpDiff.Stat(diff) : diff;
     }
 
-    private static string JobText(JobState job, JsonElement args)
+    private string JobText(JobState job, JsonElement args, string? stat = null, ToolCall? last = null)
     {
+        MarkShown(job);
+        var full = OptionalBool(args, "full") == true;
         // The full state already carries its artifacts.
-        if (OptionalBool(args, "full") == true)
-            return ToText(job);
-        if (job.Artifacts.Count == 0)
-            return ToText(McpJobView.Job(job));
+        var listArtifacts = !full && job.Artifacts.Count > 0;
+        var view = full ? job : McpJobView.Job(job, last);
+        if (!listArtifacts && stat is null)
+            return ToText(view);
 
-        var view = JsonSerializer.SerializeToNode(McpJobView.Job(job), CapatazJson.Options)!.AsObject();
-        view["artifacts"] = JsonSerializer.SerializeToNode(
-            job.Artifacts
-                .GroupBy(a => a.Name, StringComparer.Ordinal)
-                .Select(g => g.MaxBy(a => a.Version)!)
-                .Select(a => new { a.Name, a.Role, a.Mime, a.Size, a.Id })
-                .ToList(),
-            CapatazJson.Options);
-        return view.ToJsonString(TextOptions);
+        var node = JsonSerializer.SerializeToNode(view, CapatazJson.Options)!.AsObject();
+        if (listArtifacts)
+        {
+            node["artifacts"] = JsonSerializer.SerializeToNode(
+                job.Artifacts
+                    .GroupBy(a => a.Name, StringComparer.Ordinal)
+                    .Select(g => g.MaxBy(a => a.Version)!)
+                    .Select(a => new { a.Name, a.Role, a.Mime, a.Size, a.Id })
+                    .ToList(),
+                CapatazJson.Options);
+        }
+        if (stat is not null)
+            node["stat"] = stat;
+        return node.ToJsonString(TextOptions);
+    }
+
+    /// <summary>The job waits for something this client has not been shown yet.</summary>
+    private bool Asks(JobState job) =>
+        job.PendingApprovals.Any(a => !_shown.ContainsKey(a.ApprovalId))
+        || job.PendingQuestions.Any(q => !_shown.ContainsKey(q.QuestionId));
+
+    private void MarkShown(JobState job)
+    {
+        foreach (var approval in job.PendingApprovals)
+            _shown[approval.ApprovalId] = true;
+        foreach (var question in job.PendingQuestions)
+            _shown[question.QuestionId] = true;
     }
 
     /// <summary>The text of a result: accents and quotes as they are, since escaping them only costs the client context.</summary>
@@ -348,47 +473,229 @@ public sealed class McpServer(
             : answer.GetRawText();
     }
 
-    private async Task<string> ToolWaitJobAsync(JsonElement args, CancellationToken ct)
+    /// <summary>Whatever ends the question, the worker gets a text it can act on.</summary>
+    private async Task<string> ToolAskCallerAsync(JsonElement args, Notifier notifier, CancellationToken ct)
     {
-        var job = await client.WaitJobAsync(RequiredString(args, "jobId"), WaitTimeout(args), ct).ConfigureAwait(false);
-        return JobText(job, args);
+        var readVariable = environment ?? Environment.GetEnvironmentVariable;
+        var jobId = OptionalString(args, "jobId") ?? readVariable("CAPATAZ_JOB_ID");
+        var subtaskId = OptionalString(args, "subtaskId") ?? readVariable("CAPATAZ_SUBTASK_ID");
+        if (string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
+            throw new InvalidOperationException("Pass jobId and subtaskId: CAPATAZ_JOB_ID and CAPATAZ_SUBTASK_ID are not set.");
+
+        var question = RequiredString(args, "question");
+        notifier.StartHeartbeat("Waiting for the answer");
+        try
+        {
+            var reply = await client.AskCallerAsync(jobId, subtaskId, question, OptionalStringList(args, "options"), ct).ConfigureAwait(false);
+            return reply is { Status: "answered", Answer: { } answer } ? answer : reply.Detail ?? $"No answer. {GoOn}";
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.Conflict)
+        {
+            // The job ended or questions were turned off.
+            return $"No answer: {ex.Message.TrimEnd('.')}. {GoOn}";
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return $"No answer came in time. {GoOn}";
+        }
     }
 
-    private async Task<string> ToolWaitAllAsync(JsonElement args, CancellationToken ct)
+    private async Task<string> ToolReplyQuestionAsync(JsonElement args, CancellationToken ct)
+    {
+        var jobId = RequiredString(args, "jobId");
+        var questionId = RequiredString(args, "questionId");
+        await client.ReplyQuestionAsync(jobId, questionId, RequiredString(args, "answer"), ct).ConfigureAwait(false);
+        return ToText(new { jobId, questionId, delivered = true, nextStep = "Call capataz_wait_job." });
+    }
+
+    private async Task<string> ToolWaitJobAsync(JsonElement args, Notifier notifier, CancellationToken ct)
+    {
+        var jobId = RequiredString(args, "jobId");
+        notifier.StartHeartbeat("Still waiting");
+        var job = await client.WaitJobAsync(jobId, WaitTimeout(args), ct, Asks, notifier.EventsOf(jobId)).ConfigureAwait(false);
+        var stat = OptionalBool(args, "includeStat") == false ? null : await StatOfAsync(job, ct).ConfigureAwait(false);
+        var last = job.IsTerminal ? null : await LastActivityOfAsync(job.Id, ct).ConfigureAwait(false);
+        return JobText(job, args, stat, last);
+    }
+
+    /// <summary>The latest tool call of a job still running; without it the rest of the answer still holds.</summary>
+    private async Task<ToolCall?> LastActivityOfAsync(string jobId, CancellationToken ct)
+    {
+        try
+        {
+            return (await client.GetJobActivityAsync(jobId, ct).ConfigureAwait(false)).Items.MaxBy(c => c.Seq);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private async Task<string> ToolJobActivityAsync(JsonElement args, CancellationToken ct)
+    {
+        var activity = await client.GetJobActivityAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false);
+        var subtaskId = OptionalString(args, "subtaskId");
+        var since = OptionalInt(args, "sinceSeq");
+        var limit = Math.Clamp(OptionalInt(args, "limit") ?? DefaultActivity, 1, MaxActivity);
+        var matching = activity.Items
+            .Where(c => (subtaskId is null || string.Equals(c.SubtaskId, subtaskId, StringComparison.OrdinalIgnoreCase))
+                && (since is null || c.Seq > since))
+            .OrderBy(c => c.Seq)
+            .ToList();
+        return ToText(new
+        {
+            items = matching.TakeLast(limit).Select(McpJobView.Activity).ToList(),
+            activity.LastSeq,
+            // Older calls that match exist and are not here.
+            truncated = activity.Truncated || matching.Count > limit ? true : (bool?)null,
+            approximate = activity.Approximate ? true : (bool?)null,
+        });
+    }
+
+    private async Task<string> ToolJobArtifactsAsync(JsonElement args, CancellationToken ct)
+    {
+        var jobId = RequiredString(args, "jobId");
+        var artifactId = OptionalString(args, "artifactId");
+        var saveTo = OptionalString(args, "saveTo");
+        if (artifactId is null && saveTo is not null)
+            throw new InvalidOperationException("Argument 'saveTo' needs artifactId.");
+
+        var artifacts = await client.ListArtifactsAsync(jobId, ct).ConfigureAwait(false);
+        if (artifactId is null)
+            return ToText(new { artifacts = artifacts.Select(a => new { a.Id, a.Name, a.Role, a.Mime, a.Size, a.Version, a.SubtaskId }).ToList() });
+
+        // Only an id in the list of this job is served.
+        var artifact = artifacts.FirstOrDefault(a => a.Id == artifactId) ?? throw new InvalidOperationException(
+            $"Job '{jobId}' has no artifact '{artifactId}'. Call capataz_job_artifacts with only jobId to list them.");
+        return saveTo is null
+            ? await ReadArtifactAsync(artifact, ct).ConfigureAwait(false)
+            : await SaveArtifactAsync(artifact, saveTo, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string> SaveArtifactAsync(ArtifactInfo artifact, string saveTo, CancellationToken ct)
+    {
+        if (!Path.IsPathFullyQualified(saveTo))
+            throw new InvalidOperationException("Argument 'saveTo' must be the absolute path of a new file.");
+        var target = Path.GetFullPath(saveTo);
+        if (Path.Exists(target))
+            throw new InvalidOperationException($"'{target}' already exists and is not overwritten: pass another path.");
+
+        var partial = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await client.DownloadArtifactAsync(artifact.Id, partial, ct).ConfigureAwait(false);
+            // Fails, and keeps the other file, if one appeared meanwhile.
+            File.Move(partial, target, overwrite: false);
+        }
+        finally
+        {
+            if (File.Exists(partial))
+                File.Delete(partial);
+        }
+        return ToText(new { artifact.Name, artifact.Size, savedTo = target });
+    }
+
+    /// <summary>
+    /// The content of a small text artifact. The server tells a type from the first bytes, so plain text, markdown or CSV
+    /// come as application/octet-stream: those are text when they are valid UTF-8 without a NUL.
+    /// </summary>
+    private async Task<string> ReadArtifactAsync(ArtifactInfo artifact, CancellationToken ct)
+    {
+        InvalidOperationException NotReadable(string why) =>
+            new($"'{artifact.Name}' {why}: pass saveTo (an absolute path) to write it to a file.");
+
+        if (!artifact.Mime.StartsWith("text/", StringComparison.Ordinal)
+            && artifact.Mime is not ("application/json" or "application/xml" or "application/octet-stream"))
+            throw NotReadable($"is {artifact.Mime}, not text");
+        if (artifact.Size > MaxArtifactText)
+            throw NotReadable($"has {artifact.Size} bytes, over the {MaxArtifactText / 1024} KB returned as text");
+
+        var temp = Path.Combine(Path.GetTempPath(), $"capataz-artifact-{Guid.NewGuid():N}");
+        try
+        {
+            await client.DownloadArtifactAsync(artifact.Id, temp, ct).ConfigureAwait(false);
+            var bytes = await File.ReadAllBytesAsync(temp, ct).ConfigureAwait(false);
+            if (Array.IndexOf(bytes, (byte)0) >= 0)
+                throw NotReadable("is not text");
+            try
+            {
+                return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes).TrimStart('\uFEFF');
+            }
+            catch (DecoderFallbackException)
+            {
+                throw NotReadable("is not UTF-8 text");
+            }
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    private async Task<string> ToolWaitAllAsync(JsonElement args, Notifier notifier, CancellationToken ct)
     {
         if (OptionalStringList(args, "jobIds") is not { Count: > 0 } jobIds)
             throw new InvalidOperationException("Argument 'jobIds' must have at least one id.");
 
         var timeout = WaitTimeout(args);
+        var any = OptionalBool(args, "any") == true;
+        notifier.StartHeartbeat("Still waiting");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var waits = jobIds.Distinct().Select(id => WaitOneAsync(id, timeout, stop.Token, ct)).ToList();
-        if (OptionalBool(args, "any") == true)
+        var waits = jobIds.Distinct().Select(id => WaitOneAsync(id, timeout, notifier, stop.Token, ct)).ToList();
+        var left = waits.ToList();
+        while (left.Count > 0)
         {
-            await Task.WhenAny(waits).ConfigureAwait(false);
-            await stop.CancelAsync().ConfigureAwait(false);
+            var done = await Task.WhenAny(left).ConfigureAwait(false);
+            left.Remove(done);
+            // The first to end (any), or one that asks for something: the others are reported as they are.
+            if (any || done.IsCompletedSuccessfully && done.Result.Asks)
+            {
+                await stop.CancelAsync().ConfigureAwait(false);
+                break;
+            }
         }
-        return ToText(new { jobs = await Task.WhenAll(waits).ConfigureAwait(false) });
+        var results = await Task.WhenAll(waits).ConfigureAwait(false);
+        return ToText(new { jobs = results.Select(r => r.View).ToList() });
     }
 
-    private async Task<object> WaitOneAsync(string jobId, TimeSpan timeout, CancellationToken stop, CancellationToken ct)
+    private async Task<(object View, bool Asks)> WaitOneAsync(
+        string jobId, TimeSpan timeout, Notifier notifier, CancellationToken stop, CancellationToken ct)
     {
         try
         {
             JobState job;
             try
             {
-                job = await client.WaitJobAsync(jobId, timeout, stop).ConfigureAwait(false);
+                job = await client.WaitJobAsync(jobId, timeout, stop, Asks, notifier.EventsOf(jobId)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested && !ct.IsCancellationRequested)
             {
-                // Another job ended first: this one is reported as it is now.
+                // Another job ended this wait: this one is reported as it is now.
                 job = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
             }
-            return McpJobView.Waited(job, await StatOfAsync(job, ct).ConfigureAwait(false));
+            var asks = !job.IsTerminal && Asks(job);
+            MarkShown(job);
+            return (McpJobView.Waited(job, await StatOfAsync(job, ct).ConfigureAwait(false)), asks);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return new { jobId, error = ex.Message };
+            return (new { jobId, error = ex.Message }, false);
+        }
+    }
+
+    private async Task<string> ToolSyncBaseAsync(JsonElement args, Notifier notifier, CancellationToken ct)
+    {
+        var jobId = RequiredString(args, "jobId");
+        var timeout = WaitTimeout(args);
+        notifier.StartHeartbeat("Still syncing");
+        try
+        {
+            return JsonSerializer.Serialize(await client.SyncBaseAsync(jobId, ct, timeout).ConfigureAwait(false), CapatazJson.Options);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"The sync did not finish in {timeout.TotalSeconds:0} s. Call capataz_sync_base again with a larger timeoutSeconds.");
         }
     }
 
@@ -487,6 +794,12 @@ public sealed class McpServer(
             ? n
             : null;
 
+    /// <summary>The <c>plan</c> argument; its shape was already checked against the schema.</summary>
+    private static CallerPlanRequest? OptionalPlan(JsonElement args) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty("plan", out var v) && v.ValueKind == JsonValueKind.Object
+            ? v.Deserialize<CallerPlanRequest>(CapatazJson.Options)
+            : null;
+
     private static IReadOnlyList<string>? OptionalStringList(JsonElement args, string name)
     {
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
@@ -507,4 +820,110 @@ public sealed class McpServer(
 
     private static string SerializeError(JsonElement? id, int code, string message) =>
         JsonSerializer.Serialize(new { jsonrpc = "2.0", id, error = new { code, message } }, CapatazJson.Options);
+
+    private static JsonElement? ProgressToken(JsonElement @params) =>
+        @params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object
+            && meta.TryGetProperty("progressToken", out var token) && token.ValueKind is JsonValueKind.String or JsonValueKind.Number
+            ? token
+            : null;
+
+    /// <summary>What a job event says to a waiting client; null for the events that are not milestones.</summary>
+    private static string? Milestone(string type) => type switch
+    {
+        JobEventTypes.PlanCreated => "plan created",
+        JobEventTypes.SubtaskScheduled => "subtask scheduled",
+        EventTypes.WorkerStarted => "worker started",
+        EventTypes.VerifyStarted or JobEventTypes.JobVerifyStarted => "verification started",
+        JobEventTypes.RepairStarted => "repair started",
+        JobEventTypes.ApprovalRequested => "waiting for the user to approve a tool call",
+        JobEventTypes.WorkerQuestionAsked => "a worker asked a question",
+        _ => null,
+    };
+
+    private sealed class Call(CancellationTokenSource cancellation)
+    {
+        private volatile bool _cancelled;
+
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+        public bool CancelledByClient => _cancelled;
+
+        public void Cancel()
+        {
+            _cancelled = true;
+            try
+            {
+                // Async: the reading thread must not run what the cancellation wakes.
+                _ = Cancellation.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended meanwhile.
+            }
+        }
+    }
+
+    /// <summary>
+    /// The notifications of one tool call: <c>notifications/progress</c> when the client sent a progress token, else a log
+    /// message for the milestones only.
+    /// </summary>
+    private sealed class Notifier(McpServer server, JsonElement? token, CancellationToken ct) : IAsyncDisposable
+    {
+        private ITimer? _heartbeat;
+        private int _beats;
+        private int _progress;
+        private bool _closed;
+
+        public void StartHeartbeat(string what) =>
+            _heartbeat = server._time.CreateTimer(
+                _ =>
+                {
+                    var seconds = Interlocked.Increment(ref _beats) * (int)HeartbeatInterval.TotalSeconds;
+                    _ = SendAsync($"{what} ({seconds} s)", milestone: false);
+                },
+                null, HeartbeatInterval, HeartbeatInterval);
+
+        public Func<SseFrame, Task> EventsOf(string jobId) => frame =>
+        {
+            if (Milestone(frame.Event) is not { } what)
+                return Task.CompletedTask;
+            var subtask = OptionalString(frame.Data, "subtaskId");
+            return SendAsync(subtask is null ? $"{jobId}: {what}" : $"{jobId}: {what} ({subtask})", milestone: true);
+        };
+
+        private async Task SendAsync(string message, bool milestone)
+        {
+            if (token is null && (!milestone || server._muted))
+                return;
+            try
+            {
+                await server._writeLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    if (_closed || ct.IsCancellationRequested)
+                        return;
+                    object notification = token is { } progressToken
+                        ? new { jsonrpc = "2.0", method = "notifications/progress", @params = new { progressToken, progress = ++_progress, message } }
+                        : new { jsonrpc = "2.0", method = "notifications/message", @params = new { level = "info", logger = "capataz", data = message } };
+                    await server.WriteLineAsync(ToText(notification), CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    server._writeLock.Release();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // The client closed its end.
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_heartbeat is not null)
+                await _heartbeat.DisposeAsync().ConfigureAwait(false);
+            await server._writeLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            _closed = true;
+            server._writeLock.Release();
+        }
+    }
 }

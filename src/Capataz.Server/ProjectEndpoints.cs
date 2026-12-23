@@ -19,7 +19,7 @@ public sealed record SaveGroupsRequest(IReadOnlyList<ProjectGroup?>? Groups);
 
 public sealed record WorkerUiInfo(
     string Name, string Description, string Billing, int CostRank, bool Direct, bool NeedsPlan, bool AnswersInPlace,
-    bool Healthy = true, DateTimeOffset? CircuitOpenUntil = null);
+    bool Healthy = true, DateTimeOffset? CircuitOpenUntil = null, string? UnhealthyReason = null);
 
 public sealed record PendingResponse(int Count);
 
@@ -60,8 +60,20 @@ public static class ProjectEndpoints
                 w.NeedsPlan,
                 w.AnswersInPlace,
                 status?.Healthy ?? true,
-                status?.CircuitOpenUntil);
+                status?.CircuitOpenUntil,
+                status is { Healthy: false } ? Summarize(status.LastFailureReason) : null);
         }).ToList());
+
+    private const int MaxReasonChars = 200;
+
+    /// <summary>The first line of a failure reason, short enough to show in a list.</summary>
+    private static string? Summarize(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return null;
+        var line = reason.Trim().Split('\n', 2)[0].TrimEnd();
+        return line.Length > MaxReasonChars ? line[..MaxReasonChars] : line;
+    }
 
     private static async Task<IResult> GetFoldersAsync(ProjectStore store) => Results.Ok(await store.GetFoldersAsync());
 

@@ -138,6 +138,147 @@ public class ClaudeLiveSessionsTests
         Assert.Null(live.TakeWarm("w1", "fp"));
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_live_task_edits_and_takes_a_correction_without_a_restart()
+    {
+        await using var task = await FakeTask.StartAsync();
+        using var run = new CancellationTokenSource();
+        var steering = new WorkerSteering();
+        steering.BeginRun(run);
+
+        var running = task.RunAsync(steering, run.Token);
+        await task.AcceptedAsync(steering, running);
+        Assert.Equal(SteerMethods.TurnInterrupt, steering.Post("use B"));
+        var result = await running;
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("done", result.FinalMessage);
+        Assert.False(run.IsCancellationRequested);
+        Assert.False(steering.EndRun());
+        // Both turns count, and the cost of the process is not added twice.
+        Assert.Equal(30, result.Tokens!.InputTokens);
+        Assert.Equal(12, result.Tokens.OutputTokens);
+        Assert.Equal(0.25m, result.EstimatedCostUsd);
+
+        var received = await File.ReadAllLinesAsync(task.Received);
+        Assert.Equal(3, received.Length);
+        Assert.Contains("Fix it", received[0]);
+        Assert.Contains("only edit files", received[0]);
+        Assert.Contains("interrupt", received[1]);
+        Assert.Contains("use B", received[2]);
+        // The parked process was the one of a task that edits: the same fingerprint, and it is parked again.
+        Assert.Equal(1, task.Live.ProcessesStarted);
+        Assert.Equal(1, task.Live.IdleCount);
+
+        task.Worker.ForgetSession("s1");
+
+        Assert.Equal(0, task.Live.IdleCount);
+        Assert.False(task.Process.IsAlive);
+        Directory.Delete(task.Work, recursive: true);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_process_that_dies_on_the_interrupt_leaves_the_correction_to_a_restart()
+    {
+        await using var task = await FakeTask.StartAsync(dieOnInterrupt: true);
+        using var run = new CancellationTokenSource();
+        var steering = new WorkerSteering();
+        steering.BeginRun(run);
+
+        var running = task.RunAsync(steering, run.Token);
+        await task.AcceptedAsync(steering, running);
+        steering.Post("use B");
+        var result = await running;
+
+        Assert.True(result.Cancelled);
+        Assert.True(steering.EndRun());
+        using var next = new CancellationTokenSource();
+        Assert.Equal(["use B"], steering.BeginRun(next));
+    }
+
+    /// <summary>A task run whose live process is a node script, parked as the session <c>s1</c> the run resumes.</summary>
+    private sealed class FakeTask : IAsyncDisposable
+    {
+        // The first message gets no answer until the interrupt; the next one is answered.
+        private const string Script = """
+            import fs from 'node:fs';
+            import readline from 'node:readline';
+            const die = process.argv[3] === 'die';
+            const say = m => process.stdout.write(JSON.stringify(m) + '\n');
+            const result = (error, text, input, output, cost) => say({ type: 'result', is_error: error, result: text,
+              session_id: 's1', total_cost_usd: cost, usage: { input_tokens: input, output_tokens: output } });
+            let messages = 0;
+            readline.createInterface({ input: process.stdin }).on('line', line => {
+              fs.appendFileSync(process.argv[2], line + '\n');
+              const m = JSON.parse(line);
+              if (m.type === 'control_request') {
+                if (die) process.exit(1);
+                say({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id } });
+                result(true, 'interrupted', 10, 5, 0.10);
+              } else if (++messages > 1) result(false, 'done', 20, 7, 0.25);
+            });
+            """;
+
+        private readonly TempDir _dir;
+        private readonly WorkerSettings _settings = new(KeepSession: true, ResumeSession: "s1");
+
+        private FakeTask(TempDir dir, ClaudeLiveSessions live, ClaudeWorker worker, ClaudeLiveProcess process)
+        {
+            (_dir, Live, Worker, Process) = (dir, live, worker, process);
+        }
+
+        public ClaudeLiveSessions Live { get; }
+        public ClaudeWorker Worker { get; }
+        public ClaudeLiveProcess Process { get; }
+        public string Work => Path.Combine(_dir.Path, "work");
+        public string Received => Path.Combine(_dir.Path, "received.jsonl");
+
+        public static async Task<FakeTask> StartAsync(bool dieOnInterrupt = false)
+        {
+            var node = ExecutableResolver.Resolve("node") ?? throw new InvalidOperationException("node is not on PATH");
+            var dir = new TempDir("capataz-claude-live");
+            var work = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
+            var script = Path.Combine(dir.Path, "fake-claude.mjs");
+            await File.WriteAllTextAsync(script, Script);
+
+            var live = new ClaudeLiveSessions(TimeProvider.System);
+            var options = new ClaudeWorkerOptions { Executable = node };
+            var settings = new WorkerSettings(KeepSession: true);
+            var real = RealPath.Resolve(work);
+            var fingerprint = ClaudeWorker.LiveFingerprint(node, real,
+                ClaudeWorker.BuildArguments(options, real, settings, readOnly: false), settings);
+            var psi = new ProcessStartInfo(node) { WorkingDirectory = work };
+            psi.ArgumentList.Add(script);
+            psi.ArgumentList.Add(Path.Combine(dir.Path, "received.jsonl"));
+            if (dieOnInterrupt) psi.ArgumentList.Add("die");
+            var process = live.Start(psi, fingerprint, null, null);
+            live.Park("s1", process, TimeSpan.FromMinutes(5));
+            return new FakeTask(dir, live, Build.ClaudeWorker(options, live: live), process);
+        }
+
+        public Task<WorkerResult> RunAsync(WorkerSteering steering, CancellationToken ct) => Worker.RunAsync(
+            Work, "Fix it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, ct, _settings with { Steering = steering });
+
+        /// <summary>Waits until the prompt is in flight and the worker takes corrections.</summary>
+        public async Task AcceptedAsync(WorkerSteering steering, Task running)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (steering.AcceptedMethod is null)
+            {
+                Assert.False(running.IsCompleted, "the run ended before taking corrections");
+                await Task.Delay(10, limit.Token);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Live.DisposeAsync();
+            _dir.Dispose();
+        }
+    }
+
     /// <summary>A clock whose timers fire only when the test advances it.</summary>
     private sealed class WarmClock : TimeProvider
     {

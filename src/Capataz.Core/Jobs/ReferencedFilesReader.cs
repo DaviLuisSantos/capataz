@@ -74,6 +74,10 @@ public static partial class ReferencedFilesReader
         return result;
     }
 
+    /// <summary>The same, where an absolute path inside <paramref name="sourceRoot"/> counts as relative.</summary>
+    internal static IReadOnlyList<string> ExtractPaths(string? prompt, string? sourceRoot) =>
+        ExtractPaths(prompt is null ? null : StripRoot(prompt, sourceRoot));
+
     /// <summary>
     /// Reads existing non-binary referenced files under <paramref name="repoRoot"/> within the given character budgets.
     /// Returns null when no cited file exists or fits.

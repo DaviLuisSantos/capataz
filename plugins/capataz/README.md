@@ -5,8 +5,9 @@ in isolated git worktrees; each result is tested and comes back as a branch to r
 
 ## What it adds
 
-- **MCP server `capataz`** (`capataz mcp`): tools to create, wait for, review, merge and discard jobs, plus workspaces,
-  workers and memory recall.
+- **MCP server `capataz`** (`capataz mcp`): tools to create (also with your own plan), wait for, follow, correct,
+  review, merge and discard jobs, answer a worker's question and fetch delivered files, plus workspaces, workers and
+  memory recall.
 - **Skill `delegate-to-capataz`**: when to delegate and how to write a job request that a worker can do without this
   conversation.
 
@@ -33,6 +34,12 @@ for `capataz_wait_job`):
 ```
 codex plugin marketplace add DaviLuisSantos/capataz
 codex plugin add capataz@capataz
+```
+
+Antigravity (its plugin is [`plugins/capataz-antigravity`](../capataz-antigravity)), from a clone of the repository:
+
+```
+agy plugin install ./plugins/capataz-antigravity
 ```
 
 Gemini CLI uses `gemini-extension.json` at the root of the repository:

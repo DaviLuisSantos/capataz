@@ -28,12 +28,29 @@ public class ClaudeWorkerTests
         var reason = ClaudeWorker.FailureOf(new ClaudeWorkerOutput(true, said, null, 0m));
 
         Assert.Equal(WorkerFailures.ClaudeLoginExpired, reason);
-        Assert.All([said, reason], text =>
+        // The same refusal as a run without a terminal words it, on 2026-12-23.
+        const string unattended = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again";
+        Assert.Equal(WorkerFailures.ClaudeLoginExpired, ClaudeWorker.FailureOf(new ClaudeWorkerOutput(true, unattended, null, 0m)));
+        Assert.All([said, unattended, reason], text =>
         {
             Assert.Equal(FailureCategory.Auth, FailureCategoryClassifier.Classify(text));
             Assert.Equal(FailureClass.ProviderAuthOrBilling, FailureClassifier.Classify(text).Class);
         });
-        Assert.Null(ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said, null, 0m)));
+        var used = new TokenUsage(10, 0, 0, 5, 0);
+        Assert.Null(ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said, used, 0m)));
+    }
+
+    [Fact]
+    public void Without_an_error_only_a_short_notice_that_used_no_tokens_is_an_expired_login()
+    {
+        const string said = "Not logged in · Please run /login";
+        var none = new TokenUsage(0, 0, 0, 0, 0);
+
+        Assert.Equal(WorkerFailures.ClaudeLoginExpired, ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said, null, null)));
+        Assert.Equal(WorkerFailures.ClaudeLoginExpired, ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said, none, null)));
+        Assert.Null(ClaudeWorker.FailureOf(new ClaudeWorkerOutput(false, said + new string('.', 300), none, null)));
+        Assert.Null(ClaudeWorker.FailureOf(
+            new ClaudeWorkerOutput(false, "I documented when to run /login.", new TokenUsage(900, 0, 0, 40, 0), null)));
     }
 
     [Fact]
@@ -218,6 +235,21 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public void The_capataz_server_waits_longer_for_the_answer_of_the_caller()
+    {
+        var json = ClaudeWorker.BuildMcpConfigJson(
+        [
+            new ResolvedMcpServer("capataz", "stdio", Command: "capataz", Args: ["mcp"]),
+            new ResolvedMcpServer("local", "stdio", Command: "node"),
+        ]);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement.GetProperty("mcpServers");
+
+        Assert.Equal(660_000, root.GetProperty("capataz").GetProperty("timeout").GetInt64());
+        Assert.False(root.GetProperty("local").TryGetProperty("timeout", out _));
+    }
+
+    [Fact]
     public void Worker_is_named_claude()
     {
         Assert.Equal("claude", Build.ClaudeWorker(new ClaudeWorkerOptions()).Name);
@@ -342,7 +374,8 @@ public class ClaudeWorkerTests
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         var work = Directory.CreateDirectory(Path.Combine(dir.Path, "work")).FullName;
-        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe });
+        // The shell script of other systems could be kept alive; this test is about one process per round.
+        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, LiveSessions = false });
         var kept = new WorkerSettings(KeepSession: true);
         Task<WorkerResult> Run(string prompt, WorkerSettings settings) => worker.RunAsync(
             work, prompt, TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, settings);

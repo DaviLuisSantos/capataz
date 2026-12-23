@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Core.Approvals;
 using Capataz.Core.Config;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
@@ -41,7 +42,8 @@ public sealed class TaskOrchestrator(
     ToolCallRecorder recorder,
     JobMcp jobMcp,
     McpApprovalBroker approvals,
-    IWorkspaceStore workspaces)
+    IWorkspaceStore workspaces,
+    WorkerQuestionBroker questions)
 {
     /// <summary>
     /// Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up; with less
@@ -213,9 +215,12 @@ public sealed class TaskOrchestrator(
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
+                // Links only when what the task declares is known.
+                var declared = await DeclaredFilesAsync(state).ConfigureAwait(false);
                 var setup = await WorktreeSetup.RunAsync(
                     state.RepoPath, worktreePath, repoConfig!.CopyFiles, repoConfig.SetupCommand,
-                    repoConfig.SetupTimeoutSeconds, time, cancellationToken, repoConfig.CopyDirectories).ConfigureAwait(false);
+                    repoConfig.SetupTimeoutSeconds, time, cancellationToken, repoConfig.CopyDirectories,
+                    repoConfig.LinkDirectories ?? [], link: declared is not null, declaredFiles: declared).ConfigureAwait(false);
                 await AppendAsync(taskId, EventTypes.WorktreeSetup,
                     new WorktreeSetupFinished(setup.CopiedFiles, setup.Command, setup.Succeeded, setup.DurationMs, setup.Error, setup.Directories)).ConfigureAwait(false);
                 if (!setup.Succeeded)
@@ -232,7 +237,7 @@ public sealed class TaskOrchestrator(
             : Math.Max(0, repair.WarmAttempts);
 
         var settings = SettingsFor(worker, state);
-        var tools = readOnly ? JobTools.Unrestricted : await jobMcp.ToolsAsync(state.JobId, worker.Name, cancellationToken).ConfigureAwait(false);
+        var tools = readOnly ? JobTools.Unrestricted : await jobMcp.ToolsAsync(state.JobId, worker.Name, state.SubtaskId, cancellationToken).ConfigureAwait(false);
         await ReportSkippedAsync(state.JobId, worker.Name, tools).ConfigureAwait(false);
         // Valid only until the task ends. The time the user takes to answer counts against the limit of the run.
         using var approvalRun = tools.Mcp.Servers.Any(s => !s.Trusted) ? approvals.Begin(state.JobId!) : null;
@@ -255,6 +260,12 @@ public sealed class TaskOrchestrator(
                 settings = kept;
         }
 
+        // A worker that may ask its caller waits for the answer: that time does not come out of its own limit.
+        var workerTimeout = timeout;
+        if (!readOnly && options?.Value.WorkerQuestions is { Enabled: true } asking
+            && (await JobOfAsync(state).ConfigureAwait(false))?.Origin?.Channel == JobOrigin.Mcp)
+            workerTimeout += TimeSpan.FromSeconds(asking.TimeoutSeconds);
+
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
         var guardBase = headCommit ?? state.BaseCommit;
         var corrections = new List<string>();
@@ -263,15 +274,13 @@ public sealed class TaskOrchestrator(
 
         async Task<WorkerRun> RunRoundAsync(string prompt, WorkerSettings? roundSettings)
         {
-            var limit = workerClock.Elapsed == TimeSpan.Zero ? timeout : Max(timeout - workerClock.Elapsed, MinRestartLimit);
+            var limit = workerClock.Elapsed == TimeSpan.Zero ? workerTimeout : Max(workerTimeout - workerClock.Elapsed, MinRestartLimit);
             workerClock.Start();
             try
             {
-                var round = await RunWorkerAsync(
-                    state, worker, worktreePath, prompt, limit, roundSettings, corrections, cancellationToken).ConfigureAwait(false);
-                if (keepsSession)
-                    sessions.Add(round.Result.SessionId);
-                return round;
+                return await RunWorkerAsync(
+                    state, worker, worktreePath, prompt, limit, roundSettings, corrections,
+                    keepsSession ? sessions.Add : null, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -280,7 +289,7 @@ public sealed class TaskOrchestrator(
         }
 
         bool CanRepairWarm(int attempt, WorkerRun last) =>
-            attempt <= warmAttempts && !last.Result.StepLimitHit && timeout - workerClock.Elapsed >= MinRestartLimit;
+            attempt <= warmAttempts && !last.Result.StepLimitHit && workerTimeout - workerClock.Elapsed >= MinRestartLimit;
 
         var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
         // The compile check only decides on a warm round: without one to give, it does not run.
@@ -337,11 +346,12 @@ public sealed class TaskOrchestrator(
 
     /// <summary>
     /// Runs the worker once on <paramref name="basePrompt"/>, restarting it when a correction asks, and records the start,
-    /// the result and the worker's health. <paramref name="corrections"/> gets every correction sent meanwhile.
+    /// the result and the worker's health. <paramref name="corrections"/> gets every correction sent meanwhile;
+    /// <paramref name="onSession"/>, the session of each run as soon as it returns, so a task cancelled right after still forgets it.
     /// </summary>
     private async Task<WorkerRun> RunWorkerAsync(
         TaskState state, IWorker worker, string worktreePath, string basePrompt, TimeSpan timeout, WorkerSettings? settings,
-        List<string> corrections, CancellationToken cancellationToken)
+        List<string> corrections, Action<string?>? onSession, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
@@ -365,7 +375,10 @@ public sealed class TaskOrchestrator(
         using var idleTimer = detector is not null && stuckOptions.MaxIdleSeconds > 0
             ? new Timer(_ =>
             {
-                if (detector.CheckIdle() is not null)
+                // Waiting for the answer to a question is silence, not a stuck run.
+                if (state.JobId is { } job && state.SubtaskId is { } subtask && questions.IsWaiting(job, subtask))
+                    detector.Touch();
+                else if (detector.CheckIdle() is not null)
                     try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
             }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
             : null;
@@ -423,6 +436,7 @@ public sealed class TaskOrchestrator(
                         },
                         runCts.Token,
                         settings).ConfigureAwait(false);
+                    onSession?.Invoke(result.SessionId);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                     && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))
@@ -723,6 +737,9 @@ public sealed class TaskOrchestrator(
     /// <summary>How a change task whose worker touched no file ends.</summary>
     private static Terminal NoChangesOutcome(WorkerResult result, WorkerReport report)
     {
+        // What stopped the run says more than the lack of changes it left.
+        if (result.FailureReason is { } reason)
+            return Failed(reason);
         if (result.StepLimitHit)
             return StepLimitFailure(report.Message);
         if (result.ExitCode != 0)
@@ -784,6 +801,34 @@ public sealed class TaskOrchestrator(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Could not read the request of job {JobId}; task {TaskId} goes by its own prompt", state.JobId, state.Id);
+            return null;
+        }
+    }
+
+    /// <summary>The files the caller and the plan declared for the task; null when the job cannot be read.</summary>
+    private async Task<IReadOnlyList<string>?> DeclaredFilesAsync(TaskState state)
+    {
+        if (state.JobId is null)
+            return [];
+        try
+        {
+            var files = new List<string>();
+            foreach (var e in await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false))
+            {
+                IEnumerable<Subtask> subtasks = [];
+                if (e.Type == JobEventTypes.JobCreated)
+                    files.AddRange(e.GetPayload<JobCreated>().Caller?.Files ?? []);
+                else if (e.Type == JobEventTypes.PlanCreated)
+                    subtasks = e.GetPayload<PlanCreated>().Plan.Subtasks;
+                else if (e.Type == JobEventTypes.PlanEarlyDispatched)
+                    subtasks = [e.GetPayload<EarlySubtaskDispatched>().Subtask];
+                files.AddRange(subtasks.Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));
+            }
+            return files;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read the declared files of job {JobId}; task {TaskId} gets copies of its dependencies", state.JobId, state.Id);
             return null;
         }
     }

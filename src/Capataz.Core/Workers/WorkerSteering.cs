@@ -5,7 +5,10 @@ namespace Capataz.Core.Workers;
 /// <summary>How a correction reached a running worker (recorded in <c>subtask.steered</c>).</summary>
 public static class SteerMethods
 {
-    /// <summary>Codex app-server: <c>turn/interrupt</c>, then <c>turn/start</c> with the correction on the same thread.</summary>
+    /// <summary>
+    /// The turn is interrupted and the correction goes in the same conversation: Codex app-server (<c>turn/interrupt</c>,
+    /// then <c>turn/start</c>) and a live claude process (an <c>interrupt</c> control request, then a user message).
+    /// </summary>
     public const string TurnInterrupt = "turn_interrupt";
 
     /// <summary>ACP: <c>session/cancel</c>, then a new <c>session/prompt</c> with the correction in the same session.</summary>
@@ -17,7 +20,7 @@ public static class SteerMethods
 
 /// <summary>
 /// The corrections a person sends to one running worker (<c>/corrigir</c>). A worker that can take a correction inside
-/// its running session (Codex app-server, ACP) calls <see cref="Accept"/> once its prompt is in flight, then reads
+/// its running session (Codex app-server, ACP, a live claude process) calls <see cref="Accept"/> once its prompt is in flight, then reads
 /// <see cref="Corrections"/>; before it returns it calls <see cref="TryFinish"/> so no correction is left unread. When
 /// no worker accepted, a correction restarts the run: the running worker is cancelled and the task orchestrator runs it
 /// again in the same worktree with the original prompt plus every correction so far.
@@ -52,6 +55,19 @@ public sealed class WorkerSteering
     {
         lock (_gate)
             _method ??= method;
+    }
+
+    /// <summary>
+    /// The worker accepted corrections but cannot apply them in its session: it returns and the run starts again, with
+    /// every correction in the prompt.
+    /// </summary>
+    public void Restart()
+    {
+        lock (_gate)
+        {
+            _method = null;
+            _restart = true;
+        }
     }
 
     /// <summary>

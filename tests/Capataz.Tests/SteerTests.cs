@@ -120,6 +120,23 @@ public class SteerTests
     }
 
     [Fact]
+    public void A_worker_that_cannot_apply_an_accepted_correction_asks_for_a_restart_that_carries_it()
+    {
+        var steering = new WorkerSteering();
+        using var run = new CancellationTokenSource();
+        steering.BeginRun(run);
+        steering.Accept(SteerMethods.TurnInterrupt);
+        steering.Post("use B");
+
+        steering.Restart();
+
+        Assert.True(steering.EndRun());
+        using var next = new CancellationTokenSource();
+        Assert.Equal(["use B"], steering.BeginRun(next));
+        Assert.False(steering.Corrections.TryRead(out _));
+    }
+
+    [Fact]
     public void The_restart_prompt_keeps_the_original_and_adds_the_corrections()
     {
         var prompt = WorkerSteering.WithCorrections("Do it.\n\n" + WorkerPrompts.EditOnly, ["use A", "not B"]);

@@ -3,6 +3,7 @@ using System.Text;
 using Capataz.Core.Api;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
 
 namespace Capataz.Cli;
 
@@ -26,16 +27,18 @@ public static class McpJobView
     /// <summary>For a job that delivers text, after what its review said.</summary>
     private const string ReadText = " Read the diff (capataz_diff_job) before relying on it.";
 
-    public static object Job(JobState job) => new
+    /// <param name="last">The latest tool call, shown while the job runs.</param>
+    public static object Job(JobState job, ToolCall? last = null) => new
     {
         job.Id,
         job.Status,
         job.IsTerminal,
         job.Unverified,
         NextStep = NextStep(job),
+        LastActivity = job.IsTerminal || last is null ? null : Activity(last),
         Reason = Cut(job.Reason, MaxReason),
         job.FailureKind,
-        FailureCategory = job.FailureCategory ?? job.Subtasks.Select(s => s.FailureCategory).FirstOrDefault(c => c is not null),
+        FailureCategory = CategoryOf(job),
         job.EscalatedTo,
         job.Answer,
         job.Warning,
@@ -50,9 +53,10 @@ public static class McpJobView
         Merged = True(job.Merged),
         Discarded = True(job.Discarded),
         PendingApprovals = job.WaitingApproval ? job.PendingApprovals : null,
+        WaitingInput = True(job.WaitingInput),
+        PendingQuestions = job.WaitingInput ? job.PendingQuestions : null,
         job.TestCommand,
-        LastTestOutput = job.Status == JobStatus.Failed && job.LastTestOutput.Count > 0
-            ? job.LastTestOutput.TakeLast(MaxTestLines).ToList() : null,
+        LastTestOutput = FailedOutput(job),
         job.IntegrationBranch,
         job.IntegrationCommit,
         job.AutoMerge,
@@ -79,6 +83,19 @@ public static class McpJobView
         job.DurationMs,
     };
 
+    /// <summary>One tool call of a worker, without what only the timeline of the UI needs.</summary>
+    public static object Activity(ToolCall call) => new
+    {
+        call.Seq,
+        call.SubtaskId,
+        call.Worker,
+        call.Tool,
+        call.Target,
+        call.State,
+        call.Error,
+        call.DurationMs,
+    };
+
     /// <summary>One job of <c>capataz_wait_all</c>: the stat of the change in place of its diff.</summary>
     public static object Waited(JobState job, string? stat) => new
     {
@@ -90,6 +107,16 @@ public static class McpJobView
         Stat = stat,
         job.Answer,
         NextStep = NextStep(job),
+        Reason = Cut(job.Reason, MaxReason),
+        job.FailureKind,
+        FailureCategory = CategoryOf(job),
+        job.EscalatedTo,
+        WaitingApproval = True(job.WaitingApproval),
+        PendingApprovals = job.WaitingApproval ? job.PendingApprovals : null,
+        WaitingInput = True(job.WaitingInput),
+        PendingQuestions = job.WaitingInput ? job.PendingQuestions : null,
+        LastTestOutput = FailedOutput(job),
+        job.Warning,
     };
 
     public static object Summary(JobSummary job) => new
@@ -113,6 +140,7 @@ public static class McpJobView
         Merged = True(job.Merged),
         Discarded = True(job.Discarded),
         WaitingApproval = True(job.WaitingApproval),
+        WaitingInput = True(job.WaitingInput),
     };
 
     /// <summary>What the client should do now, or null when there is nothing left to do.</summary>
@@ -123,8 +151,12 @@ public static class McpJobView
 
     private static string? StepOf(JobState job)
     {
+        const string approve = "Waiting for the user to approve a tool call in the Capataz UI. Tell the user; you cannot approve it.";
+        if (job.WaitingInput)
+            return "A worker asked a question (pendingQuestions): answer it with capataz_reply_question, then call capataz_wait_job again."
+                + (job.WaitingApproval ? " " + approve : "");
         if (job.WaitingApproval)
-            return "Waiting for the user to approve a tool call in the Capataz UI. Tell the user; you cannot approve it.";
+            return approve;
         if (!job.IsTerminal)
         {
             // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
@@ -163,6 +195,12 @@ public static class McpJobView
         : text.Partial ? "the review approved the text, but did not read all of it (too long, or not text): see cut and unread in textReview."
             : "the review approved the text, but the checks of structure and facts did not all pass, or the files changed afterwards.")
         + ReadText;
+
+    private static FailureCategory? CategoryOf(JobState job) =>
+        job.FailureCategory ?? job.Subtasks.Select(s => s.FailureCategory).FirstOrDefault(c => c is not null);
+
+    private static List<string>? FailedOutput(JobState job) =>
+        job.Status == JobStatus.Failed && job.LastTestOutput.Count > 0 ? job.LastTestOutput.TakeLast(MaxTestLines).ToList() : null;
 
     private static bool? True(bool value) => value ? true : null;
 

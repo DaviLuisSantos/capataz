@@ -9,7 +9,8 @@ namespace Capataz.Core.Workers;
 /// the next message goes to the same process, without starting the CLI and its MCP servers again and with the
 /// provider cache still warm. An idle process is kept under the session id it answered with, so the next message of
 /// the thread, which resumes that session, finds it; it is killed after a while without use. A process is used by one
-/// run at a time: a run takes it out and parks it again when the answer is complete.
+/// run at a time: a run takes it out and parks it again when the answer is complete. The rounds of a task use it the
+/// same way, and forget the session when the task ends.
 /// </summary>
 public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
 {
@@ -46,6 +47,23 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
         // Another configuration (MCP servers, model, folder) or a dead process: the run starts its own.
         found.Dispose();
         return null;
+    }
+
+    /// <summary>How long <see cref="Forget"/> waits for a killed process to let go of its folder.</summary>
+    private static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Kills the idle process of a session no run will continue, and waits for it to exit.</summary>
+    public void Forget(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return;
+        ClaudeLiveProcess? found;
+        lock (_gate)
+        {
+            if (!_idle.Remove(sessionId, out found))
+                return;
+        }
+        found.Stop(ExitWait);
     }
 
     /// <summary>How long a warmed process (see <see cref="Warm"/>) waits for the first message before it is killed.</summary>
@@ -390,6 +408,21 @@ public sealed class ClaudeLiveProcess
     {
         var timer = Interlocked.Exchange(ref _idleTimer, null);
         try { timer?.Cancel(); } catch (ObjectDisposedException) { /* already expired */ }
+    }
+
+    /// <summary>As <see cref="Dispose"/>, returning only after the process exited (or <paramref name="wait"/> passed).</summary>
+    public void Stop(TimeSpan wait)
+    {
+        try
+        {
+            if (_process is { HasExited: false })
+            {
+                _process.Kill(entireProcessTree: true);
+                _process.WaitForExit(wait);
+            }
+        }
+        catch { /* already gone */ }
+        Dispose();
     }
 
     public void Dispose()

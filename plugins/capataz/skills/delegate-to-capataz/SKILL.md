@@ -18,17 +18,32 @@ Do it yourself instead when the edit is a few lines: writing the request and rea
 
 ## Flow
 
-1. **Commit first.** The worker starts from a commit (`baseRef`, default `HEAD`); uncommitted changes are not included.
+1. **Commit first**, or pass `includeUncommitted: true` (default `baseRef`, not for a question): a worker starts from a
+   commit.
 2. `capataz_create_job` with `repoPath` (absolute), `prompt`, `question` and, for a change, `testCommand`.
-3. `capataz_wait_job` until the job ends. Follow `nextStep` in each answer.
-4. `capataz_diff_job` before deciding: `stat: true` first, then the diff of only the files the stat does not explain
-   (`files: [...]`).
+3. `capataz_wait_job`. A finished job with a branch already comes with its diff `stat`. It also returns at once when the
+   job fails or asks for an approval or an answer. Follow `nextStep`, then wait again.
+4. `capataz_diff_job` with `files: [...]` for only what the stat does not explain.
 5. `capataz_merge_job`, or `capataz_discard_job` if the result is wrong. Commit pending work before merging.
+
+While a job runs:
+
+- `capataz_job_activity` shows what the workers are doing; `capataz_steer_job` corrects a running one.
+- A worker's question comes in `pendingQuestions`: answer with `capataz_reply_question` (`jobId`, `questionId`,
+  `answer`), or it goes on with its own assumption after a time limit.
+- `capataz_job_artifacts` lists and fetches the files a job delivered.
 
 ## Executor mode
 
-When you already read the code and wrote the specification, naming the files, Capataz only has to execute it: pass
-`skipPlan: true` and leave `review` out (it is off by default).
+When you already read the code, say what you decided so nobody redoes it:
+
+- One change: `skipPlan: true` with `files`, `contextFiles`, `decisions` and `acceptance`.
+- Several parts: `plan.subtasks[]` (`id`, `title`, `description`, `files`, `dependsOn`, `acceptance`, `worker`,
+  `decisions`, `contextFiles`) replaces the lead. The top-level `files`, `contextFiles`, `decisions` and `acceptance`
+  are refused with it: put them in the subtasks.
+
+Leave `review` out (off by default). With `skipPlan: true` or `plan`, a failed job is not retried with a lead unless you
+pass `escalateOnFailure: true`.
 
 ## Writing the request
 

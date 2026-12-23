@@ -52,6 +52,29 @@ public sealed class FailureClassifierTests
     public void Classifies_the_reason(string? reason, FailureClass expected) =>
         Assert.Equal(expected, FailureClassifier.Classify(reason).Class);
 
+    [Theory]
+    [InlineData("Login expired")]
+    [InlineData("Please login to continue")]
+    [InlineData("Not signed in. Please log in")]
+    [InlineData("Your session expired")]
+    [InlineData("API Error: OAuth token expired")]
+    [InlineData("re-authenticate your profile")]
+    public void A_request_to_sign_in_again_is_an_auth_failure(string reason)
+    {
+        Assert.True(WorkerFailures.SaysLoginExpired(reason));
+        Assert.Equal(FailureClass.ProviderAuthOrBilling, FailureClassifier.Classify(reason).Class);
+    }
+
+    [Theory]
+    [InlineData("build failed: Assert.Equal() Failure: token expired")]
+    [InlineData("verification failed: login page says please log in")]
+    [InlineData("No conversation found with session ID abc: session expired")]
+    public void The_users_output_and_an_unusable_session_are_not_a_login_failure(string reason)
+    {
+        Assert.False(WorkerFailures.SaysLoginExpired(reason));
+        Assert.False(FailureClassifier.PunishesHealth(FailureClassifier.Classify(reason).Class));
+    }
+
     [Fact]
     public void A_timeout_is_transient_even_without_a_reason()
     {

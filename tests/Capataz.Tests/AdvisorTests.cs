@@ -8,6 +8,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 
@@ -30,13 +31,13 @@ public class AdvisorTests
         {
             exe = Path.Combine(dir.Path, "fake-claude.cmd");
             await File.WriteAllTextAsync(exe,
-                "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\nset > \"%~dp0env.txt\"\r\ntype \"%~dp0out.json\"\r\n");
+                "@echo off\r\necho %*> \"%~dp0args.txt\"\r\ncd > \"%~dp0cwd.txt\"\r\nmore > \"%~dp0stdin.txt\"\r\nset > \"%~dp0env.txt\"\r\ntype \"%~dp0out.json\"\r\n");
         }
         else
         {
             exe = Path.Combine(dir.Path, "fake-claude.sh");
             await File.WriteAllTextAsync(exe,
-                "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/stdin.txt\"\nenv > \"$d/env.txt\"\ncat \"$d/out.json\"\n");
+                "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\npwd > \"$d/cwd.txt\"\ncat > \"$d/stdin.txt\"\nenv > \"$d/env.txt\"\ncat \"$d/out.json\"\n");
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         return exe;
@@ -53,13 +54,16 @@ public class AdvisorTests
             await env.Store.AppendAsync(Job, JobEventTypes.JobFailed, new JobFailed("boom", []), scope);
     }
 
-    private static AdvisorService Service(UsageEnv env, string exe, IBudgetGuard? budget = null, decimal? cap = 0.5m)
+    private static AdvisorService Service(
+        UsageEnv env, string exe, IBudgetGuard? budget = null, decimal? cap = 0.5m, IWorkerHealth? health = null)
     {
         var options = new CapatazOptions();
         options.Advisor.Executable = exe;
         options.Advisor.TimeoutSeconds = 30;
         options.Advisor.MaxBudgetUsd = cap;
-        return Build.AdvisorService(env.Store, Options.Create(options), budget);
+        // The data folder sits next to the fake executable, inside the test's temporary directory.
+        var paths = new DataPaths(Path.Combine(Path.GetDirectoryName(exe)!, "data"));
+        return Build.AdvisorService(env.Store, Options.Create(options), budget, health: health, paths: paths);
     }
 
     [Fact]
@@ -192,6 +196,49 @@ public class AdvisorTests
         var payload = (await env.Store.ReadJobAsync(Job)).Single(e => e.Type == JobEventTypes.AdvisorAnswered).GetPayload<AdvisorAnswered>();
         Assert.Null(payload.Answer);
         Assert.Equal(0.5m, payload.CostUsd);
+    }
+
+    [Fact]
+    public async Task An_expired_login_opens_the_claude_circuit_and_an_answer_that_quotes_it_does_not()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 10));
+        using var dir = new TempDir("capataz-advisor");
+        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
+        var exe = await WriteFake(dir, Envelope("The CLI asks you to run /login."));
+        await SeedJobAsync(env, repo);
+        var health = Build.WorkerHealthTracker(Options.Create(new CapatazOptions()));
+        var service = Service(env, exe, health: health);
+
+        var good = await service.AskAsync(Job, "T1", "q", CancellationToken.None);
+
+        Assert.Equal(AdvisorStatus.Ok, good.Status);
+        Assert.True(health.IsAvailable("claude"));
+
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"),
+            """{"type":"result","subtype":"success","is_error":true,"result":"Login expired · Run /login to sign in again"}""");
+        var refused = await service.AskAsync(Job, "T1", "q", CancellationToken.None);
+
+        Assert.Equal(AdvisorStatus.Failed, refused.Status);
+        Assert.Contains("Login expired", refused.Detail);
+        Assert.False(health.IsAvailable("claude"));
+    }
+
+    [Fact]
+    public async Task Reads_the_subtask_worktree_when_it_is_on_disk()
+    {
+        using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 10));
+        using var dir = new TempDir("capataz-advisor");
+        var repo = Directory.CreateDirectory(Path.Combine(dir.Path, "repo")).FullName;
+        var exe = await WriteFake(dir, Envelope("ok"));
+        await SeedJobAsync(env, repo);
+        await env.Store.AppendAsync(Job, JobEventTypes.SubtaskScheduled, new SubtaskScheduled("T1", "task-1", "dsh", "capataz/t1", []),
+            new EventScope(Job, "T1"));
+        var worktree = Directory.CreateDirectory(new DataPaths(Path.Combine(dir.Path, "data")).TaskWorktree("task-1")).FullName;
+
+        await Service(env, exe).AskAsync(Job, "T1", "q", CancellationToken.None);
+
+        Assert.EndsWith(Path.GetFileName(worktree), File.ReadAllText(Path.Combine(dir.Path, "cwd.txt")).Trim());
+        Assert.Contains("subtask's worktree", File.ReadAllText(Path.Combine(dir.Path, "stdin.txt")));
     }
 
     [Fact]

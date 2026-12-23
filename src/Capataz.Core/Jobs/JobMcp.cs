@@ -20,9 +20,13 @@ public sealed record JobTools(CommandPolicy? Commands, McpSelection Mcp, IReadOn
     public static JobTools Unrestricted { get; } = new(null, new McpSelection([], [], []), []);
 }
 
+/// <summary>The command that starts <c>capataz mcp</c>; an empty <paramref name="Exe"/> when there is none.</summary>
+public sealed record CapatazMcpCommand(string Exe, IReadOnlyList<string> Args);
+
 /// <summary>Decides the MCP servers and the commands of a run, from the job, its kind, the workspace and the configuration.</summary>
 public sealed class JobMcp(
-    IEventStore store, IOptions<CapatazOptions> options, IWorkspaceStore workspaces, IWorkerCatalog catalog, McpReachability reachability)
+    IEventStore store, IOptions<CapatazOptions> options, IWorkspaceStore workspaces, IWorkerCatalog catalog, McpReachability reachability,
+    CapatazMcpCommand capatazMcp)
 {
     /// <summary>The configured servers among <paramref name="chosen"/>; null inherits the workspace's list.</summary>
     public async Task<IReadOnlyList<ResolvedMcpServer>> ResolveAsync(
@@ -75,9 +79,43 @@ public sealed class JobMcp(
     }
 
     /// <summary>
-    /// What a change of the job may use. Code, a question and a task without a job are not restricted and get no server.
+    /// What a change of the job may use. Code, a question and a task without a job are not restricted and get no configured
+    /// server; a code subtask may get the Capataz server, through which it asks whoever created the job.
     /// </summary>
-    public async Task<JobTools> ToolsAsync(string? jobId, string worker, CancellationToken ct)
+    public async Task<JobTools> ToolsAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
+    {
+        var tools = await KindToolsAsync(jobId, worker, ct).ConfigureAwait(false);
+        if (await CapatazServerAsync(jobId, worker, subtaskId, ct).ConfigureAwait(false) is not { } capataz)
+            return tools;
+        // A server of the same name the user configured gives way to this one.
+        var others = tools.Mcp.Servers.Where(s => !string.Equals(s.Name, McpAccess.CapatazServer, StringComparison.OrdinalIgnoreCase));
+        return tools with { Mcp = tools.Mcp with { Servers = [.. others, capataz] } };
+    }
+
+    private async Task<ResolvedMcpServer?> CapatazServerAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
+    {
+        var asking = options.Value.WorkerQuestions;
+        if (!asking.Enabled || !asking.InjectCapatazMcp || capatazMcp.Exe.Length == 0
+            || string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
+            return null;
+        var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is not { Question: false, Chat: false } job
+            || job.Origin?.Channel != JobOrigin.Mcp
+            || JobKinds.Normalize(job.Kind) != JobKinds.Code
+            || !McpAccess.CanUse(catalog.Get(worker).Mcp, trusted: true))
+            return null;
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["CAPATAZ_JOB_ID"] = jobId,
+            ["CAPATAZ_SUBTASK_ID"] = subtaskId,
+            // The server that runs the job, also when it does not listen on the default port.
+            ["CAPATAZ_URL"] = $"http://127.0.0.1:{options.Value.Port}",
+        };
+        return new ResolvedMcpServer(McpAccess.CapatazServer, "stdio",
+            Command: capatazMcp.Exe, Args: capatazMcp.Args, Env: env, Trusted: true);
+    }
+
+    private async Task<JobTools> KindToolsAsync(string? jobId, string worker, CancellationToken ct)
     {
         if (await RestrictedAsync(jobId, ct).ConfigureAwait(false) is not { } found)
             return JobTools.Unrestricted;

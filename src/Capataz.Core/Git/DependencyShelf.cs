@@ -5,7 +5,7 @@ using Capataz.Core.Config;
 namespace Capataz.Core.Git;
 
 /// <summary>
-/// Keeps the <c>copyDirectories</c> folders of removed worktrees for the next ones. Writing thousands of small files is
+/// Keeps the <c>copyDirectories</c> and <c>linkDirectories</c> folders of removed worktrees for the next ones. Writing thousands of small files is
 /// what a new worktree waits for (the antivirus inspects each one), so a folder that is already on disk is renamed into
 /// place instead. Each one has a single owner at a time, and whoever takes it must bring it back in line with the source
 /// (<see cref="CowCloner.CloneDirectory"/> with <c>mirror</c>): a worker may have changed it.
@@ -61,11 +61,15 @@ public static class DependencyShelf
         try
         {
             var shelf = For(worktreePath);
-            if (RepoConfig.Load(repoRoot)?.CopyDirectories is { Count: > 0 } directories)
+            var config = RepoConfig.Load(repoRoot);
+            string[] directories = [.. config?.CopyDirectories ?? [], .. config?.LinkDirectories ?? []];
+            if (directories.Length > 0)
             {
                 foreach (var (_, source, copy) in WorktreeSetup.ResolveDirectories(repoRoot, worktreePath, directories))
                 {
-                    if (!Directory.Exists(source) || !Directory.Exists(copy) || CrossesLink(worktreePath, copy))
+                    // Linked packages are not kept: the next worktree would mirror the source over them.
+                    if (!Directory.Exists(source) || !Directory.Exists(copy) || CrossesLink(worktreePath, copy)
+                        || DirectoryLinks.ContainsLinks(copy))
                         continue;
                     Directory.CreateDirectory(shelf);
                     // Its age counts from now.
@@ -77,7 +81,6 @@ public static class DependencyShelf
                     }
                 }
             }
-
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {

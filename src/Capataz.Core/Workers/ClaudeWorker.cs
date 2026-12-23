@@ -30,6 +30,9 @@ public sealed class ClaudeWorker(
     public bool CanResume(WorkerSettings? settings) =>
         options.ResumeSessions && settings is { KeepSession: true, ChatMode: false };
 
+    /// <summary>Kills the process parked for the session, which on Windows holds the task's worktree as its current folder.</summary>
+    public void ForgetSession(string sessionId) => live.Forget(sessionId);
+
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
 
@@ -40,6 +43,12 @@ public sealed class ClaudeWorker(
     internal const string ReadOnlyTools = "Read,Glob,Grep";
 
     internal const string DeniedTools = "Bash,PowerShell,WebFetch,WebSearch";
+
+    /// <summary>How long the CLI has to accept an interrupt before the run gives up and is restarted.</summary>
+    private static readonly TimeSpan InterruptLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>A question to the caller waits for an answer: longer than the CLI allows an MCP tool by default.</summary>
+    private static readonly TimeSpan CapatazToolLimit = TimeSpan.FromMinutes(11);
 
     public string Name => "claude";
 
@@ -117,6 +126,7 @@ public sealed class ClaudeWorker(
                 };
                 if (server.Args is { Count: > 0 }) entry["args"] = server.Args;
                 if (server.Env is { Count: > 0 }) entry["env"] = new Dictionary<string, string>(server.Env, StringComparer.Ordinal);
+                if (server.Name == McpAccess.CapatazServer) entry["timeout"] = (long)CapatazToolLimit.TotalMilliseconds;
                 mcpServers[server.Name] = entry;
             }
             else
@@ -201,12 +211,16 @@ public sealed class ClaudeWorker(
             if (parsed.IsError && exitCode == 0) exitCode = 1;
             var keep = options.ResumeSessions && settings?.KeepSession == true;
             var resumed = keep && !string.IsNullOrWhiteSpace(settings?.ResumeSession);
+            var unusable = resumed && exitCode != 0 && IsSessionUnusable(stdout.ToString(), stderr.ToString());
+            // A session that cannot be resumed is retried with a new one, before any word about the login.
+            var failure = unusable ? null : FailureOf(parsed);
+            if (failure is not null && exitCode == 0) exitCode = 1;
             // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
             return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
-                StepLimitHit: parsed.BudgetHit, FailureReason: FailureOf(parsed), Quota: call?.Delta,
+                StepLimitHit: parsed.BudgetHit, FailureReason: failure, Quota: call?.Delta,
                 SessionId: keep ? parsed.SessionId : null,
                 SessionCompacted: IsSessionCompacted(stdout.ToString()),
-                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(stdout.ToString(), stderr.ToString()));
+                SessionUnusable: unusable);
         }
         finally
         {
@@ -218,12 +232,12 @@ public sealed class ClaudeWorker(
     }
 
     /// <summary>
-    /// A chat message that keeps its session goes to a live process (see <see cref="ClaudeLiveSessions"/>). Not when
-    /// approvals cannot follow the process from one run to the next, nor for a script wrapper the pool cannot start.
+    /// A chat message or a task run that keeps its session goes to a live process (see <see cref="ClaudeLiveSessions"/>).
+    /// Not when approvals cannot follow the process from one run to the next, nor for a script wrapper the pool cannot start.
     /// </summary>
     private bool UsesLiveSession(string exe, WorkerSettings? settings) =>
         options.LiveSessions && options.ResumeSessions
-        && settings is { ChatMode: true, KeepSession: true }
+        && settings is { KeepSession: true }
         && (settings.McpApproval is null || settings.McpApproval.Adopt is not null)
         && !exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
         && !exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
@@ -249,10 +263,11 @@ public sealed class ClaudeWorker(
     }
 
     /// <summary>How a live process is started: the arguments of a run plus <c>--input-format stream-json</c>.</summary>
-    private System.Diagnostics.ProcessStartInfo LiveStartInfo(string exe, string workingDirectory, WorkerSettings settings, string? configPath)
+    private System.Diagnostics.ProcessStartInfo LiveStartInfo(
+        string exe, string workingDirectory, WorkerSettings settings, string? configPath, bool readOnly)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = workingDirectory };
-        foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly: true, configPath))
+        foreach (var arg in BuildArguments(options, workingDirectory, settings, readOnly, configPath))
             psi.ArgumentList.Add(arg);
         psi.ArgumentList.Add("--input-format");
         psi.ArgumentList.Add("stream-json");
@@ -297,7 +312,8 @@ public sealed class ClaudeWorker(
                         File.WriteAllText(configPath, BuildMcpConfigJson(servers, settings.McpApproval));
                     }
                     // The secret belongs to no job yet: the first message adopts it, as the next turn of a conversation does.
-                    return live.Start(LiveStartInfo(exe, workingDirectory, settings, configPath), fingerprint, configPath, settings.McpApproval?.Token);
+                    return live.Start(LiveStartInfo(exe, workingDirectory, settings, configPath, readOnly: true), fingerprint,
+                        configPath, settings.McpApproval?.Token);
                 }
                 catch
                 {
@@ -317,13 +333,17 @@ public sealed class ClaudeWorker(
         WorkerSettings settings, CancellationToken cancellationToken)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var readOnly = settings.ChatMode || WorkerPrompts.IsReadOnly(prompt);
+        // Only a task takes corrections in its running process; a chat has none.
+        var steering = settings.ChatMode ? null : settings.Steering;
         // The arguments it would have without the session to resume: a reused process already holds that session.
-        var baseArgs = BuildArguments(options, workingDirectory, settings with { ResumeSession = null }, readOnly: true,
+        var baseArgs = BuildArguments(options, workingDirectory, settings with { ResumeSession = null }, readOnly,
             settings.McpServers is { Count: > 0 } ? "mcp" : null);
         var fingerprint = LiveFingerprint(exe, workingDirectory, baseArgs, settings);
         var process = live.Take(settings.ResumeSession, fingerprint);
         // The first message of a conversation may find the process warmed for it; a later one resumes a session.
-        if (process is null && string.IsNullOrWhiteSpace(settings.ResumeSession))
+        // A task never takes a process warmed for a chat.
+        if (process is null && settings.ChatMode && string.IsNullOrWhiteSpace(settings.ResumeSession))
             process = live.TakeWarm(settings.WarmKey, fingerprint);
         var reused = process is not null;
         if (process is null)
@@ -334,7 +354,7 @@ public sealed class ClaudeWorker(
                 configPath = Path.Combine(Path.GetTempPath(), $"capataz-mcp-{Guid.CreateVersion7():N}.json");
                 await File.WriteAllTextAsync(configPath, BuildMcpConfigJson(servers, settings.McpApproval), cancellationToken).ConfigureAwait(false);
             }
-            var psi = LiveStartInfo(exe, workingDirectory, settings, configPath);
+            var psi = LiveStartInfo(exe, workingDirectory, settings, configPath, readOnly);
             try
             {
                 process = live.Start(psi, fingerprint, configPath, settings.McpApproval?.Token);
@@ -359,36 +379,106 @@ public sealed class ClaudeWorker(
             return onProgress(line);
         });
         var healthy = false;
+        // Every turn of the run counts: a correction adds one. The CLI adds up the cost over the whole life of the process.
+        TokenUsage? tokens = null;
+        decimal? totalCost = null;
+        // The interrupt sent and not yet followed by the result of its turn, and the limit to accept it.
+        string? interrupt = null;
+        CancellationTokenSource? acceptance = null;
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(timeLimit);
-            var message = JsonSerializer.Serialize(new Dictionary<string, object>
-            {
-                ["type"] = "user",
-                ["message"] = new Dictionary<string, object> { ["role"] = "user", ["content"] = prompt },
-            });
             var ended = false;
+            // A correction was taken up and its turn has not answered yet.
+            var correcting = false;
+            // The correction cannot be applied in this process: the run returns and starts again with it.
+            var restart = false;
             try
             {
+                var message = UserMessage(settings.ChatMode ? prompt : WorkerPrompts.EnsureEditOnly(prompt));
                 if (!await process.WriteLineAsync(message, limit.Token).ConfigureAwait(false))
                     ended = true;
+                else
+                    steering?.Accept(SteerMethods.TurnInterrupt);
                 while (!ended)
                 {
-                    var line = await process.ReadLineAsync(limit.Token).ConfigureAwait(false);
+                    string? line;
+                    if (steering is not null && interrupt is null)
+                    {
+                        var (steered, next) = await ReadLineOrCorrectionAsync(process, steering, limit.Token).ConfigureAwait(false);
+                        if (steered)
+                        {
+                            interrupt = $"capataz-{Guid.CreateVersion7():N}";
+                            correcting = true;
+                            acceptance = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+                            acceptance.CancelAfter(InterruptLimit);
+                            if (!await process.WriteLineAsync(InterruptRequest(interrupt), acceptance.Token).ConfigureAwait(false))
+                                ended = true;
+                            continue;
+                        }
+                        line = next;
+                    }
+                    else
+                    {
+                        line = await process.ReadLineAsync(acceptance?.Token ?? limit.Token).ConfigureAwait(false);
+                    }
                     if (line is null) { ended = true; break; }
                     stdout.AppendLine(line);
                     ReportRateLimit(call, line);
                     await onProgress(new OutputLine(OutputStream.StdOut, line)).ConfigureAwait(false);
+                    if (acceptance is not null && interrupt is not null && InterruptAccepted(line, interrupt) is { } accepted)
+                    {
+                        if (!accepted) { restart = true; break; }
+                        acceptance.Dispose();
+                        acceptance = null;
+                        continue;
+                    }
                     // The keys of the line come in no fixed order: "type" is not always first.
-                    if (line.Contains("\"type\":\"result\"", StringComparison.Ordinal) && IsLine(line, "result"))
-                        break;
+                    if (!line.Contains("\"type\":\"result\"", StringComparison.Ordinal) || !IsLine(line, "result"))
+                        continue;
+                    var turn = Parse(line);
+                    if (turn.Tokens is { } used)
+                        tokens = tokens?.Add(used) ?? used;
+                    totalCost = turn.CostUsd ?? totalCost;
+                    if (interrupt is null)
+                    {
+                        correcting = false;
+                        if (steering is null || steering.TryFinish())
+                            break;
+                    }
+                    // The turn was interrupted, or a correction arrived as it ended: it goes as the next message.
+                    interrupt = null;
+                    acceptance?.Dispose();
+                    acceptance = null;
+                    var corrections = new List<string>();
+                    while (steering!.Corrections.TryRead(out var correction))
+                        corrections.Add(correction);
+                    correcting = true;
+                    var correctionMessage = UserMessage(WorkerSteering.CorrectionTurn(string.Join("\n", corrections), readOnly));
+                    if (!await process.WriteLineAsync(correctionMessage, limit.Token).ConfigureAwait(false))
+                        ended = true;
                 }
+            }
+            catch (OperationCanceledException) when (acceptance is { IsCancellationRequested: true } && !limit.IsCancellationRequested)
+            {
+                restart = true;
             }
             catch (OperationCanceledException)
             {
                 var cancelled = cancellationToken.IsCancellationRequested;
-                return new WorkerResult(-1, null, null, TimedOut: !cancelled, Cancelled: cancelled, stopwatch.Elapsed, Quota: call?.Delta);
+                return new WorkerResult(-1, tokens, null, TimedOut: !cancelled, Cancelled: cancelled, stopwatch.Elapsed, RunCost(process, totalCost),
+                    Quota: call?.Delta);
+            }
+
+            // A process that died takes no correction: one that waits, or was being applied, is not lost.
+            if (ended && steering is not null)
+                restart = correcting || !steering.TryFinish();
+            if (restart)
+            {
+                steering!.Restart();
+                return new WorkerResult(-1, tokens, null, TimedOut: false, Cancelled: true, stopwatch.Elapsed, RunCost(process, totalCost),
+                    Quota: call?.Delta);
             }
 
             string errText;
@@ -396,11 +486,12 @@ public sealed class ClaudeWorker(
             var output = stdout.ToString();
             var parsed = Parse(output, ended ? errText + "\n" + process.ErrorTail() : errText);
             var exitCode = parsed.IsError || ended ? 1 : 0;
-            // The CLI adds up the cost of the whole life of the process.
-            decimal? cost = parsed.CostUsd is { } total ? Math.Max(0, total - process.LastTotalCost) : null;
-            if (parsed.CostUsd is { } t) process.LastTotalCost = t;
+            var cost = RunCost(process, totalCost);
             var compacted = IsSessionCompacted(output);
             var resumed = !reused && !string.IsNullOrWhiteSpace(settings.ResumeSession);
+            var unusable = resumed && exitCode != 0 && IsSessionUnusable(output, errText);
+            var failure = unusable ? null : FailureOf(parsed);
+            if (failure is not null) exitCode = 1;
             healthy = exitCode == 0 && !compacted && process.IsAlive;
             if (healthy)
             {
@@ -408,16 +499,74 @@ public sealed class ClaudeWorker(
                 process.EndRun();
                 live.Park(parsed.SessionId, process, TimeSpan.FromSeconds(options.LiveIdleSeconds));
             }
-            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, stopwatch.Elapsed, cost,
-                StepLimitHit: parsed.BudgetHit, FailureReason: FailureOf(parsed), Quota: call?.Delta,
+            return new WorkerResult(exitCode, tokens, parsed.Message, false, false, stopwatch.Elapsed, cost,
+                StepLimitHit: parsed.BudgetHit, FailureReason: failure, Quota: call?.Delta,
                 SessionId: parsed.SessionId,
                 SessionCompacted: compacted,
-                SessionUnusable: resumed && exitCode != 0 && IsSessionUnusable(output, errText));
+                SessionUnusable: unusable);
         }
         finally
         {
+            acceptance?.Dispose();
             if (!healthy)
                 process.Dispose();
+        }
+    }
+
+    /// <summary>What the run cost: the total the CLI reported less what the process had cost before it.</summary>
+    private static decimal? RunCost(ClaudeLiveProcess process, decimal? totalCost)
+    {
+        if (totalCost is not { } total) return null;
+        var cost = Math.Max(0, total - process.LastTotalCost);
+        process.LastTotalCost = total;
+        return cost;
+    }
+
+    private static string UserMessage(string text) => JsonSerializer.Serialize(new Dictionary<string, object>
+    {
+        ["type"] = "user",
+        ["message"] = new Dictionary<string, object> { ["role"] = "user", ["content"] = text },
+    });
+
+    private static string InterruptRequest(string requestId) => JsonSerializer.Serialize(new Dictionary<string, object>
+    {
+        ["type"] = "control_request",
+        ["request_id"] = requestId,
+        ["request"] = new Dictionary<string, object> { ["subtype"] = "interrupt" },
+    });
+
+    /// <summary>Whether the CLI took the interrupt; null for a line that is not its answer.</summary>
+    private static bool? InterruptAccepted(string line, string requestId)
+    {
+        if (!line.Contains("control_response", StringComparison.Ordinal) || !IsLine(line, "control_response"))
+            return null;
+        using var doc = JsonDocument.Parse(line);
+        if (!doc.RootElement.TryGetProperty("response", out var response) || response.ValueKind != JsonValueKind.Object
+            || !response.TryGetProperty("request_id", out var id) || id.ValueKind != JsonValueKind.String || id.GetString() != requestId)
+            return null;
+        return response.TryGetProperty("subtype", out var subtype) && subtype.ValueKind == JsonValueKind.String
+            && subtype.GetString() == "success";
+    }
+
+    /// <summary>The next line of the process, or (true, null) when a correction arrived first. A line is never lost.</summary>
+    private static async Task<(bool Steered, string? Line)> ReadLineOrCorrectionAsync(
+        ClaudeLiveProcess process, WorkerSteering steering, CancellationToken ct)
+    {
+        if (steering.Corrections.TryPeek(out _))
+            return (true, null);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var read = process.ReadLineAsync(wait.Token).AsTask();
+        var correction = steering.Corrections.WaitToReadAsync(wait.Token).AsTask();
+        await Task.WhenAny(read, correction).ConfigureAwait(false);
+        await wait.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            // The line may have arrived meanwhile; a cancelled read keeps it for the next call.
+            return (false, await read.ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return (true, null);
         }
     }
 
@@ -427,12 +576,22 @@ public sealed class ClaudeWorker(
     /// <summary>Message of a run stopped by its per-run cost cap; <see cref="FailureClassifier"/> reads it as a step limit.</summary>
     public const string BudgetCapMessage = "claude per-run budget cap reached (--max-budget-usd)";
 
+    /// <summary>Longest message that can be only the CLI's notice to sign in, not an answer that quotes it.</summary>
+    private const int LoginNoticeMaxChars = 300;
+
     /// <summary>
-    /// The cause of a run the CLI refused before the agent started; null for any other end. Only an error counts: an
-    /// answer may quote the same words.
+    /// The cause of a run the CLI refused before the agent started; null for any other end. An answer may quote the same
+    /// words, so without an error it counts only when no token was used and the whole message is short.
     /// </summary>
-    public static string? FailureOf(ClaudeWorkerOutput output) =>
-        output.IsError && WorkerFailures.SaysLoginExpired(output.Message) ? WorkerFailures.ClaudeLoginExpired : null;
+    public static string? FailureOf(ClaudeWorkerOutput output)
+    {
+        if (!WorkerFailures.SaysLoginExpired(output.Message))
+            return null;
+        var notice = output.IsError
+            || (output.Message!.Length <= LoginNoticeMaxChars
+                && (output.Tokens is not { } tokens || tokens.InputTokens + tokens.OutputTokens == 0));
+        return notice ? WorkerFailures.ClaudeLoginExpired : null;
+    }
 
     /// <summary>Parses the result line of `claude -p --output-format stream-json` or the single JSON of `json`. Never throws.</summary>
     public static ClaudeWorkerOutput Parse(string output, string? stderr = null)

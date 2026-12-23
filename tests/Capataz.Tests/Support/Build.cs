@@ -435,12 +435,16 @@ internal static class Build
         IEventStore store,
         IOptions<CapatazOptions> options,
         IBudgetGuard? budget = null,
-        RateLimitTelemetry? telemetry = null) =>
+        RateLimitTelemetry? telemetry = null,
+        IWorkerHealth? health = null,
+        DataPaths? paths = null) =>
         new(
             store: store,
             options: options,
             budget: budget!,
-            telemetry: telemetry!);
+            telemetry: telemetry!,
+            health: health ?? WorkerHealthTracker(options),
+            paths: paths!);
 
     public static BanditAdvisor BanditAdvisor(
         IArmStatsSource source,
@@ -755,7 +759,8 @@ internal static class Build
         WorkerSteeringRegistry? steeringRegistry = null,
         ToolCallRecorder? recorder = null,
         JobMcp? jobMcp = null,
-        IWorkspaceStore? workspaces = null) =>
+        IWorkspaceStore? workspaces = null,
+        WorkerQuestionBroker? questions = null) =>
         new(
             store: store,
             hub: hub,
@@ -773,14 +778,16 @@ internal static class Build
             recorder: recorder!,
             jobMcp: jobMcp ?? JobMcp(store, options),
             approvals: new McpApprovalBroker(store, time),
-            workspaces: workspaces!);
+            workspaces: workspaces!,
+            questions: questions ?? new WorkerQuestionBroker(store, options ?? Options.Create(new CapatazOptions()), time));
 
     /// <summary>The tools of a job: without a workspace store and a catalog, enough for jobs whose kind lists no server.</summary>
     public static JobMcp JobMcp(
         IEventStore store, IOptions<CapatazOptions>? options = null, IWorkspaceStore? workspaces = null,
         IWorkerCatalog? catalog = null) =>
         new(store, options ?? Options.Create(new CapatazOptions()), workspaces!, catalog!,
-            new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)));
+            new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)),
+            new CapatazMcpCommand("capataz", ["mcp"]));
 
     public static TaskRunner TaskRunner(
         TaskQueue queue,

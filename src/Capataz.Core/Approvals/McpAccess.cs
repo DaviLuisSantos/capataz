@@ -6,6 +6,9 @@ namespace Capataz.Core.Approvals;
 /// <summary>Which MCP servers a worker may receive, and which of their tools run without asking the user.</summary>
 public static class McpAccess
 {
+    /// <summary>Name of the Capataz MCP server itself when a worker receives it.</summary>
+    public const string CapatazServer = "capataz";
+
     /// <summary>Name of the MCP server Capataz itself adds to a run; no configured server may use it.</summary>
     public const string ApprovalServer = "capataz_approval";
 

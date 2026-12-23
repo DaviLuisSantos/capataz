@@ -102,7 +102,7 @@ reaches a model, the server stops asking until the next restart. A failed read k
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
 | `GET` | `/ui/browse?path=` | Subfolders for the project picker: `{ "path", "parent", "isRepo", "entries": [{ "name", "path", "isRepo" }] }`; without `path`, the user folder and drives. `404` unknown folder, `403` if the request is not from loopback |
 | `GET` | `/ui/repos` | Git repositories next to the recent projects and in the usual places under the user folder (one level deep); `403` if the request is not from loopback |
-| `GET` | `/ui/workers` | Registered workers from `WorkerCatalog` ordered by `costRank`: `[{ name, description, billing, costRank, direct, needsPlan, answersInPlace }]` |
+| `GET` | `/ui/workers` | Registered workers from `WorkerCatalog` ordered by `costRank`: `[{ name, description, billing, costRank, direct, needsPlan, answersInPlace, healthy, circuitOpenUntil?, unhealthyReason? }]`; `unhealthyReason` only when not healthy (first line, at most 200 characters) |
 
 ### Projetos e sessões (Workspaces)
 

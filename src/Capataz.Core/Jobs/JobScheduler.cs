@@ -828,7 +828,7 @@ public sealed class JobScheduler(
 
         var autoWorkers = job.Decision?.AutoWorkers == true;
         var providerFailure = failure is not null && IsProviderFailure(failure);
-        var preferNonDirect = !job.Question && !job.SkipPlan;
+        var preferNonDirect = !job.Question && (!job.SkipPlan || job.Caller?.Plan is not null);
         var rank = new RankContext(
             DshPrice: _options.Lead.DshPrice, At: DateTimeOffset.UtcNow, Health: health, PreferNonDirect: preferNonDirect,
             PlanSkipSignals: _options.Lead.PlanSkipSignals,

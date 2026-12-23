@@ -23,7 +23,8 @@ public sealed record RepoConfig(
     string? Kind = null,
     string? Engine = null,
     IReadOnlyList<RepoOutput>? Outputs = null,
-    RepoNarration? Narration = null)
+    RepoNarration? Narration = null,
+    IReadOnlyList<string>? LinkDirectories = null)
 {
     public const string FileName = ".capataz.json";
 

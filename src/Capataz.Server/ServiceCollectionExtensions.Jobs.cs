@@ -52,6 +52,12 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<WorkerSteeringRegistry>();
         services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<McpApprovalBroker>();
+        services.AddSingleton<WorkerQuestionBroker>();
+        // The same executable that runs serve also runs mcp: only the last argument changes.
+        services.AddSingleton(_ => Client.ServerBootstrap.ServeCommand(
+            Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location) is { } serve
+                ? new CapatazMcpCommand(serve.Exe, [.. serve.Args.SkipLast(1), "mcp"])
+                : new CapatazMcpCommand("", []));
         services.AddSingleton<TaskService>();
         services.AddSingleton<CapatazInitializer>();
         services.AddSingleton(sp =>
@@ -284,7 +290,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<ArtifactExporter>();
         services.AddSingleton(sp => new AdvisorService(
             store: sp.GetRequiredService<IEventStore>(), options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
-            budget: sp.GetRequiredService<IBudgetGuard>(), telemetry: sp.GetRequiredService<RateLimitTelemetry>()));
+            budget: sp.GetRequiredService<IBudgetGuard>(), telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
+            health: sp.GetRequiredService<IWorkerHealth>(), paths: sp.GetRequiredService<DataPaths>()));
         services.AddSingleton<BranchMerger>();
         services.AddSingleton<JobMerger>();
         services.AddSingleton<JobBaseSyncer>();

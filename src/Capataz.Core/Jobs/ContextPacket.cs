@@ -109,7 +109,8 @@ public static class ContextPacket
             sb.Append(text);
     }
 
-    private static string Normalize(string? path)
+    /// <summary>A path as a repository writes it: forward slashes and no leading "./".</summary>
+    internal static string Normalize(string? path)
     {
         var p = (path ?? "").Trim().Replace('\\', '/');
         while (p.StartsWith("./", StringComparison.Ordinal)) p = p[2..];
@@ -117,7 +118,7 @@ public static class ContextPacket
     }
 
     /// <summary>A relative file path inside the repository; a colon would be a drive or git ref syntax.</summary>
-    private static bool IsSafe(string path) =>
+    internal static bool IsSafe(string path) =>
         path.Length > 0
         && path[0] != '/'
         && path[^1] != '/'

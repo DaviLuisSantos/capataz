@@ -8,6 +8,13 @@ public static class WorktreeSetup
 {
     public const int DefaultTimeoutSeconds = 120;
 
+    /// <summary>A task that declares one of these is going to change the packages: its folders are copies, not links.</summary>
+    private static readonly string[] PackageFiles =
+    [
+        "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock",
+        "bun.lock", "bun.lockb",
+    ];
+
     public sealed record Outcome(
         IReadOnlyList<string> CopiedFiles,
         string? Command,
@@ -16,6 +23,13 @@ public static class WorktreeSetup
         string? Error = null,
         IReadOnlyList<DirectoryCloneStats>? Directories = null);
 
+    /// <param name="linkDirectories">Folders whose packages may be linked; null = the repository's <c>.capataz.json</c>.</param>
+    /// <param name="link">
+    /// Only for the worktree of a task: <paramref name="linkDirectories"/> and the <c>node_modules</c> of
+    /// <paramref name="copyDirectories"/> (without a <paramref name="command"/>) may get junctions
+    /// (<see cref="DirectoryLinks"/>). Otherwise all are copied.
+    /// </param>
+    /// <param name="declaredFiles">The files the task says it changes.</param>
     public static async Task<Outcome> RunAsync(
         string repoRoot,
         string worktreePath,
@@ -24,7 +38,10 @@ public static class WorktreeSetup
         int? timeoutSeconds,
         TimeProvider? time = null,
         CancellationToken ct = default,
-        IReadOnlyList<string>? copyDirectories = null)
+        IReadOnlyList<string>? copyDirectories = null,
+        IReadOnlyList<string>? linkDirectories = null,
+        bool link = false,
+        IReadOnlyList<string>? declaredFiles = null)
     {
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
@@ -43,11 +60,18 @@ public static class WorktreeSetup
             }
         }
 
-        if (copyDirectories is { Count: > 0 })
+        linkDirectories ??= ConfiguredLinks(repoRoot);
+        string[] directories = [.. copyDirectories ?? [], .. linkDirectories];
+        if (directories.Length > 0)
         {
             try
             {
-                dirs = CopyDirectories(repoRoot, worktreePath, copyDirectories, clock);
+                // A setup command may write inside a package (npm rebuild): only the folders the repository asked to link are.
+                var automatic = string.IsNullOrWhiteSpace(command) ? copyDirectories ?? [] : [];
+                var linkable = link && !ChangesPackages(declaredFiles)
+                    ? await LinkableAsync(repoRoot, worktreePath, automatic, linkDirectories, ct).ConfigureAwait(false)
+                    : null;
+                dirs = CopyDirectories(repoRoot, worktreePath, directories, clock, linkable);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -89,11 +113,17 @@ public static class WorktreeSetup
     /// Carries existing relative directories (node_modules, bin, obj...) from the main checkout into the worktree,
     /// cloning copy-on-write where the filesystem allows and copying otherwise. Same path rules as <see cref="CopyFiles"/>.
     /// </summary>
+    /// <param name="linkable">Destinations (full paths) whose packages are linked instead, when that can be done.</param>
     public static IReadOnlyList<DirectoryCloneStats> CopyDirectories(
-        string repoRoot, string worktreePath, IReadOnlyList<string> directories, TimeProvider? time = null)
+        string repoRoot, string worktreePath, IReadOnlyList<string> directories, TimeProvider? time = null,
+        IReadOnlySet<string>? linkable = null)
     {
+        var clock = time ?? TimeProvider.System;
         var results = new List<DirectoryCloneStats>();
-        foreach (var (rel, src, dst) in ResolveDirectories(repoRoot, worktreePath, directories))
+        // The same folder twice would copy over the links of the first time.
+        var resolved = ResolveDirectories(repoRoot, worktreePath, directories)
+            .DistinctBy(d => Path.TrimEndingDirectorySeparator(d.Destination), PathComparer);
+        foreach (var (rel, src, dst) in resolved)
         {
             if (!Directory.Exists(src))
                 continue;
@@ -111,10 +141,66 @@ public static class WorktreeSetup
                     WorktreeManager.DeleteDirectoryAsync(dst).GetAwaiter().GetResult();
                 }
             }
+            var started = clock.GetTimestamp();
+            if (linkable?.Contains(Path.TrimEndingDirectorySeparator(dst)) == true
+                && DirectoryLinks.TryLinkPackages(src, dst, out var linked))
+            {
+                results.Add(new DirectoryCloneStats(rel, "link", 0, 0, 0, Elapsed(clock, started), Linked: linked));
+                continue;
+            }
             results.Add(CowCloner.CloneDirectory(src, dst, rel, time));
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// The destinations that may be linked: those of <paramref name="linkDirectories"/>, and the <c>node_modules</c> of
+    /// <paramref name="copyDirectories"/> where no copy-on-write clone is possible. Only folders git ignores: it goes through
+    /// a junction, and <c>add -A</c> would take the packages.
+    /// </summary>
+    private static async Task<IReadOnlySet<string>> LinkableAsync(
+        string repoRoot, string worktreePath, IReadOnlyList<string> copyDirectories, IReadOnlyList<string> linkDirectories,
+        CancellationToken ct)
+    {
+        var candidates = ResolveDirectories(repoRoot, worktreePath, linkDirectories)
+            .Concat(ResolveDirectories(repoRoot, worktreePath, copyDirectories).Where(d =>
+                string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(d.Destination)), "node_modules", StringComparison.OrdinalIgnoreCase)
+                && !CowCloner.CanTryClone(d.Source, d.Destination)));
+
+        var git = new GitClient();
+        var linkable = new HashSet<string>(PathComparer);
+        foreach (var (rel, src, dst) in candidates)
+        {
+            if (!Directory.Exists(src) || File.Exists(dst))
+                continue;
+            // A rule such as "node_modules/" only matches what is a folder on disk.
+            var missing = !Directory.Exists(dst);
+            if (missing)
+                Directory.CreateDirectory(dst);
+            var ignored = await git.RunAsync(worktreePath, ["check-ignore", "-q", "--", rel.TrimEnd('/')], ct).ConfigureAwait(false);
+            if (missing)
+                Directory.Delete(dst);
+            if (ignored.Success)
+                linkable.Add(Path.TrimEndingDirectorySeparator(dst));
+        }
+
+        return linkable;
+    }
+
+    private static bool ChangesPackages(IReadOnlyList<string>? files) =>
+        files?.Any(f => PackageFiles.Contains(Path.GetFileName(f.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase)) == true;
+
+    private static IReadOnlyList<string> ConfiguredLinks(string repoRoot)
+    {
+        try
+        {
+            return RepoConfig.Load(repoRoot)?.LinkDirectories ?? [];
+        }
+        catch (InvalidDataException)
+        {
+            return [];
+        }
     }
 
     /// <summary>The relative path, source and destination of each directory, refusing paths outside either root.</summary>
@@ -193,7 +279,11 @@ public static class WorktreeSetup
         config is not null
         && (config.CopyFiles is { Count: > 0 }
             || config.CopyDirectories is { Count: > 0 }
+            || config.LinkDirectories is { Count: > 0 }
             || !string.IsNullOrWhiteSpace(forVerify ? config.BeforeVerifyCommand : config.SetupCommand));
+
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private static string WithTrailingSeparator(string path) =>
         path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;

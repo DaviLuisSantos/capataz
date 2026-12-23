@@ -43,7 +43,32 @@ public class JobMcpTests
         var job = new JobCreated("C:/repo", "do", null, null, ["w"], "main", "abc", false,
             McpServers: ["assets", "mail", "not-in-kind", "not-configured"], Kind: kind);
         return await Build.JobMcp(new OneJobStore(job), Options.Create(options), catalog: new OneWorkerCatalog(support, network))
-            .ToolsAsync("job", "w", CancellationToken.None);
+            .ToolsAsync("job", "w", null, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(true, JobOrigin.Mcp)]
+    [InlineData(false, JobOrigin.Mcp)]
+    [InlineData(true, "cli")]
+    public async Task A_code_subtask_gets_the_capataz_server_only_when_turned_on_and_the_caller_is_an_ai_client(bool inject, string channel)
+    {
+        var options = new CapatazOptions();
+        options.WorkerQuestions.InjectCapatazMcp = inject;
+        var job = new JobCreated("C:/repo", "do", null, null, ["w"], "main", "abc", false, Origin: new JobOrigin(channel));
+
+        var tools = await Build.JobMcp(new OneJobStore(job), Options.Create(options), catalog: new OneWorkerCatalog(McpSupport.Gated, false))
+            .ToolsAsync("job", "w", "s1", CancellationToken.None);
+
+        Assert.Null(tools.Commands);
+        if (!inject || channel != JobOrigin.Mcp)
+        {
+            Assert.Empty(tools.Mcp.Servers);
+            return;
+        }
+        var server = Assert.Single(tools.Mcp.Servers);
+        Assert.Equal(("capataz", "stdio", true), (server.Name, server.Type, server.Trusted));
+        Assert.Equal(["mcp"], server.Args!);
+        Assert.Equal(("job", "s1"), (server.Env!["CAPATAZ_JOB_ID"], server.Env["CAPATAZ_SUBTASK_ID"]));
     }
 
     [Fact]

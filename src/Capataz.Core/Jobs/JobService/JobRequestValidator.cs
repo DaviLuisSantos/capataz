@@ -23,6 +23,12 @@ internal sealed class JobRequestValidator(
     IWorkspaceStore workspaces,
     IThreadMetadataStore threads)
 {
+    /// <summary>The acceptance of a subtask nobody wrote one for.</summary>
+    internal const string DefaultAcceptance = "The request is done and the build and tests pass.";
+
+    /// <summary>Stands for the worker a subtask of the caller does not name, until one is picked.</summary>
+    private const string PendingWorker = "auto";
+
     /// <summary>The checks that need no router, lead or network: the request, the continued job and the repository.</summary>
     internal async Task<ValidatedRequest> ValidateAsync(CreateJobRequest request, CancellationToken ct)
     {
@@ -162,6 +168,8 @@ internal sealed class JobRequestValidator(
         if (detaching && !isChat)
             Error("detachRepo", "Só uma conversa pode ficar sem pasta: detachRepo exige chat.");
 
+        ValidateCallerFields(request, isChat, Error);
+
         string? repoRoot = null;
         string? baseCommit = null;
         var fromCheckout = false;
@@ -265,6 +273,95 @@ internal sealed class JobRequestValidator(
             workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin,
             request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind, adoptFolder);
     }
+
+    /// <summary>
+    /// What the caller already decided: a plan takes the place of the lead, the loose fields only reach a run without one,
+    /// and every path they name stays inside the repository.
+    /// </summary>
+    private void ValidateCallerFields(CreateJobRequest request, bool isChat, Action<string, string> error)
+    {
+        var plan = request.Plan;
+        if (plan is not null)
+        {
+            if (request.PlanOnly == true)
+                error("plan", "A plan of the request cannot be plan-only.");
+            else if (request.Question == true)
+                error("plan", "A question cannot have a plan.");
+            else if (request.Race is > 1)
+                error("plan", "A race cannot be combined with a plan.");
+            else if (isChat)
+                error("plan", "A chat cannot have a plan.");
+            else if (request.SkipPlan == false)
+                error("plan", "A plan takes the place of the lead: it cannot be combined with skipPlan: false.");
+        }
+
+        (string Field, bool Sent)[] loose =
+        [
+            ("files", request.Files is { Count: > 0 }),
+            ("contextFiles", request.ContextFiles is { Count: > 0 }),
+            ("decisions", request.Decisions?.Any(d => !string.IsNullOrWhiteSpace(d)) == true),
+            ("acceptance", !string.IsNullOrWhiteSpace(request.Acceptance)),
+        ];
+        foreach (var (field, _) in loose.Where(f => f.Sent))
+        {
+            if (plan is not null)
+                error(field, $"With a plan, {field} goes in its subtasks.");
+            else if (request.SkipPlan != true)
+                error(field, $"{field} needs skipPlan: true.");
+        }
+
+        void Paths(string field, string owner, IReadOnlyList<string>? paths, bool folders)
+        {
+            foreach (var path in paths ?? [])
+            {
+                var normal = ContextPacket.Normalize(path);
+                if (!ContextPacket.IsSafe(folders ? normal.TrimEnd('/') : normal))
+                    error(field, $"{owner}'{path}' is not a relative path inside the repository.");
+            }
+        }
+
+        Paths("files", "", request.Files, folders: true);
+        Paths("contextFiles", "", request.ContextFiles, folders: false);
+        if (plan is null)
+            return;
+        var subtasks = (plan.Subtasks ?? []).Where(s => s is not null).ToList();
+        foreach (var s in subtasks)
+        {
+            Paths("plan", $"Subtask {s.Id}: ", s.Files, folders: true);
+            Paths("plan", $"Subtask {s.Id}: ", s.ContextFiles, folders: false);
+        }
+
+        // The structure of the plan is checked now, so that a broken one is refused instead of failing the job later.
+        var draft = PlanOf(plan, PendingWorker);
+        var workers = draft.Subtasks.Where(s => s is not null).Select(s => s.Worker).ToList();
+        if (PlanProblem(PlanValidator.Validate(draft, workers)) is { } problem)
+            error("plan", problem);
+        selection.ResolveWorkers([.. subtasks.Where(s => !string.IsNullOrWhiteSpace(s.Worker)).Select(s => s.Worker!)],
+            (_, message) => error("plan", message));
+    }
+
+    /// <summary>The caller's plan as the job keeps it; <paramref name="worker"/> takes the subtasks that name none.</summary>
+    internal static Plan PlanOf(CallerPlanRequest plan, string worker) => new(
+        [.. (plan.Subtasks ?? []).Select(s => s is null ? null! : new Subtask(
+            s.Id?.Trim() ?? "",
+            s.Title ?? "",
+            s.Description ?? "",
+            [.. (s.Files ?? []).Select(ContextPacket.Normalize)],
+            [.. (s.DependsOn ?? []).Select(d => d?.Trim() ?? "")],
+            string.IsNullOrWhiteSpace(s.Acceptance) ? DefaultAcceptance : s.Acceptance,
+            string.IsNullOrWhiteSpace(s.Worker) ? worker : s.Worker.Trim(),
+            s.VerifyAlone ?? true,
+            s.Decisions,
+            s.ContextFiles is null ? null : [.. s.ContextFiles.Select(ContextPacket.Normalize)]))],
+        plan.Summary,
+        plan.Atomic ?? false);
+
+    /// <summary>Why a plan of the caller cannot run as it was written; null when it can.</summary>
+    internal static string? PlanProblem(PlanValidationResult result) =>
+        !result.IsValid ? string.Join("; ", result.Errors)
+        : result.DroppedSubtasks.Count > 0
+            ? $"Read-only subtasks are not allowed in a plan: {string.Join(", ", result.DroppedSubtasks)}."
+            : null;
 
     /// <summary>
     /// The kind of the job: the request, else the thread, else the repository's <c>.capataz.json</c>, else code. A chat or

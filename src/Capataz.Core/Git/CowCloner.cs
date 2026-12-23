@@ -5,8 +5,9 @@ using Microsoft.Win32.SafeHandles;
 namespace Capataz.Core.Git;
 
 /// <summary>
-/// Result of carrying one directory into a worktree. Method is "clone", "copy" or "mixed". UnchangedFiles counts, among
-/// Files, the ones the worktree already had from an earlier run and that were left alone.
+/// Result of carrying one directory into a worktree. Method is "clone", "copy", "mixed" or "link". UnchangedFiles counts,
+/// among Files, the ones the worktree already had from an earlier run and that were left alone. Linked counts the packages
+/// reached through a junction instead of copied (<see cref="DirectoryLinks"/>).
 /// </summary>
 public sealed record DirectoryCloneStats(
     string Directory,
@@ -16,7 +17,8 @@ public sealed record DirectoryCloneStats(
     long Bytes,
     long DurationMs,
     int SkippedLinks = 0,
-    int UnchangedFiles = 0);
+    int UnchangedFiles = 0,
+    int Linked = 0);
 
 /// <summary>
 /// Copies a directory tree with copy-on-write cloning when the filesystem supports it (block clone on ReFS /
@@ -44,6 +46,11 @@ public static class CowCloner
         var root = new DirectoryInfo(source);
         if (IsLink(root))
             return new DirectoryCloneStats(label, "copy", 0, 0, 0, Elapsed(clock, started), 1);
+
+        // Never written through: a link here would take the copy into someone else's folder.
+        var existing = new DirectoryInfo(destination);
+        if (existing.Exists && IsLink(existing) && existing.LinkTarget is not null)
+            existing.Delete();
 
         var ctx = new Context(CanTryClone(source, destination), mirror);
         CloneTree(root, destination, ctx);
@@ -132,6 +139,8 @@ public static class CowCloner
             var target = Path.Combine(dst, entry.Name);
             if (entry is DirectoryInfo dir)
             {
+                if (existing?.GetValueOrDefault(entry.Name) is DirectoryInfo old && IsLink(old) && old.LinkTarget is not null)
+                    old.Delete();
                 CloneTree(dir, target, ctx);
                 continue;
             }
@@ -191,7 +200,11 @@ public static class CowCloner
             if (!IsLink(entry) && wanted.TryGetValue(name, out var original) && original is DirectoryInfo == entry is DirectoryInfo)
                 continue;
             if (entry is DirectoryInfo directory)
+            {
+                if (!IsLink(entry))
+                    DirectoryLinks.RemoveLinksUnder(directory.FullName);
                 directory.Delete(recursive: !IsLink(entry));
+            }
             else
                 entry.Delete();
             existing.Remove(name);
@@ -269,7 +282,7 @@ public static class CowCloner
             : 0;
     }
 
-    private static string? FileSystemName(string root)
+    internal static string? FileSystemName(string root)
     {
         var name = new StringBuilder(64);
         return WindowsNative.GetVolumeInformationW(root, null, 0, out _, out _, out _, name, name.Capacity)

@@ -74,6 +74,21 @@ public class NoChangesTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_run_that_failed_without_changes_fails_with_its_own_reason()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2,
+            new FakeWorkerOptions { Name = "fake-broke", MakeChanges = false, FailureReason = "the provider dropped the stream" });
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        await h.Scheduler.RunAsync(jobId, new Plan([S("A", "fake-broke")]), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var events = await h.SubtaskEventsAsync(jobId, "A");
+        Assert.Equal("the provider dropped the stream", events.First(e => e.Type == EventTypes.TaskFailed).GetPayload<TaskFailed>().Reason);
+    }
+
+    [Fact]
     public async Task A_denied_permission_fails_the_subtask_even_with_files_changed_and_is_repaired()
     {
         using var repo = await TempGitRepo.CreateAsync();

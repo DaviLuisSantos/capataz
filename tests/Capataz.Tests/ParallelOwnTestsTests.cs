@@ -48,6 +48,28 @@ public sealed class ParallelOwnTestsTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task Restored_tests_that_no_longer_compile_are_accepted_from_the_branch_with_a_warning()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        // Only the branch's version of the test "compiles"; the restored one gives the compiler's signature error.
+        var command = OperatingSystem.IsWindows()
+            ? "powershell -NoProfile -Command \"if ((Get-Content ExistingTests.cs) -match 'updated') { exit 0 } else { Write-Output 'ExistingTests.cs(1,1): error CS7036: missing argument'; exit 1 }\""
+            : "grep -q updated ExistingTests.cs || { echo 'ExistingTests.cs(1,1): error CS7036: missing argument'; exit 1; }";
+        await using var h = await CoreHarness.CreateAsync(
+            2, new FakeWorkerOptions { Name = "fake-edit", FileName = "ExistingTests.cs", Content = "updated\n" });
+        var (jobId, job) = await JobAsync(h, repo, command);
+
+        await h.CreateJobRunner(new FakeLead()).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+
+        var events = await h.Store.ReadJobAsync(jobId);
+        Assert.Equal(JobStatus.Completed, JobProjection.Fold(events, DateTimeOffset.UtcNow).Status);
+        var updated = Assert.Single(events, e => e.Type == JobEventTypes.TestsUpdated).GetPayload<TestsUpdated>();
+        Assert.Equal(["ExistingTests.cs"], updated.Files);
+        Assert.Empty(h.Repair.Calls);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_failing_main_verification_cancels_the_own_tests_and_goes_to_repair()
     {
         using var repo = await TempGitRepo.CreateAsync();

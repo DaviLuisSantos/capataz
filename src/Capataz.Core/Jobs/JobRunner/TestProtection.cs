@@ -58,6 +58,14 @@ internal sealed class TestProtection(
         }
     }
 
+    /// <summary>Records that the branch's version of the existing tests was accepted instead of the restored one.</summary>
+    internal async Task AcceptUpdatedTestsAsync(string jobId, string commit, IReadOnlyList<string> files)
+    {
+        var warning = "testes existentes não compilavam contra a assinatura nova; a versão da branch, que passou inteira, "
+            + $"foi aceita: {string.Join(", ", files)}";
+        await eventLog.AppendAsync(jobId, JobEventTypes.TestsUpdated, new TestsUpdated(commit, files, warning)).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The overlay that bringing the existing tests back to the base needs on <paramref name="commit"/>, or null (also when the
     /// inspection fails). Writes no event.

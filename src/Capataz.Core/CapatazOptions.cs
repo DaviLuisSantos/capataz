@@ -122,6 +122,9 @@ public sealed class CapatazOptions
 
     public AdvisorOptions Advisor { get; set; } = new();
 
+    /// <summary>Questions of running workers (see <see cref="WorkerQuestionOptions"/>).</summary>
+    public WorkerQuestionOptions WorkerQuestions { get; set; } = new();
+
     public AdmissionOptions Admission { get; set; } = new();
 
     public RepairOptions Repair { get; set; } = new();

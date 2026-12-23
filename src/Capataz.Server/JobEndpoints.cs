@@ -35,6 +35,8 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/subtasks/{subtaskId}/advice", AdviceAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/steer", SteerAsync);
         jobs.MapPost("/{id}/steer", SteerLatestAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/question", QuestionAsync);
+        jobs.MapPost("/{id}/questions/{questionId}/reply", Reply);
         app.MapPost("/chat/warmup", Warmup);
         return app;
     }
@@ -81,6 +83,47 @@ public static class JobEndpoints
             SteerStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
             _ => Results.Problem(statusCode: 409, title: "Subtask not running.", detail: r.Detail),
         };
+    }
+
+    /// <summary>The body of <c>POST /jobs/{id}/subtasks/{subtaskId}/question</c>.</summary>
+    public sealed record QuestionRequest(string? Question, IReadOnlyList<string>? Options = null);
+
+    /// <summary>The body of <c>POST /jobs/{id}/questions/{questionId}/reply</c>.</summary>
+    public sealed record ReplyRequest(string? Answer);
+
+    /// <summary>
+    /// A running worker asks whoever created the job and waits: 200 with answered, timedOut or noCaller; 400 for an empty
+    /// question; 404 for an unknown job or subtask; 409 when the job has finished or questions are turned off.
+    /// </summary>
+    private static async Task<IResult> QuestionAsync(
+        string id, string subtaskId, [FromBody] QuestionRequest? body, WorkerQuestionBroker broker, CancellationToken ct)
+    {
+        var r = await broker.AskAsync(id, subtaskId, body?.Question, body?.Options, ct);
+        return r.Status switch
+        {
+            WorkerQuestionStatus.Ok => Results.Ok(new { status = "answered", answer = r.Answer }),
+            WorkerQuestionStatus.TimedOut => Results.Ok(new { status = "timedOut", detail = r.Detail }),
+            WorkerQuestionStatus.NoCaller => Results.Ok(new { status = "noCaller", detail = r.Detail }),
+            WorkerQuestionStatus.Empty => Results.ValidationProblem(new Dictionary<string, string[]> { ["question"] = [r.Detail!] }),
+            WorkerQuestionStatus.JobNotFound => JobNotFound(id),
+            WorkerQuestionStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
+            WorkerQuestionStatus.Disabled => Results.Problem(statusCode: 409, title: "Questions turned off.", detail: r.Detail),
+            _ => Results.Problem(statusCode: 409, title: "Job finished.", detail: r.Detail),
+        };
+    }
+
+    /// <summary>The caller's answer to a pending question: 200; 400 when empty or too long; 409 when it no longer waits.</summary>
+    private static IResult Reply(string id, string questionId, [FromBody] ReplyRequest? body, WorkerQuestionBroker broker)
+    {
+        if (string.IsNullOrWhiteSpace(body?.Answer) || body.Answer.Length > WorkerQuestionBroker.MaxChars)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["answer"] = [$"An answer of at most {WorkerQuestionBroker.MaxChars} characters is required."],
+            });
+        return broker.Reply(id, questionId, body.Answer)
+            ? Results.Ok(new { questionId })
+            : Results.Problem(statusCode: 409, title: "Question not pending.",
+                detail: "This question was already answered or no longer waits.");
     }
 
     /// <summary>

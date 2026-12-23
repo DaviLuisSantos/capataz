@@ -7,10 +7,12 @@ using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
+using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Memory;
 using Capataz.Core.Stats;
+using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
 
 namespace Capataz.Cli;
@@ -38,13 +40,23 @@ public sealed record ArtifactInfo(
     string Id, string Name, string Role, string Mime, long Size, int Version, string? Stage = null, string? SubtaskId = null,
     IReadOnlyDictionary<string, string>? Meta = null);
 
+/// <summary>POST /jobs/{id}/subtasks/{subtaskId}/question: answered, timedOut or noCaller.</summary>
+public sealed record QuestionReply(string Status, string? Answer = null, string? Detail = null);
+
+/// <summary>GET /jobs/{id}/activity: the latest tool calls of a job.</summary>
+public sealed record JobActivity(bool Truncated, bool Approximate, long LastSeq, IReadOnlyList<ToolCall> Items);
+
 /// <summary>Minimal typed HTTP client for the Capataz API.</summary>
 public sealed class CapatazClient : IDisposable
 {
     public const string DefaultUrl = "http://127.0.0.1:5317";
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>A sync merges, verifies and may repair: far longer than an ordinary call.</summary>
+    private static readonly TimeSpan SyncTimeout = TimeSpan.FromSeconds(300);
     /// <summary>The server gives the remote 5 s; the warning is not worth waiting much longer than that.</summary>
     private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(8);
+    /// <summary>A question waits for the caller of the job: the server ends the wait before this does.</summary>
+    private static readonly TimeSpan QuestionTimeout = TimeSpan.FromMinutes(10.5);
 
     private readonly HttpClient _http;
 
@@ -228,12 +240,19 @@ public sealed class CapatazClient : IDisposable
     /// Waits for the job to reach a terminal state (following its SSE stream, reconnecting when it drops) or for
     /// <paramref name="timeout"/> to pass; returns the job as it is then (<c>IsTerminal</c> tells which).
     /// </summary>
-    public async Task<JobState> WaitJobAsync(string jobId, TimeSpan timeout, CancellationToken ct)
+    /// <param name="stopWhen">
+    /// Also ends the wait: asked about the job as it is at the start and again when it asks for an approval or an answer.
+    /// </param>
+    /// <param name="onEvent">Receives the frames of what happens during the wait; earlier history is not repeated.</param>
+    public async Task<JobState> WaitJobAsync(
+        string jobId, TimeSpan timeout, CancellationToken ct, Func<JobState, bool>? stopWhen = null, Func<SseFrame, Task>? onEvent = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         var state = await GetJobAsync(jobId, ct).ConfigureAwait(false);
-        long last = 0;
-        while (!state.IsTerminal)
+        // Followed from here on: what happened before the wait is already in the state.
+        var last = state.LastEventId;
+        bool Done(JobState job) => job.IsTerminal || stopWhen?.Invoke(job) == true;
+        while (!Done(state))
         {
             var remaining = deadline - DateTime.UtcNow;
             if (remaining <= TimeSpan.Zero)
@@ -241,13 +260,29 @@ public sealed class CapatazClient : IDisposable
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(remaining);
+            JobState? woken = null;
             try
             {
-                await StreamAsync($"jobs/{Uri.EscapeDataString(jobId)}/events", last, frame =>
+                await StreamAsync($"jobs/{Uri.EscapeDataString(jobId)}/events", last, async frame =>
                 {
-                    if (long.TryParse(frame.Id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) && n > last)
+                    if (long.TryParse(frame.Id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n))
+                    {
+                        if (n <= last)
+                            return;
                         last = n;
-                    return Task.CompletedTask;
+                    }
+                    if (onEvent is not null)
+                        await onEvent(frame).ConfigureAwait(false);
+                    if (woken is null && stopWhen is not null
+                        && frame.Event is JobEventTypes.ApprovalRequested or JobEventTypes.WorkerQuestionAsked)
+                    {
+                        var current = await GetJobAsync(jobId, cts.Token).ConfigureAwait(false);
+                        if (stopWhen(current))
+                        {
+                            woken = current;
+                            await cts.CancelAsync().ConfigureAwait(false);
+                        }
+                    }
                 }, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -259,8 +294,10 @@ public sealed class CapatazClient : IDisposable
                 // The stream is not there yet (job still preparing) or dropped: try again below.
             }
 
+            if (woken is not null)
+                return woken;
             state = await GetJobAsync(jobId, ct).ConfigureAwait(false);
-            if (state.IsTerminal)
+            if (Done(state))
                 break;
             var pause = deadline - DateTime.UtcNow;
             if (pause > TimeSpan.Zero)
@@ -294,8 +331,23 @@ public sealed class CapatazClient : IDisposable
                 : $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/steer",
             new { text }, ct);
 
+    /// <summary>A worker asks whoever created its job; answers only when the server has the answer or gives up.</summary>
+    public Task<QuestionReply> AskCallerAsync(
+        string jobId, string subtaskId, string question, IReadOnlyList<string>? options, CancellationToken ct) =>
+        SendAsync<QuestionReply>(HttpMethod.Post,
+            $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/question",
+            new { question, options }, ct, QuestionTimeout);
+
+    /// <summary>POST /jobs/{id}/questions/{questionId}/reply: the caller's answer to a pending question.</summary>
+    public Task ReplyQuestionAsync(string jobId, string questionId, string answer, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            $"jobs/{Uri.EscapeDataString(jobId)}/questions/{Uri.EscapeDataString(questionId)}/reply", new { answer }, ct);
+
     public Task<string> GetJobDiffAsync(string id, CancellationToken ct) =>
         SendTextAsync(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/diff", null, ct);
+
+    public Task<JobActivity> GetJobActivityAsync(string id, CancellationToken ct) =>
+        SendAsync<JobActivity>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}/activity", null, ct);
 
     public Task<IReadOnlyList<ArtifactInfo>> ListArtifactsAsync(string jobId, CancellationToken ct) =>
         SendAsync<IReadOnlyList<ArtifactInfo>>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(jobId)}/artifacts", null, ct);
@@ -356,12 +408,12 @@ public sealed class CapatazClient : IDisposable
 
     /// <summary>
     /// POST /jobs/{id}/sync-base?wait=true: merges repository HEAD into the job's integration branch and re-verifies,
-    /// answering only when it is done (without <c>wait</c> the server answers 202 at once).
+    /// answering only when it is done (without <c>wait</c> the server answers 202 at once). Waits 300 s by default.
     /// </summary>
-    public async Task<JobBaseSyncResult> SyncBaseAsync(string id, CancellationToken ct)
+    public async Task<JobBaseSyncResult> SyncBaseAsync(string id, CancellationToken ct, TimeSpan? timeout = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(CallTimeout);
+        cts.CancelAfter(timeout ?? SyncTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/sync-base?wait=true");
         using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
@@ -574,10 +626,10 @@ public sealed class CapatazClient : IDisposable
         }
     }
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct)
+    private async Task<T> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct, TimeSpan? timeout = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(CallTimeout);
+        cts.CancelAfter(timeout ?? CallTimeout);
         using var request = new HttpRequestMessage(method, url);
         if (body is not null)
             request.Content = JsonContent.Create(body, body.GetType(), options: CapatazJson.Options);

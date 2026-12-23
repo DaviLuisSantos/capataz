@@ -105,9 +105,17 @@ public sealed record JobState
     public string? AnswerSessionId { get; init; }
     public string? AnswerResumedFrom { get; init; }
 
-    /// <summary>First subtask warning of a completed job.</summary>
+    /// <summary>Questions of workers that wait for an answer; always empty once the job ended.</summary>
+    public IReadOnlyList<WorkerQuestionAsked> PendingQuestions { get; init; } = [];
+    public bool WaitingInput => PendingQuestions.Count > 0;
+    /// <summary>What the integration warned about (tests.updated); null when nothing.</summary>
+    public string? IntegrationWarning { get; init; }
+    /// <summary>What the caller of the job already decided.</summary>
+    public CallerSpec? Caller { get; init; }
+
+    /// <summary>First subtask warning of a completed job, or else the warning of its integration.</summary>
     public string? Warning => Status == JobStatus.Completed
-        ? Subtasks.Select(s => s.Warning).FirstOrDefault(w => w is not null) : null;
+        ? Subtasks.Select(s => s.Warning).FirstOrDefault(w => w is not null) ?? IntegrationWarning : null;
 
     public required IReadOnlyList<string> AllowedWorkers { get; init; }
     public required string BaseRef { get; init; }
@@ -278,6 +286,8 @@ public static class JobProjection
         JobSynced? lastSync = null;
         string? reviewSkipped = null;
         var approvals = new List<ApprovalRequested>();
+        var questions = new List<WorkerQuestionAsked>();
+        string? integrationWarning = null;
         var artifacts = new List<ArtifactStored>();
         var checks = new List<CheckFinished>();
         VisualFinished? visual = null;
@@ -353,6 +363,25 @@ public static class JobProjection
             {
                 var decided = e.GetPayload<ApprovalDecided>();
                 approvals.RemoveAll(a => a.ApprovalId == decided.ApprovalId);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.WorkerQuestionAsked)
+            {
+                questions.Add(e.GetPayload<WorkerQuestionAsked>());
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.WorkerQuestionAnswered)
+            {
+                var answered = e.GetPayload<WorkerQuestionAnswered>();
+                questions.RemoveAll(q => q.QuestionId == answered.QuestionId);
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.TestsUpdated)
+            {
+                integrationWarning = e.GetPayload<TestsUpdated>().Warning;
                 continue;
             }
 
@@ -436,6 +465,8 @@ public static class JobProjection
             if (e.Type == JobEventTypes.JobResumed)
             {
                 approvals.Clear();
+                questions.Clear();
+                integrationWarning = null;
                 // Back to running: only what already succeeded stays; the rest starts over.
                 terminal = false;
                 terminalAt = null;
@@ -701,6 +732,9 @@ public static class JobProjection
             VoiceNotMade = !spoke && status == JobStatus.Completed && !created.Question && !noChanges && NarrationRequest.Asked(created.Kind, created.Prompt),
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
+            PendingQuestions = terminal ? [] : questions,
+            IntegrationWarning = integrationWarning,
+            Caller = created.Caller,
             GitSync = created.GitSync,
             Origin = created.Origin,
             Answer = created.Question || noChanges ? AnswerPaths.InRepo(answer, worktrees, created.RepoPath) : null,

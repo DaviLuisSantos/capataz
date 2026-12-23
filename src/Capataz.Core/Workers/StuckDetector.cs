@@ -139,6 +139,13 @@ public sealed partial class StuckDetector
         return null;
     }
 
+    /// <summary>Counts as progress without any output: a run that waits for an answer is silent, not stuck.</summary>
+    public void Touch()
+    {
+        lock (_gate)
+            _lastProgressAt = _time.GetUtcNow();
+    }
+
     /// <summary>Checks whether idle timeout elapsed without progress. Returns trigger reason if tripped.</summary>
     public string? CheckIdle(DateTimeOffset? now = null)
     {

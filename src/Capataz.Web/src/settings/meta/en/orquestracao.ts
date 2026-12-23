@@ -4,6 +4,7 @@ const EXPLORE = 'Exploration and research';
 const REUSE = 'Plan reuse';
 const CRITIC = 'Critic';
 const ADVISOR = 'Advisor';
+const QUESTIONS = 'Worker questions';
 const SCOUT = 'Scout';
 const REPRO = 'Reproduction test';
 const RACE = 'Race';
@@ -94,6 +95,9 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Kinds.General.McpServers': { group: KINDS, label: 'MCP servers in general jobs', description: 'Servers the worker may use, among those the project already uses; when empty, none.' },
 
   // Advisor
+  'WorkerQuestions.Enabled': { group: QUESTIONS, label: 'Allow worker questions', description: 'The worker may ask whoever created the job while it works.' },
+  'WorkerQuestions.TimeoutSeconds': { group: QUESTIONS, label: 'Time to answer', description: 'With no answer in this time, the worker goes on by itself.' },
+  'WorkerQuestions.InjectCapatazMcp': { group: QUESTIONS, label: 'Give the worker the Capataz MCP', description: 'Gives the worker the Capataz MCP server, through which it asks.' },
   'Advisor.Enabled': { group: ADVISOR, label: 'Allow consulting the Advisor', description: 'The Advisor is a stronger model that the worker can consult, on demand, when in doubt.' },
   'Advisor.Model': { group: ADVISOR, label: 'Advisor model', description: "Model that answers the workers' questions." },
   'Advisor.Executable': { group: ADVISOR, label: 'Advisor executable', description: 'Command used to call Claude for Advisor consultations.' },

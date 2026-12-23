@@ -103,6 +103,26 @@ public class StuckDetectorTests
         Assert.Contains("repeated output/error", reason);
     }
 
+    private sealed class MovingTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void Touch_restarts_the_idle_count()
+    {
+        var time = new MovingTime();
+        var detector = new StuckDetector(new StuckDetectionOptions { MaxIdleSeconds = 60 }, time);
+
+        time.Now += TimeSpan.FromSeconds(100);
+        detector.Touch();
+        Assert.Null(detector.CheckIdle());
+
+        time.Now += TimeSpan.FromSeconds(61);
+        Assert.NotNull(detector.CheckIdle());
+    }
+
     [Fact]
     public void Disabled_detector_never_triggers()
     {

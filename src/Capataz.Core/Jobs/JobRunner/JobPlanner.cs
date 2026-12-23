@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Kinds;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
@@ -18,6 +19,9 @@ internal sealed class JobPlanner(
 {
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
+
+    /// <summary>How many of the paths a request cites are looked up in the base commit.</summary>
+    private const int MaxCitedFiles = 50;
 
     /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
     /// <param name="early">
@@ -48,6 +52,10 @@ internal sealed class JobPlanner(
         // A race does not ask the lead: every contestant gets the whole request.
         if (job.Race is > 1)
             return await RaceAsync(jobId, job).ConfigureAwait(false);
+
+        // The caller wrote the plan: neither the lead nor an earlier plan is asked.
+        if (job.Caller?.Plan is { } theirs)
+            return await CallerPlanAsync(jobId, job, theirs).ConfigureAwait(false);
 
         if (job.SkipPlan)
         {
@@ -178,10 +186,29 @@ internal sealed class JobPlanner(
                 await selector.RejectAsync(jobId, job, active, failedLeads, rejected, ct).ConfigureAwait(false);
         }
 
-        var reason = previousError ?? "no valid plan";
+        await RejectPlanAsync(jobId, previousError ?? "no valid plan", attempts).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task RejectPlanAsync(string jobId, string reason, IReadOnlyList<LeadUsage> attempts)
+    {
         await eventLog.AppendAsync(jobId, JobEventTypes.PlanRejected, new PlanRejected(reason, attempts)).ConfigureAwait(false);
         await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"plan rejected: {reason}", [], null, null, FailureCategoryClassifier.Classify($"plan rejected: {reason}"))).ConfigureAwait(false);
-        return null;
+    }
+
+    /// <summary>The caller's plan, validated as the lead's is: the validator only adds the order of shared files.</summary>
+    private async Task<Plan?> CallerPlanAsync(string jobId, JobCreated job, Plan theirs)
+    {
+        var validation = PlanValidator.Validate(theirs, job.AllowedWorkers, kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null));
+        if (JobRequestValidator.PlanProblem(validation) is { } problem)
+        {
+            await RejectPlanAsync(jobId, problem, []).ConfigureAwait(false);
+            return null;
+        }
+        var plan = validation.Plan!;
+        await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
+            new PlanCreated(0, plan, validation.AddedDependencies, [], Source: "caller")).ConfigureAwait(false);
+        return plan;
     }
 
     private async Task<Plan> RaceAsync(string jobId, JobCreated job)
@@ -214,13 +241,50 @@ internal sealed class JobPlanner(
         return cited is null ? block : $"{cited}\n\n{block}";
     }
 
-    /// <summary>Without a lead to name them, the files the worker should read come from a search of the repository.</summary>
+    /// <summary>
+    /// Without a lead to name them, the files the worker should read: those the caller named, then those the request cites,
+    /// then those a search of the repository finds. Only files of the base commit, which the checkout may differ from.
+    /// </summary>
     private async Task<IReadOnlyList<string>?> ContextFilesAsync(JobCreated job, CancellationToken ct)
     {
         if (job.Question || !options.Value.ContextPacket.Enabled)
             return null;
-        var files = await LexicalPrefetch.RankAsync(job.RepoPath, job.Prompt, MaxLikelyFiles, ct).ConfigureAwait(false);
+        var likely = await LexicalPrefetch.RankAsync(job.RepoPath, job.Prompt, MaxLikelyFiles, ct).ConfigureAwait(false);
+        var candidates = (job.Caller?.ContextFiles ?? [])
+            .Concat(ReferencedFilesReader.ExtractPaths(job.Prompt, job.RepoPath).Take(MaxCitedFiles))
+            .Concat(likely)
+            .Where(ContextPacket.IsSafe)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var files = await FilesAtAsync(job.RepoPath, job.BaseCommit, candidates, ct).ConfigureAwait(false);
         return files.Count > 0 ? files : null;
+    }
+
+    /// <summary>Those of <paramref name="paths"/> that are files at <paramref name="commit"/>, in the same order.</summary>
+    private static async Task<IReadOnlyList<string>> FilesAtAsync(
+        string repoPath, string commit, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0)
+            return [];
+        try
+        {
+            var result = await new GitClient().RunAsync(repoPath, ["ls-tree", "-z", "--full-tree", commit, "--", .. paths], ct)
+                .ConfigureAwait(false);
+            if (!result.Success)
+                return [];
+            // Each entry is "<mode> <type> <hash>\t<path>".
+            var files = result.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(entry => entry.Split('\t', 2))
+                .Where(entry => entry.Length == 2 && entry[0].Contains(" blob ", StringComparison.Ordinal))
+                .Select(entry => entry[1])
+                .ToHashSet(StringComparer.Ordinal);
+            return [.. paths.Where(files.Contains)];
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // These files are only a hint: they never fail the job.
+            return [];
+        }
     }
 
     /// <summary>The single-subtask plan used when the user skips the lead.</summary>
@@ -228,9 +292,11 @@ internal sealed class JobPlanner(
     {
         var line = string.Join(' ', job.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var title = line.Length <= 80 ? line : line[..77].TrimEnd() + "...";
+        var caller = job.Caller;
         return new Plan([
-            new Subtask("main", title, job.Prompt, [], [],
-                "The request is done and the build and tests pass.", job.AllowedWorkers[0], ContextFiles: contextFiles),
+            new Subtask("main", title, job.Prompt, caller?.Files ?? [], [],
+                caller?.Acceptance ?? JobRequestValidator.DefaultAcceptance, job.AllowedWorkers[0],
+                Decisions: caller?.Decisions, ContextFiles: contextFiles ?? caller?.ContextFiles),
         ]);
     }
 }

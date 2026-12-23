@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Cli;
 using Capataz.Core;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 
 namespace Capataz.Tests;
@@ -39,6 +40,21 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void A_pending_question_is_shown_with_how_to_answer_it()
+    {
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with
+        {
+            PendingQuestions = [new WorkerQuestionAsked("q1", "s1", "Which port?")],
+        };
+
+        var view = JsonSerializer.SerializeToElement(McpJobView.Waited(job, null), CapatazJson.Options);
+
+        Assert.True(view.GetProperty("waitingInput").GetBoolean());
+        Assert.Equal("q1", view.GetProperty("pendingQuestions")[0].GetProperty("questionId").GetString());
+        Assert.Contains("capataz_reply_question", view.GetProperty("nextStep").GetString());
+    }
+
+    [Fact]
     public void Only_code_is_said_to_lack_a_test_command()
     {
         var running = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with { Kind = "motion" };
@@ -59,8 +75,14 @@ public sealed class McpToolContractTests
         var misspelled = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false, testComand = "dotnet test" });
         var wrongType = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p", question = false, skipPlan = "true" });
         var missing = await CallAsync(server, "capataz_create_job", new { repoPath = "r", prompt = "p" });
+        var nested = await CallAsync(server, "capataz_create_job", new
+        {
+            repoPath = "r", prompt = "p", question = false,
+            plan = new { subtasks = new[] { new { id = "T1", title = "t", description = "d", dependOn = new[] { "T0" } } } },
+        });
 
-        Assert.All([misspelled, wrongType, missing], r => Assert.True(r.GetProperty("isError").GetBoolean()));
+        Assert.Contains("Unknown argument 'plan.subtasks[0].dependOn'", TextOf(nested));
+        Assert.All([misspelled, wrongType, missing, nested], r => Assert.True(r.GetProperty("isError").GetBoolean()));
         Assert.Contains("Unknown argument 'testComand'", TextOf(misspelled));
         Assert.Contains("'skipPlan' must be of type boolean", TextOf(wrongType));
         Assert.Contains("Missing required argument 'question'", TextOf(missing));
@@ -76,9 +98,19 @@ public sealed class McpToolContractTests
 
         Assert.Equal("2025-06-18", init.GetProperty("protocolVersion").GetString());
         Assert.Contains("testCommand", init.GetProperty("instructions").GetString());
+        static void Described(JsonElement schema, string path)
+        {
+            foreach (var property in schema.GetProperty("properties").EnumerateObject())
+            {
+                Assert.True(property.Value.TryGetProperty("description", out _), $"{path}.{property.Name}");
+                if (property.Value.TryGetProperty("properties", out _))
+                    Described(property.Value, $"{path}.{property.Name}");
+                else if (property.Value.TryGetProperty("items", out var items) && items.TryGetProperty("properties", out _))
+                    Described(items, $"{path}.{property.Name}");
+            }
+        }
         foreach (var tool in tools)
-            foreach (var property in tool.GetProperty("inputSchema").GetProperty("properties").EnumerateObject())
-                Assert.True(property.Value.TryGetProperty("description", out _), $"{McpTools.NameOf(tool)}.{property.Name}");
+            Described(tool.GetProperty("inputSchema"), McpTools.NameOf(tool));
         bool Hint(string name, string hint) =>
             tools.Single(t => McpTools.NameOf(t) == name).GetProperty("annotations").GetProperty(hint).GetBoolean();
         var create = tools.Single(t => McpTools.NameOf(t) == "capataz_create_job").GetProperty("inputSchema").GetProperty("properties");

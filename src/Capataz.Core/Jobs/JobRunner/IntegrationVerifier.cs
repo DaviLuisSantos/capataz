@@ -55,6 +55,29 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
                 verifyCommand = focusedCommand;
             }
         }
+        // Restored tests that no longer compile against a new signature: the branch's version stands, if it passes in full.
+        if (tamper is null && overlay is not null && ownRun is not null && !ct.IsCancellationRequested
+            && verification is { Passed: false, Cancelled: false, TimedOut: false, InstallFailed: false }
+            && TestGuard.IsOverlayCompileMismatch(verification.OutputTail, overlay.RestorePaths))
+        {
+            var (own, startedCommand) = await ownRun.Result.ConfigureAwait(false);
+            await ownRun.DiscardAsync().ConfigureAwait(false);
+            ownRun = null;
+            if (own.Passed && !own.Cancelled && !ct.IsCancellationRequested)
+            {
+                await verifier.AppendVerificationAsync(jobId, commit, startedCommand, own).ConfigureAwait(false);
+                // A filtered run does not vouch for the branch: the whole command, with no base commit to narrow it.
+                if (startedCommand != testCommand)
+                    own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, testCommand, ct).ConfigureAwait(false);
+                if (own.Passed && !own.Cancelled && !ct.IsCancellationRequested)
+                {
+                    await protection.AcceptUpdatedTestsAsync(jobId, commit, overlay.RestorePaths).ConfigureAwait(false);
+                    return commit;
+                }
+            }
+            if (own.Cancelled)
+                verification = own;
+        }
         // Only a passing main verification keeps the own-tests run; otherwise its result is discarded.
         if (ownRun is not null && verification is not { Passed: true })
         {
@@ -191,6 +214,15 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             if (tamper is not null)
                 return new VerificationResult(false, 1, false, false, TimeSpan.Zero, [tamper]);
             result = await verifier.VerifyAsync(jobId, job.RepoPath, commit, job.TestCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+            // The same rule as the first verification: a new signature the restored tests cannot compile against.
+            if (overlay is not null && result is { Passed: false, Cancelled: false, TimedOut: false, InstallFailed: false }
+                && TestGuard.IsOverlayCompileMismatch(result.OutputTail, overlay.RestorePaths))
+            {
+                var own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, job.TestCommand, ct).ConfigureAwait(false);
+                if (own.Passed && !own.Cancelled)
+                    await protection.AcceptUpdatedTestsAsync(jobId, commit, overlay.RestorePaths).ConfigureAwait(false);
+                return own;
+            }
         }
 
         // Whatever passed with restored tests must also hold with the branch's own tests.

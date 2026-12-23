@@ -17,13 +17,15 @@ public static class McpTools
 
         When to use it: self-contained changes you can specify precisely, especially several independent ones in parallel, or questions about a repository. For an edit of a few lines, do it yourself: writing the request and reviewing the diff costs more.
 
-        Flow: capataz_create_job -> capataz_wait_job -> capataz_diff_job -> capataz_merge_job (or capataz_discard_job). Follow nextStep in each answer. For several independent changes: capataz_create_batch -> capataz_wait_all.
+        Flow: capataz_create_job -> capataz_wait_job -> capataz_diff_job -> capataz_merge_job (or capataz_discard_job). Follow nextStep in each answer. capataz_wait_job returns as soon as the job ends or asks for something, with the diff stat of a finished one. For several independent changes: capataz_create_batch -> capataz_wait_all.
 
-        - When you already read the code and wrote a specification that names the files, pass skipPlan: true and leave review out (it is off by default).
+        - When you already read the code, pass skipPlan: true with files, contextFiles, decisions and acceptance, and leave review out (it is off by default). For several parts, write plan: it replaces the lead, and those four fields then go inside its subtasks.
+        - While a job runs, capataz_job_activity shows what its workers are doing and capataz_steer_job corrects them. The files a job delivers: capataz_job_artifacts.
+        - A worker may ask you a question (capataz_wait_job returns with pendingQuestions): answer with capataz_reply_question and wait again. A worker asks with capataz_ask_caller.
         - Read a result in two steps: the stat first (from capataz_wait_all, or capataz_diff_job with stat: true), then the diff of only the files the stat does not explain (capataz_diff_job with files).
         - Always pass testCommand for a change to code. Without it nothing is tested and the job still ends "completed", with unverified: true. The other kinds (motion, document, general) have checks of their own.
         - The worker does not see this conversation: name the files, the expected result and what must not change.
-        - The worker starts from a commit (baseRef, default HEAD): uncommitted changes are not included.
+        - The worker starts from a commit (baseRef, default HEAD): uncommitted changes are not included unless you pass includeUncommitted: true.
         - question is required: false for a change, true for a read-only question.
         - Jobs that touch the same files conflict when merged: run those one after the other, with continuesFrom.
         - If capataz_create_job fails without saying why, call it again with the same arguments: a job that already exists is returned (duplicate: true), not created twice.
@@ -35,6 +37,45 @@ public static class McpTools
     private static readonly object JobId = Text("Id of the job, as returned by capataz_create_job or capataz_list_jobs.");
     private static readonly object WorkspaceId = Text("Id of the workspace, from capataz_list_workspaces.");
     private static readonly object Full = Flag("Return the whole state (prompt, plan, routing, tokens) instead of the summary. Several times larger; default false.");
+
+    /// <summary>What the fields that only a run without a plan takes have in common.</summary>
+    private const string NeedsSkipPlan = " Needs skipPlan: true; refused with plan, where it goes inside the subtasks.";
+
+    private static readonly object PlanSchema = new
+    {
+        type = "object",
+        description = "Your own plan, run instead of the lead's. The top-level files, contextFiles, decisions and acceptance are refused with it: "
+            + "put them in its subtasks. Not with planOnly, question, race or skipPlan: false.",
+        properties = new Dictionary<string, object>
+        {
+            ["subtasks"] = new
+            {
+                type = "array",
+                description = "The subtasks; one worker does each.",
+                items = new
+                {
+                    type = "object",
+                    properties = new Dictionary<string, object>
+                    {
+                        ["id"] = Text("Short unique id, e.g. \"T1\"."),
+                        ["title"] = Text("Short title of the change."),
+                        ["description"] = Text("What this subtask changes. Its worker does not see your conversation."),
+                        ["files"] = TextList("Files or folders it changes, relative to the repository. Subtasks that share one run one after the other."),
+                        ["dependsOn"] = TextList("Ids of the subtasks that must finish first."),
+                        ["acceptance"] = Text("How to check that it works; not a repeat of the description."),
+                        ["worker"] = Text("Name from capataz_workers. Omit to let the router choose."),
+                        ["verifyAlone"] = Flag("Run the tests on this subtask by itself (default true); false when it only passes together with others."),
+                        ["decisions"] = TextList("Decisions already taken that this subtask must follow."),
+                        ["contextFiles"] = TextList("Files its worker should read first, relative to the repository."),
+                    },
+                    required = new[] { "id", "title", "description" },
+                },
+            },
+            ["summary"] = Text("One line about the whole change."),
+            ["atomic"] = Flag("true: the change cannot be split, so there is exactly one subtask."),
+        },
+        required = new[] { "subtasks" },
+    };
 
     public static readonly IReadOnlyList<JsonElement> All =
     [
@@ -48,7 +89,14 @@ public static class McpTools
                 ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."),
                 ["buildCommand"] = Text("Build command run before the tests, e.g. \"dotnet build App.sln\"."),
                 ["allowedWorkers"] = new { type = "array", items = new { type = "string" }, description = "Names from capataz_workers that may do the job. Omit to let the router choose." },
-                ["baseRef"] = Text("Branch or commit to start from (default HEAD). Uncommitted changes are not included."),
+                ["baseRef"] = Text("Branch or commit to start from (default HEAD). Uncommitted changes are not included unless includeUncommitted is true."),
+                ["includeUncommitted"] = Flag("The worker also sees what is not committed in the checkout (only with the default baseRef, not for a question); merging leaves those changes uncommitted. Default false."),
+                ["files"] = TextList("Files or folders the change touches, relative to the repository." + NeedsSkipPlan),
+                ["contextFiles"] = TextList("Files the worker should read first, relative to the repository." + NeedsSkipPlan),
+                ["decisions"] = TextList("Decisions already taken that the worker must follow." + NeedsSkipPlan),
+                ["acceptance"] = Text("How to check that the change works." + NeedsSkipPlan),
+                ["plan"] = PlanSchema,
+                ["escalateOnFailure"] = Flag("If a job that ran without a lead fails, retry it once as a new job planned by the lead. With skipPlan: true or plan the default is false: you decide what to do with the failure."),
                 ["planOnly"] = Flag("Only plan: the job ends as planned, with the subtasks, and runs when you call capataz_execute_plan."),
                 ["skipPlan"] = Flag("true: one worker does the whole request, for a small or single-topic change. false: split it into subtasks first. Omit to let the router decide."),
                 ["question"] = Flag("false: the request changes files. true: read-only, it answers and changes nothing."),
@@ -86,23 +134,47 @@ public static class McpTools
                 ["stat"] = Flag("Only the summary: lines added and removed per file."),
                 ["files"] = TextList("Only the diff of these files or folders, as the stat names them."),
             }),
+        Tool("capataz_job_activity",
+            "The latest tool calls of the workers of a job, oldest first: what they are doing now. Use it to decide whether to correct one (capataz_steer_job).",
+            Effect.Read, ["jobId"], new()
+            {
+                ["jobId"] = JobId,
+                ["subtaskId"] = Text("Only the calls of this subtask, e.g. T1."),
+                ["sinceSeq"] = Number("Only the calls after this one: the lastSeq of the previous answer."),
+                ["limit"] = Number("How many calls, the most recent ones (default 30, at most 200)."),
+            }),
+        Tool("capataz_job_artifacts",
+            "The files a job delivered (latest version of each). Without artifactId, lists them; with it, returns a text of up to 32 KB; "
+            + "with saveTo, writes it to a file, never over an existing one.",
+            Effect.Write, ["jobId"], new()
+            {
+                ["jobId"] = JobId,
+                ["artifactId"] = Text("Id of one file, from the list."),
+                ["saveTo"] = Text("Absolute path of a new file, on this machine, to write the artifact to."),
+            }),
         Tool("capataz_merge_job",
             "Merge the integration branch of a completed job into the current branch of the repository. Check unverified and the diff first.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_sync_base",
             "Sync a completed job integration branch with current repository HEAD (auto-repairing conflicts/tests). Use it when the repository moved on since the job started.",
-            Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
+            Effect.Write, ["jobId"], new()
+            {
+                ["jobId"] = JobId,
+                ["timeoutSeconds"] = Number($"How long to wait for the sync. Default {DefaultWaitSeconds}, at most {MaxWaitSeconds}."),
+            }),
         Tool("capataz_wait_job",
-            "Wait for a job to finish (or for the timeout) and return its state; check isTerminal to tell which. One call replaces polling capataz_get_job.",
+            "Wait for a job to finish (or for the timeout) and return its state; check isTerminal to tell which. Returns early when the job "
+            + "asks for something (see nextStep). A finished job with a branch comes with its diff stat. One call replaces polling capataz_get_job.",
             Effect.Read, ["jobId"], new()
             {
                 ["jobId"] = JobId,
                 ["timeoutSeconds"] = Number($"Default {DefaultWaitSeconds}, at most {MaxWaitSeconds}."),
                 ["full"] = Full,
+                ["includeStat"] = Flag("Include the diff stat of a finished job (default true)."),
             }),
         Tool("capataz_wait_all",
             "Wait for several jobs to finish (or for the timeout). Returns, per job, status, isTerminal, branch, unverified, "
-            + "the diff stat (not the diff) and nextStep.",
+            + "the diff stat (not the diff) and nextStep. Returns early when one of them asks for something.",
             Effect.Read, ["jobIds"], new()
             {
                 ["jobIds"] = TextList("Ids of the jobs."),
@@ -113,7 +185,7 @@ public static class McpTools
             "Cancel a running job.",
             Effect.Destructive, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_steer_job",
-            "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",
+            "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Claude with a live session, Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",
             Effect.Write, ["jobId", "text"], new()
             {
                 ["jobId"] = JobId,
@@ -140,6 +212,24 @@ public static class McpTools
                 ["jobId"] = JobId,
                 ["subtaskId"] = Text("Id of the subtask you are working on, e.g. T1."),
                 ["question"] = Text("The question, with the context the advisor needs."),
+            }),
+        Tool("capataz_ask_caller",
+            "Only for a worker of a job: ask whoever created the job about what the request leaves open and the repository does not settle. "
+            + "Waits for the answer; if none comes, go on with the most reasonable assumption and state it in your final message.",
+            Effect.Read, ["question"], new()
+            {
+                ["question"] = Text("The question, with the context needed to answer it."),
+                ["options"] = TextList("The answers you are choosing between."),
+                ["jobId"] = Text("Your job. Omit it when the server set it for you."),
+                ["subtaskId"] = Text("Your subtask. Omit it when the server set it for you."),
+            }),
+        Tool("capataz_reply_question",
+            "Answer a question a worker of your job asked (pendingQuestions), then call capataz_wait_job again.",
+            Effect.Write, ["jobId", "questionId", "answer"], new()
+            {
+                ["jobId"] = JobId,
+                ["questionId"] = Text("The questionId in pendingQuestions."),
+                ["answer"] = Text("The answer; the worker reads it as it is."),
             }),
         Tool("capataz_workers",
             "List the workers: what each is good for, how it is billed (free, subscription, money) and whether it is healthy. The names go in allowedWorkers.",
@@ -211,25 +301,43 @@ public static class McpTools
         if (args.ValueKind is not (JsonValueKind.Object or JsonValueKind.Undefined or JsonValueKind.Null))
             return "The arguments must be an object.";
 
-        var schema = tool.GetProperty("inputSchema");
-        var properties = schema.GetProperty("properties");
         var errors = new List<string>();
-        if (args.ValueKind == JsonValueKind.Object)
+        CheckObject(args, tool.GetProperty("inputSchema"), "", errors);
+        return errors.Count == 0 ? null : string.Join(' ', errors);
+    }
+
+    /// <summary>Unknown, mistyped and missing properties of an object, and of the objects its schema describes inside it.</summary>
+    private static void CheckObject(JsonElement value, JsonElement schema, string prefix, List<string> errors)
+    {
+        var properties = schema.GetProperty("properties");
+        if (value.ValueKind == JsonValueKind.Object)
         {
-            foreach (var arg in args.EnumerateObject())
+            foreach (var arg in value.EnumerateObject())
             {
+                var name = prefix + arg.Name;
                 if (!properties.TryGetProperty(arg.Name, out var property))
-                    errors.Add($"Unknown argument '{arg.Name}'. Valid: {string.Join(", ", properties.EnumerateObject().Select(p => p.Name))}.");
-                else if (arg.Value.ValueKind != JsonValueKind.Null && !HasType(arg.Value, property))
-                    errors.Add($"Argument '{arg.Name}' must be of type {property.GetProperty("type").GetString()}.");
+                    errors.Add($"Unknown argument '{name}'. Valid: {string.Join(", ", properties.EnumerateObject().Select(p => p.Name))}.");
+                else if (arg.Value.ValueKind == JsonValueKind.Null)
+                    continue;
+                else if (!HasType(arg.Value, property))
+                    errors.Add($"Argument '{name}' must be of type {property.GetProperty("type").GetString()}.");
+                else if (property.TryGetProperty("properties", out _))
+                    CheckObject(arg.Value, property, name + ".", errors);
+                else if (property.TryGetProperty("items", out var items) && items.TryGetProperty("properties", out _))
+                {
+                    var index = 0;
+                    foreach (var item in arg.Value.EnumerateArray())
+                        CheckObject(item, items, $"{name}[{index++}].", errors);
+                }
             }
         }
-        foreach (var name in schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!))
+        if (!schema.TryGetProperty("required", out var required))
+            return;
+        foreach (var name in required.EnumerateArray().Select(r => r.GetString()!))
         {
-            if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
-                errors.Add($"Missing required argument '{name}'.");
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out var found) || found.ValueKind == JsonValueKind.Null)
+                errors.Add($"Missing required argument '{prefix}{name}'.");
         }
-        return errors.Count == 0 ? null : string.Join(' ', errors);
     }
 
     private static bool HasType(JsonElement value, JsonElement property) => property.GetProperty("type").GetString() switch

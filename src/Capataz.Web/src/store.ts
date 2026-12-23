@@ -480,6 +480,7 @@ const TYPES = [
   'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
+  'worker.question.asked', 'worker.question.answered', 'tests.updated',
   'memory.injected', 'memory.feedback', 'memory.consolidated',
   'job.remote_behind', 'task.warm_repair',
   'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',

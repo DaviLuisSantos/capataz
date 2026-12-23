@@ -36,6 +36,8 @@ export interface WorkerInfo {
   answersInPlace: boolean;
   healthy?: boolean;
   circuitOpenUntil?: string | null;
+  /** First line of why the worker is not healthy. */
+  unhealthyReason?: string | null;
 }
 
 /** A worker left out of an automatic choice, and why. */
@@ -125,6 +127,17 @@ export interface JobSummary {
   discarded?: boolean;
   /** An MCP action waits for the user. */
   waitingApproval?: boolean;
+  /** A question of a worker waits for an answer. */
+  waitingInput?: boolean;
+}
+
+/** A question of a running worker that waits for an answer. */
+export interface WorkerQuestionAsked {
+  questionId: string;
+  subtaskId: string;
+  question: string;
+  options?: string[] | null;
+  expiresAt?: string | null;
 }
 
 /** An MCP action that waits for the user; `input` is the whole input, as indented JSON. */
@@ -308,6 +321,8 @@ export interface JobState extends JobSummary {
   routes?: JobRoute[];
   advice?: AdvisorSuggestion | null;
   pendingApprovals?: ApprovalRequested[];
+  pendingQuestions?: WorkerQuestionAsked[];
+  integrationWarning?: string | null;
 }
 
 export interface ProjectGroup {

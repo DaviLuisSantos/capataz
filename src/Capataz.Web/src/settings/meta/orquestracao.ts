@@ -5,6 +5,7 @@ const EXPLORE = 'Exploração e pesquisa';
 const REUSE = 'Reuso de planos';
 const CRITIC = 'Crítico';
 const ADVISOR = 'Advisor';
+const QUESTIONS = 'Perguntas do worker';
 const SCOUT = 'Scout';
 const REPRO = 'Teste de reprodução';
 const RACE = 'Corrida';
@@ -19,6 +20,7 @@ const web = { path: 'Lead.WebResearch' };
 const repoMap = { path: 'Lead.RepoMap' };
 const critic = { path: 'Critic.Enabled' };
 const advisor = { path: 'Advisor.Enabled' };
+const questions = { path: 'WorkerQuestions.Enabled' };
 const scout = { path: 'Scout.Enabled' };
 const wave = { path: 'WaveReview.Enabled' };
 const visual = { path: 'VisualCritic.Enabled' };
@@ -110,6 +112,9 @@ export const META: Record<string, PartialMeta> = {
   'Kinds.General.McpServers': { group: KINDS, tier: 'advanced', control: 'ordered-list', label: 'Servidores MCP em tarefa geral', description: 'Servidores que o worker pode usar, entre os que o projeto já usa; vazia, nenhum.' },
 
   // Advisor
+  'WorkerQuestions.Enabled': { group: QUESTIONS, tier: 'essential', control: 'switch', label: 'Permitir perguntas do worker', description: 'O worker pode perguntar a quem criou o job enquanto trabalha.' },
+  'WorkerQuestions.TimeoutSeconds': { group: QUESTIONS, tier: 'advanced', control: 'number', label: 'Prazo para responder', description: 'Sem resposta nesse prazo, o worker segue sozinho.', min: 1, step: 1, unit: 's', dependsOn: questions },
+  'WorkerQuestions.InjectCapatazMcp': { group: QUESTIONS, tier: 'advanced', control: 'switch', label: 'Entregar o MCP do Capataz ao worker', description: 'Dá ao worker o servidor MCP do Capataz, por onde ele pergunta.', dependsOn: questions },
   'Advisor.Enabled': { group: ADVISOR, tier: 'essential', control: 'switch', label: 'Permitir consulta ao Advisor', description: 'O Advisor é um modelo mais forte que o worker pode consultar, sob demanda, quando fica em dúvida.' },
   'Advisor.Model': { group: ADVISOR, tier: 'advanced', control: 'text', label: 'Modelo do Advisor', description: 'Modelo que responde às consultas dos workers.', dependsOn: advisor },
   'Advisor.Executable': { group: ADVISOR, tier: 'expert', control: 'text', label: 'Executável do Advisor', description: 'Comando usado para chamar o Claude nas consultas ao Advisor.', dependsOn: advisor },

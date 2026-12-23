@@ -29,10 +29,18 @@ public static class SubtaskPrompt
 
         AppendConversation(sb, request.Context);
         AppendMemory(sb, request.Memory);
-        sb.AppendLine("## Overall job (context only)");
-        sb.AppendLine(request.JobPrompt.Trim());
-        sb.AppendLine();
-        sb.AppendLine($"## Your subtask: {s.Title}");
+        // A run without a plan has the request itself as its only subtask: it is written once.
+        if (request.WholeJob && string.Equals(s.Description.Trim(), request.JobPrompt.Trim(), StringComparison.Ordinal))
+        {
+            sb.AppendLine("## The request");
+        }
+        else
+        {
+            sb.AppendLine("## Overall job (context only)");
+            sb.AppendLine(request.JobPrompt.Trim());
+            sb.AppendLine();
+            sb.AppendLine($"## Your subtask: {s.Title}");
+        }
         sb.AppendLine(s.Description.Trim());
         if (s.Decisions is { Count: > 0 })
         {

@@ -38,6 +38,17 @@ public sealed record AddedDependency(string Subtask, string DependsOn, string Fi
 /// <summary>Marks a job as one run of a paired set: the task it is and the arm it runs in.</summary>
 public sealed record PairedRun(string Set, string Task, string Arm);
 
+/// <summary>A subtask of a plan that comes from the caller; a null <paramref name="Worker"/> is what the router picks.</summary>
+public sealed record CallerSubtaskRequest(string? Id, string? Title, string? Description,
+    IReadOnlyList<string>? Files = null, IReadOnlyList<string>? DependsOn = null, string? Acceptance = null,
+    string? Worker = null, bool? VerifyAlone = null, IReadOnlyList<string>? Decisions = null, IReadOnlyList<string>? ContextFiles = null);
+
+public sealed record CallerPlanRequest(IReadOnlyList<CallerSubtaskRequest>? Subtasks, string? Summary = null, bool? Atomic = null);
+
+/// <summary>What the caller already decided. <paramref name="Plan"/> has its workers filled in.</summary>
+public sealed record CallerSpec(IReadOnlyList<string>? Files = null, IReadOnlyList<string>? ContextFiles = null,
+    IReadOnlyList<string>? Decisions = null, string? Acceptance = null, Plan? Plan = null);
+
 public sealed record CreateJobRequest(
     string? RepoPath,
     string? Prompt,
@@ -75,4 +86,12 @@ public sealed record CreateJobRequest(
     /// <summary>What the job delivers (see <see cref="JobKinds"/>); null means code.</summary>
     string? Kind = null,
     /// <summary>Accepts a <c>RepoPath</c> that is not a git repository and adopts the folder.</summary>
-    bool? AdoptFolder = null);
+    bool? AdoptFolder = null,
+    /// <summary>Files the caller says the change touches.</summary>
+    IReadOnlyList<string>? Files = null,
+    /// <summary>Files the worker should read.</summary>
+    IReadOnlyList<string>? ContextFiles = null,
+    IReadOnlyList<string>? Decisions = null,
+    string? Acceptance = null,
+    /// <summary>A plan written by the caller.</summary>
+    CallerPlanRequest? Plan = null);

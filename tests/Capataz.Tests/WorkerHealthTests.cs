@@ -348,6 +348,18 @@ public class WorkerHealthTests
         Assert.False(WorkerHealthTracker.IsHealthFailure(null, timedOut: false));
     }
 
+    [Fact]
+    public void An_expired_session_opens_the_circuit_for_the_short_login_cooldown()
+    {
+        var clock = Clock();
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
+
+        tracker.RecordFailure("claude", "advisor: Session expired");
+
+        Assert.False(tracker.IsAvailable("claude"));
+        Assert.Equal(clock.Now.AddMinutes(5), tracker.GetStatus("claude").CircuitOpenUntil);
+    }
+
     [Theory]
     [InlineData("QUOTA (402): Insufficient Balance", 21600)]
     [InlineData("dsh: AUTH_FAILED: invalid api key", 1800)]

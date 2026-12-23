@@ -59,6 +59,31 @@ public class JobProjectionTests
     }
 
     [Fact]
+    public void A_question_waits_until_it_is_answered()
+    {
+        var asked = E(JobEventTypes.WorkerQuestionAsked, new WorkerQuestionAsked("q1", "a", "which one?"), 2, subtaskId: "a");
+        var waiting = JobProjection.Fold([Created(), PlanCreated(TwoSubtasks()), asked], T0.AddHours(1));
+        var answered = JobProjection.Fold([Created(), PlanCreated(TwoSubtasks()), asked,
+            E(JobEventTypes.WorkerQuestionAnswered, new WorkerQuestionAnswered("q1", "a", "the first"), 3, subtaskId: "a")], T0.AddHours(1));
+
+        Assert.True(waiting.WaitingInput);
+        Assert.Equal("q1", Assert.Single(waiting.PendingQuestions).QuestionId);
+        Assert.False(answered.WaitingInput);
+    }
+
+    [Fact]
+    public void Updated_tests_warn_a_completed_job()
+    {
+        var s = JobProjection.Fold([
+            Created(),
+            E(JobEventTypes.TestsUpdated, new TestsUpdated("c1", ["a.cs"], "tests replaced"), 1),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, [], [], "branch", "c1"), 2),
+        ], T0.AddHours(1));
+
+        Assert.Equal(("tests replaced", "tests replaced"), (s.IntegrationWarning, s.Warning));
+    }
+
+    [Fact]
     public void Plan_only_ends_planned()
     {
         var s = JobProjection.Fold([
