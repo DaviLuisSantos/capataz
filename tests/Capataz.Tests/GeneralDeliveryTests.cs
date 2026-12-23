@@ -1,0 +1,152 @@
+using Capataz.Core;
+using Capataz.Core.Api;
+using Capataz.Core.Events;
+using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
+using Capataz.Core.Workers;
+using Capataz.Tests.Support;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Capataz.Tests;
+
+/// <summary>The way of what a worker writes in an ignored <c>out/</c>: commit, checks, artifacts, merge and the next job.</summary>
+[Trait("Category", "Slow")]
+public sealed class GeneralDeliveryTests : IDisposable
+{
+    private readonly CapatazFactory _factory = new();
+    private readonly WebApplicationFactory<Program> _host;
+    private readonly Writer _writer = new();
+    private readonly GitClient _git = new();
+
+    public GeneralDeliveryTests()
+    {
+        _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.Configure<CapatazOptions>(o =>
+            {
+                o.Router.Enabled = false;
+                o.PlainFolders.Enabled = true;
+            });
+            services.AddSingleton<IWorker>(_writer);
+        }));
+        _host.CreateClient();
+    }
+
+    public void Dispose()
+    {
+        _host.Dispose();
+        _factory.Dispose();
+    }
+
+    /// <summary>Each run takes the next step.</summary>
+    private sealed class Writer : IWorker
+    {
+        public Queue<Action<string>> Steps { get; } = new();
+
+        public string Name => "dsh";
+
+        public Task<WorkerResult> RunAsync(string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            Steps.Dequeue()(workingDirectory);
+            return Task.FromResult(new WorkerResult(0, null, "Done.", false, false, TimeSpan.Zero));
+        }
+    }
+
+    private static Action<string> Write(string name, string content) => root =>
+    {
+        var path = Path.Combine(root, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    };
+
+    private async Task<JobState> RunAsync(string repo, string? testCommand = null)
+    {
+        var service = _host.Services.GetRequiredService<JobService>();
+        var id = (await service.AcceptAsync(new CreateJobRequest(repo, "Resuma as notas", testCommand, null, ["dsh"], null, null, SkipPlan: true,
+            AdoptFolder: true, Kind: "general"))).Id;
+        var deadline = DateTime.UtcNow + TestTimeouts.Flow;
+        JobState job;
+        while (!(job = (await service.GetAsync(id))!).IsTerminal)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Job {id} did not finish.");
+            await Task.Delay(20);
+        }
+        return job;
+    }
+
+    private Task<MergeResponse> MergeAsync(JobState job) =>
+        _host.Services.GetRequiredService<JobMerger>().MergeAsync(job.Id, CancellationToken.None);
+
+    [Fact]
+    public async Task In_a_folder_without_git_the_text_is_repaired_kept_delivered_and_seen_by_the_next_job()
+    {
+        using var folder = new TempDir("capataz-general");
+        Write("notas.txt", "Tudo certo.\n")(folder.Path);
+        Write("out/resumo.md", "do usuario\n")(folder.Path);
+        // The first run writes in the wrong place: only the repair creates the file, in a folder git ignores.
+        _writer.Steps.Enqueue(Write("resumo.md", "# Resumo\n"));
+        _writer.Steps.Enqueue(Write("out/resumo.md", "# Resumo\n\nVeja as [notas](../notas.txt).\n"));
+
+        var job = await RunAsync(folder.Path);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.True(job.Unverified);
+        Assert.Equal("out/resumo.md", Assert.Single(job.Artifacts).Name);
+        var checks = (await _host.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
+            .Where(e => e.Type == JobEventTypes.CheckFinished).Select(e => e.GetPayload<CheckFinished>()).ToList();
+        Assert.Equal([("outputs", false), ("outputs", true), ("facts", true)], checks.Select(c => (c.Stage, c.Passed)));
+
+        var merge = await MergeAsync(job);
+
+        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        Assert.Contains("out/resumo.anterior.md", merge.Message);
+        Assert.StartsWith("# Resumo", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.md")));
+        Assert.Equal("do usuario\n", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.anterior.md")));
+
+        // What the user changes in it meanwhile is there too.
+        File.AppendAllText(Path.Combine(folder.Path, "out", "resumo.md"), "nota do usuario\n");
+        var seen = "";
+        _writer.Steps.Enqueue(root =>
+        {
+            seen = File.ReadAllText(Path.Combine(root, "out", "resumo.md"));
+            Write("out/resumo.md", "# Curto\n")(root);
+        });
+        var next = await RunAsync(folder.Path);
+        merge = await MergeAsync(next);
+
+        Assert.Contains("nota do usuario", seen);
+        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        Assert.Equal("# Curto\n", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.md")));
+    }
+
+    [Fact]
+    public async Task In_a_repository_that_ignores_out_the_text_is_committed_and_nothing_else_ignored_is()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Write(".gitignore", "out/\n*.log\n")(repo.Path);
+        await _git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await _git.RunCheckedAsync(repo.Path, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ignore"]);
+        _writer.Steps.Enqueue(root =>
+        {
+            Write("out/dados.csv", "nome,valor\nAna,1\n")(root);
+            Write("out/nota.log", "x")(root);
+            Write("out/.oculto/a.md", "x")(root);
+        });
+
+        var job = await RunAsync(repo.Path, "git --version");
+        var merge = await MergeAsync(job);
+
+        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        // The test command says nothing of the text.
+        Assert.True(job.Unverified);
+        Assert.Equal("out/dados.csv", Assert.Single(job.Artifacts).Name);
+        Assert.Equal("out/dados.csv", (await _git.RunCheckedAsync(repo.Path, ["ls-files", "out"])).Trim());
+        Assert.True(File.Exists(Path.Combine(repo.Path, "out", "dados.csv")));
+        Assert.DoesNotContain(await _host.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id), e => e.Type == JobEventTypes.ArtifactsExported);
+    }
+}

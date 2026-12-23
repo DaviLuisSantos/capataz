@@ -80,6 +80,9 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Kinds.Document.CommandPolicy': { group: KINDS, label: 'Worker commands in document jobs', description: 'Whether the worker runs only the listed commands or any command.' },
   'Kinds.Document.Commands': { group: KINDS, label: 'Allowed commands in document jobs', description: 'Beginnings of the commands the worker may run, such as ffprobe; when empty, it runs none.' },
   'Kinds.Document.McpServers': { group: KINDS, label: 'MCP servers in document jobs', description: 'Servers the worker may use, among those the project already uses; when empty, none.' },
+  'Kinds.General.CommandPolicy': { group: KINDS, label: 'Worker commands in general jobs', description: 'Whether the worker runs only the listed commands or any command.' },
+  'Kinds.General.Commands': { group: KINDS, label: 'Allowed commands in general jobs', description: 'Beginnings of the commands the worker may run, such as ffprobe; when empty, it runs none.' },
+  'Kinds.General.McpServers': { group: KINDS, label: 'MCP servers in general jobs', description: 'Servers the worker may use, among those the project already uses; when empty, none.' },
 
   // Advisor
   'Advisor.Enabled': { group: ADVISOR, label: 'Allow consulting the Advisor', description: 'The Advisor is a stronger model that the worker can consult, on demand, when in doubt.' },

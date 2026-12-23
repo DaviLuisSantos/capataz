@@ -24,7 +24,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
 
     /// <summary>
     /// What stores the job's outputs from the verify worktree after the command; null when the job's kind declares none,
-    /// and the verification then runs without any extra step.
+    /// or when they are in the commit and a stage keeps them, and the verification then runs without any extra step.
     /// </summary>
     public async Task<Func<string, CancellationToken, Task>?> CollectionAsync(string jobId, string repoPath, CancellationToken ct)
     {
@@ -34,6 +34,8 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         var created = (await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false))
             .FirstOrDefault(e => e.Type == JobEventTypes.JobCreated);
         var kind = JobKinds.Normalize(created?.GetPayload<JobCreated>().Kind);
+        if (JobKinds.CommitsOutputs(kind))
+            return null;
         var outputs = kinds.Resolve(kind, RepoConfig.Load(repoPath)).Outputs;
         return outputs.Count == 0
             ? null

@@ -1,5 +1,6 @@
 using Capataz.Core.Api;
 using Capataz.Core.Artifacts;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -38,6 +39,7 @@ internal sealed class JobAutoMerger(
             held = string.IsNullOrWhiteSpace(job.TestCommand) ? "nothing was tested"
                 // An approval by the visual critic alone, or no visual review at all, is not a verification.
                 : state.Visual?.Unverified == true ? "the visuals were not verified"
+                : state.Kind == JobKinds.General ? "no review read the text"
                 : subtasks.Any(s => s.Partial is not null) ? "the delivery is partial"
                 : subtasks.Any(s => s.Warning == WorkerFailures.StepLimitWarning) ? "a worker hit the step limit"
                 : held;
@@ -45,7 +47,8 @@ internal sealed class JobAutoMerger(
                 outcome = new JobAutoMerged(MergeStatuses.Skipped, branch, null, $"Not merged: {held}.");
             else
             {
-                var merge = await merger.MergeAsync(job.RepoPath, branch, jobId, ct, job.BaseCommit).ConfigureAwait(false);
+                var merge = await merger.MergeAsync(job.RepoPath, branch, jobId, ct, job.BaseCommit,
+                    keepIgnored: JobKinds.CommitsOutputs(job.Kind)).ConfigureAwait(false);
                 outcome = new JobAutoMerged(merge.Status, branch, merge.Commit, merge.Message);
             }
         }

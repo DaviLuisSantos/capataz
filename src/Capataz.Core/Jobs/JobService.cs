@@ -135,7 +135,10 @@ public sealed class JobService
         {
             // An invalid file is reported by the steps that need its commands.
         }
-        string[] outputs = [.. kinds.Resolve(validated.Kind, repo).Outputs.Select(o => o.Glob)];
+        // Outputs that go in the commits are ordinary files of the folder: its state has them too.
+        string[] outputs = JobKinds.CommitsOutputs(validated.Kind)
+            ? []
+            : [.. kinds.Resolve(validated.Kind, repo).Outputs.Select(o => o.Glob)];
         var adopted = await folders.AdoptAsync(validated.RepoRoot, outputs, ct).ConfigureAwait(false);
         return (validated with { BaseCommit = adopted.Commit },
             new FolderAdopted(adopted.Root, adopted.Commit, adopted.Initialized, adopted.LargeFiles));

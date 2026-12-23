@@ -1,7 +1,7 @@
 # Delivery kinds
 
-A kind says what a job delivers and how that is checked: `code` (the default), `motion` (a video made with code) or
-`document` (a PDF). The order of the request is: `kind` of the job, the job it continues, `kind` in `.capataz.json`, `code`.
+A kind says what a job delivers and how that is checked: `code` (the default), `motion` (a video made with code),
+`document` (a PDF) or `general` (text and data: `.md`, `.txt`, `.csv`, `.json`, `.html`). The order of the request is: `kind` of the job, the job it continues, `kind` in `.capataz.json`, `code`.
 
 ## Starting a project
 
@@ -35,7 +35,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
    reference. What it blocks goes to a repair, and it looks again at the result (at most two repairs).
 6. **`final` stages**: the render, kept as the `final` file of the job.
 
-`testCommand` is optional in `motion` and `document`: the stages do the checking. The details of each step are in
+`testCommand` is optional in `motion`, `document` and `general`: the stages do the checking. The details of each step are in
 [jobs.md](jobs.md).
 
 ## Stages of each engine
@@ -45,6 +45,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 | `hyperframes` | `lint` | `geometry`, `stills` | `render` |
 | `remotion` | `lint` | `types`, `stills` | `render` |
 | `typst`, `marp` | | `compile`, `pages`, `facts` | `render` |
+| none (`general`) | | `outputs`, `facts` | |
 
 Only `geometry` measures the layout. Without it (Remotion and documents) nobody but a model looked at the result, so the job
 ends with `unverified: true`. A video whose `geometry` stage passed and whose visual review approved it is verified, also without
@@ -53,9 +54,20 @@ a `testCommand`; the automatic merge still asks for a `testCommand`.
 In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
 static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
 
+`outputs` runs no command either, and looks only at the outputs this job added or changed. It blocks when:
+
+- the job wrote no output (`output_missing`), or one is empty (`output_empty`);
+- a `.json` does not parse (`json_invalid`);
+- a `.csv` or `.tsv` has a blank header (`csv_header`), rows with another number of columns (`csv_columns`) or a quote that never
+  closes (`csv_quote`). The delimiter is the `,`, `;` or tab that fits the header and the rows;
+- a relative link of a `.md` leads to no file of the repository or of the folder (`broken_link`). Addresses, anchors and code are
+  not looked at.
+
+Any other extension only has to have content.
+
 `facts` runs no command: Capataz compares what the job wrote with what the job was given.
 
-- **Audited**: the text files the job added or changed (`.md`, `.typ`, `.txt`, `.csv`, `.json`, `.yaml`, `.html`, `.svg`, `.bib`).
+- **Audited**: in `general`, the outputs the job added or changed. In `document`, the text files it added or changed (`.md`, `.typ`, `.txt`, `.csv`, `.json`, `.yaml`, `.html`, `.svg`, `.bib`).
   Left out: the contract (`DESIGN.md`, the theme), configuration, the `README.md` of the root, comments, styles, the code of a
   Typst file and the front matter, except a `header` or `footer`.
 - **Sources**: the request with its issues, what was sent to a running worker, the earlier conversation, the instructions, notes
@@ -68,13 +80,28 @@ static picture and content outside the canvas. Warnings about editing in the Hyp
   and the finding names it. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
 
 It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
-visual review looks at those. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
+visual review looks at those. In `general` nobody looks at those yet. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 
 The entry file of a document is in the root: `main.typ`, or the only `*.typ` besides `theme.typ`; `main.md`, or the only
 `*.md` whose front matter has `marp: true`. With `engine` in `.capataz.json`, only that engine is tried. With no entry file,
 or more than one and none named `main`, a blocking `setup` stage says so. Marp loads `theme.css` when the root has one.
+
+## Where a `general` job delivers
+
+Its workers write the outputs themselves, in `out/` or where `outputs` in `.capataz.json` says. So, unlike a video or a PDF:
+
+- **They are part of the commits**, even when the repository ignores `out/`, and reach your folder with the merge. From then on git
+  tracks them, and the next job can read and change them. An output whose glob starts with a wildcard (`**/*.md`) is not taken from
+  an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot.
+- In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
+  workers: keep the inputs elsewhere in the folder, or attach them.
+- When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.
+- They are kept as `final` files of the job too, when the `outputs` stage passes.
+
+A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository. The job always ends
+with `unverified: true` and is never merged automatically: the stages check structure and facts, not whether the text is good.
 
 ## What `.capataz.json` may say
 
@@ -102,6 +129,7 @@ than one round has a version selector. `capataz artifacts <jobId> --save <folder
    - `ContractFiles`, with `RequiresContract` (always) or `ContractWhenSplit` (more than one subtask).
    - `Outputs`: globs inside the repository, each with a role (`final`, `preview`, `intermediate`).
    - `Checks`: fixed stages. When they depend on the files of the commit, build them in `KindStageSource` instead.
+   - When the workers write the outputs, add the kind to `JobKinds.CommitsOutputs` and `CheckStage.Outputs` to its stages.
    - A kind that delivers text adds `CheckStage.Facts` to its stages; `FactualAudit.Audits` says which files it reads.
    - `VisualRubric`: binary criteria for the visual critic; null = no visual review.
 3. Tools: options in `Options/KindOptions.cs`, `ConfigSchema` and the web labels.

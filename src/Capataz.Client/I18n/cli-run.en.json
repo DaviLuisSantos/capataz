@@ -62,7 +62,7 @@
   "cli-run.job.continues": "Job {id} created (continues {from}).",
   "cli-run.job.deferred": "Deferrable: runs when no other job is running and some subscription has idle quota.",
   "cli-run.job.lostStream": "Lost the event stream; check with 'capataz status {id}'.",
-  "cli-run.job.unverified": "Warning: completed WITHOUT verification: there was no test command, or the visual result could not be checked.",
+  "cli-run.job.unverified": "Warning: completed WITHOUT verification: there was no test command, or nobody checked how the result looks or what it says.",
   "cli-run.job.reason": "  reason: {reason}{kind}",
   "cli-run.job.lastTestOutput": "  last test output:",
   "cli-run.job.escalated": "Escalated to planned job {id}",

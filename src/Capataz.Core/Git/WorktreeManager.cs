@@ -277,10 +277,58 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return commit.Trim();
     }
 
+    private sealed record IgnoredOutputs(IReadOnlyList<string> Globs, IReadOnlyList<string> Except);
+
+    private readonly ConcurrentDictionary<string, IgnoredOutputs> _ignoredOutputs = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Until disposed, <see cref="CommitAllAsync"/> on a branch that starts with <paramref name="branchPrefix"/> also takes the
+    /// ignored files that match <paramref name="globs"/>. A glob that starts with a wildcard takes none: it would reach
+    /// whatever the repository ignores.
+    /// </summary>
+    /// <param name="except">Files and folders, relative to the repository, never taken.</param>
+    public IDisposable CommitIgnored(string branchPrefix, IReadOnlyList<string> globs, IReadOnlyList<string> except)
+    {
+        var anchored = globs.Select(Slashes).Where(g => g.Split('/')[0] is { Length: > 0 } first && first.IndexOfAny(['*', '?']) < 0);
+        var outputs = new IgnoredOutputs([.. anchored], [.. except.Select(Slashes)]);
+        _ignoredOutputs[branchPrefix] = outputs;
+        return new Registration(() => _ignoredOutputs.TryRemove(new(branchPrefix, outputs)));
+
+        static string Slashes(string path)
+        {
+            path = path.Replace('\\', '/').TrimEnd('/');
+            return path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path;
+        }
+    }
+
+    private sealed class Registration(Action end) : IDisposable
+    {
+        public void Dispose() => end();
+    }
+
+    private async Task StageIgnoredAsync(string worktree, CancellationToken ct)
+    {
+        if (_ignoredOutputs.IsEmpty)
+            return;
+        var branch = (await git.RunAsync(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false)).StdOut.Trim();
+        if (_ignoredOutputs.FirstOrDefault(o => branch.StartsWith(o.Key, StringComparison.Ordinal)).Value is not { Globs.Count: > 0 } outputs)
+            return;
+
+        // In an output's glob a bracket is only a bracket.
+        var specs = outputs.Globs.Select(g => ":(glob)" + g.Replace("[", "\\["));
+        var ignored = (await git.RunCheckedAsync(worktree, ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--", .. specs], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(f => !f.Split('/').Any(s => s.StartsWith('.') || s == "node_modules")
+                && !outputs.Except.Any(e => f.Equals(e, StringComparison.OrdinalIgnoreCase) || f.StartsWith(e + "/", StringComparison.OrdinalIgnoreCase)));
+        foreach (var chunk in ignored.Chunk(100))
+            await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "add", "-f", "--", .. chunk], ct).ConfigureAwait(false);
+    }
+
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>
     public async Task<CommitInfo?> CommitAllAsync(string worktree, string message, CancellationToken ct = default)
     {
         await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
+        await StageIgnoredAsync(worktree, ct).ConfigureAwait(false);
         var staged = await git.RunCheckedAsync(worktree, ["diff", "--cached", "--name-only"], ct).ConfigureAwait(false);
         var files = staged.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (files.Length == 0)

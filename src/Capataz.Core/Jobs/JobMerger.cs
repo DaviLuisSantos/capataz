@@ -1,5 +1,6 @@
 using Capataz.Core.Api;
 using Capataz.Core.Artifacts;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -36,7 +37,7 @@ public sealed class JobMerger(
         if (FolderAdoption.IsAdopted(repo))
             await folders.SnapshotAsync(repo, ct).ConfigureAwait(false);
 
-        var result = await merger.MergeAsync(repo, branch, jobId, ct).ConfigureAwait(false);
+        var result = await merger.MergeAsync(repo, branch, jobId, ct, keepIgnored: JobKinds.CommitsOutputs(state.Kind)).ConfigureAwait(false);
         if (result.Status != MergeStatuses.Merged)
             return result;
         if (store is not null)

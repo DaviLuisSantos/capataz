@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Persistence;
@@ -11,10 +12,13 @@ namespace Capataz.Core.Artifacts;
 /// </summary>
 public sealed class ArtifactExporter(ArtifactStore artifacts, IEventStore store, GitClient git)
 {
-    /// <summary>Delivers the latest version of each final file and records it; null when the job has none.</summary>
+    /// <summary>Delivers the latest version of each final file and records it; null when the job has none, or when the merge brings them.</summary>
     public async Task<ArtifactsExported?> ExportAsync(string jobId, string targetRoot, CancellationToken ct)
     {
         var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is { } job
+            && JobKinds.CommitsOutputs(job.Kind))
+            return null;
         var pruned = events
             .Where(e => e.Type == JobEventTypes.ArtifactPruned)
             .Select(e => e.GetPayload<ArtifactPruned>().Id)

@@ -47,6 +47,7 @@ public sealed class JobRunner
     public const string LeadSubtaskId = "lead";
 
     private readonly JobScheduler scheduler;
+    private readonly IKindRegistry kinds;
     private readonly IEventStore store;
     private readonly IOptions<CapatazOptions> options;
     private readonly ILogger<JobRunner> logger;
@@ -109,6 +110,7 @@ public sealed class JobRunner
         Func<string, ILead?>? resolveLead = null)
     {
         this.scheduler = scheduler;
+        this.kinds = kinds;
         this.store = store;
         this.options = options;
         this.logger = logger;
@@ -177,7 +179,30 @@ public sealed class JobRunner
     {
         // The job span; its outcome tags come from the terminal event written by JobEventLog.
         using var span = CapatazTelemetry.StartJob(jobId, job);
+        using var outputs = CommitOutputs(jobId, job);
         await RunCoreAsync(jobId, job, ct, shutdown, resume, conversation).ConfigureAwait(false);
+    }
+
+    /// <summary>While the job runs, its commits take the outputs git ignores, for a kind whose workers write them; null for any other.</summary>
+    private IDisposable? CommitOutputs(string jobId, JobCreated job)
+    {
+        if (job.Question || job.Chat || !JobKinds.CommitsOutputs(job.Kind))
+            return null;
+
+        var name = JobKinds.Normalize(job.Kind);
+        var config = LoadConfig(job.RepoPath);
+        KindDefinition kind;
+        try
+        {
+            kind = kinds.Resolve(name, config);
+        }
+        catch (InvalidDataException)
+        {
+            kind = kinds.Resolve(name, null);
+        }
+        // What the setup put in the worktree is there to be read, not delivered.
+        return worktrees.CommitIgnored(JobIntegrator.BranchPrefix(jobId), [.. kind.Outputs.Select(o => o.Glob)],
+            [.. FolderAdoption.LargeFiles(job.RepoPath), .. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? []]);
     }
 
     private async Task RunCoreAsync(

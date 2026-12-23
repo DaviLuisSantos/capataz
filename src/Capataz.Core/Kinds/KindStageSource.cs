@@ -23,7 +23,8 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
     {
         if (kind.Name == JobKinds.Document)
             return await DocumentStagesAsync(repo, readFile, listFiles, ct);
-        if (kind.Name != JobKinds.Motion) return kind.Checks;
+        if (kind.Name != JobKinds.Motion)
+            return options.Value.Checks.FactualAudit.Enabled ? kind.Checks : [.. kind.Checks.Where(s => s.Parse != CheckStage.FactsParse)];
 
         var checks = options.Value.Checks;
         var engine = EngineDetector.Detect(await readFile("package.json", ct), repo) switch

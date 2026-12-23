@@ -276,7 +276,8 @@ Pictures, Videos, Music), a folder with more than `Capataz:PlainFolders:MaxFiles
 directory of its own, and a folder Capataz cannot write to.
 
 **What stays out of the commits.** The output globs of the job's kind (or of `.capataz.json`), `node_modules/`,
-`.capataz/`, `out/` and every file larger than `Capataz:PlainFolders:MaxTrackedFileMb`. Your own `.gitignore` applies too.
+`.capataz/`, `out/` and every file larger than `Capataz:PlainFolders:MaxTrackedFileMb`. Your own `.gitignore` applies too. The
+outputs of a `general` job are the exception: they are committed ([kinds.md](kinds.md#where-a-general-job-delivers)).
 
 **Large files.** The worktree of a subtask that changes files, or of a repair, gets a copy of the files left out for their
 size, up to `Capataz:PlainFolders:MaxCopiedFileMb` each. A larger one is a hard link (or a copy too, when a link is not
@@ -297,7 +298,7 @@ the job is not merged and is left for you.
 
 ## Delivery kind and artifacts
 
-A job request takes a `kind` (`code`, the default, `motion` or `document`): `--kind` in `capataz run`, the `kind` argument of
+A job request takes a `kind` (`code`, the default, `motion`, `document` or `general`): `--kind` in `capataz run`, the `kind` argument of
 `capataz_create_job` and of each item of `capataz_create_batch`. `capataz artifacts <jobId>` lists the latest version of each
 file the job stored (name, role, type and size); `--save <dir>` also downloads the `final` ones into that folder.
 `capataz_get_job` lists them too (name, role, type, size and id). What each kind asks for, its engines and `capataz new` are in
@@ -305,7 +306,7 @@ file the job stored (name, role, type and size); `--save <dir>` also downloads t
 
 ## Planning by kind
 
-A kind can carry its own rules (`motion` and `document` do; `code` has none, and its prompts and plan cache key stay as they are). The
+A kind can carry its own rules (`motion`, `document` and `general` do; `code` has none, and its prompts and plan cache key stay as they are). The
 lead gets the kind's rules right after the request, and each worker gets its own rules before the final instruction of its
 prompt. The plan cache is keyed by the kind and its lead rules too: plans of different kinds are never
 reused for each other, nor is a plan made under older rules.
@@ -349,6 +350,7 @@ event. A `motion` job takes its stages from the engine (`engine` in `.capataz.js
 single blocking `setup` stage fails saying what is wrong. With `Capataz:ValidateCommands`, a `motion` job also stops before
 the lead when `npx`, `Capataz:Media:FfmpegPath` or `Capataz:Media:FfprobePath` cannot be found, and a `document` job when
 the program of its engine cannot (`typst`, or `npx` for Marp). The stages of a `document` job come from its entry file.
+Those of a `general` job are always the same two, `outputs` and `facts`, and run no command.
 
 Each stage runs in a clean worktree of the commit and writes `check.started` and `check.finished`, with its findings
 (`blocking`, `warning` or `note`) and the files it collected. It passes when the command exits with 0 and no finding is

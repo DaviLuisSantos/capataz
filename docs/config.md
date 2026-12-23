@@ -134,7 +134,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Checks:MaxStills` | int | Most stills rendered for checking (default: `40`). |
 | `Capataz:Checks:ContactSheetFrames` | int | Frames put into the contact sheet (default: `9`). |
 | `Capataz:Checks:PromoteWarnings` | string[] | Rules of the HyperFrames `geometry` stage whose warnings block (default: `motion_frozen`, `sweep_static`, `canvas_overflow`, `panel_out_of_canvas`; `[]` = none). |
-| `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a document for facts that no source has and for draft markers (default: `true`). Turn it off for made-up content, such as a template or a fictional example. |
+| `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a `document` or `general` delivery for facts that no source has and for draft markers (default: `true`). Turn it off for made-up content, such as a template or a fictional example. |
 | `Capataz:Checks:FactualAudit:Contacts` | string | What an unknown e-mail, site or phone number does: `blocking` (default), `warning` or `off`. |
 | `Capataz:Checks:FactualAudit:DatesAndNumbers` | string | The same for dates, times, amounts of money and other figures (default: `warning`). |
 | `Capataz:Media:FfmpegPath` | string | The ffmpeg program (default: `ffmpeg`, looked up on PATH). |
@@ -163,13 +163,13 @@ The review of what a delivery looks like, on jobs that render something: a model
 
 ## Tools by kind of delivery (`Kinds`)
 
-What the workers of a `motion` or `document` job may use besides its files. Jobs of code are not affected.
+What the workers of a `motion`, `document` or `general` job may use besides its files. Jobs of code are not affected.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `Capataz:Kinds:<Motion\|Document>:CommandPolicy` | string | `allowlist`: only the commands listed; `open`: any command (default: `allowlist`). |
-| `Capataz:Kinds:<Motion\|Document>:Commands` | string[] | Beginnings of the commands a worker may run; empty = none (the default). |
-| `Capataz:Kinds:<Motion\|Document>:McpServers` | string[] | MCP servers a worker may receive, among those the workspace or the job uses; empty = none (the default). |
+| `Capataz:Kinds:<Motion\|Document\|General>:CommandPolicy` | string | `allowlist`: only the commands listed; `open`: any command (default: `allowlist`). |
+| `Capataz:Kinds:<Motion\|Document\|General>:Commands` | string[] | Beginnings of the commands a worker may run; empty = none (the default). |
+| `Capataz:Kinds:<Motion\|Document\|General>:McpServers` | string[] | MCP servers a worker may receive, among those the workspace or the job uses; empty = none (the default). |
 
 By default a worker runs nothing: Capataz runs the checks and sends the findings back. To let it measure and list things,
 use for example `ffprobe`, `npx hyperframes lint` and `npx remotion compositions`. A listed command is still refused with a

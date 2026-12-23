@@ -12,7 +12,10 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
 {
     /// <summary>Same suffix rule as <see cref="JobScheduler.BranchName"/>: the last 8 characters of the job id.</summary>
     public static string BranchName(string jobId) =>
-        $"capataz/job-{JobSuffix(jobId)}/integration";
+        $"{BranchPrefix(jobId)}integration";
+
+    /// <summary>What the names of all the branches of a job start with.</summary>
+    internal static string BranchPrefix(string jobId) => $"capataz/job-{JobSuffix(jobId)}/";
 
     private readonly GitClient _git = new();
 

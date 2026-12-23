@@ -24,6 +24,9 @@ public interface IStageRunner
     Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([]);
 
+    /// <summary>Writes files of a commit into <paramref name="folder"/>, as a checkout would, under their paths.</summary>
+    Task ExportAsync(string repo, string commit, IReadOnlyList<string> files, string folder, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>The content of the text files of a commit, one after the other.</summary>
     Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText("", 0));
 }

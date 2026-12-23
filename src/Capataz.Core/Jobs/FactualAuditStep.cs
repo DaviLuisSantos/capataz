@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
@@ -19,16 +20,15 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
     private const int MaxWorkspaceChars = 4_000_000;
 
     /// <summary>An audit that cannot be done does not pass, and says so in a warning; it never blocks.</summary>
-    /// <param name="contractFiles">Files of the kind's contract, which say how the delivery looks.</param>
     public async Task<CheckFinished> RunAsync(string jobId, JobCreated job, CheckStage stage, string commit,
-        IReadOnlyList<string> contractFiles, CancellationToken ct)
+        KindDefinition kind, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
         bool ran;
         IReadOnlyList<CheckFinding> findings;
         try
         {
-            findings = await AuditAsync(jobId, job, commit, contractFiles, ct).ConfigureAwait(false);
+            findings = await AuditAsync(jobId, job, commit, kind, ct).ConfigureAwait(false);
             ran = true;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -43,14 +43,18 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
     }
 
     private async Task<IReadOnlyList<CheckFinding>> AuditAsync(string jobId, JobCreated job, string commit,
-        IReadOnlyList<string> contractFiles, CancellationToken ct)
+        KindDefinition kind, CancellationToken ct)
     {
         var texts = new List<AuditedText>();
         var notes = new List<CheckFinding>();
-        foreach (var path in await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false))
+        var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
+        // Where the workers write the outputs, those are the delivery, whatever their names; a part or a note is not.
+        var committed = JobKinds.CommitsOutputs(kind.Name);
+        var delivered = committed ? OutputFiles.Of(changed, kind.Outputs) : changed.Where(p => FactualAudit.Audits(p, kind.ContractFiles));
+        foreach (var path in delivered)
         {
-            if (!FactualAudit.Audits(path, contractFiles)
-                || await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content)
+            if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content
+                || (committed && content.Contains('\0')))
                 continue;
             if (content.Length <= MaxFileChars)
                 texts.Add(new AuditedText(path, content));

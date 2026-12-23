@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using System.Text;
 using Capataz.Core.Api;
 using Capataz.Core.Jobs;
@@ -20,6 +21,9 @@ public static class McpJobView
 
     public const string VisualUnverifiedNotice =
         "NOT VERIFIED: the visual result could not be checked (no review, no geometry check, or the review still blocks it). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
+
+    public const string TextUnverifiedNotice =
+        "NOT VERIFIED: only the structure of the files and their facts were checked; nobody read the text. Read the diff (capataz_diff_job) before relying on it.";
 
     public static object Job(JobState job) => new
     {
@@ -141,7 +145,8 @@ public static class McpJobView
     }
 
     private static string Notice(JobState job) =>
-        string.IsNullOrWhiteSpace(job.TestCommand) ? UnverifiedNotice : VisualUnverifiedNotice;
+        job.Kind == JobKinds.General ? TextUnverifiedNotice
+        : string.IsNullOrWhiteSpace(job.TestCommand) ? UnverifiedNotice : VisualUnverifiedNotice;
 
     private static bool? True(bool value) => value ? true : null;
 

@@ -7,12 +7,14 @@ public sealed class KindSetOptions
 {
     public KindOptions Motion { get; set; } = new();
     public KindOptions Document { get; set; } = new();
+    public KindOptions General { get; set; } = new();
 
     /// <summary>The options of a kind; null for code.</summary>
     public KindOptions? For(string? kind) => JobKinds.Normalize(kind) switch
     {
         JobKinds.Motion => Motion,
         JobKinds.Document => Document,
+        JobKinds.General => General,
         _ => null,
     };
 }

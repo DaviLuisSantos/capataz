@@ -5,13 +5,19 @@ namespace Capataz.Core.Kinds;
 
 public sealed record OutputSpec(string Glob, string Role);
 
-/// <param name="Command">Run by the shell; empty in a stage Capataz runs itself (<see cref="FactsParse"/>).</param>
+/// <param name="Command">Run by the shell; empty in a stage Capataz runs itself (<see cref="FactsParse"/>, <see cref="OutputsParse"/>).</param>
 public sealed record CheckStage(string Id, string Command, string When, string Parse = "exit",
     IReadOnlyList<string>? Collect = null, int? TimeoutSeconds = null, bool Blocking = true, StageFrames? Frames = null,
     IReadOnlyList<string>? PromoteWarnings = null)
 {
     /// <summary>The <c>Parse</c> of a stage with no command: <see cref="FactualAudit"/> on what the job wrote.</summary>
     public const string FactsParse = "facts";
+
+    /// <summary>The <c>Parse</c> of a stage with no command: <see cref="GeneralValidator"/> on the outputs the job wrote.</summary>
+    public const string OutputsParse = "outputs";
+
+    /// <summary>The structure of the outputs, for the kinds whose workers write them.</summary>
+    public static CheckStage Outputs { get; } = new("outputs", "", "integration", OutputsParse);
 
     /// <summary>The factual audit of a delivery, for the kinds that deliver text.</summary>
     public static CheckStage Facts { get; } = new("facts", "", "integration", FactsParse);

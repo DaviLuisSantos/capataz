@@ -1,0 +1,42 @@
+using Capataz.Core.Artifacts;
+using Capataz.Core.Contracts;
+
+namespace Capataz.Core.Kinds;
+
+/// <summary>
+/// The built-in <c>general</c> kind: text and data the workers write themselves (reports, summaries, tables). No command
+/// produces its outputs, so they are part of the commit (<see cref="JobKinds.CommitsOutputs"/>).
+/// </summary>
+internal static class GeneralKind
+{
+    public static KindDefinition Definition { get; } = new(JobKinds.General, LeadRules, WorkerRules,
+        ["BRIEF.md"],
+        [
+            new("out/**/*.md", ArtifactRoles.Final),
+            new("out/**/*.txt", ArtifactRoles.Final),
+            new("out/**/*.csv", ArtifactRoles.Final),
+            new("out/**/*.json", ArtifactRoles.Final),
+            new("out/**/*.html", ArtifactRoles.Final),
+        ],
+        [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true);
+
+    private const string LeadRules = """
+        This is a task whose result is text or data, not code: a report, a summary, a table, a converted file. Where these rules differ from the general ones above, these win.
+        - The result is one or more files in out/ (.md, .txt, .csv, .json or .html), unless "outputs" in .capataz.json says otherwise. Name each one in "files" and in the acceptance, with its format.
+        - A simple task is one subtask.
+        - A long one starts with the contract, a first subtask with no dependsOn and the only one that lists BRIEF.md in "files": the audience, the structure, the terms, the sources and the format of every part. Then one subtask per part, each owning exactly one file in parts/. The last subtask writes the files of out/ from the parts and depends on all of them.
+        - Facts come from the request, its attachments and the repository. Never put a contact, a date or a figure of your own in a description: say that it was not given.
+        - Workers cannot run commands: never plan a script to be run, and keep a table small enough to be written by hand.
+        - The worker does not see these rules: its description names the inputs to read and the format of every file it writes.
+        """;
+
+    private const string WorkerRules = """
+        - Read BRIEF.md, when it exists, and every input the task names before writing anything.
+        - Write the complete result to the files the task names (in out/ when it names none), in the language of the request. What is only in your final message is not delivered.
+        - Use only what the request, its attachments and the repository say. Never make up data, sources or quotes: a fact nobody gave is left out, or the text says it is not available.
+        - No placeholder text and no draft marker.
+        - A .json file is strict JSON, with no comments. A .csv file has a header and the same number of columns in every row; quote a value that holds the delimiter, a quote or a line break.
+        - A relative link points to a file that exists, from the folder of the file that has the link.
+        - You cannot run commands: do the work by reading and writing files. The checks run afterwards and come back to you as findings.
+        """;
+}

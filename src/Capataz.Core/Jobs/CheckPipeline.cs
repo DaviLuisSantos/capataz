@@ -14,6 +14,8 @@ namespace Capataz.Core.Jobs;
 public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, IStageRunner runner, ArtifactCollector collector,
     IEventStore store, FactualAuditStep facts, IOptions<CapatazOptions> options)
 {
+    private readonly OutputsCheckStep _outputs = new(runner, collector);
+
     /// <summary>
     /// Runs the stages of <paramref name="when"/> in order, stopping at the first blocking one that fails. A cancelled run
     /// writes nothing more.
@@ -31,9 +33,11 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 await store.AppendAsync(jobId, JobEventTypes.CheckStarted, new CheckStarted(stage.Id, stage.Command, commit), scope, ct)
                     .ConfigureAwait(false);
 
-                if (stage.Parse == CheckStage.FactsParse)
+                if (stage.Parse is CheckStage.FactsParse or CheckStage.OutputsParse)
                 {
-                    var audit = await facts.RunAsync(jobId, job, stage, commit, ContractFiles(job), ct).ConfigureAwait(false);
+                    var audit = stage.Parse == CheckStage.FactsParse
+                        ? await facts.RunAsync(jobId, job, stage, commit, Kind(job).Kind, ct).ConfigureAwait(false)
+                        : await _outputs.RunAsync(jobId, job, stage, commit, Kind(job).Kind, ct).ConfigureAwait(false);
                     await store.AppendAsync(jobId, JobEventTypes.CheckFinished, audit, scope, CancellationToken.None).ConfigureAwait(false);
                     finished.Add(audit);
                     // An audit that could not run did not pass, and is no reason to refuse the delivery.
@@ -86,8 +90,6 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
             token => runner.ListFilesAsync(job.RepoPath, commit, token)).ConfigureAwait(false);
         return stages.Where(s => s.When == when).ToList();
     }
-
-    private IReadOnlyList<string> ContractFiles(JobCreated job) => Kind(job).Kind.ContractFiles;
 
     private (RepoConfig? Repo, KindDefinition Kind) Kind(JobCreated job)
     {

@@ -20,7 +20,9 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
     private const string Subject = "capataz: estado da pasta";
 
     /// <summary>Folders that are never part of the state.</summary>
-    private static readonly string[] FixedFolders = ["node_modules", ".capataz", "out"];
+    private static readonly string[] FixedFolders = ["node_modules", ".capataz", OutFolder];
+
+    private const string OutFolder = "out";
 
     private static readonly string[] ProfileFolderNames =
     [
@@ -168,9 +170,12 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
             .Concat(large.Select(f => "/" + Escape(f)));
         await File.WriteAllTextAsync(exclude, string.Concat(lines.Select(l => l + "\n")), ct).ConfigureAwait(false);
 
+        var outputs = OutputMatcher(outputGlobs);
         // Only our own patterns: a file tracked in spite of the folder's .gitignore stays tracked.
         var excluded = (await git.RunCheckedAsync(root, ["ls-files", "-z", "-c", "-i", $"--exclude-from={exclude}"], ct)
-            .ConfigureAwait(false)).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            .ConfigureAwait(false)).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            // Only the merge of a job that commits its outputs tracks a file there, and the next job starts from it.
+            .Where(f => !f.Split('/').SkipLast(1).Contains(OutFolder, PathComparer) || outputs.Match(root, f).HasMatches);
         foreach (var chunk in excluded.Chunk(100))
             await git.RunCheckedAsync(root, ["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", .. chunk], ct)
                 .ConfigureAwait(false);
@@ -189,12 +194,18 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
         return ((await git.RunCheckedAsync(root, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim(), large.Count);
     }
 
+    private static Matcher OutputMatcher(IReadOnlyList<string> globs)
+    {
+        var outputs = new Matcher(StringComparison.OrdinalIgnoreCase);
+        foreach (var glob in globs)
+            outputs.AddInclude(glob);
+        return outputs;
+    }
+
     private IReadOnlyList<string> ListLargeFiles(string root, IReadOnlyList<string> outputGlobs)
     {
         var limit = options.Value.PlainFolders.MaxTrackedFileMb * 1024L * 1024L;
-        var outputs = new Matcher(StringComparison.OrdinalIgnoreCase);
-        foreach (var glob in outputGlobs)
-            outputs.AddInclude(glob);
+        var outputs = OutputMatcher(outputGlobs);
         return TrackableFiles(root)
             .Where(f => f.Length > limit)
             .Select(f => Path.GetRelativePath(root, f.FullName).Replace('\\', '/'))

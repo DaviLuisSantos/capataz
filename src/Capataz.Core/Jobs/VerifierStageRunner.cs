@@ -81,6 +81,15 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         (await _git.RunCheckedAsync(repo, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", from, to], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
+    public async Task ExportAsync(string repo, string commit, IReadOnlyList<string> files, string folder, CancellationToken ct)
+    {
+        using var index = new TemporaryIndex(_git, repo);
+        await index.RunAsync(["read-tree", commit], ct).ConfigureAwait(false);
+        foreach (var chunk in files.Chunk(100))
+            await index.RunAsync(["checkout-index", "-f", $"--prefix={folder.Replace('\\', '/').TrimEnd('/')}/", "--", .. chunk], ct)
+                .ConfigureAwait(false);
+    }
+
     /// <summary>Files up to <see cref="MaxTextFileBytes"/> and <see cref="MaxTextBytes"/> in all, the smallest first.</summary>
     public async Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct)
     {
