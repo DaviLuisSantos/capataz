@@ -117,6 +117,12 @@ export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected
 /** What the review of the text said, or why there was none. */
 export const textReviewSaid = (j: JobState): string => j.textReview?.review?.summary || j.textReview?.skipped || '';
 
+/** What the review read only in part (files, the request, BRIEF.md), verified or not; empty when it read everything. */
+export function textCutSaid(j: JobState): string {
+  const cut = j.textReview?.cut ?? [];
+  return cut.length ? t('session.derive.textCut', { what: cut.join(', ') }) : '';
+}
+
 export const lastOf = (events: JobEvent[], types: string[]) => {
   for (let i = events.length - 1; i >= 0; i--) if (types.includes(events[i].type)) return events[i];
   return null;

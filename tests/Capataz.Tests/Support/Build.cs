@@ -291,7 +291,8 @@ internal static class Build
         TaskEventHub? hub = null,
         IWorkerCatalog? catalog = null,
         ToolCallRecorder? recorder = null,
-        MemoryRecall? recall = null) =>
+        MemoryRecall? recall = null,
+        IWorkspaceStore? workspaces = null) =>
         new(
             workers: workers,
             escalation: escalation,
@@ -311,7 +312,7 @@ internal static class Build
             recorder: recorder!,
             recall: recall ?? MemoryRecall(store, options),
             jobMcp: JobMcp(store, options),
-            workspaces: null!,
+            workspaces: workspaces!,
             kinds: new KindRegistry());
 
     /// <summary>

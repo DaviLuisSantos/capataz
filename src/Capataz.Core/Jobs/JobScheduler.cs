@@ -336,14 +336,14 @@ public sealed class JobScheduler(
     {
         if (job.WorkspaceId is null || _workspaces is null)
             return null;
+        IReadOnlyList<WorkspaceAttachment> attachments = job.Question ? []
+            : await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct, job.Kind).ConfigureAwait(false);
         var text = (await WorkspaceContextBuilder.BuildWithReportAsync(
             (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
             _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,
-            WorkspaceAttachments.FilesRoot(_paths!, job.WorkspaceId), ct, job.Prompt).ConfigureAwait(false)).Text;
-        if (job.Question)
-            return text;
-        var note = WorkspaceAttachments.WorktreeNote(
-            await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct).ConfigureAwait(false));
+            WorkspaceAttachments.FilesRoot(_paths!, job.WorkspaceId), ct, job.Prompt,
+            WorkspaceAttachments.TextPaths(attachments)).ConfigureAwait(false)).Text;
+        var note = WorkspaceAttachments.WorktreeNote(attachments);
         return note is null ? text : string.IsNullOrWhiteSpace(text) ? note : $"{text.TrimEnd()}\n\n{note}";
     }
 

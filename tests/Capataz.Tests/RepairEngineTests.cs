@@ -8,6 +8,7 @@ using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -601,6 +602,38 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.False(await _worktrees.BranchExistsAsync(_repo.Path, Branch + "-race-1"));
         Assert.False(await _worktrees.BranchExistsAsync(_repo.Path, Branch + "-race-2"));
         await AssertNoWorktreesLeftAsync();
+    }
+
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData("general", true)]
+    [InlineData("code", false)]
+    public async Task A_repair_gets_the_text_attachments_of_the_project_except_for_code(string kind, bool gets)
+    {
+        var workspaces = Build.SqliteWorkspaceStore(new PooledDbContextFactory<CapatazDbContext>(
+            new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={_paths.DatabasePath};Pooling=False").Options));
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Projeto"))).Workspace.Id;
+        var stored = await new WorkspaceFileStore(_paths, Options.Create(new CapatazOptions())).SaveTextFileAsync(workspace, "vendas.csv", "a;b");
+        await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate(WorkspaceContextKinds.File, "Vendas", stored, false));
+        var jobId = $"job-{kind}";
+        await _store.AppendAsync(jobId, JobEventTypes.JobCreated, new JobCreated(
+            _repo.Path, "Resuma", null, null, ["fixer"], "HEAD", _repo.InitialCommit, false, WorkspaceId: workspace, Kind: kind));
+        string? prompt = null;
+        string? read = null;
+        var worker = new StubWorker("fixer", async (folder, ct) =>
+        {
+            var file = Path.Combine(folder, WorkspaceAttachments.Folder, "vendas.csv");
+            read = File.Exists(file) ? await File.ReadAllTextAsync(file, ct) : null;
+            await File.WriteAllTextAsync(Path.Combine(folder, "build.txt"), "FIXED\n", ct);
+            return new WorkerResult(0, null, "done", TimedOut: false, Cancelled: false, TimeSpan.Zero);
+        }, p => prompt = p);
+        var engine = Build.RepairEngine(new WorkerRegistry([worker]), new FakeWorker(Bad("claude")), _worktrees,
+            new Verifier(_worktrees), _store, _paths, Options.Create(new CapatazOptions()), workspaces: workspaces);
+
+        Assert.True((await engine.RepairAsync(Request(jobId, "fixer"), null, CancellationToken.None)).Succeeded);
+
+        Assert.Equal(gets ? "a;b" : null, read);
+        Assert.Equal(gets, prompt!.Contains(".capataz/anexos/vendas.csv"));
     }
 
     /// <summary>Emits its lines like a CLI would, then optionally writes the fix, or waits until it is stopped.</summary>

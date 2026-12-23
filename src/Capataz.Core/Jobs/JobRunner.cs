@@ -123,7 +123,7 @@ public sealed class JobRunner
         this.stageRunner = stageRunner;
 
         Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(JobCreated job, CancellationToken ct) =>
-            WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct);
+            WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct, job.Kind);
 
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
@@ -136,7 +136,7 @@ public sealed class JobRunner
             new LeadSelector(lead, fallbackLead, resolveLead, policy, budget, health, options),
             preparation,
             new LeadWorkerList(signals, catalog, options, logger),
-            new LeadCheckouts(sharedWorktrees, worktrees, paths, logger),
+            new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync),
             new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync),
             early,
             new PlanReuser(eventLog, store, options, logger),

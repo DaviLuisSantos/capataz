@@ -8,10 +8,11 @@ A kind says what a job delivers and how that is checked: `code` (the default), `
 ```
 capataz new motion <folder> [--engine hyperframes|remotion]
 capataz new document <folder> [--engine typst|marp]
+capataz new general <folder>
 ```
 
 The folder must be missing or empty. The command runs the engine's own scaffold (video only), writes `.capataz.json`, the
-models of the contract (video) or an entry file (document) and `.gitignore`, and makes the first commit. It needs no server.
+models of the contract (video) or an entry file (document; `general` has none) and `.gitignore`, and makes the first commit. It needs no server.
 The name of a video folder takes lowercase letters, digits, dots, hyphens and underscores.
 
 It does not install the engine's agent skills: HyperFrames puts them in the user's own folders, where every project sees
@@ -128,6 +129,10 @@ Commands and MCP servers of the workers are set per kind in the server's configu
 The Preview tab of a job shows the final file on top and the stills or pages below, by scene and time; a file with more
 than one round has a version selector. `capataz artifacts <jobId> --save <folder>` downloads the final files, and
 `capataz_get_job` lists them with the findings. The diff alone does not show how the result looks.
+
+The tab shows `.md` as a page, `.csv` and `.tsv` as a table, `.json` with one item per line and `.txt` as it is; `.html` is only
+downloaded. The files come from a model, so tags in a `.md` are shown as text, images are not loaded and only `http(s)` links work.
+Of a large file it reads the first 512 KB and shows up to 100,000 characters, or 500 rows and 50 columns, and says so.
 
 ## Adding a kind
 

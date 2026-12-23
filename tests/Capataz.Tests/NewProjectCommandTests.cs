@@ -46,6 +46,29 @@ public class NewProjectCommandTests
         Assert.Equal(["a.txt"], Directory.EnumerateFileSystemEntries(root.Path).Select(Path.GetFileName));
     }
 
+    [Fact]
+    public async Task New_general_writes_only_the_config_and_gitignore_and_runs_only_git()
+    {
+        using var root = new TempDir();
+        var folder = Path.Combine(root.Path, "Relatório de vendas");
+        var programs = new List<string>();
+        var project = new NewProject((program, _, _, _) =>
+        {
+            programs.Add(program);
+            return Task.FromResult(new ProcOutput(0, false, "", ""));
+        });
+
+        Assert.True(NewProject.Accepts("general", null));
+        Assert.False(NewProject.Accepts("general", "typst"));
+        Assert.Null(await project.CreateAsync("general", null, folder, default));
+
+        Assert.All(programs, p => Assert.Equal("git", p));
+        Assert.Equal([".capataz.json", ".gitignore"], Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order());
+        var config = RepoConfig.Load(folder)!;
+        Assert.Equal(("general", null), (config.Kind, config.Engine));
+        Assert.Equal([".capataz/"], await File.ReadAllLinesAsync(Path.Combine(folder, ".gitignore")));
+    }
+
     [Theory]
     [InlineData("document", "marp", "marp")]
     [InlineData("document", "remotion", null)]

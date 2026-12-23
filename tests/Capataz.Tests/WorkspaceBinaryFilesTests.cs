@@ -177,4 +177,49 @@ public class WorkspaceBinaryFilesTests
         Assert.False(File.Exists(Path.Combine(repo.Path, "..", "fora.png")));
         Assert.False(File.Exists(Path.Combine(repo.Path, ".git", "hooks", "x")));
     }
+
+    [Fact]
+    public async Task Text_attachments_reach_the_worktree_of_every_kind_but_code()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var worktree = new TempDir();
+        var files = new WorkspaceFileStore(harness.Paths, Options.Create(new CapatazOptions()));
+        var workspaces = Build.SqliteWorkspaceStore(harness.Db, TimeProvider.System);
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Projeto"))).Workspace.Id;
+        var table = "nome;preço\n" + new string('x', 500);
+        async Task AddAsync(string name, string stored) =>
+            await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate(WorkspaceContextKinds.File, name, stored, false));
+        await AddAsync("logo", await files.SaveFileAsync(workspace, "logo.png", new MemoryStream(PngBytes)));
+        await AddAsync("Vendas", await files.SaveTextFileAsync(workspace, "vendas.csv", table));
+        await AddAsync("Curto", await files.SaveTextFileAsync(workspace, "copiar.txt", "vendas.csv -> fora.csv"));
+        await AddAsync("Código", await files.SaveTextFileAsync(workspace, "a.py", "print(1)"));
+        Task<IReadOnlyList<WorkspaceAttachment>> ListAsync(string? kind) =>
+            WorkspaceAttachments.ListAsync(workspaces, harness.Paths, workspace, default, kind);
+
+        foreach (var kind in new[] { null, "code" })
+            Assert.Equal(["logo.png"], (await ListAsync(kind)).Select(a => a.Name));
+        foreach (var kind in new[] { "motion", "document", "general" })
+            Assert.Equal(["copiar-2.txt", "logo.png", "vendas.csv"], (await ListAsync(kind)).Select(a => a.Name).Order());
+
+        var attachments = await ListAsync("general");
+        WorkspaceAttachments.CopyInto(worktree.Path, attachments);
+        WorkspaceAttachments.CopyRequested(worktree.Path);
+        Assert.Equal(table, await File.ReadAllTextAsync(Path.Combine(worktree.Path, WorkspaceAttachments.Folder, "vendas.csv")));
+        Assert.False(File.Exists(Path.Combine(worktree.Path, "fora.csv")));
+
+        // The note of the other files stays word for word the one a job of code gets.
+        var note = WorkspaceAttachments.WorktreeNote(attachments)!;
+        Assert.StartsWith(WorkspaceAttachments.WorktreeNote(await ListAsync("code")) + "\n\nTexts the user attached, to be read", note);
+
+        // Each content is given once: whole when it is short, else only as a file.
+        var detail = (await workspaces.GetAsync(workspace))!;
+        async Task<string> ContextAsync(IReadOnlyList<WorkspaceAttachment> given) => (await WorkspaceContextBuilder.BuildWithReportAsync(
+            detail, null, maxFileChars: 100, filesRoot: WorkspaceAttachments.FilesRoot(harness.Paths, workspace),
+            inWorktree: WorkspaceAttachments.TextPaths(given))).Text!;
+        var context = await ContextAsync(attachments);
+        Assert.Contains("vendas.csv -> fora.csv", context);
+        Assert.Contains("read the whole file in .capataz/anexos/vendas.csv", context);
+        Assert.DoesNotContain("preço", context);
+        Assert.Contains("preço", await ContextAsync(await ListAsync("code")));
+    }
 }

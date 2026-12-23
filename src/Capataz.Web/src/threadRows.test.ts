@@ -112,6 +112,8 @@ describe('threadRows: what the cards show', () => {
     expect(detail(null)).toBe('O texto não foi verificado: ninguém o revisou.');
     expect(detail({ review, unverified: true, commit: 'c1' })).toBe('O texto não foi verificado: a revisão achou problemas nele. Falta a tabela.');
     expect(detail({ review: { ...review, approved: true, summary: '' }, unverified: true, commit: 'c1' })).toContain('a revisão o aprovou, mas');
+    const verified = { ...job, kind: 'general', unverified: false, textReview: { review, unverified: false, commit: 'c1', cut: ['out/a.md'] } };
+    expect(threadRows(verified, events).find((r) => r.id === 'textCut')?.title).toContain('só uma parte, pelo tamanho, de: out/a.md');
   });
 
   it('behind, cut context and auto merge that did not happen', () => {

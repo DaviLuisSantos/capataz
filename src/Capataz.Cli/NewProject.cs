@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Capataz.Client.I18n;
 using Capataz.Core.Config;
@@ -9,10 +10,12 @@ using Capataz.Core.Processes;
 
 namespace Capataz.Cli;
 
-/// <summary><c>capataz new</c>: a folder ready for a motion or document job, with its first commit.</summary>
+/// <summary><c>capataz new</c>: a folder ready for a motion, document or general job, with its first commit.</summary>
 /// <param name="run">Runs a program in a folder: program, arguments, folder.</param>
 public sealed class NewProject(Func<string, IReadOnlyList<string>, string, CancellationToken, Task<ProcOutput>> run)
 {
+    private static readonly JsonSerializerOptions ConfigJson = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
     private static readonly string[] Ignored = ["node_modules/", "out/", ".capataz/"];
 
     public static NewProject Default { get; } = new((program, args, folder, ct) =>
@@ -32,9 +35,13 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         return engine is null ? engines.FirstOrDefault() : engines.FirstOrDefault(e => e == engine.Trim().ToLowerInvariant());
     }
 
+    /// <summary>Whether the command can make this kind with this <c>--engine</c>; <c>general</c> has no engine, so it takes none.</summary>
+    public static bool Accepts(string kind, string? engine) =>
+        kind == JobKinds.General ? engine is null : EngineOf(kind, engine) is not null;
+
     /// <summary>Null when the project was made, else why not.</summary>
-    /// <param name="engine">A result of <see cref="EngineOf"/>.</param>
-    public async Task<string?> CreateAsync(string kind, string engine, string folder, CancellationToken ct)
+    /// <param name="engine">A result of <see cref="EngineOf"/>; null for <c>general</c>.</param>
+    public async Task<string?> CreateAsync(string kind, string? engine, string folder, CancellationToken ct)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (File.Exists(folder) || (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()))
@@ -57,7 +64,7 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         }
 
         Directory.CreateDirectory(folder);
-        await WriteAsync(folder, RepoConfig.FileName, JsonSerializer.Serialize(new { kind, engine }, new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
+        await WriteAsync(folder, RepoConfig.FileName, JsonSerializer.Serialize(new { kind, engine }, ConfigJson)).ConfigureAwait(false);
         if (kind == JobKinds.Motion)
         {
             await WriteAsync(folder, "DESIGN.md", MotionTemplates.Design).ConfigureAwait(false);
@@ -67,11 +74,15 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         {
             await WriteAsync(folder, "main.typ", $"= {Path.GetFileName(folder)}").ConfigureAwait(false);
         }
-        else
+        else if (kind == JobKinds.Document)
         {
             await WriteAsync(folder, "main.md", $"---\nmarp: true\n---\n\n# {Path.GetFileName(folder)}").ConfigureAwait(false);
         }
-        await IgnoreAsync(Path.Combine(folder, ".gitignore"), engine == HyperFramesEngine.EngineName ? [.. Ignored, ".hyperframes/"] : Ignored).ConfigureAwait(false);
+        // No BRIEF.md for general: it is the contract of one task, and every worker reads the one it finds. Nor is out/ ignored: it
+        // holds what the user asked for, not something a command can make again.
+        string[] ignored = kind == JobKinds.General ? [".capataz/"]
+            : engine == HyperFramesEngine.EngineName ? [.. Ignored, ".hyperframes/"] : Ignored;
+        await IgnoreAsync(Path.Combine(folder, ".gitignore"), ignored).ConfigureAwait(false);
 
         // create-video already made the repository.
         if (!Directory.Exists(Path.Combine(folder, ".git"))

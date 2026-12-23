@@ -20,8 +20,8 @@ export interface Artifact {
 export interface ArtifactGroup { name: string; versions: Artifact[] }
 export interface ArtifactGroups { finals: ArtifactGroup[]; previews: ArtifactGroup[]; intermediates: ArtifactGroup[] }
 
-export type Kind = 'code' | 'motion' | 'document';
-export const KINDS: readonly Kind[] = ['code', 'motion', 'document'];
+export type Kind = 'code' | 'motion' | 'document' | 'general';
+export const KINDS: readonly Kind[] = ['code', 'motion', 'document', 'general'];
 
 /** The `kind` field of a request body: `code` is what the server assumes, so it is left out. */
 export const kindBody = (kind: string | null | undefined): { kind?: string } =>

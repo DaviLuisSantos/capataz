@@ -121,6 +121,10 @@ A job of the workspace finds the binary files and the `.svg` in `.capataz/anexos
 ignores, and the lead and the workers are told their names. Most workers write only text, so a worker that uses one lists it
 in `.capataz/anexos/copiar.txt` (`logo.png -> assets/logo.png`) and Capataz copies it into the project before the commit; a question or a chat answered by `claude` reads them where they are.
 
+In a job of any kind but `code`, the `.md`, `.txt`, `.csv` and `.json` files are there too, as inputs to be read, for the workers, the
+repairs and the lead. The text of one that fits in `Workspaces:MaxContextFileChars` and in what is left of `ContextMaxChars` still
+goes whole in the prompt of the workers; a longer one is only named there, with its path, instead of entering in part.
+
 Text extensions: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.xml`, `.sql`, `.cs`, `.ts`, `.js`, `.py`, `.svg`.
 Binary extensions: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.pdf`, `.wav`, `.mp3`, `.m4a`, `.ogg`, `.mp4`, `.webm`, `.ttf`, `.otf`, `.woff2`.
 A binary upload must match the media type sniffed from its first bytes (for example, an `.mp4` whose brand is QuickTime is

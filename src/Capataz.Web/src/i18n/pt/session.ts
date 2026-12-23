@@ -478,6 +478,7 @@ export default {
   'session.derive.statusPreparing': 'preparando',
   'session.derive.statusReplanning': 'replanejando',
   'session.derive.statusPlanning': 'planejando',
+  'session.derive.textCut': 'A revisão leu só uma parte, pelo tamanho, de: {what}. Confira o resto.',
   'session.derive.statusRunning': 'rodando',
   'session.derive.branchesMerged.one': '{n} branch unida',
   'session.derive.branchesMerged.other': '{n} branches unidas',

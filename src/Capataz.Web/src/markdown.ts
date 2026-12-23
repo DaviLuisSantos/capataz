@@ -28,12 +28,16 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 });
 
-/** Model output as safe HTML: scripts, forms and anything that would load a remote resource are removed. */
-export function markdownHtml(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }), {
+/** Model output as safe HTML. */
+export const markdownHtml = (text: string): string => safeHtml(marked.parse(text, { async: false, gfm: true }));
+
+/** Scripts, forms and anything that would load a remote resource are removed. */
+export function safeHtml(html: string): string {
+  return DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ['img', 'picture', 'source', 'video', 'audio', 'style', 'form', 'button', 'textarea', 'select'],
-    FORBID_ATTR: ['style', 'id'],
+    // `src` of an image input and `background` of a table load an address too.
+    FORBID_ATTR: ['style', 'id', 'src', 'srcset', 'background'],
   });
 }
 

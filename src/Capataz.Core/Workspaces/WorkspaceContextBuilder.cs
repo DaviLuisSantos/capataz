@@ -45,6 +45,8 @@ public static class WorkspaceContextBuilder
     /// <param name="ct">Cancellation token.</param>
     /// <param name="query">The request being worked on: a file above <paramref name="maxFileChars"/> then enters by its
     /// matching sections instead of its beginning.</param>
+    /// <param name="inWorktree">The uploaded text files the reader also has as files (stored name, path): one that does not fit
+    /// whole is only pointed at, instead of entering in part.</param>
     /// <returns>The built block and its budget report.</returns>
     public static async Task<WorkspaceContextBuildResult> BuildWithReportAsync(
         WorkspaceDetail detail,
@@ -53,7 +55,8 @@ public static class WorkspaceContextBuilder
         int maxFileChars = MaxFileChars,
         string? filesRoot = null,
         CancellationToken ct = default,
-        string? query = null)
+        string? query = null,
+        IReadOnlyDictionary<string, string>? inWorktree = null)
     {
         var items = detail.ContextItems?
             .OrderByDescending(i => i.Pinned)
@@ -205,6 +208,20 @@ public static class WorkspaceContextBuilder
 
                         originalChars = fileContent.Length;
                         var fileHeader = $"\n### {item.Label}\n";
+                        if (inWorktree?.GetValueOrDefault(item.Value) is { } whole
+                            && fileContent.Length > Math.Min(maxFileChars, remaining - fileHeader.Length - 1))
+                        {
+                            var pointer = $"{fileHeader}[{fileContent.Length} characters, not shown here: read the whole file in {whole}]\n";
+                            // Without room for this line, the list of the attachments still names the file.
+                            var fits = pointer.Length <= remaining;
+                            if (fits)
+                            {
+                                sb.Append(pointer);
+                                remaining -= pointer.Length;
+                            }
+                            budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, fits, !fits, false));
+                            continue;
+                        }
                         var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
                         if (maxContent <= 0)
                         {

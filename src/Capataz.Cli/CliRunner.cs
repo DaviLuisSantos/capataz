@@ -1035,13 +1035,14 @@ public sealed class CliRunner(
         return 0;
     }
 
-    /// <summary><c>capataz new motion|document &lt;folder> [--engine &lt;name>]</c>: needs no server.</summary>
+    /// <summary><c>capataz new motion|document|general &lt;folder> [--engine &lt;name>]</c>: needs no server.</summary>
     private async Task<int> NewAsync(CliArgs args, CancellationToken ct)
     {
-        if (args.Positionals is not [var kind, var folder] || NewProject.EngineOf(kind, args.Get("engine")) is not { } engine)
+        if (args.Positionals is not [var kind, var folder] || !NewProject.Accepts(kind, args.Get("engine")))
             return Usage(Texts.T("cli-run.new.usage"));
 
-        stdout.WriteLine(Texts.T("cli-run.new.creating", ("kind", kind), ("engine", engine)));
+        var engine = NewProject.EngineOf(kind, args.Get("engine"));
+        stdout.WriteLine(Texts.T("cli-run.new.creating", ("kind", engine is null ? kind : $"{kind}, {engine}")));
         var path = Path.GetFullPath(folder, WorkingDirectory);
         if (await NewProject.Default.CreateAsync(kind, engine, path, ct).ConfigureAwait(false) is { } problem)
         {

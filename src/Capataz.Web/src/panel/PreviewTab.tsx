@@ -4,12 +4,16 @@ import type { PanelState } from '../panel';
 import { jobData } from '../store';
 import type { Thread } from '../types';
 import { Icon } from '../ui';
+import { textKind } from './filePreview';
 import {
   artifacts, artifactUrl, boxOf, countBySeverity, findingsFor, groupArtifacts,
   type Artifact, type ArtifactGroup, type FrameFinding, type Severity,
 } from './previewState';
+import { TextFile } from './TextFile';
 
 function Media({ a }: { a: Artifact }) {
+  const text = textKind(a.name);
+  if (text) return <TextFile a={a} kind={text} />;
   const src = artifactUrl(a.id);
   const style = { width: '100%', display: 'block' };
   if (a.mime.startsWith('video/')) return <video controls preload="metadata" src={src} style={style} />;

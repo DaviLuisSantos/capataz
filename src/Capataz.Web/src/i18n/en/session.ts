@@ -480,6 +480,7 @@ export default {
   'session.derive.statusPreparing': 'preparing',
   'session.derive.statusReplanning': 'replanning',
   'session.derive.statusPlanning': 'planning',
+  'session.derive.textCut': 'For its size, the review read only a part of: {what}. Check the rest.',
   'session.derive.statusRunning': 'running',
   'session.derive.branchesMerged.one': '{n} branch merged',
   'session.derive.branchesMerged.other': '{n} branches merged',
