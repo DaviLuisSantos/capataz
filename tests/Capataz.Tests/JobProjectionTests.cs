@@ -42,6 +42,22 @@ public class JobProjectionTests
             JobProjection.Fold([E(JobEventTypes.PlanRequested, new PlanRequested(1, "claude", false, null), 1)], T0));
     }
 
+    [Theory]
+    [InlineData("clean", false)]
+    [InlineData("conflict_resolved", true)]
+    [InlineData("test_repaired", true)]
+    public void A_sync_keeps_the_verdict_on_the_text_unless_something_was_repaired(string reason, bool unverified)
+    {
+        var s = JobProjection.Fold([
+            E(JobEventTypes.JobCreated, new JobCreated("C:/repo", "do it", null, null, [], "HEAD", "abc", false, Kind: "general"), 0),
+            E(JobEventTypes.TextFinished, new TextFinished(new CriticReview(true, "ok", [], "gemini", 1), null, false, "c1"), 1),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, [], [], "branch", "c1"), 2),
+            E(JobEventTypes.JobSynced, new JobSynced("HEAD", "def", "c2", reason != "clean", false, reason), 3),
+        ], T0.AddHours(1));
+
+        Assert.Equal(("c2", unverified, unverified), (s.IntegrationCommit, s.Unverified, s.TextReview!.Unverified));
+    }
+
     [Fact]
     public void Plan_only_ends_planned()
     {

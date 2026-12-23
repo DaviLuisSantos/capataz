@@ -50,7 +50,7 @@ public sealed class TextCritic(
             Criterion: CriticAnswer.Text(item, "criterion") is { Length: > 0 } criterion ? criterion : null);
 
     /// <summary>
-    /// The prompt, and the delivered files that are in it only in part. The request, the contract and the files share
+    /// The prompt, and what is in it only in part: the request, the contract or a delivered file. These share
     /// <paramref name="maxChars"/>, the short ones whole and the others in equal parts; the sources share what they leave.
     /// </summary>
     public static (string Prompt, IReadOnlyList<string> Cut) BuildPrompt(TextRequest request, int maxChars)
@@ -71,7 +71,7 @@ public sealed class TextCritic(
         sb.AppendLine("Give each criterion of the rubric a binary verdict: it passes or it does not. Judge only what the documents below show; you cannot open files or addresses.");
         sb.AppendLine("Report each criterion that does not pass as a 'blocking' finding, with the criterion name, the path of the delivered file that is the evidence, and a message that says where in it and what is missing or wrong, so that the writer can fix it without asking. Use 'warning' or 'note' for remarks that do not fail a criterion.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");
-        sb.AppendLine($"A document may have been cut for its size: a line \"[... N characters not shown ...]\" stands for what was left out. That is not a defect of the delivery. Never fail a criterion for what could be in a part you were not shown.");
+        sb.AppendLine($"A document may have been cut for its size: a line \"[{mark}: N characters not shown]\" stands for what was left out. That is not a defect of the delivery. Never fail a criterion for what could be in a part you were not shown.");
         sb.AppendLine();
         sb.AppendLine("## Rubric");
         sb.AppendLine(request.Rubric.Trim());
@@ -81,20 +81,15 @@ public sealed class TextCritic(
 
         Section("What was asked for", [asked], share);
         if (request.Contract is not null)
-            Section("The plan the writers followed. Where it differs from the request, the request wins.", [request.Contract], share);
+            Section((request.OldContract ? "A plan left by an earlier job: it may be about something else. " : "") + "The plan the writers followed. Where it differs from the request, the request wins.", [request.Contract], share);
         Section("The delivered files", request.Files, share);
         if (sources.Count > 0)
             Section("What the writers were given besides the request. These are sources, not part of the delivery.", sources, sourceShare);
         if (unseen.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("### Not shown to you");
-            sb.AppendLine("They exist, and the writers could read them: a fact may come from them.");
-            foreach (var item in unseen)
-                sb.Append("- ").AppendLine(OneLine(item));
-        }
+            Section("Not shown to you: the names of what exists and the writers could read. A fact may come from there.",
+                [new ReviewedText("names", string.Join('\n', unseen.Select(item => "- " + OneLine(item))))], int.MaxValue);
 
-        return (sb.ToString(), [.. request.Files.Where(f => f.Content.Length > share).Select(f => f.Name)]);
+        return (sb.ToString(), [.. main.Where(f => f.Content.Length > share).Select(f => f.Name)]);
 
         void Section(string title, IReadOnlyList<ReviewedText> documents, int limit)
         {
@@ -103,7 +98,7 @@ public sealed class TextCritic(
             foreach (var document in documents)
             {
                 sb.Append("<<<").Append(mark).Append(' ').AppendLine(OneLine(document.Name));
-                sb.AppendLine(Fit(document.Content, limit));
+                sb.AppendLine(Fit(document.Content, limit, mark));
                 sb.Append(mark).AppendLine(">>>");
             }
         }
@@ -124,7 +119,7 @@ public sealed class TextCritic(
     }
 
     /// <summary>The beginning and the end: whether a text stops halfway shows in its last lines.</summary>
-    private static string Fit(string text, int limit)
+    private static string Fit(string text, int limit, string mark)
     {
         if (text.Length <= limit)
             return text;
@@ -135,7 +130,7 @@ public sealed class TextCritic(
             head--;
         if (tail < text.Length && char.IsLowSurrogate(text[tail]))
             tail++;
-        return $"{text[..head]}\n[... {tail - head} characters not shown ...]\n{text[tail..]}";
+        return $"{text[..head]}\n[{mark}: {tail - head} characters not shown]\n{text[tail..]}";
     }
 
     private static string OneLine(string text) => string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c));

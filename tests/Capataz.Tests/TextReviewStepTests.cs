@@ -1,9 +1,11 @@
+using Capataz.Cli;
 using Capataz.Core;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
@@ -20,9 +22,15 @@ public sealed class TextReviewStepTests : IDisposable
     private readonly CapatazOptions _options = new();
     private readonly List<RepairRequest> _repairs = [];
     private readonly Critic _critic = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Commits _commits = new();
     private SqliteEventStore _store = null!;
 
-    public void Dispose() => _data.Dispose();
+    public void Dispose()
+    {
+        _stop.Dispose();
+        _data.Dispose();
+    }
 
     [Fact]
     public async Task What_the_critic_blocks_is_repaired_and_the_approved_commit_is_verified_without_a_test_command()
@@ -38,7 +46,7 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Equal((RepairKind.CriticFeedback, "[completeness] out/a.md: the table is missing"), (repair.Kind, Assert.Single(repair.FailureOutputTail)));
         var request = _critic.Requests[0];
         Assert.Equal(["out/a.md"], request.Files.Select(f => f.Name));
-        Assert.StartsWith("BRIEF.md (from an earlier job", request.Contract!.Name);
+        Assert.Equal(("BRIEF.md", true), (request.Contract!.Name, request.OldContract));
         Assert.Contains("the files of the folder: notas.txt", request.Unseen);
         Assert.Equal(["c1", "c2"], (await EventsAsync(JobEventTypes.TextFinished)).Select(e => e.GetPayload<TextFinished>().Commit));
         // A commit made after the review is one nobody read.
@@ -77,7 +85,122 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Equal(scenario is "no critic" or "skipped", state.TextReview!.Skipped is not null);
     }
 
-    private async Task<JobState> RunAsync(string? testCommand = null, bool auditFails = false)
+    [Theory]
+    [InlineData("out/a.md", true)]
+    [InlineData("request", true)]
+    [InlineData("out/a.csv", false)]
+    public async Task Prose_read_only_in_part_is_not_verified_and_data_is(string cut, bool unverified)
+    {
+        _critic.Cut = [cut];
+        _critic.Answers.Enqueue([]);
+
+        var state = await RunAsync();
+
+        Assert.Equal((unverified, unverified), (state.Unverified, state.TextReview!.Partial));
+        if (unverified)
+            Assert.Contains("did not read all of it", Reports.TextUnverified(state));
+    }
+
+    [Theory]
+    [InlineData("a\0b")]
+    [InlineData(null)]
+    public async Task A_delivered_file_the_critic_was_not_shown_leaves_the_job_unverified(string? content)
+    {
+        _commits.Files["out/b.txt"] = content;
+        _critic.Answers.Enqueue([]);
+
+        var state = await RunAsync();
+
+        Assert.True(state.Unverified);
+        Assert.Equal(["out/b.txt"], state.TextReview!.Unread!);
+        Assert.Contains(_critic.Requests[0].Unseen, u => u.StartsWith("out/b.txt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_file_too_large_for_the_audit_of_the_facts_leaves_the_job_unverified()
+    {
+        _commits.Files["out/b.csv"] = string.Concat(Enumerable.Repeat("a,b\n", 300_000));
+        _critic.Answers.Enqueue([]);
+
+        var state = await RunAsync();
+
+        Assert.True(Assert.Single(state.Checks, c => c.Stage == "facts").Passed);
+        Assert.Contains(state.Checks.SelectMany(c => c.Findings), f => f.Rule == "not_audited");
+        Assert.True(state.Unverified);
+    }
+
+    [Theory]
+    [InlineData("fails")]
+    [InlineData("changes nothing")]
+    [InlineData("no rounds")]
+    [InlineData("breaks the stages")]
+    public async Task Findings_that_could_not_be_repaired_leave_the_accepted_commit_unverified(string scenario)
+    {
+        _options.Checks.MaxRepairRounds = scenario == "no rounds" ? 0 : 1;
+        _critic.Answers.Enqueue([new CriticFinding("blocking", "out/a.md", "wrong", Criterion: "grounding")]);
+        // The second commit has a draft marker, which nothing repairs.
+        _commits.Broken = "c2";
+        _repair = request => scenario switch
+        {
+            "changes nothing" => Repaired("c1"),
+            "breaks the stages" when request.Kind == RepairKind.CriticFeedback => Repaired("c2"),
+            _ => Failed(null),
+        };
+
+        var state = await RunAsync();
+
+        Assert.Equal(("c1", true), (state.IntegrationCommit, state.Unverified));
+        Assert.All(state.Checks, c => Assert.True(c.Passed));
+        Assert.Equal(scenario == "no rounds" ? 0 : scenario == "breaks the stages" ? 2 : 1, _repairs.Count);
+        Assert.Single(_critic.Requests);
+    }
+
+    [Fact]
+    public async Task A_call_that_gave_no_review_counts_in_the_statistics()
+    {
+        _critic.Skips = true;
+
+        await RunAsync();
+
+        var report = await new StatsService(_store, Options.Create(_options))
+            .GetAsync(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1), CancellationToken.None);
+        var totals = Assert.Single(report.ByWorker, w => w.Worker == "text-critic").Totals;
+        Assert.Equal((1, 0.25m), (totals.Calls, totals.Cost.MoneyUsd));
+    }
+
+    [Fact]
+    public async Task A_cause_only_the_user_can_fix_still_fails_the_job()
+    {
+        _critic.Answers.Enqueue([new CriticFinding("blocking", "out/a.md", "wrong", Criterion: "grounding")]);
+        _repair = _ => Failed("login expired");
+
+        var result = await StepAsync();
+
+        Assert.Equal((null, false, "login expired"), (result.Commit, result.Cancelled, result.Cause));
+    }
+
+    [Fact]
+    public async Task A_job_cancelled_during_the_review_ends_cancelled_with_the_review_closed()
+    {
+        _critic.OnReview = _stop.Cancel;
+
+        var result = await StepAsync();
+
+        Assert.Equal((null, true), (result.Commit, result.Cancelled));
+        var finished = Assert.Single(await EventsAsync(JobEventTypes.TextFinished)).GetPayload<TextFinished>();
+        Assert.Equal(("cancelled", true), (finished.Skipped, finished.Unverified));
+    }
+
+    private Func<RepairRequest, RepairOutcome>? _repair;
+
+    private static RepairOutcome Repaired(string commit) => new(true, commit, 1, 0, [], null, 0, 0, null);
+
+    private static RepairOutcome Failed(string? cause) => new(false, null, 1, 0, [], null, 0, 0, "needs_human", cause);
+
+    private async Task<JobState> RunAsync(string? testCommand = null, bool auditFails = false) =>
+        await FoldAsync((await StepAsync(testCommand, auditFails)).Commit!);
+
+    private async Task<CheckStepResult> StepAsync(string? testCommand = null, bool auditFails = false)
     {
         var paths = new DataPaths(_data.Path);
         var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
@@ -89,7 +212,8 @@ public sealed class TextReviewStepTests : IDisposable
         await _store.AppendAsync("job", JobEventTypes.JobCreated, job, new EventScope("job", null));
 
         var options = Options.Create(_options);
-        var runner = new Commits { AuditFails = auditFails };
+        var runner = _commits;
+        runner.AuditFails = auditFails;
         var kinds = new KindRegistry();
         var pipeline = new CheckPipeline(kinds, new KindStageSource(options), runner, Build.ArtifactCollector(paths, _store, options), _store,
             Build.FactualAudit(_store, paths, runner, options), options);
@@ -97,7 +221,7 @@ public sealed class TextReviewStepTests : IDisposable
                 (request, _) =>
                 {
                     _repairs.Add(request);
-                    return Task.FromResult(new RepairOutcome(true, $"c{_repairs.Count + 1}", 1, 0, [], null, 0, 0, null));
+                    return Task.FromResult(_repair?.Invoke(request) ?? Repaired($"c{_repairs.Count + 1}"));
                 },
                 (_, _, _) => Task.FromResult<VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
                 (_, _, _, _) => Task.FromResult(true)),
@@ -106,8 +230,8 @@ public sealed class TextReviewStepTests : IDisposable
         var delivery = new JobDelivery("job", job, [], job.Prompt, "fake");
 
         var accepted = await checks.RunAsync(delivery, "branch", "c1", CancellationToken.None);
-        var result = await step.RunAsync(delivery, "branch", accepted, CancellationToken.None);
-        return await FoldAsync(result.Commit!);
+        var result = await step.RunAsync(delivery, "branch", accepted, _stop.Token);
+        return result;
     }
 
     private async Task<JobState> FoldAsync(string delivered)
@@ -122,18 +246,25 @@ public sealed class TextReviewStepTests : IDisposable
     /// <summary>Every commit delivers out/a.md, next to a part and a BRIEF.md that was already there.</summary>
     private sealed class Commits : IStageRunner
     {
-        public bool AuditFails { get; init; }
+        public bool AuditFails { get; set; }
+
+        /// <summary>Files delivered next to out/a.md, with their content; null when it cannot be read.</summary>
+        public Dictionary<string, string?> Files { get; } = [];
+
+        /// <summary>The commit whose out/a.md the stages refuse.</summary>
+        public string? Broken { get; set; }
 
         public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
             Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) => Task.FromResult<string?>("# Resumo\n");
+        public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
+            Task.FromResult(Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : "# Resumo\n");
 
         public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(["notas.txt", ".gitignore"]);
 
         public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(["out/a.md", "parts/a.md"]);
+            Task.FromResult<IReadOnlyList<string>>(["out/a.md", "parts/a.md", .. Files.Keys]);
 
         public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) =>
             AuditFails ? throw new IOException("git broke") : Task.FromResult(new CommitText("", 0));
@@ -143,6 +274,8 @@ public sealed class TextReviewStepTests : IDisposable
     {
         public bool Available { get; set; } = true;
         public bool Skips { get; set; }
+        public IReadOnlyList<string>? Cut { get; set; }
+        public Action? OnReview { get; set; }
 
         /// <summary>The findings of each review, in order.</summary>
         public Queue<IReadOnlyList<CriticFinding>> Answers { get; } = new();
@@ -153,11 +286,13 @@ public sealed class TextReviewStepTests : IDisposable
         public Task<CriticVerdict> ReviewAsync(TextRequest request, CancellationToken ct)
         {
             Requests.Add(request);
+            OnReview?.Invoke();
+            ct.ThrowIfCancellationRequested();
             if (Skips)
-                return Task.FromResult(new CriticVerdict(null, "fake", null, "out of quota"));
+                return Task.FromResult(new CriticVerdict(null, "fake", null, "not a review", Unused: [new CriticCall("gemini", null, 5, null, 0.25m)]));
             var findings = Answers.Dequeue();
             return Task.FromResult(new CriticVerdict(
-                new CriticReview(findings.All(f => f.Severity != "blocking"), "read", findings, "fake", 1), "fake", null, null));
+                new CriticReview(findings.All(f => f.Severity != "blocking"), "read", findings, "fake", 1), "fake", null, null, Cut));
         }
     }
 }

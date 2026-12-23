@@ -30,6 +30,14 @@ public class LiveRendererTests
         Assert.Contains(expected, Render(EventTypes.WorkerActivity, data));
 
     [Fact]
+    public void A_review_with_a_blocking_finding_is_not_shown_as_approved()
+    {
+        using var doc = JsonDocument.Parse("""{"review":{"approved":true,"findings":[{"severity":"blocking"}]},"commit":"c1"}""");
+
+        Assert.Contains("rejected (1 blocking", EventRenderer.Describe(JobEventTypes.TextFinished, doc.RootElement));
+    }
+
+    [Fact]
     public void Job_created_shows_the_decision_line()
     {
         using var doc = JsonDocument.Parse("""{"type":"job.created","payload":{"baseRef":"HEAD","decision":{"question":false,"worker":"codex","model":null,"effort":"high","plan":true,"reason":"r","source":"haiku"}}}""");

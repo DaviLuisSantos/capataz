@@ -139,8 +139,13 @@ internal static class UsageCollector
                     Reviewed(e, e.GetPayload<VisualFinished>().Review, UsageRole.Visual, VisualCriticName);
                     break;
                 case JobEventTypes.TextFinished:
-                    Reviewed(e, e.GetPayload<TextFinished>().Review, UsageRole.Text, TextCriticName);
+                {
+                    var text = e.GetPayload<TextFinished>();
+                    Reviewed(e, text.Review, UsageRole.Text, TextCriticName);
+                    foreach (var call in text.Unused ?? [])
+                        Called(e, call.Provider, call.Tokens, call.CostUsd, call.DurationMs, UsageRole.Text, TextCriticName);
                     break;
+                }
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
@@ -156,10 +161,14 @@ internal static class UsageCollector
         // Without a review nobody answered, so there is nothing to count.
         void Reviewed(TaskEvent e, CriticReview? r, UsageRole role, string critic)
         {
-            if (r is null)
-                return;
-            var claude = string.Equals(r.Provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
-            records.Add(Make(role, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, e.OccurredAt, claude, options) with { Worker = critic });
+            if (r is not null)
+                Called(e, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, role, critic);
+        }
+
+        void Called(TaskEvent e, string provider, TokenUsage? tokens, decimal? cost, long durationMs, UsageRole role, string critic)
+        {
+            var claude = string.Equals(provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
+            records.Add(Make(role, provider, tokens, cost, durationMs, e.OccurredAt, claude, options) with { Worker = critic });
         }
     }
 

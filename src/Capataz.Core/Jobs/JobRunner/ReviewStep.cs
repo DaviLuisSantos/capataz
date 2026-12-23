@@ -25,6 +25,9 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
     /// <summary>The detail of the failure when the findings could not be repaired.</summary>
     protected abstract string FailureDetail { get; }
 
+    /// <summary>Whether a delivery whose findings could not be repaired is still handed over, unverified, instead of failing the job.</summary>
+    protected virtual bool KeepsUnrepaired => false;
+
     protected abstract (string Started, string Finished) EventNames { get; }
 
     protected abstract string? RubricOf(KindDefinition kind);
@@ -62,8 +65,8 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
                 var blocking = await LookAsync(delivery, commit, kind, accepted.Stages ?? [], ct).ConfigureAwait(false);
                 if (blocking.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
                     return accepted;
-                accepted = await checks.RepairAsync(delivery, branch, accepted, Repair, blocking, FailureDetail, ct).ConfigureAwait(false);
-                // The same commit: the repair was undone, and the last look, which blocks it, already says it is unverified.
+                accepted = await checks.RepairAsync(delivery, branch, accepted, Repair, blocking, FailureDetail, KeepsUnrepaired, ct).ConfigureAwait(false);
+                // The same commit: there was no repair or it was undone, and the last look, which blocks it, already says it is unverified.
                 if (accepted.Commit is not { } repaired || string.Equals(repaired, commit, StringComparison.OrdinalIgnoreCase))
                     return accepted;
                 commit = repaired;

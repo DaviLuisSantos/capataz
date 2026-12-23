@@ -53,6 +53,7 @@ export default {
   'job.final.visualUnverified': 'O visual não foi verificado: faltou o crítico visual ou a checagem de geometria. Confira as prévias antes de juntar.',
   'job.final.textNotReviewed': 'O texto não foi verificado: ninguém o revisou. Leia os arquivos antes de juntar.',
   'job.final.textRejected': 'O texto não foi verificado: a revisão achou problemas nele. Leia os arquivos antes de juntar.',
+  'job.final.textPartial': 'O texto não foi verificado: a revisão o aprovou, mas não leu tudo, porque é longo demais ou há arquivo que não é texto. Leia os arquivos antes de juntar.',
   'job.final.textUnchecked': 'O texto não foi verificado: a revisão o aprovou, mas nem todas as checagens de estrutura e fatos passaram, ou os arquivos mudaram depois. Leia os arquivos antes de juntar.',
   'job.final.branchMerged': 'Sua branch recebeu este pedido.',
   'job.final.branchUntouched': 'Sua branch não foi tocada. O Merge junta este pedido a ela.',

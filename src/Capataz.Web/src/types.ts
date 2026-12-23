@@ -214,8 +214,10 @@ export interface TextFinished {
   skipped?: string | null;
   unverified: boolean;
   commit: string;
-  /** Files the critic read only in part, for their size. */
+  /** What the critic read only in part, for its size: the request, BRIEF.md or files. */
   cut?: string[] | null;
+  /** It approved without reading enough: prose was cut or a file could not be read. */
+  partial?: boolean;
 }
 
 export interface CriticReview {

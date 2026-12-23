@@ -60,7 +60,7 @@ public static class McpJobView
         Review = job.ReviewResult is { } review ? new { review.Approved, review.Summary, review.Findings } : null,
         job.ReviewSkipped,
         TextReview = job.TextReview is { } text
-            ? new { text.Review?.Approved, text.Review?.Summary, text.Review?.Findings, text.Skipped, text.Unverified, text.Cut } : null,
+            ? new { text.Review?.Approved, text.Review?.Summary, text.Review?.Findings, text.Skipped, text.Unverified, text.Cut, text.Unread } : null,
         // The plan is the product of a planOnly job; afterwards the subtasks below say the same.
         Plan = job.Status == JobStatus.Planned ? job.Plan : null,
         Subtasks = job.Status == JobStatus.Planned || job.Subtasks.Count == 0 ? null : job.Subtasks.Select(s => new
@@ -155,6 +155,7 @@ public static class McpJobView
         ? $"nobody reviewed the text ({text?.Skipped ?? "there was no review"})."
         : Reports.Rejects(review)
             ? "the review of the text did not approve it; its findings are in textReview."
+        : text.Partial ? "the review approved the text, but did not read all of it (too long, or not text): see cut and unread in textReview."
             : "the review approved the text, but the checks of structure and facts did not all pass, or the files changed afterwards.")
         + ReadText;
 

@@ -8,8 +8,9 @@ public sealed record ReviewedText(string Name, string Content);
 /// <param name="Files">The text files being delivered.</param>
 /// <param name="Sources">What the writer was given besides the request.</param>
 /// <param name="Unseen">What the writer was given, or delivers, that the critic cannot be shown.</param>
+/// <param name="OldContract">The contract was there before this job, so it may be about something else.</param>
 public sealed record TextRequest(string Prompt, ReviewedText? Contract, string Rubric, IReadOnlyList<ReviewedText> Files,
-    IReadOnlyList<ReviewedText> Sources, IReadOnlyList<string> Unseen);
+    IReadOnlyList<ReviewedText> Sources, IReadOnlyList<string> Unseen, bool OldContract = false);
 
 /// <summary>Reads what a delivery says, against the request.</summary>
 public interface ITextCritic

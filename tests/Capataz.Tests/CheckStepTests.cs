@@ -206,7 +206,7 @@ public class CheckStepTests : IDisposable
         _cancelInRepair = true;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(_ => Exit(0), run: (step, delivery) => step.RepairAsync(
-            delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["glued words"], "failed", _cts.Token)));
+            delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["glued words"], "failed", false, _cts.Token)));
 
         Assert.Equal([("c1", null)], _rolledBack);
     }

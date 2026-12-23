@@ -334,6 +334,9 @@ public sealed record BudgetBlocked(string Kind, decimal Used, decimal Limit, str
 public sealed record CriticFinding(string Severity, string File, string Message, double? TimeSeconds = null, string? Scene = null,
     string? Criterion = null);
 
+/// <summary>A call to a critic that cost something and gave nothing that could be used.</summary>
+public sealed record CriticCall(string Provider, string? Model, long DurationMs, TokenUsage? Tokens, decimal? CostUsd);
+
 public sealed record CriticReview(
     bool Approved,
     string Summary,
@@ -362,10 +365,13 @@ public sealed record TextStarted(string Provider, string? Model, string Commit);
 /// <summary>
 /// The review of the text of <paramref name="Commit"/>. A null <paramref name="Review"/> means there was no review, and
 /// <paramref name="Skipped"/> says why. <paramref name="Unverified"/>: false only when the review approved it and the structure and
-/// the facts passed their checks. <paramref name="Cut"/>: the files the critic read only in part, for their size.
+/// the facts passed their checks. <paramref name="Cut"/>: what the critic read only in part, for its size (the request, the contract,
+/// files of the delivery). <paramref name="Unread"/>: the delivered files it was not shown. <paramref name="Partial"/>: it judged a
+/// delivery it did not read enough of, which leaves it unverified; data cut in the middle does not count.
+/// <paramref name="Unused"/>: the calls that were paid for and gave no review.
 /// </summary>
 public sealed record TextFinished(CriticReview? Review, string? Skipped, bool Unverified, string Commit,
-    IReadOnlyList<string>? Cut = null)
+    IReadOnlyList<string>? Cut = null, bool Partial = false, IReadOnlyList<string>? Unread = null, IReadOnlyList<CriticCall>? Unused = null)
 {
     /// <summary>Whether the review verifies a delivery: a later repair makes a commit nobody read.</summary>
     public bool Verifies(string? delivered) => !Unverified && string.Equals(Commit, delivered, StringComparison.OrdinalIgnoreCase);

@@ -260,7 +260,7 @@ becomes `task.failed` with reason `interrupted`.
 |---|---|
 | `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
 | `text.started` | `provider, model?, commit`: a review of the text of a `general` job started ([jobs.md](jobs.md#text-critic)) |
-| `text.finished` | `review?, skipped?, unverified, commit, cut?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists the files read only in part. The last one is `textReview` of the job |
+| `text.finished` | `review?, skipped?, unverified, commit, cut?, partial, unread?, unused?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists what was read only in part and `unread` the delivered files that were not text; `partial` says that this alone leaves the job unverified; `unused` has the cost of calls that gave no review. The last one is `textReview` of the job |
 
 ### Memory events
 

@@ -5,9 +5,10 @@ using Capataz.Core.Events;
 namespace Capataz.Core.Jobs;
 
 /// <summary>A null <paramref name="Review"/> means there was no review, and <paramref name="Skipped"/> says why.</summary>
-/// <param name="Cut">The files of the delivery the critic read only in part, for their size; null when none.</param>
+/// <param name="Cut">What the critic read only in part, for its size: the request, the contract or files of the delivery; null when nothing.</param>
+/// <param name="Unused">The calls that were paid for and gave no review; null when none.</param>
 public sealed record CriticVerdict(CriticReview? Review, string? Provider, string? Model, string? Skipped,
-    IReadOnlyList<string>? Cut = null);
+    IReadOnlyList<string>? Cut = null, IReadOnlyList<CriticCall>? Unused = null);
 
 /// <summary>The answer of a critic: its schema and how it is read. Only where a finding points to changes between critics.</summary>
 internal static class CriticAnswer

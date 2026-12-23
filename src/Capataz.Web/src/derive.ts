@@ -105,11 +105,12 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
 }
 
 /** Why a completed job counts as not verified: the end of the key of its text. */
-export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected' | 'textPartial' | 'textUnchecked' | 'visualUnverified' | 'untested' {
   if (j.kind === 'general') {
     const review = j.textReview?.review;
     if (!review) return 'textNotReviewed';
-    return !review.approved || review.findings.some((f) => f.severity === 'blocking') ? 'textRejected' : 'textUnchecked';
+    if (!review.approved || review.findings.some((f) => f.severity === 'blocking')) return 'textRejected';
+    return j.textReview?.partial ? 'textPartial' : 'textUnchecked';
   }
   return j.testCommand ? 'visualUnverified' : 'untested';
 }

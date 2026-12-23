@@ -88,6 +88,19 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_tested_job_whose_text_nobody_reviewed_is_not_merged_on_its_own()
+    {
+        var projects = new ProjectStore(_paths, _worktrees);
+        await projects.SaveAutoMergeAsync(_repo.Path, true);
+
+        // There is no provider for the text critic here.
+        var events = await RunJobAsync("general", "git --version", projects);
+
+        var merge = Assert.Single(events, e => e.Type == JobEventTypes.JobAutoMerge).GetPayload<JobAutoMerged>();
+        Assert.Equal((MergeStatuses.Skipped, "Not merged: the text was not verified."), (merge.Status, merge.Message));
+    }
+
+    [Fact]
     public async Task A_visual_repair_that_ends_up_breaking_the_test_command_is_undone_and_the_accepted_commit_is_delivered_unverified()
     {
         _visual.Findings = [new CriticFinding("blocking", "legibility", "glued words")];

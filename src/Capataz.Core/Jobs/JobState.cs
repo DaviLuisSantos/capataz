@@ -460,6 +460,9 @@ public static class JobProjection
                 lastSync = js;
                 baseCommit = js.BaseCommit;
                 integrationCommit = js.IntegrationCommit;
+                // A repair may have written in the files that were read; a clean merge of the base did not.
+                if (textReview is not null && js.Repaired)
+                    textReview = textReview with { Unverified = true };
                 continue;
             }
 

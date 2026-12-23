@@ -23,6 +23,7 @@
   "cli-reports.text.notReviewed": "Text not verified: nobody reviewed it ({reason}).",
   "cli-reports.text.noReview": "there was no review",
   "cli-reports.text.rejected": "Text not verified: the review did not approve it: {summary}",
+  "cli-reports.text.partial": "Text not verified: the review approved it, but did not read all of it, because it is too long or a file is not text.",
   "cli-reports.text.unchecked": "Text not verified: the review approved it, but the checks of structure and facts did not all pass, or the files changed afterwards.",
   "cli-reports.reports.warning": "  WARNING:   {warning}",
   "cli-reports.reports.repo": "  repo:      {value}",

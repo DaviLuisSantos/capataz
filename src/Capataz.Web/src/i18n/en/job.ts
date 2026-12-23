@@ -55,6 +55,7 @@ export default {
   'job.final.visualUnverified': 'The visuals were not verified: the visual critic or the geometry check was missing. Check the previews before merging.',
   'job.final.textNotReviewed': 'The text was not verified: nobody reviewed it. Read the files before merging.',
   'job.final.textRejected': 'The text was not verified: the review found problems in it. Read the files before merging.',
+  'job.final.textPartial': 'The text was not verified: the review approved it, but did not read all of it, because it is too long or a file is not text. Read the files before merging.',
   'job.final.textUnchecked': 'The text was not verified: the review approved it, but the checks of structure and facts did not all pass, or the files changed afterwards. Read the files before merging.',
   'job.final.branchMerged': 'Your branch received this request.',
   'job.final.branchUntouched': 'Your branch was not touched. Merge brings this request into it.',

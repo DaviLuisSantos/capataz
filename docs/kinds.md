@@ -116,8 +116,9 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 
 A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository.
 
-The job is verified when the `outputs` and `facts` stages passed and the text critic approved the delivered commit; it reads for
-`completeness`, `grounding`, `structure`, `tone` and `no_placeholders`. Without that it ends with `unverified: true`
+The job is verified when the `outputs` and `facts` stages passed and the text critic read and approved the delivered commit, for
+`completeness`, `grounding`, `structure`, `tone` and `no_placeholders`. With `Checks:FactualAudit:Enabled` off there is no `facts`
+stage, and the other two are enough. Without that it ends with `unverified: true`
 ([jobs.md](jobs.md#text-critic)).
 
 ## What `.capataz.json` may say

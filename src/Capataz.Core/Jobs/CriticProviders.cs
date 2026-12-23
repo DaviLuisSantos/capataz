@@ -56,6 +56,7 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
     {
         var candidates = Candidates();
         CriticVerdict? first = null;
+        var unused = new List<CriticCall>();
         for (var i = 0; i < candidates.Count; i++)
         {
             var (provider, model) = candidates[i];
@@ -63,11 +64,14 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
             var verdict = await RefusalAsync(provider, ct).ConfigureAwait(false) is { } refusal
                 ? Skip(provider, null, refusal)
                 : await AskAsync(completions.Find(provider)!, provider, i == 0 ? model : null, build, read, ct).ConfigureAwait(false);
+            unused.AddRange(verdict.Unused ?? []);
             if (verdict.Review is not null)
-                return verdict;
+                return verdict with { Unused = Paid() };
             first = first is null ? verdict : first with { Skipped = $"{first.Provider}: {first.Skipped}; {provider}: {verdict.Skipped}" };
         }
-        return first ?? new CriticVerdict(null, null, null, settings().NoProvider);
+        return (first ?? new CriticVerdict(null, null, null, settings().NoProvider)) with { Unused = Paid() };
+
+        IReadOnlyList<CriticCall>? Paid() => unused.Count > 0 ? unused : null;
     }
 
     /// <summary>Why the provider is not to be called now; null when it may be.</summary>
@@ -117,11 +121,18 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
             else if (!result.NotRun)
                 SafeHealth(h => h.RecordFailure(provider, $"{name}: {result.Error ?? "no response from provider"}"));
             if (!result.Success || (result.Json ?? result.Raw) is not { } json)
-                return Skip(provider, answered, result.Error ?? $"the {name} gave no answer");
+                return Unusable(result.Error ?? $"the {name} gave no answer");
 
             return read(json, provider, result) is { } review
                 ? new CriticVerdict(review, provider, answered, null)
-                : Skip(provider, answered, $"the {name}'s answer is not a review");
+                : Unusable($"the {name}'s answer is not a review");
+
+            CriticVerdict Unusable(string reason) => Skip(provider, answered, reason) with
+            {
+                Unused = result.Usage is null && result.CostUsd is null
+                    ? null
+                    : [new CriticCall(provider, answered, result.DurationMs, result.Usage, result.CostUsd)],
+            };
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

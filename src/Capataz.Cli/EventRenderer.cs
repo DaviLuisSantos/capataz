@@ -357,8 +357,8 @@ public sealed class EventRenderer(TextWriter output)
             return Event(name + "Skipped", ("reason", skipped.ReplaceLineEndings(" ")));
         if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
             return Event(name + "Finished");
-        return Event(Bool(review, "approved") ? name + "Approved" : name + "Rejected",
-            ("blocking", Items(review, "findings").Count(f => Str(f, "severity") == "blocking")));
+        var blocking = Items(review, "findings").Count(f => Str(f, "severity") == "blocking");
+        return Event(Bool(review, "approved") && blocking == 0 ? name + "Approved" : name + "Rejected", ("blocking", blocking));
     }
 
     /// <summary>", 5h 41%->43%" from a worker's quota delta; empty without one.</summary>

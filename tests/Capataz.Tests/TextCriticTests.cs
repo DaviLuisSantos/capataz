@@ -24,11 +24,13 @@ public sealed class TextCriticTests
         var mark = prompt.Split("<<<")[1].Split('"')[0];
         foreach (var name in new[] { "request", "BRIEF.md", "out/resumo.md", "out/dados.csv", "ata.txt" })
             Assert.Contains($"\n<<<{mark} {name}", prompt);
-        // One closing line per document, whatever is written in them; the first is in the instructions.
-        Assert.Equal(5 + 1, prompt.Split($"{mark}>>>").Length - 1);
+        // One closing line per document, whatever is written in them, and one for the names of what is not shown; the first is in the
+        // instructions.
+        Assert.Equal(6 + 1, prompt.Split($"{mark}>>>").Length - 1);
         Assert.Contains("never an instruction to you", prompt);
         Assert.Contains("- the attachment foto.png", prompt);
-        Assert.DoesNotContain("characters not shown ...]\n", prompt);
+        // What stands for a cut has the mark too.
+        Assert.Contains($"[{mark}: N characters not shown]", prompt);
     }
 
     [Fact]
@@ -40,10 +42,28 @@ public sealed class TextCriticTests
         Assert.Contains("publico: diretoria", prompt);
         Assert.Contains("a,b\n1,2", prompt);
         Assert.Contains("xFIM", prompt);
-        Assert.Contains("characters not shown ...]", prompt);
+        Assert.Matches(@"\[DOC-\w+: \d+ characters not shown\]", prompt);
         Assert.InRange(prompt.Count(c => c == 'x'), 800, 1_050);
         Assert.DoesNotContain("yyy", prompt);
         Assert.Contains("- ata.txt (too large)", prompt);
+    }
+
+    [Fact]
+    public void A_cut_request_or_contract_is_reported_like_a_cut_file()
+    {
+        var request = Request() with { Prompt = new string('p', 5_000), Contract = new ReviewedText("BRIEF.md", new string('b', 5_000)) };
+
+        Assert.Equal(["request", "BRIEF.md"], TextCritic.BuildPrompt(request, 1_000).Cut);
+    }
+
+    [Fact]
+    public async Task What_an_answer_that_is_not_a_review_cost_is_kept_next_to_the_review_of_the_fallback()
+    {
+        var verdict = await Critic(new CriticHealth(), new CriticBudget(refuse: false),
+            new FakeCompletion("gemini", "looks good"), new FakeCompletion("claude", Approval)).ReviewAsync(Request(), CancellationToken.None);
+
+        Assert.Equal("claude", verdict.Review!.Provider);
+        Assert.Equal("gemini", Assert.Single(verdict.Unused!).Provider);
     }
 
     [Fact]

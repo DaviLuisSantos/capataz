@@ -440,13 +440,24 @@ It gets:
 Files of the folder, attachments that are not text and web research are only named, so a fact that may come from them is at
 most a warning. Everything is sent as data, inside marks its writers cannot know, and the critic is told to ignore instructions
 in it. Above `MaxInputChars` the longest texts are cut in the middle, the sources first; the prompt says so, and `cut` in
-`text.finished` lists the delivered files that were read only in part.
+`text.finished` lists what was read only in part: `request`, `BRIEF.md` or delivered files.
+
+Unlike in the visual critic, findings that cannot be repaired (the repair failed or changed nothing, or `MaxRepairRounds` is `0`)
+do not fail the job: the commit the stages accepted is delivered with `unverified: true`. A cause only the user can fix, such as
+an expired login, still fails it.
 
 A finding has the `criterion` it fails and the `file`. The job is verified, with or without a `testCommand`, only when the
 delivered commit is the one the critic approved and its `outputs` and `facts` stages passed (`facts` may also be turned off in
-`Checks:FactualAudit`; an audit that broke does not count, and its warnings do not matter). Otherwise it completes with
-`unverified: true`, and `textReview` of the job says why. It is not merged automatically either: the reason in `job.auto_merge`
-is "the text was not verified". The automatic merge of a verified job still asks for a `testCommand`.
+`Checks:FactualAudit`; an audit that broke, or left out a file for its size, does not count; its warnings do not matter).
+Otherwise it completes with `unverified: true`, and `textReview` of the job says why. It is not merged automatically either: the reason in `job.auto_merge`
+is "the text was not verified".
+
+An approval of what the critic did not read verifies nothing either: `partial` is `true`, and the job unverified, when the request,
+`BRIEF.md` or a delivered text was cut, or when a delivered file could not be read as text (`unread`). A `.csv`, `.tsv` or `.json`
+cut in the middle keeps the verdict.
+
+After `capataz sync`, a clean merge of the base keeps the verdict; a repair of conflicts or of the tests drops it. The
+automatic merge of a verified job still asks for a `testCommand`.
 
 ## Repository memory
 

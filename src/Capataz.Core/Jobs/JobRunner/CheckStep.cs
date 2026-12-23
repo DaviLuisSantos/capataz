@@ -24,17 +24,19 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
     /// <summary>
     /// Repairs what a review blocks in an accepted commit; the stages and the test command then decide on the result, with repairs
     /// of their own. When they can no longer pass, the branch goes back to the accepted commit and <paramref name="accepted"/> is
-    /// returned: it is up to the caller to deliver it as not approved by the review. A repair that fails or changes nothing, or
-    /// a problem only the user can fix, is a failure.
+    /// returned: it is up to the caller to deliver it as not approved by the review. A repair that fails, changes nothing or is not
+    /// allowed (no repair rounds) is a failure, or ends the same way with <paramref name="keepAccepted"/>. A problem only the user
+    /// can fix is always a failure.
     /// </summary>
     /// <param name="failureDetail">The detail of the failure when the findings could not be repaired.</param>
+    /// <param name="keepAccepted">Whether the accepted commit is still worth delivering when there was no repair.</param>
     public async Task<CheckStepResult> RepairAsync(JobDelivery delivery, string branch, CheckStepResult accepted, RepairKind kind,
-        IReadOnlyList<string> findings, string failureDetail, CancellationToken ct)
+        IReadOnlyList<string> findings, string failureDetail, bool keepAccepted, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var failure = new CheckStepResult(null, false, failureDetail, findings);
         if (options.Value.Checks.MaxRepairRounds <= 0)
-            return failure;
+            return keepAccepted ? accepted : failure;
 
         var (job, commit) = (delivery.Job, accepted.Commit!);
         var request = Request(delivery, branch, kind, job.TestCommand ?? "", findings);
@@ -52,8 +54,13 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         }
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
         {
-            await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
-            return failure with { Cause = outcome.Cause };
+            var moved = await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
+            if (!keepAccepted || outcome.Cause is not null)
+                return failure with { Cause = outcome.Cause };
+            if (!moved)
+                throw Moved(branch, commit);
+            await undo.RestoreAsync(delivery.JobId, mark, commit, accepted.Stages ?? []).ConfigureAwait(false);
+            return accepted;
         }
 
         var result = await RunAsync(delivery, branch, outcome.Commit!, RepairedCommit.Of(job, request, outcome), ct).ConfigureAwait(false);

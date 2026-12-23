@@ -17,10 +17,15 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
 
     private const int MaxNames = 40;
 
+    /// <summary>The rule of the finding the audit of the facts leaves for a file it did not read.</summary>
+    private const string NotAudited = "not_audited";
+
     // A repair of what a reviewer found in the diff: its prompt says nothing of code.
     protected override RepairKind Repair => RepairKind.CriticFeedback;
 
     protected override string FailureDetail => "text review findings could not be repaired";
+
+    protected override bool KeepsUnrepaired => true;
 
     protected override string ReviewName => "text review";
 
@@ -49,13 +54,12 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         var job = delivery.Job;
         var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
         var files = new List<ReviewedText>();
-        var unseen = new List<string>();
+        var unread = new List<string>();
         foreach (var path in OutputFiles.Of(changed, [.. kind.Outputs.Where(o => o.Role == ArtifactRoles.Final)]))
         {
-            if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content)
-                continue;
-            if (content.Contains('\0'))
-                unseen.Add($"{path} (delivered, not text)");
+            if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content
+                || content.Contains('\0'))
+                unread.Add(path);
             else
                 files.Add(new ReviewedText(path, content));
         }
@@ -63,31 +67,39 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
             return Skipped(commit, "no text to review");
 
         var brief = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
-        var contract = string.IsNullOrWhiteSpace(brief) ? null : new ReviewedText(
-            changed.Contains(ContractFile) ? ContractFile : $"{ContractFile} (from an earlier job: it may be about something else)", brief);
+        var contract = string.IsNullOrWhiteSpace(brief) ? null : new ReviewedText(ContractFile, brief);
         var sent = (await store.ReadJobAsync(delivery.JobId, 0, ct).ConfigureAwait(false))
             .Where(e => e.Type == JobEventTypes.SubtaskSteered)
             .Select(e => e.GetPayload<SubtaskSteered>().Text)
             .ToList();
         var prompt = sent.Count == 0 ? delivery.OriginalPrompt
             : $"{delivery.OriginalPrompt}\n\n## Sent later, while the work was being done\n{string.Join("\n\n", sent)}";
+        List<string> unseen = [.. unread.Select(path => $"{path} (delivered, but it could not be read as text)")];
         var sources = await SourcesAsync(job, unseen, ct).ConfigureAwait(false);
 
-        var verdict = await critic.ReviewAsync(new TextRequest(prompt, contract, kind.TextRubric!, files, sources, unseen), ct).ConfigureAwait(false);
+        var verdict = await critic.ReviewAsync(new TextRequest(prompt, contract, kind.TextRubric!, files, sources, unseen,
+            OldContract: !changed.Contains(ContractFile)), ct).ConfigureAwait(false);
         if (verdict.Review is not { } review)
-            return Skipped(commit, verdict.Skipped ?? "the text critic gave no review");
+            return Skipped(commit, verdict.Skipped ?? "the text critic gave no review") with { Unused = verdict.Unused };
 
         // The approval of a model alone verifies nothing: the structure and the facts have to have been checked too.
         var approved = review.Approved && review.Findings.All(f => f.Severity != "blocking");
-        return new TextFinished(review, null, !approved || !Checked(stages), commit, verdict.Cut);
+        // Neither does the approval of what was not read: rows left out of the middle of a table are more of the same, prose is not.
+        var partial = unread.Count > 0 || (verdict.Cut ?? []).Any(name => !IsData(name));
+        return new TextFinished(review, null, !approved || partial || !Checked(stages), commit, verdict.Cut, partial,
+            unread.Count > 0 ? unread : null, verdict.Unused);
     }
 
-    /// <summary>The checks of the text passed; the one of the facts may also have been turned off.</summary>
+    private static bool IsData(string name) => Path.GetExtension(name).ToLowerInvariant() is ".csv" or ".tsv" or ".json";
+
+    /// <summary>The checks of the text passed and read all of it; the one of the facts may also have been turned off.</summary>
     private bool Checked(IReadOnlyList<CheckFinished> stages)
     {
         var facts = stages.FirstOrDefault(s => s.Stage == CheckStage.Facts.Id);
         return stages.Any(s => s.Stage == CheckStage.Outputs.Id && s.Passed)
-            && (facts?.Passed ?? !options.Value.Checks.FactualAudit.Enabled);
+            && (facts is null
+                ? !options.Value.Checks.FactualAudit.Enabled
+                : facts.Passed && facts.Findings.All(f => f.Rule != NotAudited));
     }
 
     /// <summary>What the workers were given besides the request; what cannot be shown is added to <paramref name="unseen"/>.</summary>
