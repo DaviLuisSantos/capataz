@@ -54,7 +54,7 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
         var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
         var files = new List<ReviewedText>();
         var unread = new List<string>();
-        var delivered = StrayFiles.Delivered(changed, await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false), kind,
+        var delivered = StrayFiles.Delivered(changed, await runner.UserFilesAsync(job, commit, ct).ConfigureAwait(false), kind,
             await RequestText.ReadAsync(store, workspaces, delivery.JobId, job, ct).ConfigureAwait(false), job.RepoPath, ArtifactRoles.Final);
         foreach (var path in delivered)
         {

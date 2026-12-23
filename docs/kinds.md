@@ -145,13 +145,20 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
   an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot. What `setupCommand`
   or `copyFiles` put in the worktree and nobody changed is not committed, ignored or not. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
   unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
-- A file the job created anywhere else would reach your folder too, so the `outputs` stage points it out (`output_misplaced`),
-  unless the request, what was sent later or the instructions of the project name it, its folder ("grave em docs/en", "save it to
-  reports"), the root, or a place beside what exists ("ao lado de cada contrato"). What is where the request asked is an output
-  like the others: checked, audited and reviewed. A text or data file anywhere else blocks: the repair moves its content to the
-  outputs and leaves the old file empty, and Capataz removes that file, never another. Any other type is a warning.
-- When the repairs do not move it and nothing else blocks, the job is delivered with the file where it is: a warning in the stage,
-  `unverified: true` with the files named, and no automatic merge.
+- A text or data file the job left anywhere else reaches your folder too, so the `outputs` stage points it out
+  (`output_misplaced`). What happens depends on two things, with no verb read: whether the outputs have anything, and whether the
+  request, what was sent later or the instructions of the project mention the file.
+  - Nothing in the outputs, and the file, its folder, the root, the folder of the project, a place beside something or new names
+    are mentioned nowhere: it blocks. The repair moves the content to the outputs and leaves the old file empty, and Capataz
+    removes that file, never another.
+  - Nothing in the outputs, and the request has the name or a folder of the file: it is the delivery, checked, audited and
+    reviewed like an output. Unless the request has the whole name, a warning says so. When the mention is a refusal ("não grave
+    em notas") or only one of the other signs above, the job also ends with `unverified: true`.
+  - The outputs have the delivery: the file stays where it is, with a warning, `unverified: true` with the files named, and no
+    automatic merge.
+- A file that came from your own commits, also those brought in while the job was open, is never one of these. Files of any other
+  type are only a warning.
+- `output_unchanged` is a warning that names what `setupCommand` or `copyFiles` left where the delivery goes and the job did not write.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.

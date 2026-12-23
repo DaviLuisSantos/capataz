@@ -39,54 +39,94 @@ public class GeneralKindTests
     public void Something_has_to_be_delivered_and_have_content(string path, string content, string? rule) =>
         Assert.Equal(rule, GeneralValidator.Run([new AuditedText(path, content)], Kind.Outputs, _ => true).SingleOrDefault()?.Rule);
 
+    private static FilePlacement Place(string request, string path, params string[] outputs) =>
+        StrayFiles.Of([path, .. outputs], ["docs/guia.md", "contratos/acme/contrato.md", "notas/b.md"], Kind, request, "/repo");
+
     [Theory]
-    [InlineData("Escreva o plano a partir de notas/a.md", "plano.md", "notas/b.md")]
-    [InlineData("Escreva out/plano.md", "plano.md", "notas/b.md")]
-    [InlineData("Escreva plano.md", "plano.md", "notas/b.md")]
-    [InlineData("Escreva na pasta notas", "plano.md")]
-    [InlineData("Atualize tudo e grave `notas/b.md`", "plano.md")]
-    public void What_the_job_created_outside_the_outputs_is_misplaced_unless_the_request_names_it(string request, params string[] strays) =>
-        Assert.Equal(strays, StrayFiles.Of(
-            ["antigo.md", "BRIEF.md", "parts/a.md", ".x/c.md", "out/plano.md", "plano.md", "notas/b.md"], ["antigo.md"], Kind, request, "/repo"));
+    [InlineData("Resuma as notas", "resumo.md")]
+    [InlineData("Escreva um relatorio a partir de notas/b.md, com os mesmos numeros do comeco ao fim", "relatorio-outubro.md")]
+    [InlineData("Escreva out/plano.md", "rascunhos/versao-1.md")]
+    public void With_nothing_in_the_outputs_a_file_the_request_says_nothing_of_is_moved(string request, string path)
+    {
+        var placement = Place(request, path);
+
+        var finding = Assert.Single(placement.Findings);
+        Assert.Equal(("blocking", "output_misplaced", path), (finding.Severity, finding.Rule, finding.File));
+        Assert.Contains($"in out/{path.Split('/')[^1]}", finding.Message);
+        Assert.Empty(placement.Asked);
+        // Once the outputs have something, what is left is only pointed out.
+        placement = Place(request, path, "out/a.md");
+        Assert.Equal(("warning", false), (Assert.Single(placement.Findings).Severity, placement.Verified));
+    }
+
+    [Theory]
+    [InlineData("Quero os resumos em docs/resumos", "docs/resumos/a.md", true)]
+    [InlineData("O destino é docs/resumos", "docs/resumos/a.md", true)]
+    [InlineData("Destino: relatórios", "relatorios/a.md", true)]
+    [InlineData("Results go to reports", "reports/a.md", true)]
+    [InlineData("Um arquivo por dia: diario/AAAA-MM-DD.md", "diario/2026-01-02.md", true)]
+    [InlineData("Renomeie os arquivos de notas com a data na frente", "notas/2026-01-02-b.md", true)]
+    [InlineData("Traduza docs/guia.md e grave em docs/en", "docs/en/guia.md", true)]
+    [InlineData("Crie um README", "README.md", true)]
+    [InlineData("Escreva guia.md", "guia.md", true)]
+    [InlineData("Escreva C:\\repo\\guia.md", "guia.md", true)]
+    [InlineData("Grave na pasta do projeto", "resumo.md", false)]
+    [InlineData("Grave em .", "resumo.md", false)]
+    [InlineData("Grave em /repo", "resumo.md", false)]
+    [InlineData("Escreva um guia na raiz", "manual.md", false)]
+    [InlineData("Renomeie tudo com a data na frente", "2026-01-02.md", false)]
+    [InlineData("Escreva um resumo por cliente ao lado de cada contrato", "contratos/acme/resumo.md", false)]
+    [InlineData("Escreva o plano", "plano.md", false)]
+    [InlineData("Nao grave nada em notas", "notas/resumo.md", false)]
+    [InlineData("A pasta notas nao muda", "notas/resumo.md", false)]
+    public void A_file_the_request_may_have_asked_for_there_is_never_moved(string request, string path, bool verified)
+    {
+        var placement = Place(request, path);
+
+        Assert.Equal([path], placement.Asked);
+        Assert.Equal(verified, placement.Verified);
+        Assert.All(placement.Findings, f => Assert.Equal("warning", f.Severity));
+        // Only the whole name of the file leaves nothing to say.
+        Assert.Equal(!request.Contains("guia.md") || path != "guia.md", placement.Findings.Count > 0);
+        // With the delivery in its place too, the file stays, named and not verified.
+        placement = Place(request, path, "out/a.md");
+        Assert.Equal((path, "warning", false), (Assert.Single(placement.Findings).File, placement.Findings[0].Severity, placement.Verified));
+    }
 
     [Fact]
-    public void A_file_asked_for_by_its_name_or_in_the_root_stays_and_only_text_blocks()
+    public void A_file_of_the_user_is_never_misplaced_and_other_types_are_only_pointed_out()
     {
-        Assert.Empty(StrayFiles.Of(["guia.md", "out/a.md"], [], Kind, "Escreva guia.md", "/repo"));
-        Assert.Empty(StrayFiles.Of(["guia.md", "out/a.md"], [], Kind, @"Escreva C:\Meus Docs\p\guia.md", @"C:\Meus Docs\p"));
-        Assert.Empty(StrayFiles.Of(["guia.md"], [], Kind, "Escreva um guia na raiz do projeto", "/repo"));
+        Assert.Empty(StrayFiles.Of(["do-usuario.md"], ["do-usuario.md"], Kind, "Resuma as notas", "/repo").Findings);
+        Assert.Equal(["docs/guia.md"], StrayFiles.Delivered(["docs/guia.md"], ["docs/guia.md"], Kind, "Atualize docs/guia.md", "/repo"));
 
-        var findings = StrayFiles.Findings(["plano.md", "gerar.py"], Kind.Outputs).ToList();
+        var placement = StrayFiles.Of(["out/a.md", "gerar.py", "BRIEF.md", "parts/a.md", ".x/c.md"], [], Kind, "Resuma as notas", "/repo");
 
-        Assert.Equal(["blocking", "warning"], findings.Select(f => f.Severity));
-        Assert.Contains("in out/plano.md", findings[0].Message);
+        Assert.Equal(("warning", true), (Assert.Single(placement.Findings).Severity, placement.Verified));
+        Assert.Contains("gerar.py", placement.Findings[0].Message);
     }
 
-    [Theory]
-    [InlineData("Traduza docs/guia.md e grave em docs/en", "docs/en/guia.md")]
-    [InlineData("Salve em relatorios/2026", "relatorios/2026/jan.md")]
-    [InlineData("Salve em relatórios", "relatorios/jan.md")]
-    [InlineData("Salve em `saida`", "saida/a.md")]
-    [InlineData("Coloque na pasta de relatorios", "relatorios/a.md")]
-    [InlineData("Save it to reports", "reports/a.md")]
-    [InlineData("Crie um README", "README.md")]
-    [InlineData("Gere CHANGELOG", "CHANGELOG.md")]
-    [InlineData("Escreva um resumo por cliente ao lado de cada contrato", "contratos/acme/resumo.md")]
-    public void A_file_in_the_place_the_request_gave_is_part_of_the_delivery(string request, string path)
+    [Fact]
+    public void A_long_request_with_many_files_is_read_in_time()
     {
-        string[] before = ["docs/guia.md", "contratos/acme/contrato.md"];
+        var request = string.Concat(Enumerable.Repeat("nao grave a pasta do relatorio em nada disso ", 4_500));
+        string[] files = [.. Enumerable.Range(0, 300).Select(i => $"pasta/sub{i}/relatorio-{i}.md")];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        Assert.Empty(StrayFiles.Of([path], before, Kind, request, "/repo"));
-        Assert.Equal([path], StrayFiles.Delivered([path], before, Kind, request, "/repo"));
+        StrayFiles.Of(files, [], Kind, request, "/repo");
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{clock.Elapsed}");
     }
 
-    [Theory]
-    [InlineData("Escreva um resumo dos dados que estao em notas", "notas/resumo.md")]
-    [InlineData("Escreva o plano", "plano.md")]
-    [InlineData("Resuma o README", "resumo.md")]
-    [InlineData("Escreva um resumo por cliente ao lado de cada contrato", "outra/resumo.md")]
-    public void A_place_that_is_only_read_from_is_not_one_to_write_to(string request, string path) =>
-        Assert.Equal([path], StrayFiles.Of([path], ["contratos/a.md", "notas/b.md"], Kind, request, "/repo"));
+    [Fact]
+    public void What_the_setup_left_where_the_delivery_goes_is_named()
+    {
+        string[] generated = ["out/modelo.md", "cache.txt", "docs/base.csv", "out/feito.md"];
+
+        var finding = Assert.Single(StrayFiles.LeftOut(generated, ["out/feito.md"], Kind, "Atualize docs", "/repo"));
+
+        Assert.Equal("warning", finding.Severity);
+        Assert.EndsWith("counts: out/modelo.md, docs/base.csv.", finding.Message);
+    }
 
     [Fact]
     public void The_workers_are_told_first_where_the_files_go_also_when_the_project_says_it()

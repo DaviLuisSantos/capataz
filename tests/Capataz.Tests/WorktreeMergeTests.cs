@@ -1,4 +1,8 @@
+using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
+using Capataz.Core;
+using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -83,7 +87,32 @@ public class WorktreeMergeTests
             var commit = await wt.CommitAllAsync(path, "work");
 
             Assert.Equal(["mudado.txt", "novo.txt"], commit!.Files.Order(StringComparer.Ordinal));
+            Assert.Equal(["gerado.txt"], wt.LeftBySetup("capataz/job-1/"));
         }
+        await wt.RemoveWorktreeAsync(repo.Path, path);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_files_of_the_users_later_commits_are_told_apart_from_those_of_the_job()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-user-files");
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
+        var path = Path.Combine(data.Path, "w");
+        await wt.CreateBranchWorktreeAsync(repo.Path, path, "capataz/job-1/integration", repo.InitialCommit);
+        await File.WriteAllTextAsync(Path.Combine(path, "do-job.md"), "x\n");
+        await wt.CommitAllAsync(path, "work");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "do-usuario.md"), "x\n");
+        var user = (await wt.CommitAllAsync(repo.Path, "mine"))!.Commit;
+        Assert.Empty(await wt.StartMergeAsync(path, user));
+        var synced = await wt.CommitMergeAsync(path, "sync");
+        var job = new JobCreated(repo.Path, "Resuma", null, null, [], "HEAD", repo.InitialCommit, false, Kind: "general");
+
+        var files = await new VerifierStageRunner(new Verifier(wt), wt, new DataPaths(data.Path)).UserFilesAsync(job, synced, CancellationToken.None);
+
+        Assert.Contains("do-usuario.md", files);
+        Assert.DoesNotContain("do-job.md", files);
         await wt.RemoveWorktreeAsync(repo.Path, path);
     }
 

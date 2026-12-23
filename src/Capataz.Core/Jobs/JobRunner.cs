@@ -211,8 +211,9 @@ public sealed class JobRunner
             kind = kinds.Resolve(name, null);
         }
         // What the setup put in the worktree is there to be read, not delivered.
+        string[] copied = [.. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? []];
         return worktrees.CommitIgnored(JobIntegrator.BranchPrefix(jobId), [.. kind.Outputs.Select(o => o.Glob)],
-            [.. FolderAdoption.LargeFiles(repo), .. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? []]);
+            [.. FolderAdoption.LargeFiles(repo), .. copied], copied);
     }
 
     private async Task RunCoreAsync(

@@ -24,6 +24,16 @@ public interface IStageRunner
     Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([]);
 
+    /// <summary>
+    /// The files a person had: those of the commit the job started from and, when their later commits were brought into
+    /// <paramref name="commit"/>, those of these commits. What only the commits of the job have is not among them.
+    /// </summary>
+    Task<IReadOnlyList<string>> UserFilesAsync(JobCreated job, string commit, CancellationToken ct) =>
+        ListFilesAsync(job.RepoPath, job.BaseCommit, ct);
+
+    /// <summary>What the setup of the project put in the worktrees of the job where its outputs go, and no commit took.</summary>
+    IReadOnlyList<string> LeftBySetup(string jobId) => [];
+
     /// <summary>Writes files of a commit into <paramref name="folder"/>, as a checkout would, under their paths.</summary>
     Task ExportAsync(string repo, string commit, IReadOnlyList<string> files, string folder, CancellationToken ct) => Task.CompletedTask;
 

@@ -12,35 +12,34 @@ namespace Capataz.Core.Jobs;
 internal sealed class OutputsCheckStep(IStageRunner runner, ArtifactCollector collector,
     Func<string, JobCreated, CancellationToken, Task<string>> readRequest)
 {
-    /// <param name="keepStrays">Whether what is outside the place of the outputs is delivered there: the stage does not pass, and nothing blocks.</param>
     /// <summary>A check that cannot be done does not pass, and says so in a warning; it never blocks.</summary>
     public async Task<CheckFinished> RunAsync(string jobId, JobCreated job, CheckStage stage, string commit, KindDefinition kind,
-        CancellationToken ct, bool keepStrays = false)
+        CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
         var findings = new List<CheckFinding>();
         var artifacts = new List<string>();
         var ran = false;
-        var kept = false;
+        var placed = true;
         try
         {
             var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
-            var before = await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
+            var users = await runner.UserFilesAsync(job, commit, ct).ConfigureAwait(false);
             var request = await readRequest(jobId, job, ct).ConfigureAwait(false);
             var written = new List<AuditedText>();
-            foreach (var path in StrayFiles.Delivered(changed, before, kind, request, job.RepoPath))
+            var placement = StrayFiles.Of(changed, users, kind, request, job.RepoPath);
+            foreach (var path in kind.Delivered(changed).Concat(placement.Asked))
                 if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is { } content)
                     written.Add(new AuditedText(path, content));
 
             var files = await runner.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
-            // A file in the place the request gave is an output like the ones of the kind.
-            var own = kind.Delivered(changed).ToHashSet(StringComparer.Ordinal);
-            var asked = written.Where(w => !own.Contains(w.Path)).Select(w => new OutputSpec(w.Path, ArtifactRoles.Final)).ToList();
+            // A file where the request may want it is an output like the ones of the kind.
+            var asked = written.Where(w => placement.Asked.Contains(w.Path)).Select(w => new OutputSpec(w.Path, ArtifactRoles.Final)).ToList();
             kind = kind with { Outputs = [.. kind.Outputs, .. asked] };
             findings.AddRange(GeneralValidator.Run(written, kind.Outputs, Exists(job.RepoPath, files)));
-            var strays = StrayFiles.Of(changed, before, kind, request, job.RepoPath);
-            kept = keepStrays && strays.Any(StrayFiles.IsText);
-            findings.AddRange(StrayFiles.Findings(strays, kind.Outputs, keepStrays));
+            placed = placement.Verified;
+            findings.AddRange(placement.Findings);
+            findings.AddRange(StrayFiles.LeftOut(runner.LeftBySetup(jobId), files, kind, request, job.RepoPath));
             ran = true;
             if (findings.All(f => f.Severity != "blocking"))
                 artifacts.AddRange(await KeepAsync(jobId, job.RepoPath, commit, stage, kind, [.. written.Select(w => w.Path)], ct).ConfigureAwait(false));
@@ -52,7 +51,7 @@ internal sealed class OutputsCheckStep(IStageRunner runner, ArtifactCollector co
         }
         ct.ThrowIfCancellationRequested();
 
-        var passed = ran && !kept && findings.All(f => f.Severity != "blocking");
+        var passed = ran && placed && findings.All(f => f.Severity != "blocking");
         return new CheckFinished(stage.Id, passed, passed ? 0 : 1, false, clock.ElapsedMilliseconds, findings, [],
             artifacts.Count > 0 ? artifacts : null);
     }

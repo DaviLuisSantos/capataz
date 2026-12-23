@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Kinds;
 using Capataz.Core.Processes;
@@ -87,6 +88,22 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
     public async Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
         (await _git.RunCheckedAsync(repo, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", from, to], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    public async Task<IReadOnlyList<string>> UserFilesAsync(JobCreated job, string commit, CancellationToken ct)
+    {
+        var files = (await ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        foreach (var branch in new[] { job.BaseRef, "HEAD" }.Distinct(StringComparer.Ordinal))
+        {
+            var shared = await _git.RunAsync(job.RepoPath, ["merge-base", branch, commit], ct).ConfigureAwait(false);
+            // A branch that already has the commit has the work of the job too, and tells nothing apart.
+            if (shared.Success && shared.StdOut.Trim() is { Length: > 0 } common && common != job.BaseCommit
+                && common != await worktrees.ResolveCommitAsync(job.RepoPath, commit, ct).ConfigureAwait(false))
+                files.UnionWith(await ListFilesAsync(job.RepoPath, common, ct).ConfigureAwait(false));
+        }
+        return [.. files];
+    }
+
+    public IReadOnlyList<string> LeftBySetup(string jobId) => worktrees.LeftBySetup(JobIntegrator.BranchPrefix(jobId));
 
     public async Task ExportAsync(string repo, string commit, IReadOnlyList<string> files, string folder, CancellationToken ct)
     {

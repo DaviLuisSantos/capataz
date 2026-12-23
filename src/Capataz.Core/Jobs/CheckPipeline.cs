@@ -21,8 +21,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
     /// Runs the stages of <paramref name="when"/> in order, stopping at the first blocking one that fails. A cancelled run
     /// writes nothing more.
     /// </summary>
-    /// <param name="keepStrays">Whether files left outside the place of the outputs no longer block (<see cref="StrayFiles"/>).</param>
-    public async Task<CheckRun> RunAsync(string jobId, JobCreated job, string when, string commit, CancellationToken ct, bool keepStrays = false)
+    public async Task<CheckRun> RunAsync(string jobId, JobCreated job, string when, string commit, CancellationToken ct)
     {
         var finished = new List<CheckFinished>();
         var passed = true;
@@ -39,7 +38,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 {
                     var audit = stage.Parse == CheckStage.FactsParse
                         ? await facts.RunAsync(jobId, job, stage, commit, Kind(job).Kind, ct).ConfigureAwait(false)
-                        : await _outputs.RunAsync(jobId, job, stage, commit, Kind(job).Kind, ct, keepStrays).ConfigureAwait(false);
+                        : await _outputs.RunAsync(jobId, job, stage, commit, Kind(job).Kind, ct).ConfigureAwait(false);
                     await store.AppendAsync(jobId, JobEventTypes.CheckFinished, audit, scope, CancellationToken.None).ConfigureAwait(false);
                     finished.Add(audit);
                     // An audit that could not run did not pass, and is no reason to refuse the delivery.

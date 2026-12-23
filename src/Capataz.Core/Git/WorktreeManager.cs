@@ -278,8 +278,11 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return commit.Trim();
     }
 
-    private sealed record IgnoredOutputs(IReadOnlyList<string> Globs, IReadOnlyList<string> Except)
+    private sealed record IgnoredOutputs(IReadOnlyList<string> Globs, IReadOnlyList<string> Except, IReadOnlyList<string> Copied)
     {
+        /// <summary>What a commit left out because nobody changed it since the setup.</summary>
+        public ConcurrentDictionary<string, byte> LeftOut { get; } = new(StringComparer.Ordinal);
+
         /// <summary>By worktree, what was there before the work began.</summary>
         public ConcurrentDictionary<string, IReadOnlyDictionary<string, FileMark>> Before { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -304,10 +307,12 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     /// whatever the repository ignores.
     /// </summary>
     /// <param name="except">Files and folders, relative to the repository, never taken.</param>
-    public IDisposable CommitIgnored(string branchPrefix, IReadOnlyList<string> globs, IReadOnlyList<string> except)
+    /// <param name="copied">Those of <paramref name="except"/> the setup put in the worktree: <see cref="LeftBySetup"/> names them.</param>
+    public IDisposable CommitIgnored(string branchPrefix, IReadOnlyList<string> globs, IReadOnlyList<string> except,
+        IReadOnlyList<string>? copied = null)
     {
         var anchored = globs.Select(Slashes).Where(g => g.Split('/')[0] is { Length: > 0 } first && first.IndexOfAny(['*', '?']) < 0);
-        var outputs = new IgnoredOutputs([.. anchored], [.. except.Select(Slashes)]);
+        var outputs = new IgnoredOutputs([.. anchored], [.. except.Select(Slashes)], [.. (copied ?? []).Select(Slashes)]);
         _ignoredOutputs[branchPrefix] = outputs;
         return new Registration(() => _ignoredOutputs.TryRemove(new(branchPrefix, outputs)));
 
@@ -317,6 +322,10 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
             return path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path;
         }
     }
+
+    /// <summary>The files the setup left in the worktrees of these branches that no commit took, while <see cref="CommitIgnored"/> lasts.</summary>
+    public IReadOnlyList<string> LeftBySetup(string branchPrefix) =>
+        _ignoredOutputs.TryGetValue(branchPrefix, out var outputs) ? [.. outputs.LeftOut.Keys.Order(StringComparer.Ordinal)] : [];
 
     private sealed class Registration(Action end) : IDisposable
     {
@@ -344,11 +353,17 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         if (!_ignoredOutputs.IsEmpty && await OutputsOfAsync(worktree, ct).ConfigureAwait(false) is { } registered
             && registered.Generated.GetValueOrDefault(Path.GetFullPath(worktree)) is { Count: > 0 } generated)
             foreach (var chunk in generated.Where(g => g.Value != default && g.Value == FileMark.Of(worktree, g.Key)).Select(g => g.Key).Chunk(100))
+            {
+                foreach (var file in chunk)
+                    registered.LeftOut.TryAdd(file, 0);
                 await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "reset", "-q", "--", .. chunk], ct).ConfigureAwait(false);
+            }
         if (await IgnoredOutputsAsync(worktree, ct).ConfigureAwait(false) is not { } found)
             return;
         var before = found.Outputs.Before.GetValueOrDefault(Path.GetFullPath(worktree));
-        var written = found.Files.Where(f => before is null || !before.TryGetValue(f, out var mark) || mark != FileMark.Of(worktree, f));
+        var written = found.Files.Where(f => before is null || !before.TryGetValue(f, out var mark) || mark != FileMark.Of(worktree, f)).ToList();
+        foreach (var file in found.Files.Except(written))
+            found.Outputs.LeftOut.TryAdd(file, 0);
         foreach (var chunk in written.Chunk(100))
             await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "add", "-f", "--", .. chunk], ct).ConfigureAwait(false);
     }
@@ -372,9 +387,13 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         var specs = outputs.Globs.Select(g => ":(glob,icase)" + g.Replace("[", "\\["));
         var ignored = (await git.RunCheckedAsync(worktree, ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--", .. specs], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Where(f => !f.Split('/').Any(s => s.StartsWith('.') || s == "node_modules")
-                && !outputs.Except.Any(e => f.Equals(e, StringComparison.OrdinalIgnoreCase) || f.StartsWith(e + "/", StringComparison.OrdinalIgnoreCase)));
-        return (outputs, [.. ignored]);
+            .Where(f => !f.Split('/').Any(s => s.StartsWith('.') || s == "node_modules")).ToList();
+        foreach (var file in ignored.Where(f => In(outputs.Copied, f)))
+            outputs.LeftOut.TryAdd(file, 0);
+        return (outputs, [.. ignored.Where(f => !In(outputs.Except, f))]);
+
+        static bool In(IReadOnlyList<string> places, string file) =>
+            places.Any(p => file.Equals(p, StringComparison.OrdinalIgnoreCase) || file.StartsWith(p + "/", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>

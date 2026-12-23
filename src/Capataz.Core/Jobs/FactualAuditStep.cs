@@ -54,7 +54,7 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
         // Where the workers write the outputs, those are the delivery, whatever their names; a part or a note is not.
         var committed = JobKinds.CommitsOutputs(kind.Name);
         var delivered = committed
-            ? StrayFiles.Delivered(changed, await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false), kind,
+            ? StrayFiles.Delivered(changed, await runner.UserFilesAsync(job, commit, ct).ConfigureAwait(false), kind,
                 await RequestAsync(jobId, job, ct).ConfigureAwait(false), job.RepoPath)
             : changed.Where(p => FactualAudit.Audits(p, kind.ContractFiles));
         foreach (var path in delivered)

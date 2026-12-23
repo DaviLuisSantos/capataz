@@ -84,12 +84,11 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         Attempt? best = null;
-        var keepStrays = false;
         try
         {
             for (var round = 0; ; round++)
             {
-                var run = await pipeline.RunAsync(jobId, job, Integration, commit, ct, keepStrays).ConfigureAwait(false);
+                var run = await pipeline.RunAsync(jobId, job, Integration, commit, ct).ConfigureAwait(false);
                 if (run.Cancelled)
                     return await CancelledAsync().ConfigureAwait(false);
 
@@ -136,12 +135,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
                 var failure = new CheckStepResult(null, false, best.FailureDetail, best.Tail);
                 if (round >= options.Value.Checks.MaxRepairRounds)
-                {
-                    if (!KeepsStrays())
-                        return failure;
-                    round = -1;
-                    continue;
-                }
+                    return failure;
 
                 // Last, since the prompt keeps the end of the tail.
                 var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression])
@@ -164,10 +158,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                     // The attempts that failed left their commits on the branch.
                     if (await repairs.RollBack(job.RepoPath, branch, best.Commit, null).ConfigureAwait(false) && outcome.BestCommit is not null)
                         await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
-                    if (!KeepsStrays())
-                        return failure with { Cause = outcome.Cause };
-                    round = -1;
-                    continue;
+                    return failure with { Cause = outcome.Cause };
                 }
 
                 // A green test can be a false green: the repair may have undone the workers' change in production code.
@@ -189,17 +180,6 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return await CancelledAsync().ConfigureAwait(false);
-        }
-
-        // A good delivery is not refused for a file left beside it: the best commit is judged once more, by all the stages, with
-        // that file in it. The caller sees a stage that did not pass, and delivers it as not verified.
-        bool KeepsStrays()
-        {
-            if (keepStrays || best is null || best.Run.Passed
-                || !best.Run.Stages[^1].Findings.Where(f => f.Severity == "blocking").All(IsStray) || best.Misplaced is not { Count: > 0 })
-                return false;
-            (keepStrays, commit, repaired, best) = (true, best.Commit, best.Repaired, null);
-            return true;
         }
 
         static bool IsStray(CheckFinding finding) => finding is { Severity: "blocking", Rule: StrayFiles.Rule };
