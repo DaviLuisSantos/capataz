@@ -57,6 +57,7 @@ public static class ConfigSchema
     private static readonly string[] AdvisorChoices = ["off", "shadow", "hybrid", "on", "bandit"];
     private static readonly string[] MultidimensionalModeChoices = [Routing.RoutingModes.Legacy, Routing.RoutingModes.Shadow, Routing.RoutingModes.Active];
     private static readonly string[] QuotaWeightsChoices = ["off", "fitted"];
+    private static readonly string[] AuditSeverityChoices = ["blocking", "warning", "off"];
     private static readonly string[] ReproModeChoices = ["auto", "off"];
     private static readonly string[] OtlpProtocolChoices = ["grpc", "http"];
     private static readonly string[] UpdateChannelChoices = ["stable", "beta"];
@@ -586,6 +587,9 @@ public static class ConfigSchema
                 return [.. VisualCriticProviderChoices
                     .Concat(DictionaryKeys(["OpenAiCompatible"], new CapatazOptions().OpenAiCompatible))
                     .Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (string.Equals(path, "Checks.FactualAudit.Contacts", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "Checks.FactualAudit.DatesAndNumbers", StringComparison.OrdinalIgnoreCase))
+                return [.. AuditSeverityChoices];
             if (path.StartsWith("Kinds.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".CommandPolicy", StringComparison.OrdinalIgnoreCase))
                 return [KindOptions.Allowlist, KindOptions.Open];
             if (string.Equals(path, "Router.Provider", StringComparison.OrdinalIgnoreCase)

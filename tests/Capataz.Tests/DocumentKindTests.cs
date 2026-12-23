@@ -22,10 +22,23 @@ public class DocumentKindTests
         var typst = await Stages(("main.typ", "= Oi"), ("README.md", "# leia"), ("parts/a.typ", ""));
         var marp = await Stages(("aula.md", Deck), ("README.md", "# leia"));
 
-        Assert.All(typst, s => Assert.Contains("typst compile", s.Command));
-        Assert.All(typst, s => Assert.Contains("\"main.typ\"", s.Command));
-        Assert.All(marp, s => Assert.Contains("marp-cli", s.Command));
-        Assert.All(marp, s => Assert.Contains("\"aula.md\"", s.Command));
+        Assert.All(typst.Where(s => s.Id != "facts"), s => Assert.Contains("typst compile", s.Command));
+        Assert.All(typst.Where(s => s.Id != "facts"), s => Assert.Contains("\"main.typ\"", s.Command));
+        Assert.All(marp.Where(s => s.Id != "facts"), s => Assert.Contains("marp-cli", s.Command));
+        Assert.All(marp.Where(s => s.Id != "facts"), s => Assert.Contains("\"aula.md\"", s.Command));
+    }
+
+    [Fact]
+    public async Task The_facts_are_audited_after_the_document_compiles_and_not_at_all_when_it_is_off()
+    {
+        var on = await Stages(("main.typ", "= Oi"));
+        var options = new CapatazOptions();
+        options.Checks.FactualAudit.Enabled = false;
+        var off = await new KindStageSource(Microsoft.Extensions.Options.Options.Create(options)).StagesAsync(Kind, null,
+            (_, _) => Task.FromResult<string?>("= Oi"), default, _ => Task.FromResult<IReadOnlyList<string>>(["main.typ"]));
+
+        Assert.Equal(["compile", "pages", "facts"], on.Where(s => s.When == "integration").Select(s => s.Id));
+        Assert.DoesNotContain(off, s => s.Id == "facts");
     }
 
     [Theory]

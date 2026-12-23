@@ -71,6 +71,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IStageRunner, VerifierStageRunner>();
         services.AddSingleton<MediaProbe>();
         services.AddSingleton<ContactSheet>();
+        services.AddSingleton<FactualAuditStep>();
         services.AddSingleton<CheckPipeline>();
         services.AddSingleton<IVisualCritic, VisualCritic>();
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();

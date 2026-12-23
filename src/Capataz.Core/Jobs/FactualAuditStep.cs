@@ -1,0 +1,106 @@
+using System.Diagnostics;
+using Capataz.Core.Events;
+using Capataz.Core.Kinds;
+using Capataz.Core.Persistence;
+using Capataz.Core.Workspaces;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>
+/// Gathers what a job wrote and what it was given for <see cref="FactualAudit"/>. The sources are the request with its issues,
+/// what a person told a running worker, the earlier conversation, the workspace's context and the repository before the job;
+/// never a file of the job itself.
+/// </summary>
+public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWorkspaceStore workspaces, DataPaths paths,
+    IOptions<CapatazOptions> options)
+{
+    private const int MaxFileChars = 1_000_000;
+    private const int MaxWorkspaceChars = 4_000_000;
+
+    /// <summary>An audit that cannot be done does not pass, and says so in a warning; it never blocks.</summary>
+    /// <param name="contractFiles">Files of the kind's contract, which say how the delivery looks.</param>
+    public async Task<CheckFinished> RunAsync(string jobId, JobCreated job, CheckStage stage, string commit,
+        IReadOnlyList<string> contractFiles, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        bool ran;
+        IReadOnlyList<CheckFinding> findings;
+        try
+        {
+            findings = await AuditAsync(jobId, job, commit, contractFiles, ct).ConfigureAwait(false);
+            ran = true;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            findings = [new CheckFinding("warning", "audit_unavailable", $"The facts of this delivery were not checked: {e.Message}")];
+            ran = false;
+        }
+        ct.ThrowIfCancellationRequested();
+
+        var passed = ran && findings.All(f => f.Severity != "blocking");
+        return new CheckFinished(stage.Id, passed, passed ? 0 : 1, false, clock.ElapsedMilliseconds, findings, []);
+    }
+
+    private async Task<IReadOnlyList<CheckFinding>> AuditAsync(string jobId, JobCreated job, string commit,
+        IReadOnlyList<string> contractFiles, CancellationToken ct)
+    {
+        var texts = new List<AuditedText>();
+        var notes = new List<CheckFinding>();
+        foreach (var path in await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false))
+        {
+            if (!FactualAudit.Audits(path, contractFiles)
+                || await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content)
+                continue;
+            if (content.Length <= MaxFileChars)
+                texts.Add(new AuditedText(path, content));
+            else
+                notes.Add(new CheckFinding("note", "not_audited", $"{path} is too large: its facts were not checked.", path));
+        }
+        if (texts.Count == 0)
+            return [.. notes, new CheckFinding("note", "nothing_audited", "This job changed no text that could be checked for facts.")];
+
+        var corpus = await CorpusAsync(jobId, job, ct).ConfigureAwait(false);
+        return [.. FactualAudit.Run(texts, corpus, options.Value.Checks.FactualAudit), .. notes];
+    }
+
+    private async Task<FactCorpus> CorpusAsync(string jobId, JobCreated job, CancellationToken ct)
+    {
+        var given = new List<string> { JobPrompts.WithIssues(job).Prompt };
+        var unread = new List<string>();
+
+        given.AddRange((await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false))
+            .Where(e => e.Type == JobEventTypes.SubtaskSteered)
+            .Select(e => e.GetPayload<SubtaskSteered>().Text));
+
+        // Whole: what was cut from the context of the worker was still said by somebody.
+        if (await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, int.MaxValue, ct).ConfigureAwait(false) is { } conversation)
+            given.Add(conversation.Text);
+
+        if (options.Value.Lead.WebResearch && GeminiWebResearcher.NeedsExternalResearch(job.Prompt))
+            unread.Add("the web research of the lead");
+
+        if (!string.IsNullOrWhiteSpace(job.WorkspaceId)
+            && await workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false) is { } workspace)
+        {
+            var context = await WorkspaceContextBuilder.BuildWithReportAsync(workspace, job.RepoPath, MaxWorkspaceChars, MaxFileChars,
+                WorkspaceAttachments.FilesRoot(paths, job.WorkspaceId), ct).ConfigureAwait(false);
+            if (context.Text is { } text)
+                given.Add(text);
+            if (context.InstructionsTruncated || context.Items.Any(i => i.Truncated || i.Overflow))
+                unread.Add("part of the attachments, for their size");
+            // A worker can open a PDF; this check cannot.
+            var pdfs = workspace.ContextItems
+                .Where(i => i.Kind == WorkspaceContextKinds.File && i.Value.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                .Select(i => i.Label);
+            unread.AddRange(pdfs.Select(label => $"the attachment {label}"));
+        }
+
+        var repository = await runner.ReadTextsAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
+        given.Add(repository.Text);
+        if (repository.LeftOut > 0)
+            unread.Add($"{repository.LeftOut} text file(s) of the repository, for their size");
+
+        return new FactCorpus(given, unread.Count == 0 ? null : string.Join("; ", unread));
+    }
+}

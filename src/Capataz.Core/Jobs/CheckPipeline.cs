@@ -12,7 +12,7 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>Runs the verification stages a job's kind asks for on a commit, writing the <c>check.*</c> events.</summary>
 public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, IStageRunner runner, ArtifactCollector collector,
-    IEventStore store, IOptions<CapatazOptions> options)
+    IEventStore store, FactualAuditStep facts, IOptions<CapatazOptions> options)
 {
     /// <summary>
     /// Runs the stages of <paramref name="when"/> in order, stopping at the first blocking one that fails. A cancelled run
@@ -30,6 +30,20 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 ct.ThrowIfCancellationRequested();
                 await store.AppendAsync(jobId, JobEventTypes.CheckStarted, new CheckStarted(stage.Id, stage.Command, commit), scope, ct)
                     .ConfigureAwait(false);
+
+                if (stage.Parse == CheckStage.FactsParse)
+                {
+                    var audit = await facts.RunAsync(jobId, job, stage, commit, ContractFiles(job), ct).ConfigureAwait(false);
+                    await store.AppendAsync(jobId, JobEventTypes.CheckFinished, audit, scope, CancellationToken.None).ConfigureAwait(false);
+                    finished.Add(audit);
+                    // An audit that could not run did not pass, and is no reason to refuse the delivery.
+                    if (audit.Findings.Any(f => f.Severity == "blocking"))
+                    {
+                        passed = false;
+                        break;
+                    }
+                    continue;
+                }
 
                 var artifacts = new List<string>();
                 var timeout = TimeSpan.FromSeconds(stage.TimeoutSeconds ?? options.Value.Checks.StageTimeoutSeconds);
@@ -63,27 +77,30 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
     /// <summary>The stages of <paramref name="when"/> for the job at a commit; a code job has none.</summary>
     public async Task<IReadOnlyList<CheckStage>> StagesAsync(JobCreated job, string when, string commit, CancellationToken ct)
     {
-        var name = JobKinds.Normalize(job.Kind);
-        if (name == JobKinds.Code)
+        if (JobKinds.Normalize(job.Kind) == JobKinds.Code)
             return [];
 
-        RepoConfig? repo;
-        KindDefinition kind;
-        try
-        {
-            repo = RepoConfig.Load(job.RepoPath);
-            kind = kinds.Resolve(name, repo);
-        }
-        catch (InvalidDataException)
-        {
-            repo = null;
-            kind = kinds.Resolve(name, null);
-        }
-
+        var (repo, kind) = Kind(job);
         var stages = await source.StagesAsync(kind, repo,
             (path, token) => runner.ReadFileAsync(job.RepoPath, commit, path, token), ct,
             token => runner.ListFilesAsync(job.RepoPath, commit, token)).ConfigureAwait(false);
         return stages.Where(s => s.When == when).ToList();
+    }
+
+    private IReadOnlyList<string> ContractFiles(JobCreated job) => Kind(job).Kind.ContractFiles;
+
+    private (RepoConfig? Repo, KindDefinition Kind) Kind(JobCreated job)
+    {
+        var name = JobKinds.Normalize(job.Kind);
+        try
+        {
+            var repo = RepoConfig.Load(job.RepoPath);
+            return (repo, kinds.Resolve(name, repo));
+        }
+        catch (InvalidDataException)
+        {
+            return (null, kinds.Resolve(name, null));
+        }
     }
 
     /// <summary>Keeps the files the stage asks for while its worktree still exists; null when it asks for none.</summary>

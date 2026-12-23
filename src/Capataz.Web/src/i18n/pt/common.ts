@@ -202,6 +202,8 @@ export default {
   'common.meta.choice.auto': 'Automático',
   'common.meta.choice.multi': 'Multi-provedor',
   'common.meta.choice.claudeOnly': 'Somente Claude',
+  'common.meta.choice.blocks': 'Reprova',
+  'common.meta.choice.warns': 'Só avisa',
   'common.meta.choice.disabledMasculine': 'Desligado',
   'common.meta.choice.disabledFeminine': 'Desligada',
   'common.meta.choice.fitted': 'Ajustada',

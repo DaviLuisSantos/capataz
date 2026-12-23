@@ -6,6 +6,7 @@ using Capataz.Core.Kinds;
 using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
+using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -44,8 +45,18 @@ public class CheckPipelineTests : IDisposable
             return answer(commit, stage);
         }
 
+        /// <summary>What the job wrote; null fails the reading of the changes.</summary>
+        public Dictionary<string, string>? Written { get; init; }
+
+        public string Base { get; init; } = "";
+
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
-            Task.FromResult<string?>(null);
+            Task.FromResult(Written?.GetValueOrDefault(path));
+
+        public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
+            Written is null ? throw new InvalidOperationException("no base commit") : Task.FromResult<IReadOnlyList<string>>([.. Written.Keys]);
+
+        public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText(Base, 0));
     }
 
     internal static StageRun Exit(int code, string stdout = "", params string[] tail) =>
@@ -54,17 +65,19 @@ public class CheckPipelineTests : IDisposable
     internal static JobCreated Job(string repo, string? kind) =>
         new(repo, "prompt", null, null, [], "HEAD", "base", false, Kind: kind);
 
+    private static PooledDbContextFactory<CapatazDbContext> Database(DataPaths paths) => new(
+        new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options);
+
     internal static async Task<(CheckPipeline Pipeline, IEventStore Store)> NewPipelineAsync(
         string folder, IStageSource source, IStageRunner runner)
     {
         var paths = new DataPaths(folder);
-        var options = new DbContextOptionsBuilder<CapatazDbContext>()
-            .UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
-        var factory = new PooledDbContextFactory<CapatazDbContext>(options);
+        var factory = Database(paths);
         await using (var db = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(db);
         var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var pipeline = new CheckPipeline(new KindRegistry(), source, runner, Build.ArtifactCollector(paths, store), store,
+            Build.FactualAudit(store, paths, runner, workspaces: Build.SqliteWorkspaceStore(factory)),
             Options.Create(new CapatazOptions()));
         return (pipeline, store);
     }
@@ -122,6 +135,53 @@ public class CheckPipelineTests : IDisposable
         var check = events.Single(e => e.Type == JobEventTypes.CheckFinished).GetPayload<CheckFinished>();
         Assert.False(check.Passed);
         Assert.Equal(["blocking", "warning"], check.Findings.Select(f => f.Severity));
+    }
+
+    [Fact]
+    public async Task The_facts_stage_blocks_an_invented_contact_and_knows_the_request_the_attachments_and_the_base()
+    {
+        var runner = new FakeRunner((_, _) => Exit(0))
+        {
+            Base = "site: https://aurora.com",
+            Written = new()
+            {
+                ["main.md"] = "oi@aurora.com\nvendas@aurora.com\nhttps://aurora.com\n#7 suporte@aurora.com\ninventado@aurora.com",
+                ["DESIGN.md"] = "inventado@aurora.com",
+                ["theme.css"] = "@import url(https://fonts.example.com/a);",
+            },
+        };
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(CheckStage.Facts), runner);
+        var paths = new DataPaths(_data.Path);
+        var workspaces = Build.SqliteWorkspaceStore(Database(paths));
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Aurora"))).Workspace.Id;
+        await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate("file", "contatos.txt", "1_contatos.txt"));
+        var folder = Directory.CreateDirectory(WorkspaceAttachments.FilesRoot(paths, workspace));
+        File.WriteAllText(Path.Combine(folder.FullName, "1_contatos.txt"), "vendas@aurora.com");
+        var job = Job(_data.Path, "document") with { Prompt = "Use oi@aurora.com", Issues = "suporte@aurora.com", WorkspaceId = workspace };
+
+        var run = await pipeline.RunAsync("job", job, "integration", "c1", CancellationToken.None);
+
+        Assert.False(run.Passed);
+        Assert.Empty(runner.Ran);
+        var finding = Assert.Single(Assert.Single(run.Stages).Findings);
+        Assert.Contains("main.md:5: ", finding.Message);
+        Assert.Contains("inventado@aurora.com", finding.Message);
+        Assert.Equal(["check.started", "check.finished"], (await store.ReadJobAsync("job", 0, CancellationToken.None)).Select(e => e.Type));
+    }
+
+    [Theory]
+    [InlineData(true, "nothing_audited")]
+    [InlineData(false, "audit_unavailable")]
+    public async Task A_facts_stage_with_nothing_to_audit_or_that_breaks_says_so_and_does_not_block(bool readable, string rule)
+    {
+        var runner = new FakeRunner((_, _) => Exit(0)) { Written = readable ? [] : null };
+        var (pipeline, _) = await NewPipelineAsync(_data.Path, new FakeSource(CheckStage.Facts), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "document"), "integration", "c1", CancellationToken.None);
+
+        Assert.True(run.Passed);
+        var stage = Assert.Single(run.Stages);
+        Assert.Equal((readable, rule), (stage.Passed, Assert.Single(stage.Findings).Rule));
     }
 
     [Fact]

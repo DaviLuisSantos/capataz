@@ -90,6 +90,21 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Warnings that block in video',
     description: 'Rules of the HyperFrames check whose warnings fail it, being defects a viewer sees; empty, no warning fails it.',
   },
+  'Checks.FactualAudit.Enabled': {
+    group: 'Verification',
+    label: 'Audit facts in documents',
+    description: 'Looks in the document for contacts, dates and figures nobody gave, and for draft markers. Turn it off for fictional content or a template.',
+  },
+  'Checks.FactualAudit.Contacts': {
+    group: 'Verification',
+    label: 'Contact with no source',
+    description: 'What happens to an e-mail, site or phone number that is not in the request, the attachments or the repository.',
+  },
+  'Checks.FactualAudit.DatesAndNumbers': {
+    group: 'Verification',
+    label: 'Date or figure with no source',
+    description: 'What happens to a date, time, amount or percentage with no source; it may be the result of a sum.',
+  },
   'Media.FfmpegPath': {
     group: 'Media',
     label: 'ffmpeg path',

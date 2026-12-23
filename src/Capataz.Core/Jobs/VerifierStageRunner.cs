@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text;
 using Capataz.Core.Git;
 using Capataz.Core.Kinds;
 using Capataz.Core.Processes;
 using Capataz.Core.Verification;
+using Capataz.Core.Workspaces;
 
 namespace Capataz.Core.Jobs;
 
@@ -10,6 +12,16 @@ namespace Capataz.Core.Jobs;
 public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager worktrees, DataPaths paths) : IStageRunner
 {
     private const string OutputMarker = "capataz-stage-output";
+
+    private const long MaxTextFileBytes = 512 * 1024, MaxTextBytes = 4 * 1024 * 1024;
+    private const int MaxPathChars = 24_000;
+
+    // What the workspace does not take as an attachment, and lock files: their size must not count as text left out.
+    private static readonly HashSet<string> NoText = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ico", ".bmp", ".tif", ".tiff", ".avif", ".psd", ".ai", ".eps", ".woff", ".eot", ".zip", ".gz", ".7z", ".rar", ".tar", ".jar",
+        ".exe", ".dll", ".so", ".bin", ".db", ".sqlite", ".mov", ".avi", ".mkv", ".flac", ".docx", ".xlsx", ".pptx", ".lock", ".map",
+    };
 
     private readonly GitClient _git = new();
 
@@ -64,6 +76,47 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
     public async Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
         (await _git.RunCheckedAsync(repo, ["ls-tree", "-r", "-z", "--name-only", commit], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    public async Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
+        (await _git.RunCheckedAsync(repo, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", from, to], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>Files up to <see cref="MaxTextFileBytes"/> and <see cref="MaxTextBytes"/> in all, the smallest first.</summary>
+    public async Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct)
+    {
+        // "<mode> blob <object> <size>\t<path>"
+        var tree = await _git.RunCheckedAsync(repo, ["ls-tree", "-r", "-l", "-z", commit], ct).ConfigureAwait(false);
+        var files = tree.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(entry => entry.Split('\t', 2))
+            .Where(entry => entry.Length == 2 && !NoText.Contains(Path.GetExtension(entry[1])) && !WorkspaceFileStore.IsBinaryName(entry[1]))
+            .Select(entry => (Path: entry[1], Fields: entry[0].Split(' ', StringSplitOptions.RemoveEmptyEntries)))
+            .Where(file => file.Fields is [_, "blob", _, _])
+            .Select(file => (file.Path, Size: long.Parse(file.Fields[3], CultureInfo.InvariantCulture)))
+            .OrderBy(file => file.Size)
+            .ToList();
+
+        long total = 0;
+        var wanted = files.TakeWhile(file => file.Size <= MaxTextFileBytes && (total += file.Size) <= MaxTextBytes).Select(f => f.Path).ToList();
+        var text = new StringBuilder();
+        for (var next = 0; next < wanted.Count;)
+        {
+            // One grep that matches every line gives many files at once, and skips the binary ones; its command line has a limit.
+            var batch = new List<string>();
+            for (var length = 0; next < wanted.Count && (batch.Count == 0 || length + wanted[next].Length < MaxPathChars); next++)
+            {
+                batch.Add(wanted[next]);
+                length += wanted[next].Length + 3;
+            }
+            var found = await _git.RunAsync(repo,
+                ["--literal-pathspecs", "grep", "-I", "-h", "--no-color", "--no-line-number", "--no-column", "-e", "", commit, "--", .. batch], ct)
+                .ConfigureAwait(false);
+            // 1 = no line in any of them.
+            if (found.ExitCode > 1)
+                throw new GitException($"git grep {commit} failed ({found.ExitCode}): {found.StdErr.Trim()}");
+            text.Append(found.StdOut);
+        }
+        return new CommitText(text.ToString(), files.Count - wanted.Count);
+    }
 
     private static bool IsMarker(string line) => line.Trim() == OutputMarker;
 }

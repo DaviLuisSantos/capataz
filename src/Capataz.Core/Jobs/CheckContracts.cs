@@ -19,7 +19,17 @@ public interface IStageRunner
     /// <summary>The paths of the commit, relative and with forward slashes.</summary>
     Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>The paths added or changed between two commits, written like those of <see cref="ListFilesAsync"/>.</summary>
+    Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>The content of the text files of a commit, one after the other.</summary>
+    Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText("", 0));
 }
+
+/// <param name="LeftOut">Text files too large to be in <paramref name="Text"/>.</param>
+public sealed record CommitText(string Text, int LeftOut);
 
 /// <summary><paramref name="Passed"/>: no blocking stage failed.</summary>
 public sealed record CheckRun(bool Passed, bool Cancelled, IReadOnlyList<CheckFinished> Stages);

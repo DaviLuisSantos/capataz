@@ -112,7 +112,7 @@ public class FinalRenderTests : IDisposable
         var commands = new FakeCommands();
         var repairs = new List<RepairRequest>();
         var pipeline = new CheckPipeline(new NoKinds(), new OneStage(stage), runner,
-            Build.ArtifactCollector(paths, store, options), store, options);
+            Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
         var render = new FinalRender(pipeline, new MediaProbe(commands, options), Build.ArtifactStore(paths, store, options), runner, store,
             new BranchRepairs(
                 (request, _) =>

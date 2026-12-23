@@ -1,0 +1,191 @@
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
+using Capataz.Tests.Support;
+
+namespace Capataz.Tests;
+
+public class FactualAuditTests
+{
+    private static IReadOnlyList<CheckFinding> Audit(string text, string given = "", string path = "main.md", string? unread = null,
+        FactualAuditOptions? options = null) =>
+        FactualAudit.Run([new AuditedText(path, text)], new FactCorpus([given], unread), options ?? new FactualAuditOptions());
+
+    [Theory]
+    [InlineData("Escreva para contato@padariaaurora.com.br")]
+    [InlineData("Escreva para a [equipe](mailto:oi@example.com)")]
+    [InlineData("Visite https://padariaaurora.com/cardapio.")]
+    [InlineData("Visite www.padariaaurora.com.br")]
+    [InlineData("Visite padariaaurora.com.br hoje")]
+    [InlineData("Ligue para (11) 91234-5678")]
+    [InlineData("Ligue para +55 11 91234-5678")]
+    [InlineData("WhatsApp: 11912345678")]
+    [InlineData("[fale](https://wa.me/5511912345678)")]
+    [InlineData("Ligue 0800 123 4567")]
+    [InlineData("---\nmarp: true\nfooter: oi@padaria.com\n---\n# Padaria")]
+    public void An_invented_contact_blocks(string text)
+    {
+        var finding = Assert.Single(Audit(text, "Faça um folheto da Padaria Aurora"));
+
+        Assert.Equal(("blocking", "ungrounded_entity", "main.md"), (finding.Severity, finding.Rule, finding.File));
+        Assert.StartsWith($"main.md:{text.Split('\n').ToList().FindIndex(l => l.Contains("padaria", StringComparison.OrdinalIgnoreCase) || l.Any(char.IsDigit) || l.Contains('@')) + 1}: ", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("Escreva para Contato@Aurora.com", "o e-mail é contato@aurora.com.")]
+    [InlineData("https://www.aurora.com/menu/", "site: http://aurora.com/menu")]
+    [InlineData("aurora.com", "veja https://aurora.com/menu")]
+    [InlineData("(11) 91234-5678", "fone 11912345678")]
+    [InlineData("+55 11 91234-5678", "fone (11) 91234.5678")]
+    [InlineData("https://wa.me/5511912345678", "whatsapp (11) 91234-5678")]
+    [InlineData("Total de R$ 1.234,56", "total: 1,234.56")]
+    [InlineData("Total de R$ 2,5 milhões", "2.500.000 de receita")]
+    [InlineData("Subiu 45%", "0,45 de alta")]
+    [InlineData("Foram 15.000 alunos", "alunos;ano\n15000;2024")]
+    [InlineData("Foram 15.000 alunos", "2024,15000,3")]
+    [InlineData("Dia 12 de março de 2026", "prazo 12/03/2026")]
+    [InlineData("On March 12, 2026", "prazo 2026-03-12")]
+    [InlineData("Dia 12 de março", "prazo 2026-03-12")]
+    [InlineData("Dia 12/03/2026", "prazo 12/3")]
+    [InlineData("Aberto às 14h30", "abre 14:30")]
+    [InlineData("Aberto das 8h às 18h", "funciona das 8 às 18h")]
+    [InlineData("Open at 5 pm", "das 9 às 17h")]
+    public void The_same_value_written_otherwise_is_known(string text, string given) => Assert.Empty(Audit(text, given));
+
+    [Theory]
+    [InlineData("https://aurora.com/loja", "https://aurora.com")]
+    [InlineData("aurora.com", "contato@aurora.com")]
+    [InlineData("(21) 3456-7890", "3456-7890")]
+    public void A_contact_made_from_a_given_one_still_blocks(string text, string given) =>
+        Assert.Equal("blocking", Assert.Single(Audit(text, given)).Severity);
+
+    [Theory]
+    [InlineData("Crescemos 37% no ano")]
+    [InlineData("Custa R$ 49,90")]
+    [InlineData("Faturou 3 milhões")]
+    [InlineData("Atende 12.500 clientes")]
+    [InlineData("Dia 12 de março de 2026")]
+    [InlineData("Dia 12/03/2026")]
+    [InlineData("Aberto às 14h30")]
+    public void An_unknown_date_or_figure_only_warns(string text) =>
+        Assert.Equal("warning", Assert.Single(Audit(text, "Faça um folheto")).Severity);
+
+    [Theory]
+    [InlineData("## 2.1 Escopo\n1. Um\n2. Dois\n\nVersão 1.2.3 de 2026, 12pt, 1920x1080, seção 3.4, 100% artesanal")]
+    [InlineData("De 2019-2020 até 2023-2024, CEP 01310-100, CNPJ 12.345.678/0001-90")]
+    [InlineData("[ir](#contato) [parte](partes/a.md) ![w:40% bg right:60%](img/a.png) http://localhost:3000/x")]
+    [InlineData("---\nmarp: true\nsize: 16:9\nurl: https://x.com\n---\n<!-- _class: a 40% -->\n<style>a{width:80%;src:url(https://fonts.com/a)}</style>")]
+    [InlineData("<div style=\"width: 45%\">Oi</div>\n\n```css\na { width: 45%; background: url(https://x.com/a.png) }\n```")]
+    [InlineData("Feito com ASP.NET, socket.io e Node.js; pacote @marp-team/marp-cli@4.5.1, git@github.com:a/b.git")]
+    public void What_only_looks_like_a_fact_is_left_alone(string text) => Assert.Empty(Audit(text));
+
+    [Fact]
+    public void Typst_code_is_not_read_and_its_content_is()
+    {
+        const string Source = """
+            #import "@preview/cetz:0.3.1": canvas
+            #set page(margin: (x: 12%, y: 10%)) // TODO: 45%
+            #show heading: it => [ #text(fill: rgb("#123456"))[#it.body] ]
+            #grid(columns: (30%, 70%), [Alta de 37%], image("a.png", width: 80%))
+            Fale com #link("mailto:oi@aurora.com")[a equipe] ou joao\@aurora.com e https://aurora.com/a
+            """;
+
+        var findings = Audit(Source, path: "main.typ");
+
+        Assert.Equal(3, findings.Count(f => f.Severity == "blocking"));
+        Assert.All(findings.Where(f => f.Severity == "blocking"), f => Assert.StartsWith("main.typ:5: ", f.Message));
+        Assert.Contains("\"37%\"", Assert.Single(findings, f => f.Severity == "warning").Message);
+    }
+
+    [Theory]
+    [InlineData("TODO: escrever a conclusão")]
+    [InlineData("## TODO")]
+    [InlineData("| preço | TODO |")]
+    [InlineData("TODO preencher")]
+    [InlineData("Valor: TBD")]
+    [InlineData("Lorem ipsum dolor")]
+    [InlineData("Fale com [inserir telefone]")]
+    [InlineData("Call [Insert name here]")]
+    public void A_draft_marker_blocks(string text)
+    {
+        var finding = Assert.Single(Audit(text));
+        Assert.Equal(("blocking", "draft_marker"), (finding.Severity, finding.Rule));
+    }
+
+    [Theory]
+    [InlineData("todo o time trabalhou; Todo dia; o dia todo", "")]
+    [InlineData("TODO O TIME VENCEU", "")]
+    [InlineData("# ABERTO O DIA TODO", "")]
+    [InlineData("TODO mundo ganha. MÉTODO: ágil", "")]
+    [InlineData("| TODO | DOING | DONE |", "")]
+    [InlineData("## TODO: comprar pão", "a seção se chama \"TODO: comprar pão\"")]
+    [InlineData("[inserir](https://aurora.com)", "https://aurora.com")]
+    public void A_word_or_a_given_text_is_no_draft_marker(string text, string given) => Assert.Empty(Audit(text, given));
+
+    [Fact]
+    public void Sources_that_were_not_read_and_the_options_decide_what_blocks()
+    {
+        const string Text = "oi@aurora.com, 37% e TBD";
+
+        var partial = Audit(Text, unread: "the attachment menu.pdf");
+        var relaxed = Audit(Text, options: new() { Contacts = "off", DatesAndNumbers = "blocking" });
+
+        Assert.Equal("draft_marker", Assert.Single(partial, f => f.Severity == "blocking").Rule);
+        Assert.Contains(partial, f => f.Message.Contains("menu.pdf"));
+        Assert.DoesNotContain(relaxed, f => f.Message.Contains("oi@aurora.com"));
+        Assert.Contains(relaxed, f => f.Severity == "blocking" && f.Message.Contains("37%"));
+    }
+
+    [Fact]
+    public void A_repeated_fact_is_one_finding_and_a_long_list_is_cut()
+    {
+        var repeated = Assert.Single(Audit("oi@a.com\n\noi@a.com"));
+        var many = Audit(string.Join('\n', Enumerable.Range(0, 100).Select(i => $"x{i}@a.com e {i + 1},5%")));
+
+        Assert.StartsWith("main.md:1 (also 3): ", repeated.Message);
+        // The prompt of a repair keeps 60 lines.
+        Assert.InRange(many.Count, 2, 59);
+        Assert.Equal("blocking", many[0].Severity);
+    }
+
+    [Theory]
+    [InlineData("main.md", true)]
+    [InlineData("out/resumo.csv", true)]
+    [InlineData("theme.css", false)]
+    [InlineData("theme.typ", false)]
+    [InlineData("DESIGN.md", false)]
+    [InlineData("README.md", false)]
+    [InlineData(".capataz.json", false)]
+    public void Only_what_the_delivery_says_is_audited(string path, bool audited) =>
+        Assert.Equal(audited, FactualAudit.Audits(path, ["DESIGN.md", "theme.typ", "theme.css"]));
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_stage_runner_reads_the_texts_of_a_commit_and_what_changed_after_it()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-facts");
+        var runner = Build.StageRunner(new Capataz.Core.Git.WorktreeManager(repo.Git, Build.Reaper()), new DataPaths(data.Path));
+        async Task<string> CommitAsync()
+        {
+            await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+            await repo.Git.RunCheckedAsync(repo.Path, ["-c", "user.name=T", "-c", "user.email=t@localhost", "commit", "-q", "-m", "c"]);
+            return (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        }
+        File.WriteAllText(Path.Combine(repo.Path, "ação [1].md"), "fale: oi@aurora.com\n");
+        File.WriteAllBytes(Path.Combine(repo.Path, "dados"), [0, 1, 2, 0]);
+        File.WriteAllText(Path.Combine(repo.Path, "grande.csv"), new string('1', 600_000));
+        var first = await CommitAsync();
+        File.WriteAllText(Path.Combine(repo.Path, "café.md"), "novo\n");
+        File.Delete(Path.Combine(repo.Path, "grande.csv"));
+        var second = await CommitAsync();
+
+        var texts = await runner.ReadTextsAsync(repo.Path, first, default);
+
+        Assert.Contains("fale: oi@aurora.com\n", texts.Text);
+        Assert.Contains("# Test repo", texts.Text);
+        Assert.Equal(1, texts.LeftOut);
+        Assert.Equal(["café.md"], await runner.ChangedFilesAsync(repo.Path, first, second, default));
+    }
+}

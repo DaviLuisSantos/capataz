@@ -19,12 +19,14 @@ internal static class DocumentKind
         - A short document is one subtask.
         - A long one starts with the contract, a first subtask with no dependsOn and the only one that lists contract files in "files": DESIGN.md (fonts, sizes, colors, margins, tone) and the theme (theme.typ, or theme.css with "/* @theme name */" on its first line). Then one subtask per part, each owning exactly one file. The last subtask writes the entry file, which brings the parts together, and depends on all of them.
         - Marp reads a single file: split a slide deck only when the parts are data or images.
+        - Facts come from the request, its attachments and the repository. Never put a contact, a date or a figure of your own in a description: say that it was not given.
         - The worker does not see these rules: its description gives the format of every file it writes.
         """;
 
     private const string WorkerRules = """
         - Read DESIGN.md and the theme, when they exist, before writing anything, and take fonts, sizes and colors from them.
         - Write the content the request asks for, in its language, with no placeholder text; never make up data, sources or quotes.
+        - A fact nobody gave (an e-mail, a site, a phone number, a date, a price, a figure) is left out, or the text says it is not available. A made-up one is found by a check.
         - Every image and data file the document uses is in the repository and referenced by a relative path.
         - Do not compile the document: the checks run afterwards and come back to you as findings.
         """;
@@ -37,5 +39,6 @@ internal static class DocumentKind
         4. contrast: all text reads against its background.
         5. figures: figures and tables are readable at this size of page.
         6. content: the document covers what the request listed. Pages may have been left out of the sheet: do not fail what they could hold.
+        7. grounding: every contact, statistic, quote or source shown is in the request or follows from it. One the request does not give is a warning, since it may come from an attachment you do not see; it is blocking when it contradicts the request or is plainly a placeholder.
         """;
 }

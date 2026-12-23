@@ -44,7 +44,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 |---|---|---|---|
 | `hyperframes` | `lint` | `geometry`, `stills` | `render` |
 | `remotion` | `lint` | `types`, `stills` | `render` |
-| `typst`, `marp` | | `compile`, `pages` | `render` |
+| `typst`, `marp` | | `compile`, `pages`, `facts` | `render` |
 
 Only `geometry` measures the layout. Without it (Remotion and documents) nobody but a model looked at the result, so the job
 ends with `unverified: true`. A video whose `geometry` stage passed and whose visual review approved it is verified, also without
@@ -52,6 +52,23 @@ a `testCommand`; the automatic merge still asks for a `testCommand`.
 
 In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
 static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
+
+`facts` runs no command: Capataz compares what the job wrote with what the job was given.
+
+- **Audited**: the text files the job added or changed (`.md`, `.typ`, `.txt`, `.csv`, `.json`, `.yaml`, `.html`, `.svg`, `.bib`).
+  Left out: the contract (`DESIGN.md`, the theme), configuration, the `README.md` of the root, comments, styles, the code of a
+  Typst file and the front matter, except a `header` or `footer`.
+- **Sources**: the request with its issues, what was sent to a running worker, the earlier conversation, the instructions, notes
+  and text attachments of the workspace, and the text files of the commit the job started from (up to 512 KB each and 4 MB in
+  all, the smallest first). A file the job wrote is never a source.
+- **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
+  only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`. A page of a
+  known site is still unknown when only the site was given. `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`).
+- **When a source cannot be read** (a PDF attachment, a file above the limits, the web research of the lead), contacts only warn,
+  and the finding names it. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
+
+It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
+visual review looks at those. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 
@@ -85,6 +102,7 @@ than one round has a version selector. `capataz artifacts <jobId> --save <folder
    - `ContractFiles`, with `RequiresContract` (always) or `ContractWhenSplit` (more than one subtask).
    - `Outputs`: globs inside the repository, each with a role (`final`, `preview`, `intermediate`).
    - `Checks`: fixed stages. When they depend on the files of the commit, build them in `KindStageSource` instead.
+   - A kind that delivers text adds `CheckStage.Facts` to its stages; `FactualAudit.Audits` says which files it reads.
    - `VisualRubric`: binary criteria for the visual critic; null = no visual review.
 3. Tools: options in `Options/KindOptions.cs`, `ConfigSchema` and the web labels.
 4. `Kinds` must not depend on `Jobs`, `Workers` or `Budget` (`ArchitectureTests`).

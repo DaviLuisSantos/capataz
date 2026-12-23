@@ -58,7 +58,7 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
     }
 
-    private static async Task<IReadOnlyList<CheckStage>> DocumentStagesAsync(RepoConfig? repo,
+    private async Task<IReadOnlyList<CheckStage>> DocumentStagesAsync(RepoConfig? repo,
         Func<string, CancellationToken, Task<string?>> readFile,
         Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles, CancellationToken ct)
     {
@@ -69,7 +69,9 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         // The name goes into a shell command.
         if (!Regex.IsMatch(entry, @"^[\p{L}\p{Nd}_][\p{L}\p{Nd} ._-]*\z"))
             return Setup("the name of the document takes only letters, digits, spaces, dots, hyphens and underscores");
-        return project.Engine.Stages(entry, files.Contains(MarpEngine.ThemeFile));
+        var stages = project.Engine.Stages(entry, files.Contains(MarpEngine.ThemeFile));
+        // Last: a document that does not compile has to hear that first.
+        return options.Value.Checks.FactualAudit.Enabled ? [.. stages, CheckStage.Facts] : stages;
     }
 
     private static bool IsDraft(string timelineJson)

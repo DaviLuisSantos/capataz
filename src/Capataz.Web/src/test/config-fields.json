@@ -441,5 +441,8 @@
   {"path":"FocusedIntegrationFallbackToFull","type":"bool","description":"If FocusedIntegration is on and the diff filter matches no tests: false = accept clean compile; true = run full suite.","nullable":false,"secret":false},
   {"path":"Repair.FailFastRepair","type":"bool","description":"In repair of an integration test failure, first run only the failed tests extracted from the previous output; only run the broader command if they pass.","nullable":false,"secret":false},
   {"path":"Repair.WarmAttempts","type":"int","description":"Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none.","nullable":false,"secret":false},
-  {"path":"Repair.WarmCompileCheck","type":"bool","description":"Compiles a subtask in its live worktree to decide on a warm repair round.","nullable":false,"secret":false}
+  {"path":"Repair.WarmCompileCheck","type":"bool","description":"Compiles a subtask in its live worktree to decide on a warm repair round.","nullable":false,"secret":false},
+  {"path":"Checks.FactualAudit.Enabled","type":"bool","description":"Off when a delivery may hold made-up content, as in a template or a fictional example.","nullable":false,"secret":false},
+  {"path":"Checks.FactualAudit.Contacts","type":"string","description":"E-mails, addresses of sites and phone numbers.","choices":["blocking","warning","off"],"nullable":false,"secret":false},
+  {"path":"Checks.FactualAudit.DatesAndNumbers","type":"string","description":"Dates, times, amounts of money and other figures: they may follow from what was given, which no check can tell.","choices":["blocking","warning","off"],"nullable":false,"secret":false}
 ]

@@ -85,8 +85,14 @@ internal static class Build
     {
         options ??= Options.Create(new CapatazOptions());
         return new(kinds ?? new KindRegistry(), source ?? new KindStageSource(options), runner ?? StageRunner(worktrees, paths),
-            ArtifactCollector(paths, store, options), store, options);
+            ArtifactCollector(paths, store, options), store,
+            FactualAudit(store, paths, runner ?? StageRunner(worktrees, paths), options), options);
     }
+
+    /// <summary>Without <paramref name="workspaces"/> no job has attachments.</summary>
+    public static FactualAuditStep FactualAudit(
+        IEventStore store, DataPaths paths, IStageRunner runner, IOptions<CapatazOptions>? options = null, IWorkspaceStore? workspaces = null) =>
+        new(runner, store, workspaces!, paths, options ?? Options.Create(new CapatazOptions()));
 
     /// <summary>Without <paramref name="completions"/> no provider takes images, so no model is ever called.</summary>
     public static VisualCritic VisualCritic(
