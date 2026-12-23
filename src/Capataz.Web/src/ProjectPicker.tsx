@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, getJson } from './api';
 import { baseName } from './fmt';
 import { t } from './i18n';
+import { serverLine } from './serverText';
 import { acceptFolder, addFolder, folderAccepted, folders, picker, pickFolder } from './store';
 import type { FolderEntry, FolderListing, ProjectInfo } from './types';
 import { Icon } from './ui';
@@ -31,8 +32,10 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const [repos, setRepos] = useState<FolderEntry[] | null>(null);
   const [listing, setListing] = useState<{ dir: string; data: FolderListing | null; error: string } | null>(null);
   const [error, setError] = useState('');
-  /** A folder without git that was just refused: it can still be used. */
+  /** A folder without git that was just chosen: it can still be used, unless the server says why not. */
   const [plain, setPlain] = useState<ProjectInfo | null>(null);
+  /** What the server says about the folder being browsed, when it has no `.git` of its own. */
+  const [browsed, setBrowsed] = useState<{ dir: string; info: ProjectInfo } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const close = () => (picker.value = null);
@@ -62,6 +65,19 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   }, [browsing, dir]);
 
   const current = browsing && listing?.dir === dir ? listing : null;
+  const unversioned = current?.data && !current.data.isRepo ? current.data.path ?? '' : '';
+
+  useEffect(() => {
+    if (!unversioned) return;
+    let stale = false;
+    getJson<ProjectInfo>('/ui/project?path=' + encodeURIComponent(unversioned))
+      .then((info) => { if (!stale) setBrowsed({ dir: unversioned, info }); })
+      .catch(() => { /* no offer */ });
+    return () => { stale = true; };
+  }, [unversioned]);
+  // A folder inside a repository has no `.git` either, but the server answers with the repository.
+  const here = !filter && unversioned && browsed?.dir === unversioned && !browsed.info.isRepo ? browsed.info : null;
+  const offered = plain ?? here;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (e: FolderEntry) => words.every((w) => e.path.toLowerCase().includes(w));
 
@@ -90,8 +106,8 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
 
   const use = (path: string) => { close(); onPick(path); };
   const take = (info: ProjectInfo) => {
-    if (info.isRepo || folderAccepted(info.path)) { use(info.path); return; }
-    setError(t('shell.shared.notRepo'));
+    if (info.isRepo || (!info.refusal && folderAccepted(info.path))) { use(info.path); return; }
+    setError(info.refusal ? '' : t('shell.shared.notRepo'));
     setPlain(info);
   };
 
@@ -160,12 +176,14 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
           ))}
         </div>
         {error && <p class="field-err" role="alert">{error}</p>}
-        {plain && (
-          <div>
-            <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(plain.path); use(plain.path); }}>{t('shell.shared.useAnyway')}</button>
-            <p class="muted">{t('shell.shared.historyOutside')}</p>
-          </div>
-        )}
+        {offered && (offered.refusal
+          ? <p class="field-err" role="alert">{serverLine(offered.refusal)}</p>
+          : (
+            <div>
+              <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(offered.path); choose(offered.path); }}>{t('shell.shared.useAnyway')}</button>
+              <p class="muted">{t('shell.shared.historyOutside')}</p>
+            </div>
+          ))}
         <div class="picker-foot">
           <span>{browsing ? t('shell.picker.footBrowsing') : t('shell.picker.foot')}</span>
           <button type="button" class="btn btn-sm" onClick={native}>{t('shell.picker.systemDialog')}</button>

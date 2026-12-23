@@ -69,6 +69,11 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
     'common.serverText.merge.startedUncommitted'],
   [/^'(?<current>.*)' has unresolved conflicts; finish or abort that merge first\.?$/, 'common.serverText.merge.unresolved'],
   [/^(?<current>\S+) already has the work of (?<branch>\S+?)\.?$/, 'common.serverText.merge.alreadyHasWork'],
+  // FolderAdoption.Refusal: a folder without git that cannot be used.
+  [/^'(?<folder>.*)' is the root of a drive\.$/, 'common.serverText.folder.driveRoot'],
+  [/^'(?<folder>.*)' is the user's profile folder\.$/, 'common.serverText.folder.profile'],
+  [/^'(?<folder>.*)' is a standard folder of the user's profile\.$/, 'common.serverText.folder.standard'],
+  [/^'(?<folder>.*)' has more than (?<max>\d+) files \(PlainFolders:MaxFiles\)\.$/, 'common.serverText.folder.tooManyFiles'],
   // ConfigSchema.
   [/^Valor inválido; opções: (?<options>.*)\.$/s, 'common.serverText.config.invalidChoice'],
 ];

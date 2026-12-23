@@ -4,6 +4,7 @@ import { sideOpen } from './Sidebar';
 import {
   acceptFolder, addFolder, announce, dialog, folderAccepted, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob,
 } from './store';
+import { serverLine } from './serverText';
 
 declare global {
   interface Window {
@@ -67,7 +68,8 @@ export function installDesktop(ready: Promise<unknown>): () => void {
             picker.value = null;
             newSession(info.path);
           };
-          if (info.isRepo || folderAccepted(info.path)) { open(); return; }
+          if (info.isRepo || (!info.refusal && folderAccepted(info.path))) { open(); return; }
+          if (info.refusal) { showError(serverLine(info.refusal)); return; }
           dialog.value = {
             text: `${t('shell.shared.notRepo')} ${t('shell.shared.historyOutside')}`,
             okLabel: t('shell.shared.useAnyway'),

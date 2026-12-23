@@ -6,6 +6,7 @@ import {
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
   getPaneKind, setPaneKind, addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
+import { serverLine } from './serverText';
 import { ATTACH_EXT } from './messageDocs';
 import { parseInput, sessionCommands } from './commands';
 import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
@@ -245,8 +246,8 @@ export function Composer({
   // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
   const showTurn = !isChat || turn !== 'auto';
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo;
-  // The folder without git that still blocks the send; null once accepted.
-  const plain = !isChat && info && !info.isRepo && !folderAccepted(info.path) ? info : null;
+  // The folder without git that still blocks the send; null once accepted, unless the server refuses it.
+  const plain = !isChat && info && !info.isRepo && (info.refusal || !folderAccepted(info.path)) ? info : null;
 
   return (
     <div class="composer-wrap">
@@ -278,8 +279,8 @@ export function Composer({
       {thread && plain && (
         <div class="warn-band composer-warn" role="status">
           <Icon name="alert" size={13} />
-          <span class="composer-warn-text">{t('session.empty.notRepo', { name: plain.name })} {t('shell.shared.historyOutside')}</span>
-          <button type="button" class="link-btn" onClick={() => acceptFolder(plain.path)}>{t('shell.shared.useAnyway')}</button>
+          <span class="composer-warn-text">{t('session.empty.notRepo', { name: plain.name })} {plain.refusal ? serverLine(plain.refusal) : t('shell.shared.historyOutside')}</span>
+          {!plain.refusal && <button type="button" class="link-btn" onClick={() => acceptFolder(plain.path)}>{t('shell.shared.useAnyway')}</button>}
         </div>
       )}
       {noTests && projectPath && (

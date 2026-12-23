@@ -308,6 +308,8 @@ export interface ProjectInfo {
   testCommand?: string | null;
   buildCommand?: string | null;
   autoMerge?: boolean;
+  /** Why a folder without git cannot be used; absent when it can. */
+  refusal?: string | null;
 }
 
 export interface FolderMemory {

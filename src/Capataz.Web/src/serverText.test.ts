@@ -14,6 +14,11 @@ describe('serverText', () => {
       .toEqual({ text: 'Merge não feito: A branch main tem alterações não commitadas.', next: commit });
   });
 
+  it('translates why a folder without git is refused', () => {
+    expect(serverText("'C:\\data' has more than 20000 files (PlainFolders:MaxFiles).").text)
+      .toBe("'C:\\data' tem mais de 20000 arquivos (PlainFolders:MaxFiles).");
+  });
+
   it('translates failure reasons and drops an empty completed list', () => {
     expect(serverText('subtask s2 failed: needs_human; completed: []'))
       .toEqual({ text: 'A subtarefa s2 falhou: precisa de uma decisão sua', next: decide });

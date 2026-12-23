@@ -394,6 +394,13 @@ describe('single session body', () => {
     expect(posts()[0].body).toMatchObject({ repoPath: 'C:\\repo', adoptFolder: true });
   });
 
+  it('keeps the accepted folder across a reload, and no other folder', async () => {
+    (await boot()).acceptFolder('C:\\work\\notes\\');
+    const s = await boot();
+    expect(s.folderAccepted('c:/work/notes')).toBe(true);
+    expect(['C:\\work', 'C:\\work\\notes\\sub', 'C:\\work\\notes2'].filter(s.folderAccepted)).toEqual([]);
+  });
+
   it('changes the folder of a thread with the next message, and only then', async () => {
     const s = await boot();
     project = { path: 'C:\\other', testCommand: 'npm test' };

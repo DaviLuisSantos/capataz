@@ -97,6 +97,10 @@ export default {
   'common.serverText.notMerged': 'Not merged: {reason}',
   'common.serverText.subtaskFailed': 'Subtask {id} failed: {reason}',
 
+  'common.serverText.folder.driveRoot': "'{folder}' is the root of a drive: choose a folder inside it.",
+  'common.serverText.folder.profile': "'{folder}' is your user folder: choose a folder inside it.",
+  'common.serverText.folder.standard': "'{folder}' is a standard folder of your user: choose a folder inside it.",
+  'common.serverText.folder.tooManyFiles': "'{folder}' has more than {max} files (PlainFolders:MaxFiles).",
   'common.serverText.merge.nothingTested': 'nothing was tested',
   'common.serverText.merge.partialDelivery': 'the delivery is partial',
   'common.serverText.merge.stepLimit': 'a worker hit the step limit',

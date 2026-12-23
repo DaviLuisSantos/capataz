@@ -6,9 +6,10 @@ namespace Capataz.Core.Projects;
 
 /// <param name="Configured">True when a test command is known (the job will be verified).</param>
 /// <param name="CommandSource">Where the commands came from: "config" (.capataz.json), "saved", "detected" or "none".</param>
+/// <param name="Refusal">Why a folder without git cannot be used even if the user accepts it; null when it can.</param>
 public sealed record ProjectInfo(
     string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured, string CommandSource = "none",
-    bool AutoMerge = false);
+    bool AutoMerge = false, string? Refusal = null);
 
 public static class CommandSources
 {

@@ -14,6 +14,7 @@ import {
   setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
   attachmentsProblem, getAttachments, setAttachments,
 } from './store';
+import { serverLine } from './serverText';
 import { basicHash } from './settings/route';
 import { PROVIDERS, liveFields, pendingAwareGet, providerInUse, providerStatus } from './settings/providers';
 import { caps, load as loadConfig, pending, readPath, view } from './settings/state';
@@ -536,7 +537,9 @@ function Empty({ k, loading, missing }: { k: string; loading: boolean; missing: 
 
 /** The warning of a folder without git, with the action that releases the send. Nothing for a repository. */
 function PlainFolderNotice({ info }: { info: ProjectInfo }) {
-  if (info.isRepo || folderAccepted(info.path)) return null;
+  if (info.isRepo) return null;
+  if (info.refusal) return <p class="t-warn">{serverLine(info.refusal)}</p>;
+  if (folderAccepted(info.path)) return null;
   return (
     <div>
       <p class="t-warn">{t('session.empty.notRepo', { name: info.name })}</p>

@@ -259,6 +259,18 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
         Assert.Equal(CommandSources.Saved, info.CommandSource);
     }
 
+    [Fact]
+    public async Task A_folder_without_git_that_cannot_be_adopted_says_why()
+    {
+        using var dir = new TempDir("capataz-plain");
+
+        var drive = await _client.GetFromJsonAsync<ProjectInfo>($"/ui/project?path={Uri.EscapeDataString(Path.GetPathRoot(dir.Path)!)}", CapatazJson.Options);
+        var plain = await _client.GetFromJsonAsync<ProjectInfo>($"/ui/project?path={Uri.EscapeDataString(dir.Path)}", CapatazJson.Options);
+
+        Assert.Contains("is the root of a drive", drive!.Refusal);
+        Assert.Null(plain!.Refusal);
+    }
+
     // ---- remote ----
 
     [Fact]

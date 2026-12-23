@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.Json.Serialization;
+using Capataz.Core;
 using Capataz.Core.Git;
 using Capataz.Core.Projects;
 using Capataz.Core.Workers;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
@@ -70,21 +72,23 @@ public static class ProjectEndpoints
             ? Results.Ok(await store.SaveGroupsAsync(groups))
             : Results.ValidationProblem(new Dictionary<string, string[]> { ["groups"] = ["A lista de grupos é obrigatória."] });
 
-    private static async Task<IResult> PostFolderAsync(FolderRequest? request, ProjectStore store, CancellationToken ct)
+    private static async Task<IResult> PostFolderAsync(
+        FolderRequest? request, ProjectStore store, IOptions<CapatazOptions> options, CancellationToken ct)
     {
         if (request?.Path is not { } raw || string.IsNullOrWhiteSpace(raw))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
         var info = await InspectAsync(store, raw, ct);
         if (info.IsRepo)
             await store.RememberFolderAsync(info.Path);
-        return Results.Ok(info);
+        return Results.Ok(WithRefusal(info, options.Value));
     }
 
-    private static async Task<IResult> GetProjectAsync(string? path, ProjectStore store, CancellationToken ct)
+    private static async Task<IResult> GetProjectAsync(
+        string? path, ProjectStore store, IOptions<CapatazOptions> options, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
-        return Results.Ok(await InspectAsync(store, path, ct));
+        return Results.Ok(WithRefusal(await InspectAsync(store, path, ct), options.Value));
     }
 
     private static async Task<IResult> PutProjectAsync(SaveProjectRequest? request, ProjectStore store, CancellationToken ct)
@@ -168,6 +172,12 @@ public static class ProjectEndpoints
         // A folder that is missing, not a repository or slow to answer simply has nothing pending.
         return Results.Ok(new PendingResponse(await Pending.CountAsync(path.Trim().Trim('"'), ct)));
     }
+
+    /// <summary>The same check a job on the folder goes through, so the UI does not offer what would be refused.</summary>
+    private static ProjectInfo WithRefusal(ProjectInfo info, CapatazOptions options) =>
+        info.IsRepo || !Directory.Exists(info.Path)
+            ? info
+            : info with { Refusal = FolderAdoption.Refusal(info.Path, options.PlainFolders) };
 
     private static Task<ProjectInfo> InspectAsync(ProjectStore store, string raw, CancellationToken ct)
     {

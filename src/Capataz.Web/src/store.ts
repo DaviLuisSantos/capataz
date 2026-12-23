@@ -874,11 +874,24 @@ export async function addFolder(path: string): Promise<ProjectInfo> {
   return info;
 }
 
-/** Folders without git the user chose to use anyway: their requests go with `adoptFolder: true`. */
-export const acceptedFolders = signal<Record<string, true>>({});
-export const folderAccepted = (path: string) => !!acceptedFolders.value[norm(path)];
+/** The key of an accepted folder: that folder only. Case counts, except in a Windows path. */
+const folderKey = (path: string) => (/^([a-z]:|\\)/i.test(path) ? norm(path) : path.replace(/\/+$/, ''));
+/**
+ * Folders without git the user chose to use anyway: their requests go with `adoptFolder: true`. Kept in this browser;
+ * the server still checks the folder of every request.
+ */
+export const acceptedFolders = signal<string[]>(readAccepted());
+function readAccepted(): string[] {
+  try {
+    const saved: unknown = JSON.parse(lsGet('capataz.acceptedFolders') || '[]');
+    return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+export const folderAccepted = (path: string) => acceptedFolders.value.includes(folderKey(path));
 export function acceptFolder(path: string) {
-  acceptedFolders.value = { ...acceptedFolders.value, [norm(path)]: true };
+  if (folderAccepted(path)) return;
+  acceptedFolders.value = [...acceptedFolders.value, folderKey(path)];
+  lsSet('capataz.acceptedFolders', JSON.stringify(acceptedFolders.value));
 }
 
 /** The project picker is open while this is set; `onPick` receives the chosen repository. */
