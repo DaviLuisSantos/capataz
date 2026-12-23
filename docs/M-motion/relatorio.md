@@ -3,8 +3,9 @@
 Jobs reais em 22/12/2026, num servidor isolado, com projetos criados por `capataz new`. O pedido dos vídeos foi sempre o mesmo:
 8 s, duas cenas, "Capataz" e depois "Um lead planeja, os workers executam" palavra por palavra.
 
-**Resultado:** documento (Marp) e Remotion entregam. O HyperFrames dividido em cenas falhou em 4 tentativas e **entregou o primeiro
-vídeo na quinta**, depois de tirar o `--strict` da checagem. É uma execução só, e o vídeo ainda tem as palavras juntas demais.
+**Resultado:** documento (Marp) e Remotion entregam. O HyperFrames dividido em cenas entregou 2 vídeos em 7
+tentativas, o último **verificado de ponta a ponta** (rodada 9). Só essa rodada usou o código atual, então a taxa de acerto não é
+conhecida.
 
 ## O que esta medição não responde
 
@@ -32,8 +33,10 @@ vídeo na quinta**, depois de tirar o `--strict` da checagem. É uma execução 
 | 5 | Remotion | completou | 163 s | 4 | 0 | 0 | aprovou | espaço some entre "workers" e "executam" no fim |
 | 6 | HyperFrames | **falhou** | 2585 s | 4 | 2 tentativas | 849 mil | não chegou | sem vídeo |
 | 7 | HyperFrames, sem `--strict` | completou | 1209 s | 4 | 3 tentativas | 454 mil | reprovou por palavras coladas | palavras separadas, mas com espaço estreito demais |
+| 8 | HyperFrames, crítico olha de novo | **falhou** | 469 s | 4 | 2 tentativas | 336 mil | não chegou | sem vídeo |
+| 9 | HyperFrames, reparo com as regras | completou, verificado | 301 s | 4 | 1 | 118 mil | reprovou, depois aprovou | espaço entre palavras ainda estreito; parado nos 4 s finais (aviso) |
 
-Custo cobrado nos reparos com `claude`: US$ 0,08, 0,09, 0,06, 0,10 e 0,07 (rodadas 3 a 7). Remotion e Marp terminam sempre
+Custo cobrado nos reparos com `claude`: US$ 0,08, 0,09, 0,06, 0,10, 0,07 e 0,07 (rodadas 3 a 8). Remotion e Marp terminam sempre
 `unverified: true`, porque não têm estágio que meça o layout.
 
 ## Por que o HyperFrames falhou, rodada a rodada
@@ -44,6 +47,7 @@ Custo cobrado nos reparos com `claude`: US$ 0,08, 0,09, 0,06, 0,10 e 0,07 (rodad
 | 4 | `keepsMoving` com seletor conta o filme todo, então a cena que começa depois sempre reprova; raiz estilizada por classe | modelo e regras |
 | 5 | o texto animado era ele próprio o `clip`, do tamanho da tela, e saía do quadro ao se mover; a segunda tentativa de reparo recebia o fim do JSON em vez dos achados | regra, e correção no `RepairEngine` com teste |
 | 6 | **nenhum achado bloqueante**: só avisos, que o `--strict` do estágio `geometry` transformava em falha | `--strict` retirado (`77b6b81`) |
+| 8 | o `AGENTS.md` do HyperFrames pede `class="clip"` em todo elemento com tempo, contra a regra do Capataz; e o reparo não recebia as regras | a regra diz que prevalece e traz exemplo; o reparo recebe as regras (`c446f1f`) |
 
 As causas das rodadas 3 a 5 não reapareceram na rodada 6. Nela, o mesmo commit de antes do reparo passa em
 `hyperframes check` sem `--strict` (saída 0). Os avisos são quase todos de edição no Studio (id ausente, falta de
@@ -53,13 +57,16 @@ erro de verdade (`motion_frozen`), e a ponta da branch reprova com e sem `--stri
 A regra nova sobre `clip` pode ter contribuído para os avisos `timed_element_missing_clip_class`: não foi conferido.
 
 Na rodada 7 a checagem reprovou só pelo erro real (título fora do quadro). A primeira tentativa de reparo falhou e a segunda
-resolveu. O crítico reprovou as palavras coladas, um reparo abriu um espaço pequeno, e o job terminou `unverified: true`: o
-crítico não olha de novo depois do próprio reparo.
+resolveu. O crítico reprovou as palavras coladas, um reparo abriu um espaço pequeno, e o job terminou `unverified: true`, porque
+o crítico não olhava de novo. Desde `405ec4d` ele olha, com no máximo dois reparos.
+
+Na rodada 9 a geometria passou sem reparo. O crítico reprovou as palavras coladas, um reparo as separou, e ele aprovou na segunda
+olhada.
 
 ## Checagem e crítico
 
 - Só a checagem pegou: cena parada, texto fora do quadro, seletor sem elemento, id de composição errado no Remotion.
-- Só o crítico pegou: o logo que faltava na capa e as palavras coladas da rodada 7.
+- Só o crítico pegou: o logo que faltava na capa e as palavras coladas das rodadas 7 e 9.
 - Nenhum dos dois pegou: palavras coladas na rodada 4 (a rubrica passou a pedir isso depois), o espaço que some na rodada 5 e os
   dados de contato inventados.
 - Alarme falso: fundo escuro contado como vídeo preto na rodada 3. Limiares corrigidos e conferidos no mesmo vídeo.
@@ -74,8 +81,8 @@ crítico não olha de novo depois do próprio reparo.
 
 ## Itens abertos
 
-1. O reparo pedido pelo crítico não é conferido por ele: um conserto pela metade passa, marcado `unverified`.
-2. HyperFrames em cenas tem uma única execução completa; a taxa de acerto não é conhecida. Sem o `--strict`, estouro que o motor
+1. O crítico aceita um espaço entre palavras que ao olho ainda é estreito (rodada 9).
+2. HyperFrames em cenas tem uma única execução com o código atual; a taxa de acerto não é conhecida. Sem o `--strict`, estouro que o motor
    classifica como aviso não reprova mais.
 3. Reparo pode piorar o projeto: nada compara os achados de antes e depois.
 4. Documento: nada impede o worker de inventar dados que o pedido não traz.
