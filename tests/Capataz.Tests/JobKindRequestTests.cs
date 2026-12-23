@@ -89,10 +89,12 @@ public sealed class JobKindRequestTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("document", "Escreva um comunicado sobre a feira", null, false)]
+    [InlineData("document", ChangeOrderTests.Announcement, null, false)]
+    [InlineData("document", "Explique a estrutura do documento, sem alterar nenhum arquivo", null, true)]
+    [InlineData("document", "Que fontes o tema usa? Não altere nada.", null, true)]
     [InlineData("motion", "Um vídeo curto sobre a feira", null, false)]
     [InlineData("general", "Pode escrever um relatório da feira?", null, false)]
-    [InlineData("document", "Quantas páginas tem o comunicado?", null, true)]
+    [InlineData("document", "O comunicado tem sumário?", null, true)]
     [InlineData("document", "Escreva um comunicado sobre a feira", true, true)]
     [InlineData("code", "Escreva um comunicado sobre a feira", null, true)]
     public async Task In_a_folder_of_a_kind_the_router_cannot_turn_an_order_into_a_question(
@@ -104,6 +106,21 @@ public sealed class JobKindRequestTests : IAsyncLifetime
         var job = await service.CreateAsync(new CreateJobRequest(_repo.Path, prompt, null, null, null, null, null, Question: asked));
 
         Assert.Equal((question, question ? JobKinds.Code : kind), (job.Question, job.Kind));
+        await WaitTerminalAsync(service, job.Id);
+    }
+
+    [Theory]
+    [InlineData("Inclua uma tabela de horários", false)]
+    [InlineData("E quantas páginas tem?", true)]
+    public async Task In_a_thread_of_a_kind_the_router_cannot_turn_an_order_into_a_question(string prompt, bool question)
+    {
+        var service = Start(routed: true);
+        var first = await service.CreateAsync(Request("document"));
+        await WaitTerminalAsync(service, first.Id);
+
+        var job = await service.CreateAsync(new CreateJobRequest(_repo.Path, prompt, null, null, null, null, null, ContinuesFrom: first.Id));
+
+        Assert.Equal((question, question ? JobKinds.Code : JobKinds.Document), (job.Question, job.Kind));
         await WaitTerminalAsync(service, job.Id);
     }
 

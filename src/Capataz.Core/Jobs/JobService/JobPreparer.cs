@@ -210,9 +210,10 @@ internal sealed class JobPreparer(
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
         // A kind other than code asks for a delivery, like a request that says it is a change. When the kind comes from the
-        // folder or the thread, the router still decides on what is plainly a question.
+        // folder or the thread, the router still decides on what may be a question.
         var declaredChange = request.Question == false || (validated.Kind != JobKinds.Code
-            && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.IsPlainQuestion(request.Prompt)));
+            && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.MayBeQuestion(request.Prompt)));
+        var routerDecides = validated.Kind != JobKinds.Code && !declaredChange;
         if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {
@@ -233,7 +234,8 @@ internal sealed class JobPreparer(
                     advisorHybrid || settings.Router.WorkerByRules
                         ? await Advise(candidates, autoWorkers: given is null).ConfigureAwait(false)
                         : null;
-                if (advisorHybrid && advised is { } a
+                // In a thread the advisor is sure of any short prompt it does not take for a question ("E quantas páginas tem?").
+                if (advisorHybrid && advised is { } a && !(routerDecides && a.Suggestion.Exit != "answer")
                     && string.Equals(a.Suggestion.Confidence, "high", StringComparison.OrdinalIgnoreCase) && a.Suggestion.Worker.Length > 0)
                     route = selection.AdvisedRoute(a.Suggestion, a.Usable, candidates, given is null, settings.Router, cheapSkipSignals, planTrial);
                 else

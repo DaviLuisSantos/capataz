@@ -3,8 +3,12 @@
 A kind says what a job delivers and how that is checked: `code` (the default), `motion` (a video made with code),
 `document` (a PDF) or `general` (text and data: `.md`, `.txt`, `.csv`, `.json`, `.html`). The order of the request is: `kind` of the job, the job it continues, `kind` in `.capataz.json`, `code`.
 
-In a folder or a thread of another kind than `code`, a request is always a change: the router can only answer it as a question
-when it is a single sentence that opens with an interrogative word and ends with `?`. To ask anything else, send `--question`.
+In a folder or a thread of another kind than `code`, a request is a change, and the router can only answer it as a question when:
+
+- it says that nothing is to change ("sem alterar nenhum arquivo", "do not change anything", "read-only"); or
+- every sentence ends with `?`, and it does not open with a request ("pode", "poderia", "consegue", "can", "could", "would", "will you").
+
+`--question` settles it: the request is answered and nothing changes.
 
 ## Starting a project
 

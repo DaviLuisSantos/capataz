@@ -4,17 +4,36 @@ namespace Capataz.Tests;
 
 public class ChangeOrderTests
 {
+    // The request of the first real document job, which the router took for a question.
+    internal const string Announcement = """
+        Escreva um comunicado de uma a duas páginas (A4) da Biblioteca Municipal de Vila Serena, em português, sobre a reforma da sala de leitura.
+        Conteúdo: a sala de leitura fecha de 12/01/2027 a 26/02/2027 para troca do piso e da iluminação; o empréstimo de livros continua no balcão do térreo.
+        Tom claro e cordial, título em destaque, sem imagens.
+        """;
+
     [Theory]
-    [InlineData("Quais cores o theme.typ define?", true)]
-    [InlineData("Por que a capa ficou azul?", true)]
-    [InlineData("How many pages does it have?", true)]
-    [InlineData("Por que a capa ficou azul? Troque para verde.", false)]
-    [InlineData("Por que a capa ficou azul? Pode trocar?", false)]
+    [InlineData("O comunicado tem sumário?", true)]
+    [InlineData("E quantas páginas tem?", true)]
+    [InlineData("Em que página está a tabela?", true)]
+    [InlineData("Is there a cover page?", true)]
+    [InlineData("Quantas páginas tem? E quantas figuras?", true)]
+    [InlineData("Que cores o theme.typ define?", true)]
+    [InlineData("Explique a estrutura do documento, sem alterar nenhum arquivo", true)]
+    [InlineData("Que fontes o tema usa? Não altere nada.", true)]
+    [InlineData("Explain the theme without changing any files", true)]
     [InlineData("Pode escrever um comunicado?", false)]
+    [InlineData("Por favor, você poderia incluir uma capa?", false)]
+    [InlineData("Consegue trocar a cor? Fica melhor?", false)]
+    [InlineData("Can you add a cover page?", false)]
+    [InlineData("Will you add a cover page?", false)]
+    [InlineData("Por que a capa ficou azul? Troque para verde.", false)]
+    [InlineData("Escreva a página\nFicou claro?", false)]
     [InlineData("Como combinado, escreva o comunicado", false)]
-    [InlineData("Quem somos: escreva a página. Ficou claro?", false)]
-    public void Only_a_single_sentence_that_asks_is_plainly_a_question(string prompt, bool expected) =>
-        Assert.Equal(expected, ChangeOrder.IsPlainQuestion(prompt));
+    [InlineData("Escreva o comunicado sem alterar o tema", false)]
+    [InlineData(Announcement, false)]
+    [InlineData("", false)]
+    public void Only_questions_and_requests_to_change_nothing_may_be_answered_in_text(string prompt, bool expected) =>
+        Assert.Equal(expected, ChangeOrder.MayBeQuestion(prompt));
 
     [Theory]
     [InlineData("crie o arquivo VELOCIDADE-TESTE.md na raiz do repo com o conteudo: teste")]

@@ -30,17 +30,34 @@ public static partial class ChangeOrder
         + @"(?:nada|arquivos?|codigo|anything|files?|code)\b|\b(?:read[- ]only|(?:so|somente|apenas) leitura)\b")]
     private static partial Regex ReadOnly();
 
-    // One sentence only: what follows the question may be the order ("Por que ficou azul? Troque.").
-    [GeneratedRegex(@"^\W*(?:qual|quais|quant[oa]s?|quando|quem|onde|por ?que|como|o que|what|which|who|when|where|why|how)\b"
-        + @"(?:[^?.!:;\n]|[.:](?=\S))*\?\s*$")]
-    private static partial Regex Interrogative();
+    // Not part of ReadOnly, which also decides on the orders of a code job.
+    [GeneratedRegex(@"\b(?:sem|nao|without|do not|don't)\s+(?:alter|mud|modific|mex|chang|modify|touch|edit)\w*\s+(?:em\s+)?(?:nenhum|qualquer)\s+(?:arquivo|codigo|coisa)\b")]
+    private static partial Regex NoneOfThem();
+
+    // "Pode escrever um relatório?" is an order, whatever its mark.
+    [GeneratedRegex(@"^\W*(?:(?:por favor|pfv?|please)\W+)?(?:(?:voce|vc)\s+)?(?:pode|poderia|consegue|can|could|would|will you)\b")]
+    private static partial Regex Asking();
+
+    // A dot inside a name or a number ends nothing.
+    [GeneratedRegex(@"(?<=[.!?])\s+|\n")]
+    private static partial Regex SentenceEnd();
+
+    [GeneratedRegex(@"\?\W*$")]
+    private static partial Regex QuestionMark();
 
     /// <summary>
-    /// True only for a single sentence that opens with an interrogative word and ends with a question mark. "Pode escrever um
-    /// relatório?" is an order, whatever its mark.
+    /// Whether the answer may be the text itself: the prompt says that nothing is to change, or only asks, every sentence with its
+    /// question mark, without opening with a request ("pode", "can you").
     /// </summary>
-    public static bool IsPlainQuestion(string? prompt) =>
-        !string.IsNullOrWhiteSpace(prompt) && Interrogative().IsMatch(PlainText.Fold(prompt));
+    public static bool MayBeQuestion(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+            return false;
+        var plain = PlainText.Fold(prompt);
+        return ReadOnly().IsMatch(plain) || NoneOfThem().IsMatch(plain)
+            || (!Asking().IsMatch(plain)
+                && SentenceEnd().Split(plain).Where(s => !string.IsNullOrWhiteSpace(s)).All(s => QuestionMark().IsMatch(s)));
+    }
 
     /// <summary>
     /// True only when there is no doubt: the prompt opens with an order to change, asks nothing, does not forbid changes and
