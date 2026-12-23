@@ -105,10 +105,9 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 
 - **They are part of the commits**, even when the repository ignores `out/`, and reach your folder with the merge. From then on git
   tracks them, and the next job can read and change them. An output whose glob starts with a wildcard (`**/*.md`) is not taken from
-  an ignored folder,
-  and neither is anything in `node_modules` or in a folder whose name starts with a dot, nor what `setupCommand` generated and
-  nobody changed. The contract (`BRIEF.md`) and the parts (`parts/`) are no
-  output, unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
+  an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot, nor what `setupCommand`
+  generated and nobody changed. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
+  unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.
@@ -143,7 +142,8 @@ than one round has a version selector. `capataz artifacts <jobId> --save <folder
 
 The tab shows `.md` as a page, `.csv` and `.tsv` as a table, `.json` with one item per line and `.txt` as it is; `.html` is only
 downloaded. The files come from a model, so tags in a `.md` are shown as text, images are not loaded and only `http(s)` links work.
-A `.md` of more than 20,000 characters, with more than 4,000 `*`, `_` and `~`, or nested too deep, is shown as text. With more than one file, each opens on a click.
+A `.md` of more than 20,000 characters, with more than 3,000 runs of `*`, `_` or `~`, or nested too deep, is shown as text. With
+more than one file, each opens on a click.
 Of a large file it reads the first 512 KB and shows up to 100,000 characters, or 500 rows and 50 columns, and says so.
 
 ## Adding a kind

@@ -119,6 +119,13 @@ public class GeneralKindTests
     }
 
     [Theory]
+    [InlineData(new[] { "parts/engine.md", "notas.md" }, new[] { "parts/engine.md", "notas.md" })]
+    [InlineData(new[] { "parts/engine.md" }, new[] { "parts/engine.md" })]
+    [InlineData(new[] { "brief.md", "parts/engine.md", "notas.md" }, new[] { "notas.md" })]
+    public void A_folder_of_parts_is_the_projects_own_unless_the_job_wrote_a_brief(string[] changed, string[] delivered) =>
+        Assert.Equal(delivered, (Kind with { Outputs = [new OutputSpec("**/*.md", ArtifactRoles.Final)] }).Delivered(changed, ArtifactRoles.Final));
+
+    [Theory]
     [InlineData("[a](dados.csv) ![b](../img/a%20b.png \"titulo\") [c](/README.md#uso)")]
     [InlineData("[a](https://x.com/y.md) [b](#secao) [c](mailto:a@b.com) [d](//cdn.x/y)")]
     [InlineData("`[a](nada.md)`\n```\n[a](nada.md)\n```\n<!-- [a](nada.md) -->")]

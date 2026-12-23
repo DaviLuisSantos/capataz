@@ -35,13 +35,18 @@ public sealed record KindDefinition(string Name, string? LeadRules, string? Work
 
     /// <summary>
     /// The paths that are a delivery, in their order: the outputs (all, or those of <paramref name="role"/>), without the
-    /// contract and the working files. One of these counts only for a glob that starts by its file or folder.
+    /// contract and, when the job wrote one, the working files: with no contract the folder is the project's own. One of
+    /// these counts only for a glob that starts by its file or folder.
     /// </summary>
+    /// <param name="paths">All that the job added or changed.</param>
     public IReadOnlyList<string> Delivered(IEnumerable<string> paths, string? role = null)
     {
         IReadOnlyList<OutputSpec> outputs = role is null ? Outputs : [.. Outputs.Where(o => o.Role == role)];
         var named = outputs.Select(o => Start(o.Glob)).Where(s => s.IndexOfAny(['*', '?']) < 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return OutputFiles.Of(paths, outputs, [.. ContractFiles.Concat(WorkingFiles ?? []).Where(g => !named.Contains(Start(g)))]);
+        var changed = paths.ToList();
+        var split = OutputFiles.Of(changed, [.. ContractFiles.Select(g => new OutputSpec(g, ""))]).Count > 0;
+        return OutputFiles.Of(changed, outputs,
+            [.. ContractFiles.Concat(split ? WorkingFiles ?? [] : []).Where(g => !named.Contains(Start(g)))]);
 
         static string Start(string glob) => glob.Replace('\\', '/').Split('/').FirstOrDefault(part => part != ".") ?? "";
     }
