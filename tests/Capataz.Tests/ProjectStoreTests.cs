@@ -86,7 +86,7 @@ public class ProjectStoreTests
         using var data = new TempDir("capataz-ui");
         using var repo = await TempGitRepo.CreateAsync();
         var store = NewStore(data);
-        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".capataz.json"), """{ "testCommand": "repo test", "buildCommand": "repo build" }""");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".capataz.json"), """{ "testCommand": "repo test", "buildCommand": "repo build", "kind": "general" }""");
 
         var root = (await store.GetProjectAsync(repo.Path, default)).Path;
         await store.SaveCommandsAsync(root, "saved test", "saved build");
@@ -96,6 +96,7 @@ public class ProjectStoreTests
         Assert.True(info.Configured);
         Assert.Equal("repo test", info.TestCommand);
         Assert.Equal("repo build", info.BuildCommand);
+        Assert.Equal("general", info.Kind);
     }
 
     [Fact]

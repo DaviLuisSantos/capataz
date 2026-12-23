@@ -9,7 +9,7 @@ namespace Capataz.Core.Projects;
 /// <param name="Refusal">Why a folder without git cannot be used even if the user accepts it; null when it can.</param>
 public sealed record ProjectInfo(
     string Path, string Name, bool IsRepo, string? TestCommand, string? BuildCommand, bool Configured, string CommandSource = "none",
-    bool AutoMerge = false, string? Refusal = null);
+    bool AutoMerge = false, string? Refusal = null, string? Kind = null);
 
 public static class CommandSources
 {
@@ -104,7 +104,7 @@ public sealed class ProjectStore(DataPaths paths, WorktreeManager worktrees)
 
         var (test, build, source) = await ResolveCommandsAsync(root, ct).ConfigureAwait(false);
         return new ProjectInfo(root, NameOf(root), true, test, build, !string.IsNullOrWhiteSpace(test), source,
-            await GetAutoMergeAsync(root, ct).ConfigureAwait(false));
+            await GetAutoMergeAsync(root, ct).ConfigureAwait(false), Kind: Clean(SafeLoadRepoConfig(root)?.Kind)?.ToLowerInvariant());
     }
 
     /// <summary>

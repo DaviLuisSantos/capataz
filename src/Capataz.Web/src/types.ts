@@ -326,6 +326,8 @@ export interface ProjectInfo {
   autoMerge?: boolean;
   /** Why a folder without git cannot be used; absent when it can. */
   refusal?: string | null;
+  /** The kind of delivery its `.capataz.json` asks for. */
+  kind?: string | null;
 }
 
 export interface FolderMemory {

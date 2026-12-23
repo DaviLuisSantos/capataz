@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { panelTabs } from '../panel';
-import { boxOf, countBySeverity, findingsFor, groupArtifacts, kindBody, type Artifact } from './previewState';
+import { boxOf, countBySeverity, findingsFor, groupArtifacts, kindBody, needsTestCommand, type Artifact } from './previewState';
 
 const art = (name: string, role: string, version = 1, seconds?: string): Artifact => ({
   id: `${name}-${version}`, name, role, mime: 'image/png', size: 1, version, meta: seconds ? { seconds } : null,
@@ -51,5 +51,14 @@ describe('preview', () => {
     expect(kindBody('code')).toEqual({});
     expect(kindBody(undefined)).toEqual({});
     expect(kindBody('motion')).toEqual({ kind: 'motion' });
+  });
+
+  it('asks for a test command only when a test is what verifies the delivery', () => {
+    expect(needsTestCommand('code', undefined, undefined)).toBe(true);
+    expect(needsTestCommand('general', undefined, undefined)).toBe(false);
+    // Left as code, the request takes the kind of the one it continues, then the one of the folder.
+    expect(needsTestCommand('code', 'general', undefined)).toBe(false);
+    expect(needsTestCommand('code', 'code', 'general')).toBe(true);
+    expect(needsTestCommand('code', undefined, 'general')).toBe(false);
   });
 });

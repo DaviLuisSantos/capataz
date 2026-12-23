@@ -27,6 +27,14 @@ export const KINDS: readonly Kind[] = ['code', 'motion', 'document', 'general'];
 export const kindBody = (kind: string | null | undefined): { kind?: string } =>
   (kind && kind !== 'code' ? { kind } : {});
 
+/**
+ * Whether the next request ends without verification for lack of a test command: only code is verified by one; the other kinds have
+ * their own checks and reviews. Left as code, a request takes the kind of the one it continues, then the one of the folder.
+ */
+export const needsTestCommand = (
+  chosen: string, continued: string | null | undefined, folder: string | null | undefined,
+): boolean => (chosen !== 'code' ? chosen : continued || folder || 'code') === 'code';
+
 export const artifactUrl = (id: string) => '/artifacts/' + encodeURIComponent(id);
 
 export const artifacts: Signal<Record<string, Artifact[] | undefined>> = signal<Record<string, Artifact[] | undefined>>({});
