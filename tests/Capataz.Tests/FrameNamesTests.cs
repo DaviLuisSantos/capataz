@@ -28,4 +28,15 @@ public sealed class FrameNamesTests
         Assert.Equal(3, map.Count);
         Assert.Empty(FrameNames.Map(names[..2], Samples));
     }
+
+    [Fact]
+    public void Files_named_with_their_time_keep_their_sample_beside_files_the_engine_added()
+    {
+        // What hyperframes snapshot writes: an end frame nobody asked for, out of order, and paged contact sheets.
+        var map = FrameNames.Map(["contact-sheet-1.jpg", "contact-sheet-2.jpg", "frame-00-at-0s.png", "frame-01-at-0.3s.png",
+            "frame-02-at-1.5s.png", "frame-03-at-1.46s.png"], Samples);
+
+        Assert.Equal(["frame-00-at-0s.png", "frame-01-at-0.3s.png", "frame-02-at-1.5s.png"], map.Keys.Order());
+        Assert.Equal(Samples[2], map["frame-02-at-1.5s.png"]);
+    }
 }

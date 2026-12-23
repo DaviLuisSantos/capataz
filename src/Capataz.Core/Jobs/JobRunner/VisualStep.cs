@@ -194,7 +194,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             ? new FrameSample(frame, seconds, scene, meta.GetValueOrDefault("reason", ""))
             : new FrameSample(0, 0, "", "");
 
-    /// <summary>One still per scene while they fit, then cuts; the ones without a scene fill what is left.</summary>
+    /// <summary>One still per scene while they fit, then cuts; files without a scene count only when no still has one.</summary>
     private static List<VisualFrame> Pick(IReadOnlyList<VisualFrame> stills, int count)
     {
         var known = stills.Where(s => s.Sample.SceneId.Length > 0).OrderBy(s => s.Sample.Frame).ToList();
@@ -202,10 +202,11 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             .Select(sample => known.First(s => s.Sample == sample))
             .ToList();
 
-        var unknown = stills.Where(s => s.Sample.SceneId.Length == 0).ToList();
-        var room = Math.Min(count - picked.Count, unknown.Count);
-        picked.AddRange(Enumerable.Range(0, room).Select(i => unknown[(int)((i + 0.5) * unknown.Count / room)]));
-        return picked;
+        if (picked.Count > 0)
+            return picked;
+
+        var room = Math.Min(count, stills.Count);
+        return Enumerable.Range(0, room).Select(i => stills[(int)((i + 0.5) * stills.Count / room)]).ToList();
     }
 
     private static string Label(FrameSample sample, int index) =>

@@ -7,11 +7,16 @@ namespace Capataz.Core.Media;
 public static partial class FrameNames
 {
     /// <summary>
-    /// By the number in the file name when the names carry planned frame numbers; else by natural order, only when the
-    /// count agrees; else empty.
+    /// By the time in the file name ("frame-02-at-1.5s") when every planned frame is found so; else by the number in it when
+    /// the names carry planned frame numbers; else by natural order, only when the count agrees; else empty.
     /// </summary>
     public static IReadOnlyDictionary<string, FrameSample> Map(IReadOnlyList<string> names, IReadOnlyList<FrameSample> samples)
     {
+        // The engine may add files of its own (an end frame, contact sheets): those get no sample.
+        var timed = ByTime(names, samples);
+        if (samples.Count > 0 && timed.Count == samples.Count)
+            return timed;
+
         var byFrame = samples.ToDictionary(s => s.Frame);
         var numbered = names.Where(name => Digits().IsMatch(Stem(name))).ToList();
 
@@ -44,9 +49,25 @@ public static partial class FrameNames
         return map;
     }
 
+    private static Dictionary<string, FrameSample> ByTime(IReadOnlyList<string> names, IReadOnlyList<FrameSample> samples)
+    {
+        var map = new Dictionary<string, FrameSample>(StringComparer.Ordinal);
+        foreach (var sample in samples)
+        {
+            var name = names.FirstOrDefault(n => !map.ContainsKey(n) && Time().Match(Stem(n)) is { Success: true } m
+                && Math.Abs(double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) - sample.Seconds) < 0.002);
+            if (name is not null)
+                map[name] = sample;
+        }
+        return map;
+    }
+
     private static string Stem(string name) => Path.GetFileNameWithoutExtension(name);
 
     private static string Natural(string name) => Digits().Replace(name, m => m.Value.PadLeft(20, '0'));
+
+    [GeneratedRegex(@"-at-([0-9]+(?:\.[0-9]+)?)s$")]
+    private static partial Regex Time();
 
     [GeneratedRegex("[0-9]+")]
     private static partial Regex Digits();

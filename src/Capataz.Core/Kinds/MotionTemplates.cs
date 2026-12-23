@@ -25,7 +25,7 @@ public static class MotionTemplates
         motion:
           enter: { easing: "cubic-bezier(0.16, 1, 0.3, 1)", seconds: 0.6 }
           exit: { easing: "cubic-bezier(0.7, 0, 0.84, 0)", seconds: 0.4 }
-        motif: "one wide, soft glow of the accent color at 15% opacity, centered behind the text; drawn once by the root composition, it drifts and breathes slowly through the whole video"
+        motif: "one wide, soft glow of the accent color at 15% opacity, strongest in the center and fading evenly to nothing with no visible rim, centered behind the text; drawn once by the root composition, it drifts and breathes slowly through the whole video"
         transitions: [cut, crossfade] # the only ones allowed
         ---
 
