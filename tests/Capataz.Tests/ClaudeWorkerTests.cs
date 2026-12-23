@@ -1,3 +1,4 @@
+using Capataz.Core.Approvals;
 using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Workers;
@@ -180,6 +181,18 @@ public class ClaudeWorkerTests
         Assert.Equal("project", ValueAfter(args, "--setting-sources"));
         // The secret goes in the config file, never in the command line.
         Assert.DoesNotContain(args, a => a.Contains("secret", StringComparison.Ordinal));
+    }
+
+    /// <summary>The project's settings carry its hooks, which --safe-mode keeps out of a run without MCP.</summary>
+    [Fact]
+    public void The_capataz_server_alone_loads_no_settings_of_the_repository()
+    {
+        var capataz = new ResolvedMcpServer(McpAccess.CapatazServer, "stdio", Command: "capataz", Args: ["mcp"], Trusted: true);
+        string SourcesFor(params ResolvedMcpServer[] servers) => ValueAfter(ClaudeWorker.BuildArguments(
+            new ClaudeWorkerOptions(), "/w", new WorkerSettings(McpServers: servers), mcpConfigPath: "/tmp/mcp.json"), "--setting-sources")!;
+
+        Assert.Equal("", SourcesFor(capataz));
+        Assert.Equal("project", SourcesFor(capataz, new ResolvedMcpServer("mail", "http", Url: "https://mail.test")));
     }
 
     [Fact]

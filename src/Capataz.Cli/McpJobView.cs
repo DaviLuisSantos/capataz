@@ -171,7 +171,8 @@ public static class McpJobView
         {
             JobStatus.Planned => "Review the plan, then run it with capataz_execute_plan.",
             JobStatus.Failed when job.EscalatedTo is { } next => $"Retried automatically as job {next}: follow that one with capataz_wait_job.",
-            JobStatus.Failed => "Read reason and the reason of each subtask before trying again; repeating the same request usually fails the same way.",
+            JobStatus.Failed => "Read reason and the reason of each subtask before trying again; repeating the same request usually fails the same way."
+                + RestoredNotice(job) + LeftoverNotice(job),
             JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? Notice(job) : null,
             JobStatus.Completed when job.Question =>
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
@@ -181,6 +182,22 @@ public static class McpJobView
             _ => null,
         };
     }
+
+    /// <summary>What the reason of a subtask the test guard refused says (<c>TestGuard.Describe</c>).</summary>
+    private const string TamperReason = "test tamper:";
+
+    /// <summary>Without this the caller only sees a test that fails, and asks for a correction the check would undo again.</summary>
+    private static string RestoredNotice(JobState job) => job.RestoredTests.Count == 0
+        || (job.LastTestOutput.Count == 0 && !job.Subtasks.Any(s => s.Reason?.Contains(TamperReason, StringComparison.Ordinal) == true)) ? ""
+        : $" The job changed existing tests, and the check ran their original version instead: {string.Join(", ", job.RestoredTests)}. "
+            + "If the request changes what they assert on purpose (check it in the diff), create a job with "
+            + $"continuesFrom: \"{job.Id}\" and testsMayChange: [{string.Join(", ", job.RestoredTests.Select(t => $"\"{t}\""))}]: their new version then counts. "
+            + "Without testsMayChange it fails the same way, and a test that is skipped is refused either way.";
+
+    private static string LeftoverNotice(JobState job) => job.IntegrationBranch is not { } branch ? ""
+        : job is { FailureKind: "needs_human", IntegrationCommit: not null, Discarded: false }
+            ? $" To correct this work, create a job with continuesFrom: \"{job.Id}\": it starts from what is on {branch}, and its diff shows only what it adds."
+        : $" A job with continuesFrom starts over without this work; to build on it, pass baseRef: \"{branch}\".";
 
     private static string Notice(JobState job) =>
         job.Kind == JobKinds.General ? TextNotice(job.TextReview)

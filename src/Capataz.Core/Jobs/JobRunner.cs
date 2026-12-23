@@ -154,7 +154,7 @@ public sealed class JobRunner
             logger);
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);
-        var protection = new TestProtection(eventLog, worktrees, options, logger);
+        var protection = new TestProtection(eventLog, store, worktrees, options, logger);
         var integrationVerifier = new IntegrationVerifier(verifier, protection, repairs, ender);
         var branchRepairs = new BranchRepairs(repairs.RepairAsync, integrationVerifier.RetestAsync,
             protection.UndoneProductionFilesAsync, repairs.RollBackAsync);
@@ -244,8 +244,8 @@ public sealed class JobRunner
                 ? null
                 : await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, options.Value.ContextMaxChars, ct).ConfigureAwait(false);
             var context = conversation?.Text;
-            // What the lead and the workers read also carries the cited issues; escalation keeps the original request.
-            var work = JobPrompts.WithIssues(job);
+            // What the lead and the workers read also carries the cited issues and the tests that may change; escalation keeps the original request.
+            var work = JobPrompts.ForWorkers(job);
 
             // A resumed job that already has a plan stays on it.
             // Chat jobs also arrive here: the answerer runs them against the workspace MCP servers, no repository needed.
@@ -322,7 +322,8 @@ public sealed class JobRunner
                 await raceFinisher.FinishRaceAsync(jobId, job, plan, result, context, ct, shutdown).ConfigureAwait(false);
             else if (result.Succeeded && job.Question)
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, [], null, null)).ConfigureAwait(false);
-            else if (result.Succeeded && await eventLog.ChangedNothingAsync(jobId).ConfigureAwait(false))
+            // With a test base, the work it started from was never accepted: it is verified even when nothing was added to it.
+            else if (result.Succeeded && job.TestBase is null && await eventLog.ChangedNothingAsync(jobId).ConfigureAwait(false))
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, result.Branches)).ConfigureAwait(false);
             else if (result.Succeeded)
                 await finisher.IntegrateAndFinishAsync(jobId, job, plan, result, context, ct, shutdown).ConfigureAwait(false);

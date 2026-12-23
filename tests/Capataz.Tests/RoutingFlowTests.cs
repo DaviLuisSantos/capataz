@@ -183,6 +183,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         // A direct job runs on the first explicit worker, and the decision says so.
         Assert.Equal("fake-a", job.Decision!.Worker);
         Assert.Equal(("my-model", "high"), (job.Decision.Model, job.Decision.Effort));
+        Assert.True(job.Decision is { ModelPinned: true, EffortPinned: true });
         Assert.False(job.Decision.AutoWorkers);
     }
 

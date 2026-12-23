@@ -195,7 +195,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
     private static RepairRequest Request(JobDelivery delivery, string branch, RepairKind kind, string command, IReadOnlyList<string> tail) =>
         new(delivery.JobId, null, kind, delivery.Job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, command, [], tail, [],
-            null, BaseCommit: delivery.Job.BaseCommit);
+            null, BaseCommit: delivery.Job.GuardBase);
 
     private static InvalidOperationException Moved(string branch, string commit) =>
         new($"The branch {branch} could not be moved back to {commit}: its tip is not the repair's.");

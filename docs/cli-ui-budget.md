@@ -244,7 +244,9 @@ repo, embedded or override) and how many keys the machine file holds (`exceçõe
 **Web UI as a conversation.** Each request is a thread: your message, then live cards (plan, subtasks, integration,
 tests, delivery). The composer at the bottom takes the next message; a message written in a thread whose last job
 was delivered is a **continuation**: `POST /jobs` with `continuesFrom: "<job id>"`. `repoPath` is then optional
-(taken from that job) and the new job starts from the previous job's integration branch instead of `HEAD`.
+(taken from that job) and the new job starts from the previous job's integration branch instead of `HEAD`. A job that
+failed as `needs_human` after its work was integrated is continued from that work too; any other failed or cancelled job is
+started over from its own base (see [orchestration.md](orchestration.md#guard-repair-and-tool-environment)).
 The composer opens a command list with `/`: `/planejar`, `/sem-plano`, `/diff`, `/merge`, `/descartar`,
 `/cancelar`, `/pergunta`, `/retomar`, `/novo` (starts a new thread). A thread is the root job plus its continuations and replanned
 (escalated) jobs; `JobSummary` carries `continuesFrom`, `escalatedTo` and `integrationBranch`. Open a thread
@@ -325,7 +327,8 @@ JSON schema, no tools, 30 s timeout) whether it is a **question** (read only) or
 
 - **Explicit fields win** (`question`, `skipPlan`, `allowedWorkers`, `model`, `effort`); the router only fills what is
   missing. It does not run with `planOnly`, when disabled, or when `question`, `skipPlan` and `allowedWorkers` are
-  all given.
+  all given. The route selector of the run (`Router:Multidimensional`) keeps a named `model`, with its worker, and a named
+  `effort` too: only a repair, a failover or a budget or quota swap changes them.
 - **Candidates** are `allowedWorkers`, or `dsh`, `codex` and `claude`, minus those out of quota when the request does
   not fix the workers (see "Quotas and history"). A direct job runs only the chosen worker and,
   for a change, escalates to a plan if it fails. A planned job gives the lead `dsh` and `codex` (never `claude`

@@ -21,12 +21,23 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         JobDelivery delivery, IntegratedCommit integrated, VerifiedCommit? priorVerification, CancellationToken ct, CancellationToken shutdown,
         Func<Task>? onRejected = null)
     {
+        var accepted = await VerifyCommitAsync(delivery, integrated, priorVerification, ct, shutdown, onRejected).ConfigureAwait(false);
+        if (accepted is not null && !string.IsNullOrWhiteSpace(delivery.Job.TestCommand))
+            await protection.RecordDeclaredTestsAsync(delivery.JobId, delivery.Job, accepted, ct).ConfigureAwait(false);
+        return accepted;
+    }
+
+    private async Task<string?> VerifyCommitAsync(
+        JobDelivery delivery, IntegratedCommit integrated, VerifiedCommit? priorVerification, CancellationToken ct, CancellationToken shutdown,
+        Func<Task>? onRejected)
+    {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         var (branch, commit) = integrated;
         if (string.IsNullOrWhiteSpace(job.TestCommand))
             return commit;
 
         var testCommand = job.TestCommand!;
+        // What narrows or skips a run is compared with GuardBase: work no check accepted yet is still to be tested.
         // A skipped test or a removed assertion goes to repair; an existing test the workers changed is verified as it
         // was in the base.
         var (overlay, tamper) = await protection.GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
@@ -47,7 +58,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             }
             else
             {
-                var mainRun = verifier.VerifyWithCommandAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay, job.BaseCommit);
+                var mainRun = verifier.VerifyWithCommandAsync(jobId, job.RepoPath, commit, testCommand, ct, overlay, job.GuardBase);
                 if (overlay is not null)
                     ownRun = OwnRun.Start(verifier, jobId, job, commit, TestProtection.OwnTestCommand(testCommand, overlay), ct);
                 var (verified, focusedCommand) = await mainRun.ConfigureAwait(false);
@@ -94,9 +105,9 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         }
 
         // An install that fails at the base too is not the diff's: no repair rung (agy, opencode, Claude) can fix it.
-        if (tamper is null && verification is { Passed: false, InstallFailed: true } && !string.IsNullOrWhiteSpace(job.BaseCommit))
+        if (tamper is null && verification is { Passed: false, InstallFailed: true } && !string.IsNullOrWhiteSpace(job.GuardBase))
         {
-            var baseBroken = await verifier.InstallFailsAtAsync(jobId, job.RepoPath, job.BaseCommit, verifyCommand, ct).ConfigureAwait(false);
+            var baseBroken = await verifier.InstallFailsAtAsync(jobId, job.RepoPath, job.GuardBase, verifyCommand, ct).ConfigureAwait(false);
             if (ct.IsCancellationRequested)
             {
                 await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
@@ -114,7 +125,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;
             var request = new RepairRequest(
                 jobId, null, RepairKind.IntegrationTest, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, verifyCommand,
-                [], failureTail, [], null, BaseCommit: job.BaseCommit);
+                [], failureTail, [], null, BaseCommit: job.GuardBase);
             var repair = await repairs.RepairAsync(request, ct).ConfigureAwait(false);
             if (!IntegrationRepair.Succeeded(repair))
             {
@@ -158,7 +169,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             else
             {
                 var ownCommand = TestProtection.OwnTestCommand(testCommand, overlay);
-                own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+                own = await verifier.VerifyAsync(jobId, job.RepoPath, commit, ownCommand, ct, overlay: null, baseCommit: job.GuardBase).ConfigureAwait(false);
             }
             var ownCancelled = own.Cancelled || ct.IsCancellationRequested;
             if (onRejected is not null && (ownCancelled || !own.Passed))
@@ -197,6 +208,14 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
     /// </summary>
     internal async Task<VerificationResult?> RetestAsync(JobDelivery delivery, RepairedCommit repaired, CancellationToken ct)
     {
+        var result = await RetestCommitAsync(delivery, repaired, ct).ConfigureAwait(false);
+        if (result is { Passed: true, Cancelled: false })
+            await protection.RecordDeclaredTestsAsync(delivery.JobId, delivery.Job, repaired.Commit, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task<VerificationResult?> RetestCommitAsync(JobDelivery delivery, RepairedCommit repaired, CancellationToken ct)
+    {
         var (jobId, job, commit) = (delivery.JobId, delivery.Job, repaired.Commit);
         if (string.IsNullOrWhiteSpace(job.TestCommand))
             return null;
@@ -213,7 +232,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             (overlay, var tamper) = await protection.GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
             if (tamper is not null)
                 return new VerificationResult(false, 1, false, false, TimeSpan.Zero, [tamper]);
-            result = await verifier.VerifyAsync(jobId, job.RepoPath, commit, job.TestCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+            result = await verifier.VerifyAsync(jobId, job.RepoPath, commit, job.TestCommand, ct, overlay, job.GuardBase).ConfigureAwait(false);
             // The same rule as the first verification: a new signature the restored tests cannot compile against.
             if (overlay is not null && result is { Passed: false, Cancelled: false, TimedOut: false, InstallFailed: false }
                 && TestGuard.IsOverlayCompileMismatch(result.OutputTail, overlay.RestorePaths))
@@ -229,7 +248,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         return overlay is null || !result.Passed || result.Cancelled
             ? result
             : await verifier.VerifyAsync(jobId, job.RepoPath, commit, TestProtection.OwnTestCommand(job.TestCommand, overlay), ct,
-                overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+                overlay: null, baseCommit: job.GuardBase).ConfigureAwait(false);
     }
 
     /// <summary>The verification of the branch's own tests, started next to the main one and cancellable apart from it.</summary>
@@ -248,7 +267,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         internal static OwnRun Start(JobVerifier verifier, string jobId, JobCreated job, string commit, string ownCommand, CancellationToken ct)
         {
             var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var task = verifier.VerifyQuietWithCommandAsync(jobId, job.RepoPath, commit, ownCommand, "own", cts.Token, null, job.BaseCommit);
+            var task = verifier.VerifyQuietWithCommandAsync(jobId, job.RepoPath, commit, ownCommand, "own", cts.Token, null, job.GuardBase);
             return new OwnRun(cts, task);
         }
 

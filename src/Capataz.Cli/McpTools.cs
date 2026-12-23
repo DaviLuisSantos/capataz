@@ -31,6 +31,11 @@ public static class McpTools
         - If capataz_create_job fails without saying why, call it again with the same arguments: a job that already exists is returned (duplicate: true), not created twice.
         """;
 
+    /// <summary>The same for a worker of a job, which must do its subtask and not delegate it.</summary>
+    public const string WorkerInstructions =
+        "You are a worker of a Capataz job: do the subtask yourself. Ask with capataz_ask_caller only when the request leaves "
+        + "open something that changes the result and the repository does not settle; otherwise decide and go on.";
+
     /// <summary>What a tool does to the user's work; sent as the MCP tool annotations.</summary>
     private enum Effect { Read, Write, Destructive }
 
@@ -101,7 +106,8 @@ public static class McpTools
                 ["skipPlan"] = Flag("true: one worker does the whole request, for a small or single-topic change. false: split it into subtasks first. Omit to let the router decide."),
                 ["question"] = Flag("false: the request changes files. true: read-only, it answers and changes nothing."),
                 ["review"] = Flag("Have another model review the diff at the end (default false)."),
-                ["continuesFrom"] = Text("Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited)."),
+                ["continuesFrom"] = Text("Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited). Also one that failed as needs_human after its work was integrated; any other failed or cancelled job is started over from its base."),
+                ["testsMayChange"] = TextList("Existing test files, relative to the repository, whose assertions the request changes on purpose. Name each file, only when the request requires it: their new version counts, while every other existing test is verified in its original version. A test that is skipped is refused either way. A continuation of a job that failed inherits the list."),
                 ["race"] = Number("Run the request with 2 or 3 workers from different model families and keep the best result."),
                 ["reproTest"] = Flag("Write a failing reproduction test first (true) or never (false); omit to let the router decide."),
                 ["deferrable"] = Flag("The job may wait: it runs when no other job is running and a subscription has quota going unused."),

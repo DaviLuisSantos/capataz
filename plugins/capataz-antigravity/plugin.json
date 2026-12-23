@@ -3,6 +3,11 @@
   "name": "capataz",
   "displayName": "Capataz",
   "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Delegate this change to Capataz and show me the diff.",
+    "Ask Capataz how the job runner retries a failed test."
+  ],
   "description": "Delegate coding jobs to workers in isolated git worktrees; each result is tested and comes back as a branch.",
   "author": { "name": "Davi Luis", "url": "https://github.com/DaviLuisSantos" },
   "homepage": "https://github.com/DaviLuisSantos/capataz",

@@ -18,7 +18,7 @@ public static class DirectoryLinks
     /// <summary>
     /// Fills <paramref name="destination"/> (absent or empty) with a junction for each package and <c>@scope/package</c> of
     /// <paramref name="source"/>, and a copy of its files and dot folders; entries that are links are left out. False, with
-    /// nothing left behind, when it cannot be done (not Windows, not NTFS, two volumes, a pnpm layout, a junction that
+    /// nothing left behind, when it cannot be done (not Windows, not NTFS, a network drive, a pnpm layout, a junction that
     /// fails): the caller copies.
     /// </summary>
     public static bool TryLinkPackages(string source, string destination, out int linked)
@@ -144,11 +144,15 @@ public static class DirectoryLinks
         if (File.Exists(destination.FullName)
             || (destination.Exists && (CowCloner.IsLink(destination) || destination.EnumerateFileSystemInfos().Any())))
             return false;
-        var root = Path.GetPathRoot(source.FullName);
-        return root is not null && !root.StartsWith(@"\\", StringComparison.Ordinal)
-            && string.Equals(root, Path.GetPathRoot(destination.FullName), StringComparison.OrdinalIgnoreCase)
-            && string.Equals(CowCloner.FileSystemName(root), "NTFS", StringComparison.OrdinalIgnoreCase);
+        // A junction may lead to another volume of the same computer: worktrees live beside the data of Capataz, often not on
+        // the drive of the repository.
+        return IsLocalNtfs(source.FullName) && IsLocalNtfs(destination.FullName);
     }
+
+    private static bool IsLocalNtfs(string path) =>
+        Path.GetPathRoot(path) is { } root && !root.StartsWith(@"\\", StringComparison.Ordinal)
+        && new DriveInfo(root).DriveType == DriveType.Fixed
+        && string.Equals(CowCloner.FileSystemName(root), "NTFS", StringComparison.OrdinalIgnoreCase);
 
     private static int LinkEntries(DirectoryInfo source, string destination)
     {

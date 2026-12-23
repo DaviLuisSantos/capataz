@@ -1,6 +1,7 @@
 using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Persistence;
 using Capataz.Core.Verification;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,7 +10,7 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>Compares what a job changed in the tests and in the production code with its base (see <see cref="TestGuard"/>).</summary>
 internal sealed class TestProtection(
-    JobEventLog eventLog, WorktreeManager worktrees, IOptions<CapatazOptions> options, ILogger logger)
+    JobEventLog eventLog, IEventStore store, WorktreeManager worktrees, IOptions<CapatazOptions> options, ILogger logger)
 {
     /// <summary>The predicate that tells which paths of the repository are tests (its own patterns, else the defaults).</summary>
     private static Func<string, bool> TestMatcher(string repoPath)
@@ -25,7 +26,7 @@ internal sealed class TestProtection(
     }
 
     /// <summary>
-    /// Looks at what the job changed in its tests (job base to <paramref name="commit"/>). Returns the overlay that brings
+    /// Looks at what the job changed in its tests (<see cref="JobCreated.GuardBase"/> to <paramref name="commit"/>). Returns the overlay that brings
     /// the existing tests back to the base for the verification, and the reason when a test was switched off or lost an
     /// assertion. Writes tests.guarded when it finds anything; a failure of the inspection only turns the guard off.
     /// </summary>
@@ -35,15 +36,16 @@ internal sealed class TestProtection(
         var o = options.Value;
         // CI files and orphan lockfiles are flagged like a tampered test. The lockfiles the dependency sync wrote always
         // come with a changed manifest, so they pass.
-        var protect = ProtectedFiles.For(o.ProtectedFiles, job.Prompt);
+        var protect = ProtectedFiles.For(o.ProtectedFiles, await RequestsAsync(job, ct).ConfigureAwait(false));
         if (!o.TestGuard && protect is null)
             return (null, null);
         try
         {
             var report = await TestGuard.InspectAsync(
-                worktrees, job.RepoPath, job.BaseCommit, commit, o.TestGuard ? TestMatcher(job.RepoPath) : _ => false, ct, protect)
+                worktrees, job.RepoPath, job.GuardBase, commit, o.TestGuard ? TestMatcher(job.RepoPath) : _ => false, ct, protect,
+                job.TestsMayChange)
                 .ConfigureAwait(false);
-            var overlay = report.Overlay(job.BaseCommit);
+            var overlay = report.Overlay(job.GuardBase);
             if (overlay is null && !report.Tampered)
                 return (null, null);
 
@@ -58,12 +60,38 @@ internal sealed class TestProtection(
         }
     }
 
+    /// <summary>What was asked for in the work compared with <see cref="JobCreated.GuardBase"/>: also the earlier requests, when it includes theirs.</summary>
+    private async Task<string> RequestsAsync(JobCreated job, CancellationToken ct) =>
+        job.TestBase is not null
+            && await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, int.MaxValue, ct).ConfigureAwait(false) is { } conversation
+            ? string.Join("\n\n", [job.Prompt, .. conversation.Requests])
+            : job.Prompt;
+
     /// <summary>Records that the branch's version of the existing tests was accepted instead of the restored one.</summary>
     internal async Task AcceptUpdatedTestsAsync(string jobId, string commit, IReadOnlyList<string> files)
     {
         var warning = "testes existentes não compilavam contra a assinatura nova; a versão da branch, que passou inteira, "
             + $"foi aceita: {string.Join(", ", files)}";
         await eventLog.AppendAsync(jobId, JobEventTypes.TestsUpdated, new TestsUpdated(commit, files, warning)).ConfigureAwait(false);
+    }
+
+    /// <summary>Records the tests the caller said may change that <paramref name="commit"/>, already verified, does change.</summary>
+    internal async Task RecordDeclaredTestsAsync(string jobId, JobCreated job, string commit, CancellationToken ct)
+    {
+        if (job.TestsMayChange is not { Count: > 0 } mayChange || !options.Value.TestGuard)
+            return;
+        try
+        {
+            var files = (await TestGuard.InspectAsync(
+                worktrees, job.RepoPath, job.GuardBase, commit, TestMatcher(job.RepoPath), ct, mayChange: mayChange).ConfigureAwait(false)).DeclaredTests;
+            if (files.Count > 0)
+                await eventLog.AppendAsync(jobId, JobEventTypes.TestsUpdated, new TestsUpdated(commit, files,
+                    $"testes existentes mudados com autorização do pedido, confira no diff: {string.Join(", ", files)}")).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Job {JobId}: could not list the tests the request allowed to change", jobId);
+        }
     }
 
     /// <summary>
@@ -78,8 +106,8 @@ internal sealed class TestProtection(
         try
         {
             var report = await TestGuard.InspectAsync(
-                worktrees, job.RepoPath, job.BaseCommit, commit, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
-            return report.Overlay(job.BaseCommit);
+                worktrees, job.RepoPath, job.GuardBase, commit, TestMatcher(job.RepoPath), ct, mayChange: job.TestsMayChange).ConfigureAwait(false);
+            return report.Overlay(job.GuardBase);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -158,7 +186,7 @@ internal sealed class TestProtection(
         [.. nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => line.Split('\t')[^1].Replace('\\', '/'))];
 
-    /// <summary>The existing tests the branch modified or deleted since the job's base, for the critic; null when there are none.</summary>
+    /// <summary>The existing tests the branch modified or deleted without being told it may, for the critic; null when there are none.</summary>
     internal async Task<IReadOnlyList<string>?> ModifiedTestsAsync(JobCreated job, string branch, CancellationToken ct)
     {
         if (!options.Value.TestGuard)
@@ -166,7 +194,7 @@ internal sealed class TestProtection(
         try
         {
             var report = await TestGuard.InspectAsync(
-                worktrees, job.RepoPath, job.BaseCommit, branch, TestMatcher(job.RepoPath), ct).ConfigureAwait(false);
+                worktrees, job.RepoPath, job.GuardBase, branch, TestMatcher(job.RepoPath), ct, mayChange: job.TestsMayChange).ConfigureAwait(false);
             return report.TouchesExistingTests ? [.. report.ModifiedTests, .. report.DeletedTests] : null;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

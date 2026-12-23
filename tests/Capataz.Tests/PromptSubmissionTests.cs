@@ -105,6 +105,36 @@ public class PromptSubmissionTests : IClassFixture<PromptSubmissionTests.Host>
         Assert.Equal(first.IntegrationCommit, next.BaseCommit);
     }
 
+    [Theory]
+    [InlineData(JobRunner.NeedsHuman, true, true)]
+    [InlineData(JobRunner.NeedsHuman, false, false)]
+    [InlineData(null, true, false)]
+    public async Task Only_work_that_failed_its_checks_after_the_integration_is_continued(string? failureKind, bool integrated, bool built)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var store = _factory.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        var branch = JobIntegrator.BranchName(jobId);
+        var tree = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD^{tree}"])).Trim();
+        var work = (await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "commit-tree", tree, "-p", repo.InitialCommit, "-m", "work"])).Trim();
+        await repo.Git.RunCheckedAsync(repo.Path, ["branch", branch, work]);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", repo.InitialCommit, false, TestsMayChange: ["tests/a.cs"]), scope);
+        if (integrated)
+            await store.AppendAsync(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, work), scope);
+        if (failureKind is null)
+            await store.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(JobRunner.CancelledReason, []), scope);
+        else
+            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(failureKind, [], failureKind), scope);
+
+        var next = await ContinueAsync(jobId, "fake-b");
+
+        Assert.Equal(built ? (branch, work, repo.InitialCommit) : ("HEAD", repo.InitialCommit, null), (next.BaseRef, next.BaseCommit, next.TestBase));
+        Assert.Equal(["tests/a.cs"], next.TestsMayChange);
+    }
+
     [Fact]
     [Trait("Category", "Slow")]
     public async Task Continuing_a_job_whose_folder_was_deleted_is_a_400_on_continuesFrom()

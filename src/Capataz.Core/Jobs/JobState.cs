@@ -110,16 +110,23 @@ public sealed record JobState
     public bool WaitingInput => PendingQuestions.Count > 0;
     /// <summary>What the integration warned about (tests.updated); null when nothing.</summary>
     public string? IntegrationWarning { get; init; }
+    /// <summary>Test files the last check of the job ran in their original version, not in the one of the branch (tests.guarded).</summary>
+    public IReadOnlyList<string> RestoredTests { get; init; } = [];
     /// <summary>What the caller of the job already decided.</summary>
     public CallerSpec? Caller { get; init; }
 
-    /// <summary>First subtask warning of a completed job, or else the warning of its integration.</summary>
+    /// <summary>The first subtask warning of a completed job and the warnings of its integration.</summary>
     public string? Warning => Status == JobStatus.Completed
-        ? Subtasks.Select(s => s.Warning).FirstOrDefault(w => w is not null) ?? IntegrationWarning : null;
+        && new[] { Subtasks.Select(s => s.Warning).FirstOrDefault(w => w is not null), IntegrationWarning }.OfType<string>().ToList() is { Count: > 0 } warnings
+        ? string.Join("; ", warnings) : null;
 
     public required IReadOnlyList<string> AllowedWorkers { get; init; }
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }
+    /// <inheritdoc cref="JobCreated.TestBase"/>
+    public string? TestBase { get; init; }
+    /// <inheritdoc cref="JobCreated.TestsMayChange"/>
+    public IReadOnlyList<string>? TestsMayChange { get; init; }
     public bool PlanOnly { get; init; }
     public bool ForceClaude { get; init; }
     public bool SkipPlan { get; init; }
@@ -287,7 +294,8 @@ public static class JobProjection
         string? reviewSkipped = null;
         var approvals = new List<ApprovalRequested>();
         var questions = new List<WorkerQuestionAsked>();
-        string? integrationWarning = null;
+        var integrationWarnings = new List<string>();
+        IReadOnlyList<string> restoredTests = [];
         var artifacts = new List<ArtifactStored>();
         var checks = new List<CheckFinished>();
         VisualFinished? visual = null;
@@ -381,7 +389,16 @@ public static class JobProjection
 
             if (e.Type == JobEventTypes.TestsUpdated)
             {
-                integrationWarning = e.GetPayload<TestsUpdated>().Warning;
+                var updated = e.GetPayload<TestsUpdated>();
+                if (!integrationWarnings.Contains(updated.Warning))
+                    integrationWarnings.Add(updated.Warning);
+                restoredTests = [.. restoredTests.Except(updated.Files, StringComparer.Ordinal)];
+                continue;
+            }
+
+            if (e.Type == EventTypes.TestsGuarded)
+            {
+                restoredTests = e.GetPayload<TestsGuarded>().Restored;
                 continue;
             }
 
@@ -466,7 +483,8 @@ public static class JobProjection
             {
                 approvals.Clear();
                 questions.Clear();
-                integrationWarning = null;
+                integrationWarnings.Clear();
+                restoredTests = [];
                 // Back to running: only what already succeeded stays; the rest starts over.
                 terminal = false;
                 terminalAt = null;
@@ -692,7 +710,9 @@ public static class JobProjection
 
         // With a race winner only the winning subtask counts.
         var counted = race?.Winner is { } winnerId ? subtasks.Where(s => s.Id == winnerId).ToList() : subtasks;
-        var noChanges = !created.Question && status == JobStatus.Completed && counted.Count > 0 && counted.All(s => s.NoChanges);
+        // Work an earlier job left is still to deliver, even when nothing was added to it.
+        var noChanges = !created.Question && status == JobStatus.Completed && integrationBranch is null
+            && counted.Count > 0 && counted.All(s => s.NoChanges);
         // With several subtasks each reason names its own.
         var partials = counted.Where(s => s.Partial is not null)
             .Select(s => counted.Count > 1 ? $"{s.Id}: {s.Partial}" : s.Partial)
@@ -715,6 +735,8 @@ public static class JobProjection
             AllowedWorkers = created.AllowedWorkers,
             BaseRef = created.BaseRef,
             BaseCommit = baseCommit,
+            TestBase = created.TestBase,
+            TestsMayChange = created.TestsMayChange,
             PlanOnly = planOnly,
             ForceClaude = created.ForceClaude,
             SkipPlan = created.SkipPlan,
@@ -733,7 +755,8 @@ public static class JobProjection
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             PendingQuestions = terminal ? [] : questions,
-            IntegrationWarning = integrationWarning,
+            IntegrationWarning = integrationWarnings.Count > 0 ? string.Join("; ", integrationWarnings) : null,
+            RestoredTests = restoredTests,
             Caller = created.Caller,
             GitSync = created.GitSync,
             Origin = created.Origin,

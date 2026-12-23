@@ -36,10 +36,10 @@ codex plugin marketplace add DaviLuisSantos/capataz
 codex plugin add capataz@capataz
 ```
 
-Antigravity (its plugin is [`plugins/capataz-antigravity`](../capataz-antigravity)), from a clone of the repository:
+Antigravity (its plugin is [`plugins/capataz-antigravity`](../capataz-antigravity)):
 
 ```
-agy plugin install ./plugins/capataz-antigravity
+agy plugin install https://github.com/DaviLuisSantos/capataz/tree/main/plugins/capataz-antigravity
 ```
 
 Gemini CLI uses `gemini-extension.json` at the root of the repository:

@@ -10,5 +10,5 @@ public sealed class WorkerQuestionOptions
     public int TimeoutSeconds { get; set; } = 300;
 
     /// <summary>Gives the worker the Capataz MCP server, through which it asks.</summary>
-    public bool InjectCapatazMcp { get; set; } = false;
+    public bool InjectCapatazMcp { get; set; } = true;
 }

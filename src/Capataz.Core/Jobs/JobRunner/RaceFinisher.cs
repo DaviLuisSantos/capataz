@@ -20,13 +20,13 @@ internal sealed class RaceFinisher(
     internal async Task FinishRaceAsync(
         string jobId, JobCreated job, Plan plan, ScheduleResult result, string? context, CancellationToken ct, CancellationToken shutdown)
     {
-        if (result.Completed.Count > 0 && await eventLog.ChangedNothingAsync(jobId, result.Completed).ConfigureAwait(false))
+        if (result.Completed.Count > 0 && job.TestBase is null && await eventLog.ChangedNothingAsync(jobId, result.Completed).ConfigureAwait(false))
         {
             await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, result.Completed, result.Branches)).ConfigureAwait(false);
             return;
         }
 
-        var originalPrompt = JobPrompts.WithConversation(JobPrompts.WithIssues(job).Prompt, context);
+        var originalPrompt = JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context);
         var arbiter = new RaceArbiter(
             verifier, worktrees, store, options, critic, logger,
             tieJudge, new ReproChecker(worktrees, verifier, paths, logger), Random.Shared);

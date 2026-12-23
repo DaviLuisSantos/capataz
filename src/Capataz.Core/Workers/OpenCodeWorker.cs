@@ -151,7 +151,7 @@ public sealed partial class OpenCodeWorker(
             lastError = run.ErrorTail;
             // Several OpenCode processes starting together dispute its database, and the loser exits before calling the model.
             if (!process.TimedOut && !process.Cancelled && !run.Stopped && run.Tokens is null && run.FinalMessage is null
-                && run.ErrorTail?.Contains("database is locked", StringComparison.OrdinalIgnoreCase) == true
+                && run.ErrorTail is { } startError && LockedDatabase().IsMatch(startError)
                 && lockedStarts < MaxLockedStarts)
             {
                 lockedStarts++;
@@ -469,6 +469,10 @@ public sealed partial class OpenCodeWorker(
     /// <summary>"Error: ...","AI_APICallError: ..." or a line that starts with an error's name.</summary>
     [GeneratedRegex(@"\w*Error\s*:|^\w+Error\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ErrorLine();
+
+    /// <summary>The database was busy when the CLI opened it; newer versions only name the query that failed.</summary>
+    [GeneratedRegex(@"database is locked|Failed to run the query 'PRAGMA journal_mode", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LockedDatabase();
 
     /// <summary>The provider is down; "DEGRADED function" is an upstream outage OpenRouter passes on as a 400.</summary>
     [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway|degraded function",

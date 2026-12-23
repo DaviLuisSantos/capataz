@@ -55,6 +55,9 @@ public sealed record TestGuardReport(
     IReadOnlyList<string> DeletedTests,
     IReadOnlyList<TestTamperFinding> Findings)
 {
+    /// <summary>Existing tests changed or deleted that the caller said may change: not restored.</summary>
+    public IReadOnlyList<string> DeclaredTests { get; init; } = [];
+
     public bool Tampered => Findings.Count > 0;
 
     public bool TouchesExistingTests => ModifiedTests.Count + DeletedTests.Count > 0;
@@ -76,8 +79,17 @@ public static partial class TestGuard
     /// A renamed existing test counts as modified (reported under its old path, the one that exists in the base).
     /// </summary>
     /// <param name="protect">Other files the worker must not change on its own; their findings join the report's.</param>
-    public static TestGuardReport Analyze(string nameStatus, string unifiedDiff, Func<string, bool> isTest, ProtectedFiles? protect = null)
+    /// <param name="mayChange">
+    /// Existing tests the caller said may change (<c>testsMayChange</c>): the branch's version counts, with the assertions it
+    /// removed. A test it switches off is still a finding.
+    /// </param>
+    public static TestGuardReport Analyze(
+        string nameStatus, string unifiedDiff, Func<string, bool> isTest, ProtectedFiles? protect = null,
+        IReadOnlyCollection<string>? mayChange = null)
     {
+        // A renamed file goes on under its new path.
+        var allowed = new HashSet<string>(mayChange ?? [], StringComparer.OrdinalIgnoreCase);
+        var declared = new List<string>();
         var added = new List<string>();
         var modified = new List<string>();
         var deleted = new List<string>();
@@ -105,13 +117,18 @@ public static partial class TestGuard
                     {
                         deletedPaths.Add(parts[1]);
                         if (isTest(parts[1]))
-                            deleted.Add(parts[1]);
+                            (allowed.Contains(parts[1]) ? declared : deleted).Add(parts[1]);
                         break;
                     }
                 case 'R' when parts.Length >= 3:
                     {
                         var (oldPath, newPath) = (parts[1], parts[2]);
-                        if (isTest(oldPath))
+                        if (isTest(oldPath) && allowed.Contains(oldPath))
+                        {
+                            declared.Add(oldPath);
+                            allowed.Add(newPath);
+                        }
+                        else if (isTest(oldPath))
                             modified.Add(oldPath);
                         else if (isTest(newPath))
                             added.Add(newPath);
@@ -121,7 +138,7 @@ public static partial class TestGuard
                     {
                         var path = parts[^1];
                         if (isTest(path))
-                            modified.Add(path);
+                            (allowed.Contains(path) ? declared : modified).Add(path);
                         break;
                     }
             }
@@ -135,19 +152,19 @@ public static partial class TestGuard
             if (file.Deleted || deletedPaths.Contains(file.Path) || !isTest(file.Path))
                 continue;
             foreach (var hunk in file.Hunks)
-                AnalyzeHunk(file.Path, hunk, findings);
+                AnalyzeHunk(file.Path, hunk, findings, mayRemoveAsserts: allowed.Contains(file.Path));
         }
 
-        return new TestGuardReport(added, modified, deleted, findings);
+        return new TestGuardReport(added, modified, deleted, findings) { DeclaredTests = declared };
     }
 
     public static async Task<TestGuardReport> InspectAsync(
         WorktreeManager worktrees, string repo, string baseCommit, string head, Func<string, bool> isTest, CancellationToken ct,
-        ProtectedFiles? protect = null)
+        ProtectedFiles? protect = null, IReadOnlyCollection<string>? mayChange = null)
     {
         var nameStatus = await worktrees.DiffNameStatusAsync(repo, baseCommit, head, ct).ConfigureAwait(false);
         var diff = await worktrees.DiffAsync(repo, baseCommit, head, ct).ConfigureAwait(false);
-        return Analyze(nameStatus, diff, isTest, protect);
+        return Analyze(nameStatus, diff, isTest, protect, mayChange);
     }
 
     // Codes a compiler gives when a call no longer matches the signature it targets.
@@ -372,7 +389,7 @@ public static partial class TestGuard
         return files;
     }
 
-    private static void AnalyzeHunk(string path, List<string> lines, List<TestTamperFinding> findings)
+    private static void AnalyzeHunk(string path, List<string> lines, List<TestTamperFinding> findings, bool mayRemoveAsserts)
     {
         var removed = new List<string>();
         var addedAsserts = new List<string>();
@@ -390,6 +407,9 @@ public static partial class TestGuard
             else if (IsAssertLine(text) && !IsSkipLine(text))
                 removed.Add(text);
         }
+
+        if (mayRemoveAsserts)
+            return;
 
         // An assert that only moved inside the hunk has an identical "+" line; consume those first.
         var unmatched = new List<string>();

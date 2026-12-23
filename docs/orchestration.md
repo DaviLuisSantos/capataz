@@ -44,13 +44,13 @@ through `capataz_ask_caller`). The job records `worker.question.asked`, `capataz
 (`capataz_reply_question`) goes back to the worker; `worker.question.answered` closes it, with `timedOut: true` after
 `WorkerQuestions:TimeoutSeconds`, when the worker goes on with its own assumption. A job from any other channel gets
 `noCaller` at once. One question per subtask waits at a time; the waiting does not count as idleness, and the subtask
-limit is raised by `TimeoutSeconds`. The worker only has the tool with `WorkerQuestions:InjectCapatazMcp`
-([config.md](config.md#worker-questions-workerquestions)).
+limit is raised by `TimeoutSeconds`. The worker has the tool with `WorkerQuestions:InjectCapatazMcp`, on by
+default ([config.md](config.md#worker-questions-workerquestions)).
 
 ## Live session for code
 
-With `Workers:claude` `LiveSessions` and `ResumeSessions` on (the defaults), a code subtask that may be repaired warm
-(it has a test or check command) keeps one `claude` process between its rounds. A correction
+With `Workers:claude` `LiveSessions` and `ResumeSessions` on (the defaults), every code subtask runs in a `claude`
+process that stays open, also between the rounds of a warm repair. A correction
 (`capataz_steer_job`) then interrupts the current turn and goes as the next message of the same process, without a
 restart; when the interrupt is not accepted within 10 s or the process dies, the worker is restarted with the
 correction. The parked process is ended with the task, so its worktree can be removed.
@@ -63,6 +63,16 @@ correction. The parked process is ended with the task, so its worktree can be re
 - Updated tests: when the run with restored tests fails only because those tests no longer compile against a new
   signature (compiler errors of that kind, all in restored files) and the branch's own tests pass in full, the commit is
   accepted. The job records `tests.updated` (`commit, files, warning`) and shows the warning.
+- Tests that may change: `testsMayChange` of the request lists the existing test files it changes on purpose. The branch's version
+  of those counts, also with an assertion removed or the file deleted; every other existing test is still restored, and a
+  test that is skipped is refused in any file. Only the caller fills it, never a worker or the lead, who read the list in the prompt.
+  The job records `tests.updated` with the listed files it changed and completes with that warning. When the list was
+  missing, the failure names the restored files and `nextStep` (MCP) the continuation to create with them.
+- Continuing work that failed: `continuesFrom` on a job that ended `failed` with `failureKind: "needs_human"` and has an
+  `integrationCommit` starts from that commit. Nothing accepted that work, so the guard still compares the tests with the
+  commit the failed job started from (`testBase` of the new job, carried along the thread): a test weakened there does not
+  become the original. `testsMayChange` is inherited until a job of the thread completes. The diff of the new job shows only what
+  it adds, but the verification and the critic look at all the work not accepted yet, even when the new job changes no file.
 - `NODE_ENV` is removed from the environment of setup, verification and fix commands, so a value inherited from the
   Capataz process (such as `production`) does not skip dev dependencies or change test behaviour.
 

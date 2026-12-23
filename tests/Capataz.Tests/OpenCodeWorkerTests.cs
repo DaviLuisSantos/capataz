@@ -50,7 +50,9 @@ public class OpenCodeWorkerTests
             return;
           }
           if (model.includes('locked') && fs.readFileSync('calls.txt', 'utf8').trim().split('\n').length < 2) {
-            console.error('Error: Unexpected error database is locked');
+            console.error(model.includes('pragma')
+              ? "Error: Unexpected error, check log file at  for more details Failed to run the query 'PRAGMA journal_mode = WAL'"
+              : 'Error: Unexpected error database is locked');
             process.exitCode = 1;
             return;
           }
@@ -178,16 +180,18 @@ public class OpenCodeWorkerTests
         Assert.Equal("test-key", answer.GetProperty("key").GetString());
     }
 
-    [Fact]
-    public async Task A_locked_database_starts_the_same_model_again()
+    [Theory]
+    [InlineData("openrouter/a/locked:free")]
+    [InlineData("openrouter/a/locked-pragma:free")]
+    public async Task A_locked_database_starts_the_same_model_again(string model)
     {
         using var dir = new TempDir("capataz-opencode-locked");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
-        var result = await RunAsync(Worker(exe, "openrouter/a/locked:free"), dir.Path);
+        var result = await RunAsync(Worker(exe, model), dir.Path);
 
         Assert.Null(result.FailureReason);
-        Assert.Equal(new[] { "openrouter/a/locked:free", "openrouter/a/locked:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { model, model }, Calls(dir.Path));
     }
 
     [Fact]

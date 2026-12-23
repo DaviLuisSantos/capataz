@@ -35,6 +35,12 @@ public sealed class McpServer(
         "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
     };
 
+    /// <summary>
+    /// What a worker is shown when Capataz itself gave it this server (<c>CAPATAZ_SUBTASK_ID</c>): it is there to ask, and
+    /// every other description would only cost it tokens.
+    /// </summary>
+    private static readonly HashSet<string> AskingTools = new(StringComparer.Ordinal) { AskCaller, "capataz_ask_advisor" };
+
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
 
     /// <summary>Where the session id of the client is looked for, in this order.</summary>
@@ -60,10 +66,15 @@ public sealed class McpServer(
     private async Task<bool> InsideWorkerAsync(CancellationToken ct) =>
         insideWorker is not null && await insideWorker(ct).ConfigureAwait(false);
 
-    private async Task<IReadOnlyList<JsonElement>> VisibleToolsAsync(CancellationToken ct) =>
-        await InsideWorkerAsync(ct).ConfigureAwait(false)
-            ? [.. McpTools.All.Where(t => WorkerTools.Contains(McpTools.NameOf(t)))]
-            : [.. McpTools.All.Where(t => McpTools.NameOf(t) != AskCaller)];
+    private async Task<IReadOnlyList<JsonElement>> VisibleToolsAsync(CancellationToken ct)
+    {
+        if (!await InsideWorkerAsync(ct).ConfigureAwait(false))
+            return [.. McpTools.All.Where(t => McpTools.NameOf(t) != AskCaller)];
+        var shown = string.IsNullOrWhiteSpace(Variable("CAPATAZ_SUBTASK_ID")) ? WorkerTools : AskingTools;
+        return [.. McpTools.All.Where(t => shown.Contains(McpTools.NameOf(t)))];
+    }
+
+    private string? Variable(string name) => (environment ?? Environment.GetEnvironmentVariable)(name);
 
     /// <summary>
     /// Reads requests until the input ends. Every line is handled on its own task so a slow tool (a job wait, a sync)
@@ -205,7 +216,7 @@ public sealed class McpServer(
         {
             object result = method switch
             {
-                "initialize" => Initialize(root),
+                "initialize" => await InitializeAsync(root, ct).ConfigureAwait(false),
                 "ping" => new { },
                 "logging/setLevel" => SetLogLevel(root),
                 "tools/list" => new { tools = await VisibleToolsAsync(ct).ConfigureAwait(false) },
@@ -243,7 +254,7 @@ public sealed class McpServer(
         return new { };
     }
 
-    private object Initialize(JsonElement root)
+    private async Task<object> InitializeAsync(JsonElement root, CancellationToken ct)
     {
         if (root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
             && p.TryGetProperty("clientInfo", out var ci) && ci.ValueKind == JsonValueKind.Object
@@ -255,7 +266,7 @@ public sealed class McpServer(
             protocolVersion = ProtocolVersion(p),
             capabilities = new { tools = new { }, logging = new { } },
             serverInfo = new { name = "capataz", version = "1.0.0" },
-            instructions = McpTools.Instructions,
+            instructions = await InsideWorkerAsync(ct).ConfigureAwait(false) ? McpTools.WorkerInstructions : McpTools.Instructions,
         };
     }
 
@@ -401,7 +412,8 @@ public sealed class McpServer(
             ContextFiles: OptionalStringList(args, "contextFiles"),
             Decisions: OptionalStringList(args, "decisions"),
             Acceptance: OptionalString(args, "acceptance"),
-            Plan: OptionalPlan(args));
+            Plan: OptionalPlan(args),
+            TestsMayChange: OptionalStringList(args, "testsMayChange"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 
@@ -476,9 +488,8 @@ public sealed class McpServer(
     /// <summary>Whatever ends the question, the worker gets a text it can act on.</summary>
     private async Task<string> ToolAskCallerAsync(JsonElement args, Notifier notifier, CancellationToken ct)
     {
-        var readVariable = environment ?? Environment.GetEnvironmentVariable;
-        var jobId = OptionalString(args, "jobId") ?? readVariable("CAPATAZ_JOB_ID");
-        var subtaskId = OptionalString(args, "subtaskId") ?? readVariable("CAPATAZ_SUBTASK_ID");
+        var jobId = OptionalString(args, "jobId") ?? Variable("CAPATAZ_JOB_ID");
+        var subtaskId = OptionalString(args, "subtaskId") ?? Variable("CAPATAZ_SUBTASK_ID");
         if (string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
             throw new InvalidOperationException("Pass jobId and subtaskId: CAPATAZ_JOB_ID and CAPATAZ_SUBTASK_ID are not set.");
 

@@ -74,8 +74,8 @@ internal sealed class JobRequestValidator(
 
         // A continuation starts from the integration branch of a finished job and inherits its repo, commands and workers.
         // A finished question, or a job that changed no file, has no integration branch: only its repo (and the base it
-        // continued from) carries over. A job that failed or was cancelled has no delivery to build on: the continuation
-        // starts from the base of that job. A continuation that names another folder, or asks for none, builds on nothing
+        // continued from) carries over. A job that failed after its integration left work to correct, and the continuation
+        // starts there; one that failed before it, or was cancelled, only has the base it started from. A continuation that names another folder, or asks for none, builds on nothing
         // of the previous folder: it only needs the previous delivery to be settled.
         JobState? previous = null;
         string? unfinishedCommit = null;
@@ -106,10 +106,10 @@ internal sealed class JobRequestValidator(
             else if (!DidNotComplete(previous) && !ChangedNoFile(previous)
                 && (previous.IntegrationBranch is null || previous.IntegrationCommit is null))
                 Error("continuesFrom", $"Job '{id}' has no integration branch to continue from.");
-            else if (CarriedBranch(previous) is { } carried
+            else if ((LeftWork(previous) ? previous.IntegrationBranch : CarriedBranch(previous)) is { } carried
                 && !await worktrees.BranchExistsAsync(previous.RepoPath, carried, ct).ConfigureAwait(false))
                 Error("continuesFrom", $"The integration branch of job '{id}' no longer exists.");
-            else if (DidNotComplete(previous) && !string.IsNullOrWhiteSpace(previous.RepoPath)
+            else if (DidNotComplete(previous) && !LeftWork(previous) && !string.IsNullOrWhiteSpace(previous.RepoPath)
                 && (unfinishedCommit = await worktrees.ResolveCommitAsync(
                     previous.RepoPath, string.IsNullOrWhiteSpace(previous.BaseCommit) ? BaseRefOf(previous) : previous.BaseCommit, ct)
                     .ConfigureAwait(false)) is null)
@@ -172,6 +172,7 @@ internal sealed class JobRequestValidator(
 
         string? repoRoot = null;
         string? baseCommit = null;
+        string? testBase = null;
         var fromCheckout = false;
         var adoptFolder = false;
         var baseRef = string.IsNullOrWhiteSpace(request.BaseRef) ? "HEAD" : request.BaseRef.Trim();
@@ -193,12 +194,20 @@ internal sealed class JobRequestValidator(
             baseRef = "";
             baseCommit = "";
         }
+        else if (carriedOver is not null && LeftWork(carriedOver))
+        {
+            // Nothing accepted that work: the tests it changed are still judged against the base it started from.
+            repoRoot = carriedOver.RepoPath;
+            baseRef = carriedOver.IntegrationBranch!;
+            baseCommit = carriedOver.IntegrationCommit!;
+            testBase = carriedOver.TestBase ?? carriedOver.BaseCommit;
+        }
         else if (carriedOver is not null && DidNotComplete(carriedOver) && !string.IsNullOrWhiteSpace(carriedOver.RepoPath))
         {
-            // Never the integration branch of the job itself: what it left is not a delivery.
             repoRoot = carriedOver.RepoPath;
             baseRef = BaseRefOf(carriedOver);
             baseCommit = unfinishedCommit;
+            testBase = carriedOver.TestBase;
         }
         else if (carriedOver is not null && !DidNotComplete(carriedOver) && !ChangedNoFile(carriedOver))
         {
@@ -215,6 +224,7 @@ internal sealed class JobRequestValidator(
             repoRoot = carriedOver.RepoPath;
             baseRef = carriedOver.BaseRef;
             baseCommit = carriedOver.BaseCommit;
+            testBase = carriedOver.TestBase;
         }
         else if (previous is null && !string.IsNullOrWhiteSpace(request.ContinuesFrom))
         {
@@ -269,9 +279,16 @@ internal sealed class JobRequestValidator(
         // A request without origin is persisted as channel "api".
         var origin = request.Origin ?? previous?.Origin ?? new JobOrigin("api");
 
+        // The tests that work changed stay allowed while nothing accepted it.
+        var testsMayChange = (request.TestsMayChange ?? []).Select(ContextPacket.Normalize)
+            .Concat(carriedOver is not null && (DidNotComplete(carriedOver) || ChangedNoFile(carriedOver)) ? carriedOver.TestsMayChange ?? [] : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         return new ValidatedRequest(request, settings, planOnly, race, previous, given, allowed, repoRoot!, baseRef, baseCommit!, workspaceId, isChat,
             workspaceDetail?.Workspace.DefaultModel, workersFromWorkspaceDefault, switching || detaching, fromCheckout, origin,
-            request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind, adoptFolder);
+            request.McpServers ?? workspaceDetail?.Workspace.McpServers, kind, adoptFolder, testBase,
+            testsMayChange.Count > 0 ? testsMayChange : null);
     }
 
     /// <summary>
@@ -322,6 +339,14 @@ internal sealed class JobRequestValidator(
 
         Paths("files", "", request.Files, folders: true);
         Paths("contextFiles", "", request.ContextFiles, folders: false);
+        if (request.TestsMayChange is { Count: > 0 } tests)
+        {
+            Paths("testsMayChange", "", tests, folders: false);
+            if (request.Question == true || isChat)
+                error("testsMayChange", "A question or a chat changes no tests.");
+            else if (tests.FirstOrDefault(t => t?.IndexOfAny(['*', '?']) >= 0) is { } pattern)
+                error("testsMayChange", $"'{pattern}' is a pattern: name each test file.");
+        }
         if (plan is null)
             return;
         var subtasks = (plan.Subtasks ?? []).Where(s => s is not null).ToList();
@@ -462,11 +487,18 @@ internal sealed class JobRequestValidator(
                 return true;
             owner = parent;
         }
+        // Work that failed is not a delivery to settle; the one it was built on may still be.
+        if (LeftWork(owner))
+            return await HasPendingDeliveryAsync(owner, ct).ConfigureAwait(false);
         return !owner.Merged && !owner.Discarded;
     }
 
-    /// <summary>A job that ended without finishing its work: it has no delivery, only the base it started from.</summary>
+    /// <summary>A job that ended without finishing its work: it has no delivery.</summary>
     private static bool DidNotComplete(JobState job) => job.Status is JobStatus.Failed or JobStatus.Cancelled;
+
+    /// <summary>A job that integrated its work and then failed its checks: the work is there to be corrected.</summary>
+    private static bool LeftWork(JobState job) =>
+        job is { Status: JobStatus.Failed, FailureKind: JobRunner.NeedsHuman, Discarded: false, IntegrationBranch: not null, IntegrationCommit: not null };
 
     private static string BaseRefOf(JobState job) => string.IsNullOrWhiteSpace(job.BaseRef) ? "HEAD" : job.BaseRef;
 

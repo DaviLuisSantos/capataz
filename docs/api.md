@@ -93,9 +93,11 @@ Fields of `POST /jobs` for a caller that already read the code (all optional):
   contextFiles? }], summary?, atomic? }`, run instead of the lead's. The four fields above are refused with it (they go in
   the subtasks), and so are `planOnly`, `question`, `race` above 1, a chat and `skipPlan: false`.
 - `includeUncommitted`: the worker also sees what is not committed (default `baseRef` only).
+- `testsMayChange`: existing test files whose assertions the request changes on purpose (one path each, no pattern; not for a
+  question or a chat). See [orchestration.md](orchestration.md#guard-repair-and-tool-environment).
 - `escalateOnFailure`: retry a failed job once with a lead; off by default with `plan`, and over MCP with `skipPlan: true`.
 
-Every path in `files` and `contextFiles` is relative and stays inside the repository. See
+Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays inside the repository. See
 [orchestration.md](orchestration.md#plan-of-the-caller).
 
 | Method | Path | Result |

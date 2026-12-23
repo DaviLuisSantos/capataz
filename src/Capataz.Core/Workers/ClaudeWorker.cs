@@ -30,6 +30,8 @@ public sealed class ClaudeWorker(
     public bool CanResume(WorkerSettings? settings) =>
         options.ResumeSessions && settings is { KeepSession: true, ChatMode: false };
 
+    public bool SteersOnlyKeptSessions => options.LiveSessions;
+
     /// <summary>Kills the process parked for the session, which on Windows holds the task's worktree as its current folder.</summary>
     public void ForgetSession(string sessionId) => live.Forget(sessionId);
 
@@ -84,8 +86,11 @@ public sealed class ClaudeWorker(
         // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
         if (options.Lean && !hasMcp) args.Add("--safe-mode");
         // Without --safe-mode the user's settings would load, with their hooks: each one runs at every start of the
-        // CLI and costs seconds per message. Only the project's settings stay.
-        else if (options.Lean) args.AddRange(["--setting-sources", "project"]);
+        // CLI and costs seconds per message. The project's settings stay for the servers a user chose; a run that only got
+        // the Capataz server did not choose any, so it loads none, and the hooks of the repository do not run.
+        else if (options.Lean)
+            args.AddRange(["--setting-sources",
+                settings?.McpServers is { Count: > 0 } servers && servers.All(s => s.Name == McpAccess.CapatazServer) ? "" : "project"]);
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
         if (hasMcp)
         {

@@ -130,12 +130,13 @@ Questions a running worker asks whoever created its job.
 | --- | --- | --- |
 | `Capataz:WorkerQuestions:Enabled` | bool | Lets a worker ask a question while it runs (default: `true`). |
 | `Capataz:WorkerQuestions:TimeoutSeconds` | int | Seconds a question waits for an answer before the worker goes on without it (default: `300`). |
-| `Capataz:WorkerQuestions:InjectCapatazMcp` | bool | Gives the worker the Capataz MCP server, through which it asks (default: `false`). |
+| `Capataz:WorkerQuestions:InjectCapatazMcp` | bool | Gives the worker the Capataz MCP server, through which it asks (default: `true`). |
 
-Only a job created over MCP has someone to answer. `InjectCapatazMcp` is off by default, and the server is only given
-to a code subtask (not a question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP servers.
-For `claude`, turning it on drops `--safe-mode` from those runs (`--safe-mode` also switches off the servers of
-`--mcp-config`); with `Lean`, `--setting-sources project` is passed instead, so the project's settings and hooks load.
+Only a job created over MCP has someone to answer. `InjectCapatazMcp` only gives the server to a code subtask (not a
+question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP servers (`claude` and the ACP
+workers). There it shows two tools, the question to the caller and the advisor. For `claude`, those runs go without
+`--safe-mode`, which would also switch off the servers of `--mcp-config`; with `Lean` they get an empty
+`--setting-sources` instead, so no settings, hooks or plugins of the user or of the repository load.
 
 ## Linked directories (`linkDirectories`)
 
@@ -154,8 +155,8 @@ Nothing is linked (the folder is copied) when:
 
 - the task declares `package.json` or a lockfile among its files, or what it declares could not be read;
 - git does not ignore the folder;
-- the folder has a `.pnpm` layout, is not on the same NTFS volume as the worktree, the system is not Windows, or a
-  junction fails;
+- the folder has a `.pnpm` layout, it or the worktree is not on a local NTFS drive (they may be on different ones), the
+  system is not Windows, or a junction fails;
 - a copy kept from a removed worktree can be reused;
 - it is the verification worktree, which never links.
 

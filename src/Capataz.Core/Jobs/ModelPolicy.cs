@@ -105,9 +105,14 @@ public sealed class ModelPolicy(
         var traceJobId = jobId ?? (string.IsNullOrEmpty(request.TraceJobId) ? null : request.TraceJobId);
         var isRepair = request.Role == CallRole.Repair;
 
-        var candidates = request.AllowedWorkers
-            .Append(request.PlannedWorker).Append(legacy.Worker)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // A model the request named also fixes its worker: another one would not run it. A budget or quota swap, a
+        // failover and a repair already left that worker, so they choose freely.
+        var pin = request.Role == CallRole.Subtask ? PinOf(created?.Decision) : null;
+        var candidates = pin is { Model: not null } && Is(pin.Provider, legacy.Worker)
+            ? [legacy.Worker]
+            : request.AllowedWorkers
+                .Append(request.PlannedWorker).Append(legacy.Worker)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var follow = isRepair || request.Attempt > 1;
         var req = new RouteSelectionRequest(action, created?.RepoPath ?? "", candidates, request.ForceClaude, created?.PromptTokens,
             request.Attempt,
@@ -115,7 +120,7 @@ public sealed class ModelPolicy(
             follow ? request.PlannedModel : null,
             follow ? request.PlannedEffort : null,
             isRepair ? Family(Entry(request.PlannedWorker), request.PlannedModel) : null,
-            request.ExcludedWorkers, Complexity: request.Complexity ?? created?.Decision?.Complexity);
+            request.ExcludedWorkers, Complexity: request.Complexity ?? created?.Decision?.Complexity, Pin: pin);
 
         if (!(Is(multi.Mode, RoutingModes.Active) && multi.IsActiveFor(action)))
         {
@@ -199,6 +204,12 @@ public sealed class ModelPolicy(
         role == CallRole.Subtask && created is not null
             ? created.Question ? RouteAction.Answer : created.SkipPlan && created.Caller?.Plan is null ? RouteAction.Direct : RouteAction.Subtask
             : RouteActions.From(role);
+
+    /// <summary>The model and effort the request of the job named; null when it named none.</summary>
+    private static RoutePin? PinOf(RouteDecision? decision) =>
+        decision is { ModelPinned: true } or { EffortPinned: true }
+            ? new RoutePin(decision.Worker, decision.ModelPinned ? decision.Model : null, decision.EffortPinned ? decision.Effort : null)
+            : null;
 
     private static RouteResolution Annotate(
         RouteResolution route, RouteSelectionRequest req, RouteSelectionResult result, string? jobId, string? subtaskId)

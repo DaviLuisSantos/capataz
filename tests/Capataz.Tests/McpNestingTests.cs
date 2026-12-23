@@ -7,10 +7,11 @@ namespace Capataz.Tests;
 /// <summary>A worker whose CLI has <c>capataz mcp</c> configured must not create or merge jobs through it.</summary>
 public sealed class McpNestingTests
 {
-    private static McpServer Server(bool insideWorker, List<string> calls)
+    private static McpServer Server(bool insideWorker, List<string> calls, string? subtask = null)
     {
         var client = new CapatazClient(new Uri("http://localhost:5317/"), new Handler(calls));
-        return new McpServer(client, new StringReader(""), new StringWriter(), _ => Task.FromResult(insideWorker));
+        return new McpServer(client, new StringReader(""), new StringWriter(), _ => Task.FromResult(insideWorker),
+            environment: name => name == "CAPATAZ_SUBTASK_ID" ? subtask : null);
     }
 
     [Fact]
@@ -29,6 +30,21 @@ public sealed class McpNestingTests
                 "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
             },
             names);
+    }
+
+    [Fact]
+    public async Task A_worker_that_got_the_server_from_capataz_is_only_told_how_to_ask()
+    {
+        var server = Server(true, [], subtask: "main");
+
+        using var list = JsonDocument.Parse((await server.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", CancellationToken.None))!);
+        using var start = JsonDocument.Parse((await server.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}""", CancellationToken.None))!);
+
+        Assert.Equal(["capataz_ask_advisor", "capataz_ask_caller"], list.RootElement.GetProperty("result").GetProperty("tools")
+            .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).Order());
+        Assert.DoesNotContain("capataz_create_job", start.RootElement.GetProperty("result").GetProperty("instructions").GetString());
     }
 
     [Theory]

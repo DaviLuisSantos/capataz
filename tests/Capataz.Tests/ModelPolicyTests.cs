@@ -3,6 +3,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Routing;
 using Capataz.Core.Streaming;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -160,6 +161,35 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.True(choice.Proceed);
         Assert.Equal((worker, effort, RouteReasons.Plan), (choice.Route.Worker, choice.Route.Effort, choice.Route.Reason));
         Assert.False(choice.Route.Diverged);
+    }
+
+    [Theory]
+    [InlineData(true, "haiku", "high")]
+    [InlineData(false, "sonnet", "low")] // chosen by the router: the selector is free to change it
+    public async Task The_active_selector_keeps_the_model_and_effort_the_request_named(bool pinned, string model, string effort)
+    {
+        _options.Router.Multidimensional.Mode = RoutingModes.Active;
+        var options = Options.Create(_options);
+        var catalog = new DefaultCatalog();
+        var policy = Build.ModelPolicy(_store, options, _budget, catalog,
+            selector: Build.UnifiedRouteSelector(catalog, options));
+        await CreateJobAsync("job", new RouteDecision(false, "claude", "haiku", "high", false, "r", "rules",
+            AutoWorkers: false, ModelPinned: pinned, EffortPinned: pinned));
+
+        var choice = await policy.ChooseAsync(SubtaskCall("claude") with { AllowedWorkers = ["claude"] }, CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(("claude", model, effort), (choice.Route.Worker, choice.Route.Model, choice.Route.Effort));
+    }
+
+    private sealed class DefaultCatalog : IWorkerCatalog
+    {
+        public IReadOnlyList<WorkerEntry> All { get; } = [.. ModelPolicyTests.All.Select(n => WorkerDefaults.Resolve(n, new CapatazOptions()))];
+
+        public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, new CapatazOptions());
+
+        public Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct,
+            int? promptTokens = null) => Task.FromResult(new Eligibility([.. candidates.Select(Get)], []));
     }
 
     [Fact]

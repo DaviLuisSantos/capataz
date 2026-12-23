@@ -106,6 +106,7 @@ Capataz pelo servidor MCP dele (`capataz mcp`). No Claude Code, o plugin configu
 delegação ([`plugins/capataz`](plugins/capataz/README.md)): `/plugin marketplace add DaviLuisSantos/capataz`, depois
 `/plugin install capataz@capataz`. No Codex: `codex plugin marketplace add DaviLuisSantos/capataz`, depois
 `codex plugin add capataz@capataz`. No Gemini CLI: `gemini extensions install https://github.com/DaviLuisSantos/capataz`.
+No Antigravity: `agy plugin install https://github.com/DaviLuisSantos/capataz/tree/main/plugins/capataz-antigravity`.
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
 

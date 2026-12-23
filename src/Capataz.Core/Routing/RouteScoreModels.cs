@@ -48,7 +48,14 @@ public sealed record RouteSelectionRequest(
     IReadOnlyList<string>? ExcludedProviders = null,
     bool PlanSkipSignals = false,
     bool IsFailover = false,
-    string? Complexity = null);
+    string? Complexity = null,
+    RoutePin? Pin = null);
+
+/// <summary>
+/// What the request of the job named, which the selector weighs but never replaces: <paramref name="Model"/> is the only
+/// model of <paramref name="Provider"/>, and <paramref name="Effort"/> the only effort of every worker that has it.
+/// </summary>
+public sealed record RoutePin(string Provider, string? Model, string? Effort);
 
 public sealed record RouteSelectionResult(
     bool Found,

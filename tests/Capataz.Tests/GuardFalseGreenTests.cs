@@ -86,6 +86,51 @@ public sealed class GuardFalseGreenTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task A_test_weakened_before_the_continuation_is_still_judged_by_the_original()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Writes("Production.cs", "good, more\n"));
+        var (_, first) = await JobAsync(h, repo, ExistingTestIsOriginal);
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "ExistingTests.cs"), "tampered\n");
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-aqm", "left by the failed job"]);
+        var left = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: _ => first with { BaseCommit = left, TestBase = first.BaseCommit });
+
+        var (state, _) = await RunAsync(h, jobId, job);
+
+        Assert.Equal(["ExistingTests.cs"], state.RestoredTests);
+        Assert.Equal(JobRunner.NeedsHuman, state.FailureKind);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_continuation_that_only_allows_the_changed_test_verifies_and_delivers_the_work_left()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions
+        {
+            Name = "fake-edit", MakeChanges = false, FinalMessage = "Nothing left to do.\n\nSTATUS: no_change - the test already asserts it",
+        });
+        var (_, first) = await JobAsync(h, repo, ExistingTestIsOriginal.Replace("original", "tampered", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "ExistingTests.cs"), "tampered\n");
+        await repo.Git.RunCheckedAsync(repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-aqm", "left by the failed job"]);
+        var left = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: _ => first with
+        {
+            BaseCommit = left, TestBase = first.BaseCommit, TestsMayChange = ["ExistingTests.cs"],
+        });
+
+        var (state, _) = await RunAsync(h, jobId, job);
+
+        Assert.Equal((JobStatus.Completed, left, false), (state.Status, state.IntegrationCommit, state.NoChanges));
+        Assert.Contains(await h.Store.ReadJobAsync(jobId), e => e.Type == JobEventTypes.JobVerifyFinished);
+        Assert.Contains("ExistingTests.cs", state.Warning);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task A_repair_that_undoes_the_workers_production_change_needs_a_human()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -165,7 +165,19 @@ public sealed record JobCreated(
     /// <summary>What the job delivers (see <see cref="Contracts.JobKinds"/>); null means code.</summary>
     string? Kind = null,
     /// <summary>What the caller of the job already decided.</summary>
-    CallerSpec? Caller = null);
+    CallerSpec? Caller = null,
+    /// <summary>
+    /// The commit whose tests are the original ones, when the job continues work no check accepted; null means
+    /// <see cref="BaseCommit"/>.
+    /// </summary>
+    string? TestBase = null,
+    /// <summary>Existing test files the caller said may change; also those of the unaccepted work the job continues.</summary>
+    IReadOnlyList<string>? TestsMayChange = null)
+{
+    /// <summary>The commit the test guard compares the job with.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string GuardBase => TestBase ?? BaseCommit;
+}
 
 /// <summary><paramref name="Version"/> counts the files stored under one <paramref name="Name"/> in a job.</summary>
 public sealed record ArtifactStored(string Id, string Name, string Role, string Mime, long Size, string Sha256,
@@ -510,7 +522,10 @@ public sealed record WorkerQuestionAsked(string QuestionId, string SubtaskId, st
 
 public sealed record WorkerQuestionAnswered(string QuestionId, string SubtaskId, string? Answer, bool TimedOut = false);
 
-/// <summary>Existing tests did not compile against the new signature, and the version of the branch, which passed in full, was accepted.</summary>
+/// <summary>
+/// The version of the branch of existing tests was accepted: they did not compile against the new signature and the branch passed
+/// in full, or the caller said they may change.
+/// </summary>
 public sealed record TestsUpdated(string Commit, IReadOnlyList<string> Files, string Warning);
 
 /// <summary>The servers <paramref name="Worker"/> did not receive.</summary>

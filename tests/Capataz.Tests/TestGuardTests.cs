@@ -186,6 +186,23 @@ public class TestGuardTests
     }
 
     [Fact]
+    public void Only_the_tests_the_caller_named_may_lose_an_assertion_and_none_may_be_skipped()
+    {
+        static string Changed(string file, string line) => $"diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1,2 +1,2 @@\n{line}\n";
+        const string lostAssert = "-    Assert.Equal(1, a);";
+        const string status = "M\tTests/A.cs\nM\tTests/B.cs\nD\tTests/C.cs\n";
+
+        var report = TestGuard.Analyze(
+            status, Changed("Tests/A.cs", lostAssert) + Changed("Tests/B.cs", lostAssert), IsTest, mayChange: ["Tests/A.cs", "Tests/C.cs"]);
+        var skipped = TestGuard.Analyze(status, Changed("Tests/A.cs", "+[Ignore]"), IsTest, mayChange: ["Tests/A.cs"]);
+
+        Assert.Equal<string>(["Tests/A.cs", "Tests/C.cs"], report.DeclaredTests);
+        Assert.Equal<string>(["Tests/B.cs"], report.Overlay("b")!.RestorePaths);
+        Assert.Equal("Tests/B.cs", Assert.Single(report.Findings).File);
+        Assert.Equal("skip-added", Assert.Single(skipped.Findings).Kind);
+    }
+
+    [Fact]
     public void Findings_are_scoped_to_each_file_and_hunk()
     {
         var diff =

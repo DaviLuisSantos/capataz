@@ -49,7 +49,7 @@ internal sealed class CriticStep(
         try
         {
             var revision = at ?? branch;
-            var diff = await worktrees.DiffAsync(job.RepoPath, job.BaseCommit, revision, ct).ConfigureAwait(false);
+            var diff = await worktrees.DiffAsync(job.RepoPath, job.GuardBase, revision, ct).ConfigureAwait(false);
             var modifiedTests = await protection.ModifiedTestsAsync(job, revision, ct).ConfigureAwait(false);
             review = await critic.ReviewAsync(
                 new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests,
@@ -93,7 +93,7 @@ internal sealed class CriticStep(
         var repair = await repairs.RepairAsync(
             new RepairRequest(
                 delivery.JobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker,
-                job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.BaseCommit),
+                job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.GuardBase),
             ct).ConfigureAwait(false);
         return IntegrationRepair.Succeeded(repair) || repair.OriginalsChanged ? repair : null;
     }

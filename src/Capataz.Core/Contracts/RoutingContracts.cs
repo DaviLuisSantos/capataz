@@ -109,11 +109,14 @@ public sealed record RouteAttempt(string Provider, string? Model, long DurationM
 
 /// <param name="PlanSignals">What the plan-skip classifier saw in a change request; null for older or non-change jobs.</param>
 /// <param name="Attempts">Every provider the router tried, in order; null when the router model was not called.</param>
+/// <param name="ModelPinned">The request named <paramref name="Model"/>: the route selector does not replace it.</param>
+/// <param name="EffortPinned">The request named <paramref name="Effort"/>: the route selector does not replace it.</param>
 public sealed record RouteDecision(bool Question, string Worker, string? Model, string? Effort, bool Plan,
     string Reason, string Source /* "haiku" | "rules" */, bool AutoWorkers = true, LeadUsage? Usage = null,
     string? Exit = null /* "answer" | "direct" | "plan" */, BanditTrace? Bandit = null, PlanTrial? PlanTrial = null,
     PlanSignals? PlanSignals = null, IReadOnlyList<RouteAttempt>? Attempts = null,
-    IReadOnlyList<ExcludedWorker>? Excluded = null, string? Complexity = null);
+    IReadOnlyList<ExcludedWorker>? Excluded = null, string? Complexity = null,
+    bool ModelPinned = false, bool EffortPinned = false);
 
 public sealed record AdvisorSuggestion(string Exit, string Worker, string? Effort, string Rule, string Confidence = "medium");
 

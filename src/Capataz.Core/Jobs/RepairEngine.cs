@@ -299,13 +299,15 @@ public sealed class RepairEngine(
             {
                 isTest = TestFilePatterns.Matcher(null);
             }
+            var mayChange = (await JobAsync(request.JobId, ct).ConfigureAwait(false)).Job?.TestsMayChange;
             for (var i = 0; i < picks.Count; i++)
             {
                 if (attempts[i].Result.Commit is not { } commit)
                     continue;
                 var diff = await worktrees.DiffAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false);
                 var report = TestGuard.Analyze(
-                    await worktrees.DiffNameStatusAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false), "", isTest);
+                    await worktrees.DiffNameStatusAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false), "", isTest,
+                    mayChange: mayChange);
                 passed.Add(new RaceCandidate(commit, picks[i].Name, branches[i], null, ChangedLines(diff), runs[i].CostUsd, i,
                     report.TouchesExistingTests));
             }
@@ -867,7 +869,8 @@ public sealed class RepairEngine(
             {
                 var report = await TestGuard.InspectAsync(
                     worktrees, request.RepoPath, guardBase, commit,
-                    o.TestGuard ? TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, ct, protect).ConfigureAwait(false);
+                    o.TestGuard ? TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, ct, protect,
+                    job?.TestsMayChange).ConfigureAwait(false);
                 if (report.Tampered)
                 {
                     var described = TestGuard.Describe(report);

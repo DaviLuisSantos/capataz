@@ -41,6 +41,7 @@ public class WarmRepairTests
     private sealed class ResumableRoundsWorker(params Action<string>[] rounds) : RoundsWorker(rounds), IResumableWorker
     {
         public bool CanResume(WorkerSettings? settings) => true;
+        public bool SteersOnlyKeptSessions { get; init; }
     }
 
     private static Action<string> Write(string file, string content = "x") =>
@@ -151,6 +152,19 @@ public class WarmRepairTests
         Assert.Null(worker.Calls[0].Settings!.ResumeSession);
         Assert.Equal("session-1", worker.Calls[1].Settings!.ResumeSession);
         Assert.DoesNotContain(Request, worker.Calls[1].Prompt);
+    }
+
+    /// <summary>A job of one subtask has no command of its own (the tests run on the integration), and is corrected all the same.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Without_a_command_the_session_is_kept_only_for_the_worker_that_needs_it_to_be_corrected(bool needsIt)
+    {
+        var worker = new ResumableRoundsWorker(Write("a.txt")) { SteersOnlyKeptSessions = needsIt };
+
+        await RunAsync(worker, testCommand: null);
+
+        Assert.Equal(needsIt, Assert.Single(worker.Calls).Settings?.KeepSession ?? false);
     }
 
     [Theory]

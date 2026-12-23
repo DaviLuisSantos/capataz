@@ -363,6 +363,9 @@ public sealed class UnifiedRouteSelector(
     /// <summary>Models of the worker to weigh, with their index (0 = primary): null when it lists none.</summary>
     private static IEnumerable<(string? Model, int Index)> Models(WorkerEntry entry, RouteSelectionRequest request, ActionRoutingPolicy policy)
     {
+        // The model the request named is the only one, even when the worker does not list it.
+        if (request.Pin is { Model: { } pinned } pin && Same(pin.Provider, entry.Name))
+            return [(pinned, Math.Max(0, entry.Models.ToList().FindIndex(m => Same(m, pinned))))];
         if (entry.Models.Count == 0)
             return [(null, 0)];
         var all = policy.WeighAllModels
@@ -380,6 +383,8 @@ public sealed class UnifiedRouteSelector(
     {
         if (entry.Efforts.Count == 0)
             return [null];
+        if (request.Pin?.Effort is { } pinned && entry.Efforts.FirstOrDefault(e => Same(e, pinned)) is { } named)
+            return [named];
         var max = policy.MaxEffort is { } m ? EffortRank(m) : int.MaxValue;
         var allowed = entry.Efforts.Where(e => EffortRank(e) <= max).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (allowed.Count == 0)

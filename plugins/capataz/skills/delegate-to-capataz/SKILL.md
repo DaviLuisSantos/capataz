@@ -53,7 +53,10 @@ The worker does not see this conversation. The prompt must stand alone:
 - the behavior expected when it is done;
 - what must not change (public APIs, other files, formats);
 - how to check it: always pass `testCommand` (and `buildCommand` if needed). Without it the job ends `completed` with
-  `unverified: true` and nothing was tested.
+  `unverified: true` and nothing was tested;
+- the existing tests whose assertions the request changes on purpose: list each file in `testsMayChange`. Every other existing
+  test is verified in its original version, so a change that contradicts one fails. If the job failed for that, `nextStep`
+  names the files: check in the diff that the request really asks for it, then continue the job with them.
 
 ## Parallel and sequential jobs
 
@@ -61,6 +64,8 @@ The worker does not see this conversation. The prompt must stand alone:
   `capataz_create_job`), then `capataz_wait_all`, which returns the diff stat of each instead of the diff. With
   `any: true` it returns when the first one ends.
 - Jobs touching the same files conflict at merge: chain them with `continuesFrom` instead.
+- To correct a job that failed as `needs_human` and has an `integrationBranch`, also use `continuesFrom`: the new job starts
+  from that work, and its diff shows only what it adds. After any other failure, or a cancelled job, it starts over.
 
 ## Videos, documents and text
 

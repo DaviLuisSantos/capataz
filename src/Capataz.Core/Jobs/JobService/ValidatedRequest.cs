@@ -24,4 +24,7 @@ namespace Capataz.Core.Jobs;
         IReadOnlyList<string>? McpServers = null,
         string Kind = JobKinds.Code,
         // BaseCommit stays "" until the folder is adopted.
-        bool AdoptFolder = false);
+        bool AdoptFolder = false,
+        // See JobCreated.TestBase.
+        string? TestBase = null,
+        IReadOnlyList<string>? TestsMayChange = null);

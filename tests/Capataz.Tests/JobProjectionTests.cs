@@ -84,6 +84,16 @@ public class JobProjectionTests
     }
 
     [Fact]
+    public void The_tests_the_check_restored_are_known_until_the_version_of_the_branch_is_accepted()
+    {
+        var guarded = E(EventTypes.TestsGuarded, new TestsGuarded(["tests/a.cs"], []), 1);
+
+        Assert.Equal(["tests/a.cs"], JobProjection.Fold([Created(), guarded], T0.AddHours(1)).RestoredTests);
+        Assert.Empty(JobProjection.Fold(
+            [Created(), guarded, E(JobEventTypes.TestsUpdated, new TestsUpdated("c1", ["tests/a.cs"], "replaced"), 2)], T0.AddHours(1)).RestoredTests);
+    }
+
+    [Fact]
     public void Plan_only_ends_planned()
     {
         var s = JobProjection.Fold([

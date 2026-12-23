@@ -164,6 +164,7 @@ public class WorktreeSetupTests
         try
         {
             Assert.Equal(2, (await SetUpAsync("ignored", ignored: true, "src/a.ts")).Linked);
+            Assert.Equal(2, (await SetUpAsync("undeclared", ignored: true)).Linked);
             Assert.Equal(0, (await SetUpAsync("manifest", ignored: true, "web/package.json")).Linked);
             Assert.Equal(0, (await SetUpAsync("tracked", ignored: false)).Linked);
         }

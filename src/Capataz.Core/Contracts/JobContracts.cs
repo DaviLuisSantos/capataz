@@ -94,4 +94,6 @@ public sealed record CreateJobRequest(
     IReadOnlyList<string>? Decisions = null,
     string? Acceptance = null,
     /// <summary>A plan written by the caller.</summary>
-    CallerPlanRequest? Plan = null);
+    CallerPlanRequest? Plan = null,
+    /// <summary>Existing test files the request changes on purpose: they are verified as the branch has them, every other one as it was.</summary>
+    IReadOnlyList<string>? TestsMayChange = null);

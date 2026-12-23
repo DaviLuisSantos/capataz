@@ -252,7 +252,8 @@ public sealed class TaskOrchestrator(
             };
         var keepsSession = false;
         using var sessions = new TaskSessions(worker as IResumableWorker);
-        if (warmAttempts > 0 && worker is IResumableWorker resumable)
+        // Kept for a warm round and, by the workers that need it, to take a correction without starting over.
+        if (worker is IResumableWorker resumable && (warmAttempts > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
         {
             var kept = (settings ?? new WorkerSettings()) with { KeepSession = true };
             keepsSession = resumable.CanResume(kept);
@@ -636,7 +637,7 @@ public sealed class TaskOrchestrator(
             var guard = await TestGuard.InspectAsync(
                 worktrees, state.RepoPath, guardBase, commit.Commit,
                 testGuard ? Jobs.TestFilePatterns.Matcher(repoConfig?.TestFilePatterns) : _ => false, cancellationToken,
-                protect).ConfigureAwait(false);
+                protect, (await JobOfAsync(state).ConfigureAwait(false))?.TestsMayChange).ConfigureAwait(false);
             overlay = guard.Overlay(guardBase);
             modifiedTests = [.. guard.ModifiedTests, .. guard.DeletedTests];
             // Without a test command, what the first run did to the tests is judged at the integration, as is the rest.

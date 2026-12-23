@@ -106,6 +106,12 @@ public interface IResumableWorker
 {
     bool CanResume(WorkerSettings? settings);
 
+    /// <summary>
+    /// The worker only takes a correction inside its running session when the run keeps it
+    /// (<see cref="WorkerSettings.KeepSession"/>); otherwise a correction restarts it.
+    /// </summary>
+    bool SteersOnlyKeptSessions => false;
+
     /// <summary>No later run will continue <paramref name="sessionId"/>: what the worker holds in memory for it may go.</summary>
     void ForgetSession(string sessionId) { }
 }

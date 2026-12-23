@@ -82,7 +82,9 @@ internal sealed class JobPreparer(
                 Question: true,
                 GitSync: sync.Operation,
                 McpServers: request.McpServers,
-                Origin: validated.Origin);
+                Origin: validated.Origin,
+                TestBase: validated.TestBase,
+                TestsMayChange: validated.TestsMayChange);
         }
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
@@ -376,6 +378,16 @@ internal sealed class JobPreparer(
                 allowed = [decision.Worker];
         }
 
+        // What the request named is not up to the route selector of the run either. When Capataz chose the worker, the
+        // named model only counts if that worker has it.
+        if (decision is not null)
+            decision = decision with
+            {
+                ModelPinned = model is not null && (chat || given is not null
+                    || catalog.Get(decision.Worker).Models.Contains(model, StringComparer.OrdinalIgnoreCase)),
+                EffortPinned = effort is not null,
+            };
+
         // Who was left out of the automatic choice, and why.
         if (!chat && decision is not null && given is null
             && await TryEligible(catalog.All, routingTokens).ConfigureAwait(false) is { } choice
@@ -476,7 +488,9 @@ internal sealed class JobPreparer(
             Origin: validated.Origin,
             ReviewOff: request.Review == false,
             Kind: question || validated.Kind == JobKinds.Code ? null : validated.Kind,
-            Caller: caller);
+            Caller: caller,
+            TestBase: validated.TestBase,
+            TestsMayChange: validated.TestsMayChange);
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

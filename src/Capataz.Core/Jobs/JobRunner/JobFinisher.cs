@@ -22,7 +22,7 @@ internal sealed class JobFinisher(
     {
         var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
         var delivery = new JobDelivery(
-            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.WithIssues(job).Prompt, context), defaultWorker);
+            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context), defaultWorker);
 
         if (await merger.MergeAsync(delivery, plan, ct, shutdown).ConfigureAwait(false) is not { } integrated)
             return;

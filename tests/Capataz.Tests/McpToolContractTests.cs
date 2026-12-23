@@ -40,6 +40,18 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void A_failure_against_the_original_tests_says_so_and_where_a_continuation_starts()
+    {
+        var failed = FakeCapatazHandler.Job("job-1", JobStatus.Failed) with { IntegrationBranch = "capataz/job-1/integration", LastTestOutput = ["Expected: 2"] };
+
+        Assert.Contains("tests/a.cs", McpJobView.NextStep(failed with { RestoredTests = ["tests/a.cs"] }));
+        Assert.Contains("testsMayChange: [\"tests/a.cs\"]", McpJobView.NextStep(failed with { RestoredTests = ["tests/a.cs"] }));
+        Assert.DoesNotContain("original version", McpJobView.NextStep(failed));
+        Assert.Contains("baseRef: \"capataz/job-1/integration\"", McpJobView.NextStep(failed));
+        Assert.Contains("continuesFrom: \"job-1\"", McpJobView.NextStep(failed with { FailureKind = "needs_human", IntegrationCommit = "c1" }));
+    }
+
+    [Fact]
     public void A_pending_question_is_shown_with_how_to_answer_it()
     {
         var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with
