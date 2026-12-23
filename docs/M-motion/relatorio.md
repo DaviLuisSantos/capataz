@@ -3,9 +3,9 @@
 Jobs reais em 22/12/2026, num servidor isolado, com projetos criados por `capataz new`. O pedido dos vídeos foi sempre o mesmo:
 8 s, duas cenas, "Capataz" e depois "Um lead planeja, os workers executam" palavra por palavra.
 
-**Resultado:** documento (Marp) e Remotion entregam. O HyperFrames dividido em cenas entregou 2 vídeos em 7
-tentativas, o último **verificado de ponta a ponta** (rodada 9). Só essa rodada usou o código atual, então a taxa de acerto não é
-conhecida.
+**Resultado:** documento (Marp), Remotion e HyperFrames entregam. Na última rodada (17, código de `dc29465`), os 4 vídeos, 2 de cada
+motor, saíram completos e bons ao olho; os 2 de HyperFrames, verificados de ponta a ponta. São poucos jobs e um só pedido: a taxa
+de acerto em outros vídeos não é conhecida.
 
 ## O que esta medição não responde
 
@@ -39,7 +39,26 @@ conhecida.
 Custo cobrado nos reparos com `claude`: US$ 0,08, 0,09, 0,06, 0,10, 0,07 e 0,07 (rodadas 3 a 8). Remotion e Marp terminam sempre
 `unverified: true`, porque não têm estágio que meça o layout.
 
-## Por que o HyperFrames falhou, rodada a rodada
+### Rodadas 10 a 17: os dois motores até o vídeo ficar bom
+
+O mesmo pedido, até 4 jobs ao mesmo tempo. "Bom" é o vídeo visto por mim na folha de quadros: texto grande, centrado, em duas
+linhas, sem palavras coladas nem trecho vazio, e fundo contínuo. O código mudou entre as rodadas.
+
+| Rodada | HyperFrames | Remotion | Causa do que saiu ruim | O que foi feito |
+|---|---|---|---|---|
+| 10 | 1 completo, texto pequeno e parado | 1 interrompido por mim | plano antigo reaproveitado do cache, feito com regras velhas | as regras do tipo entram na chave do cache |
+| 11 | 1 falhou | 1 completo, linha atravessando as letras | contrato com `type` no lugar de `kind`; cenas sem `data-composition-id`; motivo com borda | formato exato e exemplo nas regras; motivo virou um brilho |
+| 12 | 1 completo, 1 falhou | 2 completos | banco do `opencode` travado; brilho pulava entre cenas | tenta de novo; o brilho é desenhado uma vez só, pela raiz |
+| 13 | 1 bom, 1 falhou | 1 bom, 1 com 2,5 s vazios | conflito de merge em `.hyperframes/` | a pasta fica fora dos commits |
+| 14 | 2 bons | 1 bom, 1 **sem texto** | código que o Remotion ignora sem erro; o `tsc` acusava, mas nada olhava de novo | estágio `types` na integração |
+| 15 | 1 bom | 2 bons, 1 com a frase no terço de cima | cena sem centralização vertical, e o crítico aprovou | regra e rubrica pedem o bloco no meio |
+| 16 | 1 bom, 1 com a borda do brilho visível | 2 bons | brilho com borda; quadros do HyperFrames chegavam ao crítico sem cena nem tempo | brilho some sem borda; quadro ligado pelo tempo no nome |
+| 17 | 2 bons, verificados | 2 bons | | |
+
+Na rodada 17 os jobs levaram de 287 a 491 s. Num deles o crítico, já com cena e tempo, reprovou duas vezes (cena vazia no
+começo, título fora do centro), e os reparos deixaram o vídeo bom.
+
+## Por que o HyperFrames falhou, rodadas 3 a 8
 
 | Rodada | Causa | O que foi feito |
 |---|---|---|
@@ -67,8 +86,8 @@ olhada.
 
 - Só a checagem pegou: cena parada, texto fora do quadro, seletor sem elemento, id de composição errado no Remotion.
 - Só o crítico pegou: o logo que faltava na capa e as palavras coladas das rodadas 7 e 9.
-- Nenhum dos dois pegou: palavras coladas na rodada 4 (a rubrica passou a pedir isso depois), o espaço que some na rodada 5 e os
-  dados de contato inventados.
+- Nenhum dos dois pegou: palavras coladas na rodada 4 (a rubrica passou a pedir isso depois), o espaço que some na rodada 5, os
+  dados de contato inventados, a frase fora do centro na rodada 15 e a borda do brilho na 16.
 - Alarme falso: fundo escuro contado como vídeo preto na rodada 3. Limiares corrigidos e conferidos no mesmo vídeo.
 
 ## Critério de pronto
@@ -81,9 +100,9 @@ olhada.
 
 ## Itens abertos
 
-1. O crítico aceita um espaço entre palavras que ao olho ainda é estreito (rodada 9).
-2. HyperFrames em cenas tem uma única execução com o código atual; a taxa de acerto não é conhecida. Sem o `--strict`, estouro que o motor
-   classifica como aviso não reprova mais.
+1. Remotion termina sempre `unverified: true`: o `types` pega erro de código, mas nenhum estágio mede o layout.
+2. Só um pedido de vídeo foi testado, curto e só com texto. Sem o `--strict`, estouro que o HyperFrames classifica como aviso não
+   reprova mais.
 3. Reparo pode piorar o projeto: nada compara os achados de antes e depois.
 4. Documento: nada impede o worker de inventar dados que o pedido não traz.
 5. Casos narrado e de dados, e a linha de base, não rodaram.
