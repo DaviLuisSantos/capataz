@@ -7,6 +7,20 @@ namespace Capataz.Tests;
 public class WorktreeManagerTests
 {
     [Fact]
+    public async Task The_state_of_HyperFrames_is_not_committed()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
+        Directory.CreateDirectory(Path.Combine(repo.Path, ".hyperframes", "artifacts"));
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".hyperframes", "history-id"), "1");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".hyperframes", "artifacts", "check.json"), "{}");
+        Assert.Null(await wt.CommitAllAsync(repo.Path, "only state"));
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "scene.html"), "<p>");
+        Assert.Equal(["scene.html"], (await wt.CommitAllAsync(repo.Path, "scene"))!.Files);
+    }
+
+    [Fact]
     public async Task Detects_repositories()
     {
         using var repo = await TempGitRepo.CreateAsync();

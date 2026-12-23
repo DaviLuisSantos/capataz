@@ -71,7 +71,7 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         {
             await WriteAsync(folder, "main.md", $"---\nmarp: true\n---\n\n# {Path.GetFileName(folder)}").ConfigureAwait(false);
         }
-        await IgnoreAsync(Path.Combine(folder, ".gitignore")).ConfigureAwait(false);
+        await IgnoreAsync(Path.Combine(folder, ".gitignore"), engine == HyperFramesEngine.EngineName ? [.. Ignored, ".hyperframes/"] : Ignored).ConfigureAwait(false);
 
         // create-video already made the repository.
         if (!Directory.Exists(Path.Combine(folder, ".git"))
@@ -93,10 +93,10 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
     private static Task WriteAsync(string folder, string name, string text) =>
         File.WriteAllTextAsync(Path.Combine(folder, name), text.ReplaceLineEndings("\n").TrimEnd() + "\n");
 
-    private static async Task IgnoreAsync(string path)
+    private static async Task IgnoreAsync(string path, string[] ignored)
     {
         var lines = File.Exists(path) ? (await File.ReadAllLinesAsync(path).ConfigureAwait(false)).ToList() : [];
-        lines.AddRange(Ignored.Where(i => !lines.Any(l => l.Trim().Trim('/') == i.Trim('/'))));
+        lines.AddRange(ignored.Where(i => !lines.Any(l => l.Trim().Trim('/') == i.Trim('/'))));
         await File.WriteAllTextAsync(path, string.Join('\n', lines) + "\n").ConfigureAwait(false);
     }
 }

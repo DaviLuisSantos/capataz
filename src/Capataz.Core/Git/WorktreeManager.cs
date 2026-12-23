@@ -238,10 +238,16 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return files;
     }
 
+    /// <summary>
+    /// Stages everything but the state HyperFrames keeps beside the project (history, check reports, snapshots): each
+    /// worker that runs it writes its own, and the branches of two scenes would conflict on it.
+    /// </summary>
+    private static readonly string[] StageAll = ["add", "-A", "--", ".", ":(exclude,glob)**/.hyperframes/**"];
+
     /// <summary>Stages everything, commits (concluding a merge in progress) and returns the new HEAD.</summary>
     public async Task<string> CommitMergeAsync(string worktree, string message, CancellationToken ct = default)
     {
-        await git.RunCheckedAsync(worktree, ["add", "-A"], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
         await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
@@ -271,7 +277,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>
     public async Task<CommitInfo?> CommitAllAsync(string worktree, string message, CancellationToken ct = default)
     {
-        await git.RunCheckedAsync(worktree, ["add", "-A"], ct).ConfigureAwait(false);
+        await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
         var staged = await git.RunCheckedAsync(worktree, ["diff", "--cached", "--name-only"], ct).ConfigureAwait(false);
         var files = staged.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (files.Length == 0)

@@ -32,7 +32,7 @@ public class NewProjectCommandTests
         Assert.Equal(("motion", "hyperframes"), (config.Kind, config.Engine));
         Assert.True(File.Exists(Path.Combine(folder, "DESIGN.md")));
         Assert.True(File.Exists(Path.Combine(folder, "timeline.json")));
-        Assert.Equal(["node_modules", "out", ".capataz/"], await File.ReadAllLinesAsync(Path.Combine(folder, ".gitignore")));
+        Assert.Equal(["node_modules", "out", ".capataz/", ".hyperframes/"], await File.ReadAllLinesAsync(Path.Combine(folder, ".gitignore")));
     }
 
     [Fact]
