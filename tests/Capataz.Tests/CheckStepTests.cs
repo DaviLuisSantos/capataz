@@ -30,13 +30,9 @@ public class CheckStepTests : IDisposable
     private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
         Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null,
         Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null, CheckStage? stage = null, Dictionary<string, string>? written = null,
-        Func<int, RepairOutcome>? repair = null, Func<string, IReadOnlyList<string>>? filesOf = null,
-        Func<string, string, IReadOnlyList<string>>? changed = null)
+        IReadOnlyList<string>? files = null)
     {
-        var runner = new FakeRunner((commit, _) => answer(commit))
-        {
-            Written = written, Files = written?.Keys.ToList() ?? [], FilesOf = filesOf, Changed = changed,
-        };
+        var runner = new FakeRunner((commit, _) => answer(commit)) { Written = written, Files = files ?? [] };
         var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(stage ?? Geometry), runner);
         var requests = new List<RepairRequest>();
         var step = new CheckStep(pipeline, new BranchRepairs(
@@ -45,7 +41,7 @@ public class CheckStepTests : IDisposable
                 requests.Add(request);
                 if (_cancelInRepair)
                     _cts.Cancel();
-                return Task.FromResult(repair?.Invoke(requests.Count) ?? repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
+                return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
             },
             (_, commit, _) =>
             {
@@ -225,179 +221,23 @@ public class CheckStepTests : IDisposable
     private static readonly string Part3 = TypstError("expected content, found array", [.. new[] { 15, 22, 29, 36, 43, 50 }.Select(l => $"parts/03.typ:{l}:2")]);
     private static readonly string Part6 = TypstError("unclosed delimiter", "parts/06.typ:42:30") + TypstError("unknown variable: ferramentas", "parts/06.typ:42:48");
 
-    /// <param name="Errors">What Typst says of the commit the repair left; empty when it compiles.</param>
-    /// <param name="Edited">The files it added or changed since the commit it started from; one it took away starts with a minus.</param>
-    private sealed record TypstRepair(string Errors, params string[] Edited)
-    {
-        /// <summary>What the repair says it solved on the way, and what it uncovered in files it had not touched.</summary>
-        public string[]? Past { get; init; }
-
-        public string[]? Uncovered { get; init; }
-    }
-
-    private Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunTypstAsync(params TypstRepair[] repairs)
-    {
-        // The tree of each commit, by path; the value says which commit wrote the file.
-        string[] parts = ["main.typ", "theme.typ", "parts/01.typ", "parts/02.typ", "parts/03.typ", "parts/06.typ", .. Enumerable.Range(1, 9).Select(n => $"parts/{n}.typ")];
-        var trees = new Dictionary<string, Dictionary<string, string>> { ["c1"] = parts.ToDictionary(p => p, _ => "c1") };
-        var (tip, undone) = ("c1", 0);
-        return RunAsync(commit => (commit == "c1" ? Part3 : repairs[int.Parse(commit["left".Length..]) - 1].Errors) is { Length: > 0 } errors
-                ? Exit(1, errors) : Exit(0),
-            stage: Compile, filesOf: commit => [.. trees[commit].Keys],
-            changed: (from, to) => [.. trees[to].Where(f => trees[from].GetValueOrDefault(f.Key) != f.Value).Select(f => f.Key)],
-            repair: n =>
-            {
-                if (_rolledBack.Count > undone)
-                    (tip, undone) = (_rolledBack[^1].To, _rolledBack.Count);
-                var (left, made) = ($"left{n}", repairs[n - 1]);
-                var tree = trees[left] = new(trees[tip]);
-                foreach (var file in made.Edited)
-                {
-                    if (file.StartsWith('-'))
-                        tree.Remove(file[1..]);
-                    else
-                        tree[file] = left;
-                }
-                tip = left;
-                // The engine only takes for solved what compiles; the rest it leaves as its best commit.
-                return made.Errors.Length == 0
-                    ? new RepairOutcome(true, left, 2, 1, [], null, 0, 0, null)
-                    : new RepairOutcome(false, null, 2, 1, [], null, 0, 0, "needs_human", BestCommit: left, PastErrors: made.Past, UncoveredErrors: made.Uncovered);
-            });
-    }
-
-    [Fact]
-    public async Task A_failed_repair_that_solved_every_error_and_uncovered_others_is_where_the_next_round_starts()
-    {
-        var (result, requests, runner) = await RunTypstAsync(new(Part6, "parts/03.typ"), new("", "parts/06.typ"));
-
-        Assert.Equal("left2", result.Commit);
-        Assert.Empty(_rolledBack);
-        Assert.Equal(2, requests.Count);
-        Assert.All(requests, r => Assert.Equal((CheckStage.TypstParse, "compile"), (r.CheckParse, r.FailedCheck?.Stage)));
-        Assert.Contains("parts/03.typ:15:2", Assert.Single(requests[0].FailureOutputTail));
-        Assert.Equal(["[typst_error]: parts/06.typ:42:30: unclosed delimiter", "[typst_error]: parts/06.typ:42:48: unknown variable: ferramentas"],
-            requests[1].FailureOutputTail);
-        // c1, left1 and left2: a commit judged after the failed repair is not compiled again.
-        Assert.Equal(3, runner.Ran.Count);
-    }
-
-    [Fact]
-    public async Task Errors_that_always_uncover_others_stop_at_the_round_limit_with_the_last_ones()
-    {
-        var (result, requests, _) = await RunTypstAsync(
-            [.. Enumerable.Range(1, 9).Select(n => new TypstRepair(TypstError($"error {n}", $"parts/{n}.typ:1:1"), n == 1 ? "parts/03.typ" : $"parts/{n - 1}.typ"))]);
-
-        Assert.Null(result.Commit);
-        Assert.Equal(3, requests.Count);
-        Assert.Equal(["[typst_error]: parts/3.typ:1:1: error 3"], result.LastOutput);
-        Assert.Empty(_rolledBack);
-    }
-
-    [Fact]
-    public async Task Errors_solved_before_that_come_back_end_the_repair_at_the_commit_that_had_solved_them()
-    {
-        var (result, requests, _) = await RunTypstAsync(new(Part6, "parts/03.typ"), new(Part3, "parts/06.typ"));
-
-        Assert.Null(result.Commit);
-        Assert.Equal(2, requests.Count);
-        Assert.Equal([("left1", null)], _rolledBack);
-        Assert.Contains("parts/06.typ", result.LastOutput[0]);
-    }
-
-    /// <summary>The attempts of one repair went through an error the step never saw: back in the next round, it is no progress.</summary>
-    [Fact]
-    public async Task An_error_solved_inside_one_repair_that_comes_back_in_the_next_is_undone()
-    {
-        var (result, _, _) = await RunTypstAsync(
-            new(Part6, "parts/03.typ") { Past = ["parts/02.typ: unknown variable: x"] },
-            new(TypstError("unknown variable: x", "parts/02.typ:7:1"), "parts/06.typ"));
-
-        Assert.Null(result.Commit);
-        Assert.Equal([("left1", null)], _rolledBack);
-        Assert.Contains("parts/06.typ", result.LastOutput[0]);
-    }
-
     /// <summary>
-    /// The reviewed sequence: the first repair leaves part 3 as it is and breaks part 1, which hides the errors of part 3. Had it become
-    /// the base, a second one that mends part 1 would seem to bring them back.
+    /// Typst reports errors in layers, and a new one may be the repair's own: nothing tells the two apart, so what a failed repair left is
+    /// not kept, and the user reads the errors of the commit that is on the branch.
     /// </summary>
     [Fact]
-    public async Task A_repair_that_hides_the_errors_behind_one_of_its_own_is_undone()
+    public async Task A_failed_repair_that_uncovers_other_typst_errors_is_undone_and_the_failure_tells_those_of_the_commit_that_stayed()
     {
-        var (result, requests, _) = await RunTypstAsync(
-            new(TypstError("unclosed delimiter", "parts/01.typ:3:9"), "parts/01.typ"), new(Part3, "parts/01.typ"));
+        var (result, requests, _) = await RunAsync(commit => Exit(1, commit == "c1" ? Part3 : Part6), stage: Compile,
+            files: ["main.typ", "parts/03.typ", "parts/06.typ"],
+            repaired: new RepairOutcome(false, null, 2, 2, ["[typst_error]: parts/06.typ:42:30: unclosed delimiter"], null, 0, 0, "needs_human"));
 
-        Assert.Null(result.Commit);
-        Assert.Single(requests);
+        var request = Assert.Single(requests);
+        Assert.Equal((CheckStage.TypstParse, null), (request.CheckParse, request.FailedCheck));
         Assert.Equal([("c1", null)], _rolledBack);
-        Assert.Contains("parts/03.typ", result.LastOutput[0]);
-    }
-
-    public static TheoryData<string, string[]> Introduced => new()
-    {
-        // Only one of the two is in a file the repair left alone.
-        { TypstError("unclosed delimiter", "parts/01.typ:3:9") + Part6, ["parts/01.typ", "parts/03.typ"] },
-        // Renamed: the new path is a file the repair wrote.
-        { TypstError("unclosed delimiter", "parts/10.typ:3:9"), ["-parts/01.typ", "parts/10.typ"] },
-        // Deleted or renamed: the error is in the file that still includes it.
-        { TypstError(@"file not found (searched at \\?\C:\verify\0\parts\03.typ)", "main.typ:4:9"), ["-parts/03.typ"] },
-        // The theme fails on what the edited part passes to it.
-        { TypstError("expected length, found string", "theme.typ:8:4") + "    while calling `box` at C:\\verify\\0\\parts\\03.typ:15:2\n", ["parts/03.typ"] },
-        // Not a file of the commit, or no file at all.
-        { TypstError("unknown variable: x", "lib.typ:1:1"), ["parts/03.typ"] },
-        { "error: the document has no pages\n", ["parts/03.typ"] },
-    };
-
-    [Theory]
-    [MemberData(nameof(Introduced))]
-    public async Task An_error_the_repair_may_have_made_is_not_one_it_uncovered(string errors, string[] edited)
-    {
-        var (result, requests, _) = await RunTypstAsync(new TypstRepair(errors, edited));
-
         Assert.Null(result.Commit);
-        Assert.Single(requests);
-        Assert.Equal([("c1", null)], _rolledBack);
-    }
-
-    /// <summary>One attempt uncovered the two errors of part 6 and the next solved one: the repair edited part 6, but not to break it.</summary>
-    [Fact]
-    public async Task An_uncovered_error_stays_so_when_a_later_attempt_edited_its_file()
-    {
-        var (result, _, _) = await RunTypstAsync(
-            new(TypstError("unknown variable: ferramentas", "parts/06.typ:42:48"), "parts/03.typ", "parts/06.typ")
-            {
-                Past = ["parts/06.typ: unclosed delimiter"],
-                Uncovered = ["parts/06.typ: unclosed delimiter", "parts/06.typ: unknown variable: ferramentas"],
-            },
-            new("", "parts/06.typ"));
-
-        Assert.Equal("left2", result.Commit);
-        Assert.Empty(_rolledBack);
-    }
-
-    [Theory]
-    [InlineData("parts/03.typ:19:2")]
-    [InlineData("parts/03.typ:19:2", "parts/06.typ:1:1")]
-    public async Task An_error_that_only_moved_is_not_solved(params string[] places)
-    {
-        var (result, requests, _) = await RunTypstAsync(new TypstRepair(TypstError("expected content, found array", places), "parts/03.typ"));
-
-        Assert.Null(result.Commit);
-        Assert.Single(requests);
-        Assert.Equal([("c1", null)], _rolledBack);
-    }
-
-    /// <summary>A stage that reports everything at once hides nothing: there more findings, even if all new, are a worse commit.</summary>
-    [Fact]
-    public void Only_a_stage_that_stops_at_the_first_errors_has_a_next_layer()
-    {
-        static CheckRun Run(string rule, params string[] messages) =>
-            new(false, false, [new CheckFinished("s", false, 1, false, 0, [.. messages.Select(m => new CheckFinding("blocking", rule, m, "p2.typ"))], [])]);
-        var files = new AttemptFiles(["p1.typ"], ["p1.typ", "p2.typ"]);
-
-        Assert.True(CheckScore.Compare(Run("typst_error", "a"), Run("typst_error", "b", "c"), new HashSet<string>(), files) > 0);
-        Assert.True(CheckScore.Compare(Run("overlap", "a"), Run("motion_frozen", "b", "c"), new HashSet<string>(), files) < 0);
+        Assert.Equal(request.FailureOutputTail, result.LastOutput);
+        Assert.StartsWith("[typst_error]: parts/03.typ:15:2: expected content, found array", Assert.Single(result.LastOutput));
     }
 
     [Fact]

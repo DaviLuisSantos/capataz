@@ -51,13 +51,7 @@ public class CheckPipelineTests : IDisposable
         /// <summary>The paths of every commit.</summary>
         public IReadOnlyList<string> Files { get; init; } = [];
 
-        public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(FilesOf?.Invoke(commit) ?? Files);
-
-        /// <summary>When set, the paths of one commit.</summary>
-        public Func<string, IReadOnlyList<string>>? FilesOf { get; init; }
-
-        /// <summary>When set, the paths added or changed between two commits.</summary>
-        public Func<string, string, IReadOnlyList<string>>? Changed { get; init; }
+        public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(Files);
 
         public string Base { get; init; } = "";
 
@@ -68,8 +62,7 @@ public class CheckPipelineTests : IDisposable
             Task.FromResult(Written?.GetValueOrDefault($"{commit}:{path}") ?? Written?.GetValueOrDefault(path));
 
         public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
-            Changed is not null ? Task.FromResult(Changed(from, to))
-            : Written is null ? throw new InvalidOperationException("no base commit") : Task.FromResult<IReadOnlyList<string>>([.. Written.Keys.Where(k => !k.Contains(':'))]);
+            Written is null ? throw new InvalidOperationException("no base commit") : Task.FromResult<IReadOnlyList<string>>([.. Written.Keys.Where(k => !k.Contains(':'))]);
 
         public Task<CommitText> ReadTextsAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(new CommitText(Base, 0, Documents));
     }

@@ -15,8 +15,7 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// <paramref name="FailedCheck"/> is what the stage said of the branch's tip, for a stage that reports findings: the verify command
 /// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
 /// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
-/// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>), and <paramref name="PastErrors"/>
-/// the errors the earlier repairs went through (<see cref="CheckScore.NextLayer"/>).
+/// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>).
 /// </summary>
 public sealed record RepairRequest(
     string JobId,
@@ -38,18 +37,12 @@ public sealed record RepairRequest(
     string? BaseCommit = null,
     CheckFinished? FailedCheck = null,
     IReadOnlyList<string>? PromoteWarnings = null,
-    string? CheckParse = null,
-    IReadOnlyCollection<string>? PastErrors = null);
+    string? CheckParse = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
 /// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
 /// <param name="OriginalsChanged">A file of the user's folder changed during the repair (<see cref="Git.LinkedOriginals"/>); the cause names it.</param>
-/// <param name="PastErrors">With <paramref name="BestCommit"/>, the errors the attempts solved on the way to it.</param>
-/// <param name="UncoveredErrors">
-/// With <paramref name="BestCommit"/>, the errors that were already in the commit the repair started from, hidden: they appeared in files
-/// no attempt had changed until then.
-/// </param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -62,9 +55,7 @@ public sealed record RepairOutcome(
     string? Reason,
     string? Cause = null,
     bool OriginalsChanged = false,
-    string? BestCommit = null,
-    IReadOnlyCollection<string>? PastErrors = null,
-    IReadOnlyCollection<string>? UncoveredErrors = null);
+    string? BestCommit = null);
 
 public interface IRepairEngine
 {

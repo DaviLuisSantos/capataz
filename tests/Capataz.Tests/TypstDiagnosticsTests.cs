@@ -61,7 +61,7 @@ public class TypstDiagnosticsTests
     public void A_file_that_was_not_found_is_the_same_error_in_every_worktree_and_another_one_in_another_folder()
     {
         // Printed by typst 0.15.1 on Windows, but for the paths.
-        static string Identity(string worktree, string image) => TypstDiagnostics.Identity(Assert.Single(TypstDiagnostics.Parse($"""
+        static string Message(string worktree, string image) => Assert.Single(TypstDiagnostics.Parse($"""
             error: file not found (searched at \\?\{worktree}\parts\{image})
               ┌─ \\?\{worktree}\parts\01.typ:2:7
               │
@@ -71,13 +71,13 @@ public class TypstDiagnosticsTests
               while including `parts/01.typ` at \\?\{worktree}\main.typ:4:1
                 include "parts/01.typ"
 
-            """, ["main.typ", "parts/01.typ"])));
+            """, ["main.typ", "parts/01.typ"])).Message;
 
-        var first = Identity(@"C:\verify (a)\0", @"a\logo (1).png");
+        var first = Message(@"C:\verify (a)\0", @"a\logo (1).png");
 
         Assert.Contains(@"(searched at parts\a\logo (1).png)", first);
         Assert.DoesNotContain("verify", first);
-        Assert.Equal(first, Identity(@"C:\verify (a)\1", @"a\logo (1).png"));
-        Assert.NotEqual(first, Identity(@"C:\verify (a)\0", @"b\logo (1).png"));
+        Assert.Equal(first, Message(@"C:\verify (a)\1", @"a\logo (1).png"));
+        Assert.NotEqual(first, Message(@"C:\verify (a)\0", @"b\logo (1).png"));
     }
 }
