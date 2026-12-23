@@ -35,6 +35,8 @@ public class OutOfCreditTests
     [InlineData("You exceeded your current quota, please check your plan", true)]
     [InlineData("You exceeded your current quota. Quota exceeded for metric: input token count, input tokens per minute limit exceeded", false)]
     [InlineData("exceeded your current quota: RequestsPerMinute limit; insufficient balance", true)]
+    [InlineData("gemini HTTP 402: Your prepayment credits are depleted.", true)]
+    [InlineData("Your credits are depleted (limit: 10 requests per minute)", true)]
     [InlineData("dsh: AUTH_FAILED: bad key", false)]
     [InlineData("dsh: RATE_LIMITED: try again", false)]
     [InlineData(null, false)]

@@ -113,8 +113,10 @@ public sealed class JobRunner
         ContactSheet sheet,
         ArtifactExporter exporter,
         ICommandRunner commands,
+        TimeProvider time,
         CodexAppServerClient? codexThreads = null,
-        Func<string, ILead?>? resolveLead = null)
+        Func<string, ILead?>? resolveLead = null,
+        IReadOnlyList<string>? leadNames = null)
     {
         this.scheduler = scheduler;
         this.kinds = kinds;
@@ -140,7 +142,7 @@ public sealed class JobRunner
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
         planner = new JobPlanner(
             eventLog,
-            new LeadSelector(lead, fallbackLead, resolveLead, policy, budget, health, options),
+            new LeadSelector(lead, fallbackLead, resolveLead, leadNames, policy, budget, health, options),
             preparation,
             new LeadWorkerList(signals, catalog, options, logger),
             new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync),
@@ -151,6 +153,7 @@ public sealed class JobRunner
             kinds,
             options,
             AttachmentsAsync,
+            time,
             logger);
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);
@@ -288,7 +291,7 @@ public sealed class JobRunner
             var plan = resume?.Plan
                 ?? await planner.PlanAsync(jobId, work, context, memoryTask, ct, resume is null ? early : null).ConfigureAwait(false);
             if (plan is null)
-                return; // plan.rejected and job.failed are already written
+                return; // job.failed is already written
 
             if (job.PlanOnly)
             {
@@ -334,7 +337,7 @@ public sealed class JobRunner
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
                 if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit or VoiceMissing))
                     await ender.EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
-                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason))).ConfigureAwait(false);
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason), Detail: result.FailureDetail)).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

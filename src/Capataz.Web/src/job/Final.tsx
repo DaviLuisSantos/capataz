@@ -69,6 +69,9 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   // Server reasons come in English; `next` goes on its own line below.
   const why = serverText(j.reason);
   const whyNext = why.next && <p class="fbox-text">{why.next}</p>;
+  // What stopped it, when the reason above only says that it did.
+  const detail = j.failureDetail && j.failureDetail !== j.reason ? serverText(j.failureDetail).text : '';
+  const whyDetail = detail && <p class="fbox-text">{detail}</p>;
 
   if (!j.isTerminal) {
     return (
@@ -224,6 +227,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     return (
       <Box tone="info" vez={false} label={t('job.final.replannedLabel')} title={t('job.final.replanned')}>
         <p class="fbox-text">{why.text ? why.text.replace(/\.$/, '') + '. ' : ''}{t('job.final.replannedText')}</p>
+        {whyDetail}
         {whyNext}
       </Box>
     );
@@ -241,6 +245,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     return (
       <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label={t('job.final.failureReason')} title={title} meta={`${time} · ${cost}`}>
         {why.text && <p class="fbox-text">{why.text}</p>}
+        {whyDetail}
         {whyNext}
         {j.question && j.answer && (
           <>

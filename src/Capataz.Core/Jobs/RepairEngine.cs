@@ -118,8 +118,11 @@ public sealed class RepairEngine(
                     allowed, force, RouteReasons.Repair, excluded, request.Kind),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed && choice.StopReason is not null)
+            {
+                run.Stops.Add($"rung {rung} stopped: {choice.StopReason}");
                 log?.LogInformation("Repair of {Target} in job {JobId}: rung {Rung} stopped: {Reason}",
                     target, request.JobId, rung, choice.StopReason);
+            }
             return choice;
         }
 
@@ -207,7 +210,7 @@ public sealed class RepairEngine(
             return Succeeded(run, raced);
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause,
-            BestCommit: run.Best is { IsStart: false } best ? best.Commit : null);
+            BestCommit: run.Best is { IsStart: false } best ? best.Commit : null, LastReason: WhyStopped(run));
     }
 
     /// <summary>
@@ -330,6 +333,7 @@ public sealed class RepairEngine(
                     run.Tokens = run.Tokens is null ? r.Tokens : run.Tokens.Add(r.Tokens);
                 run.CostUsd += r.CostUsd;
                 run.Damage ??= r.Damage;
+                run.LastReason = r.LastReason ?? run.LastReason;
                 if (!ReferenceEquals(r.LastOutput, run.LastOutput) && r.LastOutput.Count > 0)
                     run.LastOutput = r.LastOutput;
             }
@@ -359,7 +363,14 @@ public sealed class RepairEngine(
     /// </summary>
     private static RepairOutcome Damaged(RunState run) =>
         new(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, run.Damage,
-            OriginalsChanged: true);
+            OriginalsChanged: true, LastReason: WhyStopped(run));
+
+    private static string? WhyStopped(RunState run)
+    {
+        var why = run.LastReason is { } last ? run.Stops.Prepend(last) : run.Stops;
+        var text = string.Join("; ", why);
+        return text.Length == 0 ? null : text;
+    }
 
     /// <summary>
     /// Runs the fix command on the branch and verifies again; returns the verified commit, or null when there is no
@@ -499,6 +510,7 @@ public sealed class RepairEngine(
         }
 
         var elapsedMs = (long)_clock.GetElapsedTime(startedAt).TotalMilliseconds;
+        run.LastReason = reason;
         await AppendAsync(request, JobEventTypes.RepairFinished,
             new RepairFinished(target, 0, 1, commit is not null, FixCommands.WorkerName, null, null, elapsedMs, reason)).ConfigureAwait(false);
         log?.LogInformation("Fix command `{Command}` on {Target}: {Outcome}", command, target, commit is not null ? "verified" : reason);
@@ -537,6 +549,7 @@ public sealed class RepairEngine(
             run.CostUsd += result.CostUsd ?? 0m;
         if (result.Output.Count > 0)
             run.LastOutput = result.Output;
+        run.LastReason = result.Reason;
 
         await AppendAsync(request, JobEventTypes.RepairFinished,
             new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota, result.Left)).ConfigureAwait(false);
@@ -1152,6 +1165,9 @@ public sealed class RepairEngine(
         public decimal CostUsd;
         public decimal EscalationCostUsd;
         public IReadOnlyList<string> LastOutput = initialOutput;
+        /// <summary>What the last attempt failed with, and why the policy refused a rung.</summary>
+        public string? LastReason;
+        public readonly List<string> Stops = [];
         /// <summary>Model family of the last attempt and the branch's commit when it started.</summary>
         public (string Family, string? Base)? Previous;
         /// <summary>With <see cref="RepairRequest.FailedCheck"/>, the commit on the branch and what the check said of it.</summary>

@@ -1,4 +1,5 @@
 using Capataz.Core.Contracts;
+using System.Globalization;
 using System.Text;
 using Capataz.Core.Api;
 using Capataz.Core.Events;
@@ -39,6 +40,8 @@ public static class McpJobView
         Reason = Cut(job.Reason, MaxReason),
         job.FailureKind,
         FailureCategory = CategoryOf(job),
+        Detail = DetailOf(job),
+        job.Waiting,
         job.EscalatedTo,
         job.Answer,
         job.Warning,
@@ -110,6 +113,8 @@ public static class McpJobView
         Reason = Cut(job.Reason, MaxReason),
         job.FailureKind,
         FailureCategory = CategoryOf(job),
+        Detail = DetailOf(job),
+        job.Waiting,
         job.EscalatedTo,
         WaitingApproval = True(job.WaitingApproval),
         PendingApprovals = job.WaitingApproval ? job.PendingApprovals : null,
@@ -157,6 +162,10 @@ public static class McpJobView
                 + (job.WaitingApproval ? " " + approve : "");
         if (job.WaitingApproval)
             return approve;
+        if (!job.IsTerminal && job.Waiting is { } wait)
+            return $"Waiting for the quota of {wait.Lead}"
+                + (wait.Until is { } until ? $" until {until.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "")
+                + ": the job goes on by itself, you do not need to act. Call capataz_wait_job.";
         if (!job.IsTerminal)
         {
             // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
@@ -212,6 +221,9 @@ public static class McpJobView
         : text.Partial ? "the review approved the text, but did not read all of it (too long, or not text): see cut and unread in textReview."
             : "the review approved the text, but the checks of structure and facts did not all pass, or the files changed afterwards.")
         + ReadText;
+
+    private static string? DetailOf(JobState job) =>
+        job.Status == JobStatus.Failed ? Cut(job.FailureDetail, MaxReason) : null;
 
     private static FailureCategory? CategoryOf(JobState job) =>
         job.FailureCategory ?? job.Subtasks.Select(s => s.FailureCategory).FirstOrDefault(c => c is not null);

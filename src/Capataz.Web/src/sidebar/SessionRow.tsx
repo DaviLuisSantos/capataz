@@ -7,6 +7,7 @@ import { baseName, whenShort, workerShort } from '../fmt';
 import { t as tr } from '../i18n';
 import { REASON_LABEL, SUB_STATE_LABEL } from '../labels';
 import { exportThread } from '../messageDocs';
+import { ProviderMark } from '../ProviderMark';
 import { sessionReason } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
 import { sideOpen } from '../Sidebar';
@@ -79,19 +80,6 @@ function sessionGlyph(last: JobSummary, turn: boolean, running: boolean, reason:
       </svg>
     ),
   };
-}
-
-function WorkerMark({ worker }: { worker: string }) {
-  const n = worker.toLowerCase();
-  const common = {
-    'aria-hidden': true, width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-    'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-  } as const;
-  if (n.includes('claude')) return <svg {...common}><path d="M12 3v18M3 12h18M5.600 5.600l12.800 12.800M18.400 5.600 5.600 18.400" /></svg>;
-  if (n.includes('codex')) return <svg {...common}><path d="M12 2l8.700 5v10L12 22l-8.700-5V7zM12 8l3.500 2v4L12 16l-3.500-2v-4z" /></svg>;
-  if (n.includes('gemini') || n.includes('agy') || n.includes('antigravity')) return <svg {...common}><path d="M12 2c.8 5.500 4.500 9.200 10 10-5.500.8-9.200 4.500-10 10-.8-5.500-4.500-9.200-10-10C7.500 11.200 11.200 7.500 12 2z" /></svg>;
-  if (n.includes('dsh') || n.includes('deepseek')) return <svg {...common}><path d="M12 2v20M17 6.500c-1-1.500-2.700-2-5-2-3 0-5 1.300-5 3.500 0 5 10 2.500 10 7.500 0 2.200-2 3.500-5 3.500-2.300 0-4.200-.7-5.500-2.200" /></svg>;
-  return <svg {...common}><circle cx="12" cy="12" r="7" /></svg>;
 }
 
 const SUB_CLASS: Record<SubtaskStatus, string> = {
@@ -399,7 +387,7 @@ export function SessionRow({ t }: { t: Thread }) {
               <li key={s.id}>
                 <button type="button" class="srow-sub" title={`${s.id} ${s.title}\n${workerShort(s.worker)} · ${text}`}
                   onClick={(e) => open(t.rootId, e.shiftKey || e.ctrlKey || e.metaKey)}>
-                  <span class="srow-sub-worker"><WorkerMark worker={s.worker} /><span class="sr-only">{workerShort(s.worker)}</span></span>
+                  <span class="srow-sub-worker"><ProviderMark worker={s.worker} /><span class="sr-only">{workerShort(s.worker)}</span></span>
                   <span class="srow-sub-title">{s.id} {s.title}</span>
                   <span class={`srow-glyph ${tone}`}>{subGlyph(s.status)}<span class="sr-only">{text}</span></span>
                 </button>

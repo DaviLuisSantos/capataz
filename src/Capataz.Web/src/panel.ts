@@ -33,8 +33,7 @@ export function panelTabs(i: { hasDiff: boolean; hasJob: boolean; hasWorkspace: 
   if (i.hasDiff) tabs.push('diff');
   if (i.hasJob) tabs.push('activity', 'decisions');
   if (i.hasWorkspace) tabs.push('context');
-  // A single subtask is not a team.
-  if (i.subtasks > 1) tabs.push('team');
+  if (i.subtasks > 0) tabs.push('team');
   if (i.hasDoc) tabs.push('doc');
   if (i.hasArtifacts) tabs.push('preview');
   return tabs;

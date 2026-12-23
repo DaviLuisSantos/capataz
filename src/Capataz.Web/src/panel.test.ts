@@ -54,8 +54,8 @@ describe('panelTabs', () => {
       .toEqual(['diff', 'activity', 'decisions', 'context', 'team', 'doc']);
   });
 
-  it('shows the team only with more than one subtask', () => {
-    expect(panelTabs({ ...none, hasJob: true, subtasks: 1 })).toEqual(['activity', 'decisions']);
-    expect(panelTabs({ ...none, hasJob: true, subtasks: 2 })).toContain('team');
+  it('shows the team as soon as there is one subtask', () => {
+    expect(panelTabs({ ...none, hasJob: true, subtasks: 0 })).toEqual(['activity', 'decisions']);
+    expect(panelTabs({ ...none, hasJob: true, subtasks: 1 })).toContain('team');
   });
 });

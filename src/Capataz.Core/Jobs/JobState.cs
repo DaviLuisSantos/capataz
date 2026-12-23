@@ -38,6 +38,9 @@ public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalatio
 
 public sealed record JobRoute(string Target, RouteResolution Route);
 
+/// <summary>The planning waits for the quota of <paramref name="Lead"/>: see <see cref="PlanWaiting"/>.</summary>
+public sealed record PlanWait(string Lead, string Reason, DateTimeOffset? Until);
+
 public sealed record JobState
 {
     public required string Id { get; init; }
@@ -162,7 +165,11 @@ public sealed record JobState
     public string? ReviewSkipped { get; init; }
     public IReadOnlyList<string> LastTestOutput { get; init; } = [];
     public string? FailureKind { get; init; }
+    /// <inheritdoc cref="JobFailed.Detail"/>
+    public string? FailureDetail { get; init; }
     public FailureCategory? FailureCategory { get; init; }
+    /// <summary>Set while the job waits for a lead with quota; null once it asks for a plan again or ends.</summary>
+    public PlanWait? Waiting { get; init; }
     public long DurationMs { get; init; }
     public string? Reason { get; init; }
     public IReadOnlyList<string> CompletedSubtasks { get; init; } = [];
@@ -259,6 +266,8 @@ public static class JobProjection
         }
 
         string? integrationBranch = null, integrationCommit = null, failureKind = null;
+        string? failureDetail = null;
+        PlanWait? waiting = null;
         FailureCategory? failureCategory = null;
         var baseCommit = created.BaseCommit;
         IReadOnlyList<string> lastTestOutput = [];
@@ -313,6 +322,7 @@ public static class JobProjection
             // Read before the filters below: a subtask repair is scoped to its subtask. No continue.
             if (e.Type == JobEventTypes.PlanRequested)
             {
+                waiting = null;
                 AddRoute("lead", e.GetPayload<PlanRequested>().Route);
             }
             else if (e.Type == JobEventTypes.SubtaskScheduled)
@@ -358,6 +368,13 @@ public static class JobProjection
                     foreach (var (id, partial) in before.Subtasks)
                         Update(id, s => s with { Partial = partial });
                 }
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.PlanWaiting)
+            {
+                var wait = e.GetPayload<PlanWaiting>();
+                waiting = new PlanWait(wait.Lead, wait.Reason, wait.Until);
                 continue;
             }
 
@@ -474,6 +491,7 @@ public static class JobProjection
                 terminalCompleted = null;
                 reason = null;
                 failureKind = null;
+                failureDetail = null;
                 planOnly = false;
                 status = JobStatus.Running;
                 continue;
@@ -491,6 +509,7 @@ public static class JobProjection
                 terminalCompleted = null;
                 reason = null;
                 failureKind = null;
+                failureDetail = null;
                 integrationBranch = null;
                 integrationCommit = null;
                 status = plan is null ? JobStatus.Planning : JobStatus.Running;
@@ -617,6 +636,7 @@ public static class JobProjection
             {
                 case JobEventTypes.PlanCreated:
                     var pc = e.GetPayload<PlanCreated>();
+                    waiting = null;
                     plan = pc.Plan;
                     added = pc.AddedDependencies;
                     attempts = pc.Attempts;
@@ -675,6 +695,7 @@ public static class JobProjection
                     status = JobStatus.Failed;
                     reason = jf.Reason;
                     failureKind = jf.FailureKind;
+                    failureDetail = jf.Detail;
                     failureCategory = jf.Category;
                     if (jf.LastTestOutput is not null) lastTestOutput = jf.LastTestOutput;
                     terminalCompleted = jf.CompletedSubtasks;
@@ -695,6 +716,7 @@ public static class JobProjection
         {
             terminal = true;
             terminalAt = e.OccurredAt;
+            waiting = null;
         }
 
         var tokens = ZeroTokens;
@@ -806,6 +828,8 @@ public static class JobProjection
                 ? $"git merge {integrationBranch}" : null,
             LastTestOutput = lastTestOutput,
             FailureKind = failureKind,
+            FailureDetail = failureDetail,
+            Waiting = waiting,
             FailureCategory = failureCategory,
             DurationMs = Math.Max(0, (long)(end - first.OccurredAt).TotalMilliseconds),
             Reason = reason,

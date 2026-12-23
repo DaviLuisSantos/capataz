@@ -23,6 +23,21 @@ const FIXED = new Map<string, ServerText>([
   [voiceless('the Python packages kokoro-onnx and soundfile'), known('common.serverText.voicePackages', 'common.serverText.voiceNext')],
   [voiceless('Python 3 with the packages kokoro-onnx and soundfile'), known('common.serverText.voicePython', 'common.serverText.voiceNext')],
   ['unknown error', known('common.serverText.unknownError')],
+  // The detail of a job that stopped for the user (JobFailed.Detail).
+  ['integration tests failed and could not be repaired',
+    known('job.failure.testsFailed')],
+  ['checks failed and could not be repaired',
+    known('job.failure.checksFailed')],
+  ['the final render failed and could not be repaired',
+    known('job.failure.renderFailed')],
+  ['review findings could not be repaired',
+    known('job.failure.review')],
+  ['text review findings could not be repaired',
+    known('job.failure.textReview')],
+  ['visual review findings could not be repaired',
+    known('job.failure.visualReview')],
+  ['a branch falha nos próprios testes (os testes restaurados pela proteção passaram)',
+    known('job.failure.ownTests')],
   // Why the automatic merge held back (JobAutoMerger): these come without the final period.
   ['nothing was tested', known('common.serverText.merge.nothingTested')],
   ['the text was not verified', known('common.serverText.merge.textUnverified')],
@@ -89,6 +104,10 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
   // JobRequestValidator: a request on a folder without git that did not accept it, or with the setting off.
   [/^'(?<folder>.*)' is not a git repository\. To work on a folder without git, send adoptFolder: true with PlainFolders:Enabled on\.$/,
     'common.serverText.folder.notRepo'],
+  // Details of a job that stopped for the user (IntegrationMerger, IntegrationVerifier, lead selection).
+  [/^merge of (?<branch>\S+) conflicted and could not be repaired$/, 'job.failure.mergeConflict'],
+  [/^o reparo desfez a mudança do worker em (?<files>.*)$/s, 'job.failure.undone'],
+  [/^no lead with quota left: (?<error>.*)$/s, 'job.failure.noQuota'],
   // ConfigSchema.
   [/^Valor inválido; opções: (?<options>.*)\.$/s, 'common.serverText.config.invalidChoice'],
 ];

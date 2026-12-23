@@ -18,6 +18,8 @@
   "cli-events.event.jobCreated":"job created (base {base})",
   "cli-events.event.planRequested": "lead: planning (attempt {attempt})",
   "cli-events.event.planRejected": "plan rejected: {reason}",
+  "cli-events.event.planWaiting": "waiting for {lead}'s quota until {until}",
+  "cli-events.event.planWaitingUnknown": "waiting for {lead}'s quota to come back",
   "cli-events.event.planEarlyDispatched": "started {id} early, {ms} ms into the plan",
   "cli-events.event.planEarlyDiscarded": "discarded early subtask {id} ({reason})",
   "cli-events.event.planReplan": "lead ran out of turns (attempt {attempt}); asking for the plan without more exploration",

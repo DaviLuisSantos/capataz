@@ -15,7 +15,8 @@ namespace Capataz.Core.Jobs;
 internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
     LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IKindRegistry kinds,
-    IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments, ILogger logger)
+    IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments,
+    TimeProvider time, ILogger logger)
 {
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
@@ -23,7 +24,7 @@ internal sealed class JobPlanner(
     /// <summary>How many of the paths a request cites are looked up in the base commit.</summary>
     private const int MaxCitedFiles = 50;
 
-    /// <summary>Returns the validated plan, or null after writing plan.rejected and job.failed.</summary>
+    /// <summary>Returns the validated plan, or null after writing job.failed (after plan.rejected when no plan was valid).</summary>
     /// <param name="early">
     /// Receives the subtasks started while the plan was streamed and kept by the final plan (see
     /// <see cref="LeadOptions.StreamPlan"/>); null = the plan is not streamed.
@@ -128,12 +129,22 @@ internal sealed class JobPlanner(
         var outOfTurns = false;
         var maxAttempts = JobRunner.MaxPlanAttempts;
         // Leads out for this job: each one that failed on its provider hands the plan to the next that has not.
-        var failedLeads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failedLeads = new Dictionary<string, LeadFailure>(StringComparer.OrdinalIgnoreCase);
         // Leads whose plan was invalid while another one was left to try.
         var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // When the job first waited for quota: the ceiling counts from here, over every wait of the job.
+        DateTimeOffset? waitingSince = null;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var (chosen, planModel, choice) = await selector.ChooseAsync(jobId, job, attempt, failedLeads, rejected, ct).ConfigureAwait(false);
+            var (chosen, planModel, choice, leadsOut) = await selector.ChooseAsync(jobId, job, attempt, failedLeads, rejected, ct).ConfigureAwait(false);
+            if (leadsOut is not null)
+            {
+                waitingSince ??= time.GetUtcNow();
+                if (!await WaitForQuotaAsync(jobId, job, leadsOut, failedLeads, waitingSince.Value, ct).ConfigureAwait(false))
+                    return null;
+                attempt--; // the wait is not an attempt
+                continue;
+            }
             if (chosen is not { } active)
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
@@ -188,6 +199,42 @@ internal sealed class JobPlanner(
 
         await RejectPlanAsync(jobId, previousError ?? "no valid plan", attempts).ConfigureAwait(false);
         return null;
+    }
+
+    /// <summary>
+    /// Holds the job until a lead can be asked for the plan. False after writing job.failed: the wait reached
+    /// <see cref="AdmissionOptions.MaxWaitHours"/> (0 = no ceiling), or nothing tells when a lead comes back.
+    /// </summary>
+    private async Task<bool> WaitForQuotaAsync(
+        string jobId, JobCreated job, LeadsOut leadsOut, Dictionary<string, LeadFailure> failedLeads, DateTimeOffset since,
+        CancellationToken ct)
+    {
+        var told = false;
+        for (LeadsOut? current = leadsOut; current is not null;
+            current = await selector.StillOutAsync(job, failedLeads, ct).ConfigureAwait(false))
+        {
+            var settings = options.Value.Admission;
+            var now = time.GetUtcNow();
+            var left = settings.MaxWaitHours > 0 ? since + TimeSpan.FromHours(settings.MaxWaitHours) - now : TimeSpan.MaxValue;
+            if (!current.ComesBack || left <= TimeSpan.Zero)
+            {
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
+                    new JobFailed($"no lead with quota left: {current.Reason}", [], null, null, FailureCategory.Quota)).ConfigureAwait(false);
+                return false;
+            }
+            if (!told)
+            {
+                told = true;
+                await eventLog.AppendAsync(jobId, JobEventTypes.PlanWaiting,
+                    new PlanWaiting(current.Lead, current.Reason, current.Until)).ConfigureAwait(false);
+            }
+
+            var delay = TimeSpan.FromSeconds(Math.Max(1, settings.PollSeconds));
+            if (current.Until - now < delay)
+                delay = TimeSpan.FromSeconds(Math.Max(1, (current.Until.Value - now).TotalSeconds));
+            await Task.Delay(delay < left ? delay : left, time, ct).ConfigureAwait(false);
+        }
+        return true;
     }
 
     private async Task RejectPlanAsync(string jobId, string reason, IReadOnlyList<LeadUsage> attempts)

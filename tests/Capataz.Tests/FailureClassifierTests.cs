@@ -53,6 +53,38 @@ public sealed class FailureClassifierTests
         Assert.Equal(expected, FailureClassifier.Classify(reason).Class);
 
     [Theory]
+    [InlineData("Lead failed (exit 1): You've hit your 5-hour limit · resets 11:10pm (America/Sao_Paulo)", FailureClass.QuotaExhausted)]
+    [InlineData("Lead failed (exit 1): You've hit your 5-hour limit · resets 3am (America/Sao_Paulo)", FailureClass.QuotaExhausted)]
+    [InlineData("You've hit your weekly limit", FailureClass.QuotaExhausted)]
+    [InlineData("gemini HTTP 402: Your prepayment credits are depleted. Please go to AI Studio at https://aistudio.google.com/projects to manage your project and billing.", FailureClass.QuotaExhausted)]
+    [InlineData("gemini HTTP 429: Your credits are depleted.", FailureClass.QuotaExhausted)]
+    [InlineData("HTTP 402: not enough credit on this account", FailureClass.QuotaExhausted)]
+    [InlineData("opencode: UnknownError: Unexpected server error. Check server logs for details.", FailureClass.TransientInfra)]
+    [InlineData("Lead failed (exit 1): something unexpected", FailureClass.TransientInfra)]
+    [InlineData("Lead failed (exit 1): HTTP 401 Unauthorized", FailureClass.ProviderAuthOrBilling)]
+    [InlineData("build failed: error CS0402: invalid constraint, 429 warnings", FailureClass.UserCodeFailure)]
+    public void Classifies_the_messages_of_real_runs(string reason, FailureClass expected) =>
+        Assert.Equal(expected, FailureClassifier.Classify(reason).Class);
+
+    [Theory]
+    [InlineData("resets 11:10pm (America/Sao_Paulo)", 23, 10)]
+    [InlineData("resets 3am (America/Sao_Paulo)", 3, 0)]
+    [InlineData("resets 11:10pm", 23, 10)]
+    public void Reads_the_clock_time_of_a_reset_as_its_next_occurrence(string reset, int hour, int minute)
+    {
+        // The same resolution as the code: with invariant globalization Windows falls back to the local zone.
+        var zone = reset.Contains('(') && TimeZoneInfo.TryFindSystemTimeZoneById("America/Sao_Paulo", out var found)
+            ? found : TimeZoneInfo.Local;
+        var now = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+
+        var wait = FailureClassifier.ParseRetryAfter($"Lead failed (exit 1): You've hit your 5-hour limit · {reset}", now);
+
+        Assert.InRange(wait!.Value, TimeSpan.FromMinutes(1), TimeSpan.FromDays(1));
+        var at = TimeZoneInfo.ConvertTime(now + wait.Value, zone);
+        Assert.Equal((hour, minute), (at.Hour, at.Minute));
+    }
+
+    [Theory]
     [InlineData("Login expired")]
     [InlineData("Please login to continue")]
     [InlineData("Not signed in. Please log in")]

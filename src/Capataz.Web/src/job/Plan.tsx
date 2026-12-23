@@ -1,4 +1,4 @@
-import { providerModelLabel, modelEffortLabel, routeFor, unique, usd4, workerShort } from '../fmt';
+import { providerModelLabel, modelEffortLabel, routeFor, unique, usd4, whenAhead, workerShort } from '../fmt';
 import { jobData, planWorkers, setPlanWorker, workers } from '../store';
 import { t, tn } from '../i18n';
 import type { JobState } from '../types';
@@ -10,6 +10,12 @@ export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; on
   if (!j.plan) {
     if (j.status === 'failed') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.failed')} line={j.reason} tone="bad" />;
     if (j.status === 'cancelled') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.cancelled')} tone="muted" />;
+    if (j.waiting) {
+      const { lead, until } = j.waiting;
+      return <SimpleCard title={t('job.plan.title')} text={t('job.plan.waiting')} tone="warn"
+        line={until ? t('job.plan.waitingUntil', { worker: workerShort(lead), when: whenAhead(until) })
+          : t('job.plan.waitingFor', { worker: workerShort(lead) })} />;
+    }
     const rejected = (jobData.value[j.id]?.events ?? []).some((e) => e.type === 'plan.rejected');
     return <SimpleCard title={t('job.plan.title')} text={t('job.plan.planning')} tone="run"
       line={rejected ? t('job.plan.rejected') : t('job.plan.reading')} />;

@@ -3,6 +3,7 @@ import { canContinue } from './derive';
 import { describe, expect, it } from 'vitest';
 import { attentionOf, describeEvent, pipeline, reasonShort, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
+import { whenAhead } from './fmt';
 import { FINALS } from './test/fixtures';
 import type { AttentionKind } from './types';
 
@@ -163,6 +164,15 @@ describe('describeEvent: memory', () => {
     expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
     expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });
+});
+
+it('writes a line for a plan waiting for quota', () => {
+  const until = '2026-12-20T15:00:00Z';
+  const line = describeEvent({
+    id: 1, type: 'plan.waiting', at: '2026-12-20T12:00:00Z', subtaskId: null,
+    payload: { lead: 'claude', reason: 'usage limit reached', until },
+  });
+  expect(line).toMatchObject({ tone: 'warn', text: `esperando a cota de Claude, renova ${whenAhead(until)}: usage limit reached` });
 });
 
 it('translates a reason of the server before cutting it', () => {

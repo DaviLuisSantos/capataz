@@ -469,7 +469,7 @@ export async function loadExtra(id: string): Promise<void> {
 
 // ---------------------------------------------------------------- per-job live data (state + SSE)
 const TYPES = [
-  'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'subtask.scheduled', 'subtask.skipped',
+  'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'plan.waiting', 'subtask.scheduled', 'subtask.skipped',
   'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.automerge', 'job.verify.started', 'job.verify.finished',
   'critic.started', 'critic.finished',
   'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',

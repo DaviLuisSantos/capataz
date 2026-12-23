@@ -1,5 +1,6 @@
+import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
 import { mergeText, parseDiff } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
@@ -22,6 +23,14 @@ import { FinalCard } from './job/Final';
 import { InlineDiff } from './job/InlineDiff';
 import { MessageActions } from './job/MessageActions';
 import { Thread, threadVisible } from './job/Thread';
+
+/** The agent whose activity someone asked to see from outside the thread. Each request is a new object. */
+const agentRequest = signal<{ jobId: string; agent: string } | null>(null);
+
+/** Opens the activity of a request at an agent: a subtask id, `lead`, `tests` or `critic`. */
+export function showAgent(jobId: string, agent: string): void {
+  agentRequest.value = { jobId, agent };
+}
 
 interface JobBlockProps {
   sum: JobSummary;
@@ -95,6 +104,24 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
     setSelectedSub(id);
     if (id) setActivityOpen(true);
   };
+
+  // Each request is answered once: the one already there when the block mounts was for another moment.
+  const request = agentRequest.value;
+  const answered = useRef(request);
+  useEffect(() => {
+    if (!request || request === answered.current) return;
+    answered.current = request;
+    if (request.jobId !== sum.id) return;
+    const { agent } = request;
+    // Without actions of its own (the tests, the critic, a lead that only wrote), the agent is in the whole activity.
+    selectSub(j?.subtasks.some((s) => s.id === agent) || d?.calls[agent]?.length ? agent : null);
+    setActivityOpen(true);
+    setDetailsOpen(true);
+    requestAnimationFrame(() => {
+      const block = document.getElementById(`job-${sum.id}`);
+      (block?.querySelector('.activity-wrap') ?? block)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, [request]);
 
   const delivered = (job: JobState) => job.status === 'completed' && !!job.integrationBranch && !job.question && !job.noChanges
     && !isDiscarded(job.id);

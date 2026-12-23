@@ -323,6 +323,10 @@ export interface JobState extends JobSummary {
   pendingApprovals?: ApprovalRequested[];
   pendingQuestions?: WorkerQuestionAsked[];
   integrationWarning?: string | null;
+  /** What the failure said beyond its reason. */
+  failureDetail?: string | null;
+  /** The planning waits for the quota of a lead. */
+  waiting?: { lead: string; reason: string; until?: string | null } | null;
 }
 
 export interface ProjectGroup {

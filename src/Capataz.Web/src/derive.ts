@@ -1,4 +1,4 @@
-import { clip, dur, stepLimited, workerShort } from './fmt';
+import { clip, dur, stepLimited, whenAhead, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import { renamedNotice, serverLine, serverText } from './serverText';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
@@ -337,6 +337,9 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'plan.requested': return mk(t('session.tag.plan'), 'run', t('session.event.planRequested', { attempt: p.attempt ?? 1 }));
     case 'plan.created': return mk(t('session.tag.plan'), 'ok', `${tn('session.event.subtasks', p.plan?.subtasks?.length ?? 0)}${p.plan?.summary ? ' · ' + clip(p.plan.summary, 90) : ''}`);
     case 'plan.rejected': return mk(t('session.tag.plan'), 'bad', t('session.event.planRejected', { why: clip(p.reason, 120) }));
+    case 'plan.waiting': return mk(t('session.tag.plan'), 'warn', t(p.until ? 'session.event.planWaitingUntil' : 'session.event.planWaiting', {
+      worker: workerShort(p.lead), when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
+    }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
     case 'subtask.scheduled': return mk(t('session.tag.queue'), 'info', t('session.event.scheduled', { sub, worker: workerShort(p.worker) }).trim());
     case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());

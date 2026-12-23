@@ -37,6 +37,10 @@ internal sealed class LeadRegistry(
         ["openrouter"] = _ => new OpenRouterLead(openRouter, options),
     };
 
+    /// <summary>The names <see cref="Get"/> knows: the built-in leads, then the ACP agents; a disabled one still gives no lead.</summary>
+    public IReadOnlyList<string> Names =>
+        [.. _factories.Keys, "gemini", .. workers.Names.Where(name => workers.Find(name) is AcpWorker)];
+
     /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini", "openrouter", or an ACP/Antigravity profile); null for an unknown or disabled one.</summary>
     public ILead? Get(string? provider) => _leads.GetOrAdd(provider?.Trim() ?? "", Create);
 

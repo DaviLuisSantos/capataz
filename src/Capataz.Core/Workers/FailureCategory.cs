@@ -53,7 +53,8 @@ public static partial class FailureCategoryClassifier
 
     private static readonly string[] CreditsPatterns =
     [
-        "prepayment credits are depleted",
+        "credits are depleted",
+        "prepayment credits",
         "your prepay",
         "credit balance is too low",
         "insufficient credits",
@@ -146,7 +147,8 @@ public static partial class FailureCategoryClassifier
         }
 
         // Quota patterns
-        if (QuotaPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase)))
+        if (QuotaPatterns.Any(p => lower.Contains(p, StringComparison.OrdinalIgnoreCase))
+            || FailureClassifier.SaysHitLimit(reason))
             return FailureCategory.Quota;
 
         // HTTP 429 without credit language -> quota

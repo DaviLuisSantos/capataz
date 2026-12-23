@@ -97,6 +97,10 @@ public sealed class EventRenderer(TextWriter output)
                 return DescribePlan(p);
             case JobEventTypes.PlanRejected:
                 return Event("planRejected", ("reason", Str(p, "reason")));
+            case JobEventTypes.PlanWaiting:
+                return Until(p) is { } until
+                    ? Event("planWaiting", ("lead", Str(p, "lead")), ("until", until))
+                    : Event("planWaitingUnknown", ("lead", Str(p, "lead")));
             case JobEventTypes.PlanEarlyDispatched:
                 return Event("planEarlyDispatched",
                     ("id", p.ValueKind == JsonValueKind.Object && p.TryGetProperty("subtask", out var early) ? Str(early, "id") : ""),
@@ -296,7 +300,8 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobCompleted:
                 return Event(Bool(p, "planOnly") ? "planReady" : "jobCompleted");
             case JobEventTypes.JobFailed:
-                return Event("jobFailed", ("reason", Reason(Str(p, "reason"))));
+                return Event("jobFailed", ("reason", Reason(Str(p, "reason"))))
+                    + (Str(p, "detail") is { Length: > 0 } detail ? $" - {Reason(detail).ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobCancelled:
                 return Event("jobCancelled", ("reason", Str(p, "reason")));
             default:
@@ -403,6 +408,15 @@ public sealed class EventRenderer(TextWriter output)
     {
         text = text.ReplaceLineEndings(" ");
         return text.Length <= 160 ? text : text[..157] + "...";
+    }
+
+    /// <summary>When the quota comes back, in local time, with the date when it is not today; null when unknown.</summary>
+    private static string? Until(JsonElement p)
+    {
+        if (!p.TryGetProperty("until", out var v) || v.ValueKind != JsonValueKind.String || !v.TryGetDateTimeOffset(out var until))
+            return null;
+        var local = until.ToLocalTime();
+        return local.ToString(local.Date == DateTimeOffset.Now.Date ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture);
     }
 
     private static string Short(string sha) => sha.Length > 10 ? sha[..10] : sha;

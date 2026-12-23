@@ -328,6 +328,21 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task An_exhausted_repair_keeps_the_workers_reason_in_the_failure_detail()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, Silent);
+        h.Repair.Handler = _ => FakeRepairEngine.Failure() with { LastReason = "verification failed (exit 1)", LastOutput = ["boom"] };
+        var (jobId, job) = await h.CreateJobAsync(repo);
+
+        var result = await h.Scheduler.RunAsync(jobId, P(S("A", "fake-silent")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.Equal("subtask A failed: needs_human", result.FailureReason);
+        Assert.Contains("without changing any file", result.FailureDetail);
+        Assert.EndsWith("repair: verification failed (exit 1)\nboom", result.FailureDetail);
+    }
+
+    [Fact]
     public async Task Worker_that_cannot_run_is_not_repaired()
     {
         using var repo = await TempGitRepo.CreateAsync();

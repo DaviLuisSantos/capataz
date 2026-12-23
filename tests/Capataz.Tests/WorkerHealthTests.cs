@@ -113,6 +113,21 @@ public class WorkerHealthTests
     }
 
     [Fact]
+    public void AClockResetInTheReasonOpensTheCircuitUntilThatTimeByTheTrackersClock()
+    {
+        var clock = Clock();
+        var tracker = Build.WorkerHealthTracker(Settings(), clock);
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById("America/Sao_Paulo", out var found) ? found : TimeZoneInfo.Local;
+
+        tracker.RecordFailure("dsh", "Lead failed (exit 1): You've hit your 5-hour limit · resets 11:10pm (America/Sao_Paulo)");
+
+        var until = tracker.GetStatus("dsh").CircuitOpenUntil!.Value;
+        Assert.InRange(until - clock.Now, TimeSpan.FromMinutes(1), TimeSpan.FromDays(1));
+        var at = TimeZoneInfo.ConvertTime(until, zone);
+        Assert.Equal((23, 10), (at.Hour, at.Minute));
+    }
+
+    [Fact]
     public void AProbeThatNeverReportsBackExpires()
     {
         var clock = Clock();

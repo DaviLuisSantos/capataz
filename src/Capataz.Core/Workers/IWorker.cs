@@ -167,12 +167,13 @@ public static class WorkerFailures
     }
 
     private static readonly Regex OutOfCreditPattern = new(
-        @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit",
+        @"insufficient[ _-]?(balance|quota|credits?|funds)|credit balance is too low|exceeded your current quota|billing hard limit"
+        + @"|credits are depleted|prepayment credits",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Text that says the balance itself is empty, even next to a per-minute limit.</summary>
     private static readonly Regex EmptyBalancePattern = new(
-        @"insufficient[ _-]?(balance|credits?)|credit balance is too low",
+        @"insufficient[ _-]?(balance|credits?)|credit balance is too low|credits are depleted|prepayment credits",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>A per-minute or per-second limit, as in "input tokens per minute" or "RequestsPerMinute".</summary>

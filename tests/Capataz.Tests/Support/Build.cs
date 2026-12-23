@@ -230,7 +230,9 @@ internal static class Build
         IKindRegistry? kinds = null,
         ContactSheet? sheet = null,
         ArtifactExporter? exporter = null,
-        ICommandRunner? commands = null) =>
+        ICommandRunner? commands = null,
+        IReadOnlyList<string>? leadNames = null,
+        TimeProvider? time = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -275,7 +277,9 @@ internal static class Build
             kinds: kinds ?? new KindRegistry(),
             sheet: sheet ?? ContactSheet(options),
             exporter: exporter ?? ArtifactExporter(paths, store, options),
-            commands: commands ?? new ProcessCommandRunner());
+            commands: commands ?? new ProcessCommandRunner(),
+            time: time ?? TimeProvider.System,
+            leadNames: leadNames);
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

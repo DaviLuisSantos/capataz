@@ -43,7 +43,8 @@ export function SidePanel({ k, thread, workspaceId }: Props) {
     hasDiff: !!lastDelivered(thread),
     hasJob: !!thread?.jobs.length,
     hasWorkspace: !!workspaceId || !!sessionFolder(k),
-    subtasks: job ? Math.max(job.subtasks.length, job.plan?.subtasks.length ?? 0) : 0,
+    // A question or a chat runs as one subtask too, but it has no team.
+    subtasks: job && !job.question && !job.chat ? Math.max(job.subtasks.length, job.plan?.subtasks.length ?? 0) : 0,
     hasDoc: !!docs.value[k],
     hasArtifacts: !!(jobId && artifacts.value[jobId]?.length),
   });

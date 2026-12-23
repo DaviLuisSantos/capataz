@@ -4,6 +4,7 @@ import { usage, workers } from './store';
 import { whenAhead, whenLong, workerShort } from './fmt';
 import { locale, t, tn } from './i18n';
 import { hasReading, iconPrefs, iconStates, looseWorkers, type IconState } from './usageIcons';
+import { ProviderMark } from './ProviderMark';
 import { deltaShort, deltaText, normalDelta, normalMark } from './quotaHistory';
 import type { UsageAmount, UsageEntry, UsageWindow, WorkerInfo } from './types';
 
@@ -106,35 +107,6 @@ function statsQuotas(): Quota[] {
   return [...states.map((s) => ({ ...cardOf(s), forced: false })), ...looseCard(entries, now)];
 }
 
-function MarkIcon({ mark, short }: { mark: Mark; short: string }) {
-  const common = { x: 14, y: 14, width: 16, height: 16, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
-  const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': '2.200', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
-  switch (mark) {
-    case 'gemini':
-      return <svg {...common}><path fill="currentColor" d="M12 1c.8 6 5 10.2 11 11-6 .8-10.2 5-11 11-.8-6-5-10.2-11-11C7 11.200 11.200 7 12 1Z" /></svg>;
-    case 'money':
-      return <svg {...common} {...line}><path d="M12 2v20M17 6.500c-1-1.500-2.700-2-5-2-3 0-5 1.300-5 3.500 0 5 10 2.500 10 7.500 0 2.200-2 3.500-5 3.500-2.300 0-4.200-.7-5.500-2.200" /></svg>;
-    case 'codex':
-      return <svg {...common} {...line}><path d="M12 2l8.700 5v10L12 22l-8.700-5V7Z M12 7.500l4 2.250v4.500l-4 2.250-4-2.250v-4.500Z" /></svg>;
-    case 'openrouter':
-      return <svg {...common} {...line}><path d="M2 12h4c4 0 5-6 10-6h5M6 12c4 0 5 6 10 6h5M18 3l3 3-3 3M18 15l3 3-3 3" /></svg>;
-    case 'deepseek':
-      // A whale's fluke.
-      return <svg {...common} {...line}><path d="M12 22v-9M12 13C6 14 2.500 10 2.500 4c6 0 9.500 3 9.500 9ZM12 13c6 1 9.500-3 9.500-9-6 0-9.500 3-9.500 9Z" /></svg>;
-    case 'letter':
-      return (
-        <svg {...common}>
-          <text x="12" y="12.500" text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="700" fill="currentColor">
-            {(Array.from(short.trim())[0] ?? '?').toLocaleUpperCase(locale())}
-          </text>
-        </svg>
-      );
-    default:
-      // Claude, and the Claude/GPT group of Antigravity in another colour.
-      return <svg {...common} {...line} stroke-width="2.400"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" /></svg>;
-  }
-}
-
 function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
   const rings = ringsOf(q);
   // Compact has room for one arc only: the window that blocks first. Without a window, only the track is drawn.
@@ -159,7 +131,7 @@ function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
       })}
       {compact && q.paused
         ? <path class="ring-pause" d="M18 15v14M26 15v14" />
-        : <MarkIcon mark={q.mark} short={q.short} />}
+        : <ProviderMark mark={q.mark} letter={q.short} size={16} x={14} y={14} />}
     </svg>
   );
 }

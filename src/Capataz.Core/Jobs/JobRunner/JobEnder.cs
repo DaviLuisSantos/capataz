@@ -50,7 +50,7 @@ internal sealed class JobEnder(
     {
         logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
         await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
-        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(cause ?? JobRunner.NeedsHuman, completed, JobRunner.NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(cause ?? detail))).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(cause ?? JobRunner.NeedsHuman, completed, JobRunner.NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(cause ?? detail), Detail: detail)).ConfigureAwait(false);
     }
 
     /// <summary>

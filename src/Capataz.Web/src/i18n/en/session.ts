@@ -597,6 +597,8 @@ export default {
   'session.event.planReady': 'plan ready',
   'session.event.completed': 'completed',
   'session.event.cancelled': 'cancelled',
+  'session.event.planWaiting': "waiting for {worker}'s quota: {why}",
+  'session.event.planWaitingUntil': "waiting for {worker}'s quota, renews {when}: {why}",
 
   'session.sessions.groupTurn': 'Your turn',
   'session.sessions.groupRunning': 'Running',

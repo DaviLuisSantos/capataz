@@ -595,6 +595,8 @@ export default {
   'session.event.planReady': 'plano pronto',
   'session.event.completed': 'concluído',
   'session.event.cancelled': 'cancelado',
+  'session.event.planWaiting': 'esperando a cota de {worker}: {why}',
+  'session.event.planWaitingUntil': 'esperando a cota de {worker}, renova {when}: {why}',
 
   'session.sessions.groupTurn': 'Sua vez',
   'session.sessions.groupRunning': 'Rodando',

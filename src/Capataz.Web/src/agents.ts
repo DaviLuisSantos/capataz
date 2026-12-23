@@ -1,0 +1,345 @@
+// Who works on a request, one row per agent in the order of the flow: the lead, the subtasks, the tests and the critic.
+import { callText } from './activity';
+import { testInfo } from './derive';
+import { modelEffortLabel, routeFor, routeReasonLabel, whenAhead, workerShort } from './fmt';
+import { t } from './i18n';
+import { serverLine } from './serverText';
+import { layout, teamItems, type TeamItem } from './panel/teamGraph';
+import type { JobEvent, JobState, RouteResolution, SubtaskStatus, ToolCall } from './types';
+
+export type AgentRole = 'lead' | 'worker' | 'tests' | 'critic';
+export type AgentState = 'waiting' | 'running' | 'verifying' | 'done' | 'failed' | 'skipped' | 'swapped';
+
+export interface AgentWho {
+  provider: string;
+  model: string | null;
+}
+
+export interface AgentSwap {
+  from: AgentWho;
+  to: AgentWho;
+  reason: string;
+}
+
+export interface AgentRow {
+  /** The subtask id, or the role for the agents that are not subtasks. */
+  id: string;
+  role: AgentRole;
+  title: string;
+  /** Null when no model does the work, as in the tests. */
+  provider: string | null;
+  model: string | null;
+  /** `swapped` stands for waiting or running after a change of model; `active` tells the two apart. */
+  state: AgentState;
+  active: boolean;
+  /** It stands still until the user answers or approves. */
+  needsYou: boolean;
+  /** What it is doing now, or what it waits for; empty when there is nothing to say. */
+  action: string;
+  startedAt: string | null;
+  durationMs: number | null;
+  dependsOn: string[];
+  swap: AgentSwap | null;
+  /** Why it stands still, in the words of the provider; only said in its details. */
+  detail?: string;
+}
+
+export const STATE_LABEL: Record<AgentState, string> = {
+  waiting: t('shell.agentMap.state.waiting'),
+  running: t('shell.agentMap.state.running'),
+  verifying: t('shell.agentMap.state.verifying'),
+  done: t('shell.agentMap.state.done'),
+  failed: t('shell.agentMap.state.failed'),
+  skipped: t('shell.agentMap.state.skipped'),
+  swapped: t('shell.agentMap.state.swapped'),
+};
+
+const SWAP_REASONS = new Set([
+  'quota', 'quota_swap', 'budget_swap', 'worker_fallback', 'lead_fallback', 'escalation_model', 'cross_model_repair',
+]);
+
+const SUB_STATE: Record<SubtaskStatus | 'planned', AgentState> = {
+  planned: 'waiting',
+  pending: 'waiting',
+  queued: 'waiting',
+  running: 'running',
+  verifying: 'verifying',
+  succeeded: 'done',
+  failed: 'failed',
+  skipped: 'skipped',
+  cancelled: 'skipped',
+};
+
+/** Nothing else will run. A plan waiting for its approval has ended too, but its work is still ahead. */
+const over = (job: JobState) => job.isTerminal && job.status !== 'planned';
+
+const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+
+/** The provider changed, or the model did and both are known. */
+const differs = (a: AgentWho, b: AgentWho) =>
+  !same(a.provider, b.provider) || (!!a.model && !!b.model && !same(a.model, b.model));
+
+const lastEvent = (events: JobEvent[], type: string, subtaskId?: string): JobEvent | null => {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].type === type && (subtaskId === undefined || events[i].subtaskId === subtaskId)) return events[i];
+  }
+  return null;
+};
+
+/** Milliseconds between two moments, or null when either is unknown. */
+function between(from: string | null | undefined, to: string | number | null | undefined): number | null {
+  if (!from || to == null) return null;
+  const ms = (typeof to === 'number' ? to : Date.parse(to)) - Date.parse(from);
+  return Number.isNaN(ms) ? null : Math.max(0, ms);
+}
+
+/** The action in progress. Workers like opencode only tell an action once it ended, so the latest one stands for it. */
+function currentAction(calls: ToolCall[] | undefined): string {
+  if (!calls?.length) return '';
+  for (let i = calls.length - 1; i >= 0; i--) if (calls[i].state === 'running') return callText(calls[i]);
+  return callText(calls[calls.length - 1]);
+}
+
+/**
+ * The change of model behind the current route, or null. A fallback records the reserve as its own plan, so when the route
+ * does not say who was there before, the route or the start before it does.
+ */
+function swapOf(routes: RouteResolution[], first: string | null): AgentSwap | null {
+  const current = routes[routes.length - 1];
+  for (let i = routes.length - 1; i >= 0; i--) {
+    const r = routes[i];
+    if (!SWAP_REASONS.has(r.reason)) continue;
+    // It went back to someone else since: that change is history.
+    if (!same(r.worker, current.worker)) return null;
+    const to: AgentWho = { provider: r.worker, model: r.model ?? null };
+    const before: AgentWho[] = [
+      { provider: r.plannedWorker, model: r.plannedModel ?? null },
+      ...routes.slice(0, i).reverse().map((x) => ({ provider: x.worker, model: x.model ?? null })),
+      { provider: first ?? '', model: null },
+    ];
+    const from = before.find((x) => x.provider && differs(x, to));
+    if (from) return { from, to, reason: r.reason };
+  }
+  return null;
+}
+
+/** The start of the repair still going on for this target ("integration" or "subtask:T1"). */
+function openRepair(job: JobState, events: JobEvent[], target: string): JobEvent | null {
+  if (job.isTerminal) return null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if ((e.type === 'repair.started' || e.type === 'repair.finished') && e.payload.target === target)
+      return e.type === 'repair.started' ? e : null;
+  }
+  return null;
+}
+
+const swapped = (state: AgentState, swap: AgentSwap | null): AgentState =>
+  swap && (state === 'waiting' || state === 'running') ? 'swapped' : state;
+
+function leadRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow | null {
+  const requested = lastEvent(events, 'plan.requested');
+  const route = routeFor(job.routes, 'lead');
+  const provider = job.waiting?.lead ?? route?.worker ?? requested?.payload.lead ?? job.planAttempts[job.planAttempts.length - 1]?.provider ?? null;
+  // A direct request, or a plan that came with it, has no lead.
+  if (!provider && !requested && (job.skipPlan || job.plan)) return null;
+
+  const state: AgentState = job.plan || (job.skipPlan && job.subtasks.length > 0) ? 'done'
+    : job.isTerminal ? (job.status === 'cancelled' ? 'skipped' : 'failed')
+      : job.waiting || !requested ? 'waiting'
+        : 'running';
+  const routes = (job.routes ?? []).filter((r) => r.target === 'lead').map((r) => r.route);
+  const swap = !job.waiting && routes.length > 0 ? swapOf(routes, null) : null;
+  const startedAt = requested?.at ?? null;
+  const wait = state === 'waiting' ? job.waiting : null;
+  const needsYou = job.status === 'planned';
+  return {
+    id: 'lead',
+    role: 'lead',
+    title: t('shell.agentMap.title.lead'),
+    provider,
+    model: route && same(route.worker, provider) ? modelEffortLabel(route.model, route.effort) || null : null,
+    state: swapped(state, swap),
+    active: state === 'running',
+    needsYou,
+    action: needsYou ? t('shell.agentMap.approve')
+      : state === 'running' ? currentAction(calls.lead)
+      : !wait ? ''
+        : wait.until ? t('shell.agentMap.quotaUntil', { worker: workerShort(wait.lead), when: whenAhead(wait.until) })
+          : t('shell.agentMap.quota', { worker: workerShort(wait.lead) }),
+    startedAt,
+    durationMs: state === 'running' ? between(startedAt, now) : between(startedAt, lastEvent(events, 'plan.created')?.at),
+    dependsOn: [],
+    swap,
+    detail: wait ? serverLine(wait.reason) : '',
+  };
+}
+
+function workerRow(
+  item: TeamItem, dependsOn: string[], job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number,
+): AgentRow {
+  const target = `subtask:${item.id}`;
+  const routes = (job.routes ?? []).filter((r) => r.target === target || r.target === `repair:${target}`).map((r) => r.route);
+  const starts = events.filter((e) => e.type === 'worker.started' && e.subtaskId === item.id);
+  const last = starts[starts.length - 1];
+  const route = routes[routes.length - 1] ?? null;
+  const repair = openRepair(job, events, target);
+  const status = SUB_STATE[item.status] ?? 'waiting';
+  const state: AgentState = repair ? 'running'
+    : over(job) && status !== 'done' && status !== 'failed' ? 'skipped'
+      : status;
+  const swap = routes.length > 0 ? swapOf(routes, starts[0]?.payload.worker ?? null) : null;
+  const startedAt = repair?.at ?? last?.at ?? null;
+  const live = state === 'running' || state === 'verifying';
+  const needsYou = !job.isTerminal && !!job.pendingQuestions?.some((q) => q.subtaskId === item.id);
+  return {
+    id: item.id,
+    role: 'worker',
+    title: item.title,
+    provider: route?.worker ?? repair?.payload.worker ?? last?.payload.worker ?? (item.worker || null),
+    model: modelEffortLabel(route ? route.model : last?.payload.model, route ? route.effort : last?.payload.effort) || null,
+    state: swapped(state, swap),
+    active: state === 'running',
+    needsYou,
+    action: needsYou ? t('shell.agentMap.reply') : state === 'running' ? currentAction(calls[item.id]) : '',
+    startedAt,
+    durationMs: live ? between(startedAt, now)
+      : item.durationMs ?? between(startedAt, lastEvent(events, 'worker.finished', item.id)?.at),
+    dependsOn,
+    swap,
+  };
+}
+
+function testsRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number, dependsOn: string[]): AgentRow | null {
+  const started = lastEvent(events, 'job.verify.started');
+  const repair = openRepair(job, events, 'integration');
+  if (!job.testCommand && !started && !repair) return null;
+  const tone = job.noChanges ? 'muted' : testInfo(job, events)?.tone;
+  const state: AgentState = repair ? 'running'
+    : tone === 'ok' ? 'done'
+      : tone === 'bad' ? 'failed'
+        : tone === 'run' ? 'running'
+          : over(job) ? 'skipped' : 'waiting';
+  // Only a repair of the integration puts a model here.
+  const route = repair ? routeFor(job.routes, 'repair:integration') : null;
+  const startedAt = repair?.at ?? started?.at ?? null;
+  return {
+    id: 'tests',
+    role: 'tests',
+    title: t('shell.agentMap.title.tests'),
+    provider: repair ? route?.worker ?? repair.payload.worker ?? null : null,
+    model: route ? modelEffortLabel(route.model, route.effort) || null : null,
+    state,
+    active: state === 'running',
+    needsYou: false,
+    action: state !== 'running' ? '' : repair ? currentAction(calls.job) : job.testCommand ?? started?.payload.command ?? '',
+    startedAt,
+    durationMs: state === 'running' ? between(startedAt, now) : between(startedAt, lastEvent(events, 'job.verify.finished')?.at),
+    dependsOn,
+    swap: null,
+  };
+}
+
+function criticRow(job: JobState, events: JobEvent[], now: number, dependsOn: string[]): AgentRow | null {
+  const started = lastEvent(events, 'critic.started');
+  const finished = lastEvent(events, 'critic.finished');
+  if (!started && !job.reviewResult && (job.reviewOff || (!job.review && !job.reviewSkipped))) return null;
+  const reviewing = !!started && (!finished || finished.id < started.id);
+  const state: AgentState = reviewing && !job.isTerminal ? 'running'
+    : job.reviewResult ? (job.reviewResult.approved ? 'done' : 'failed')
+      : job.reviewSkipped || over(job) ? 'skipped' : 'waiting';
+  const startedAt = started?.at ?? null;
+  return {
+    id: 'critic',
+    role: 'critic',
+    title: t('shell.agentMap.title.critic'),
+    provider: started?.payload.provider ?? job.reviewResult?.provider ?? null,
+    model: started?.payload.model ?? null,
+    state,
+    active: state === 'running',
+    needsYou: false,
+    action: '',
+    startedAt,
+    durationMs: state === 'running' ? between(startedAt, now) : reviewing ? null : between(startedAt, finished?.at),
+    dependsOn,
+    swap: null,
+  };
+}
+
+/** `calls` are the actions by subtask id (`lead` and `job` included), as the store keeps them. */
+export function agentRows(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow[] {
+  const lead = leadRow(job, events, calls, now);
+  const items = teamItems(job);
+  const known = new Set(items.map((i) => i.id));
+  const workers = items.map((i) => {
+    const deps = i.dependsOn.filter((d) => known.has(d) && d !== i.id);
+    return workerRow(i, deps.length > 0 ? deps : lead ? ['lead'] : [], job, events, calls, now);
+  });
+
+  const needed = new Set(workers.flatMap((w) => w.dependsOn));
+  const ends = workers.filter((w) => !needed.has(w.id)).map((w) => w.id);
+  const last = ends.length > 0 ? ends : lead ? ['lead'] : [];
+  const tests = testsRow(job, events, calls, now, last);
+  const critic = criticRow(job, events, now, tests ? ['tests'] : last);
+  return [lead, ...workers, tests, critic].filter((r): r is AgentRow => r !== null);
+}
+
+/** The rows as items of the dependency graph, whose layout and levels only read the ids and what each waits for. */
+export const graphItems = (rows: AgentRow[]): TeamItem[] =>
+  rows.map((r) => ({ id: r.id, title: r.title, worker: r.provider ?? '', dependsOn: r.dependsOn, status: 'pending' }));
+
+/** The agents that carry their name on the strip; the others are only a mark there. */
+export const speaks = (r: AgentRow): boolean => r.active || r.needsYou || r.state === 'failed' || !!r.swap || !!r.action;
+
+const NODE_MIN = 68;
+const NODE_COMPACT = 120;
+const COMPACT_H = 70;
+const COMPACT_ROW_GAP = 8;
+
+/**
+ * The layout of the graph with its columns narrowed to the width available, down to a width that can still be read; under it
+ * the map scrolls. A narrow node is `compact`: it has no room for text beside the mark. `available` 0 is not measured yet.
+ */
+export function fitLayout(items: TeamItem[], available: number): ReturnType<typeof layout> & { compact: boolean } {
+  const g = layout(items);
+  const places = Object.values(g.nodes);
+  const xs = [...new Set(places.map((p) => p.x))].sort((a, b) => a - b);
+  const ys = [...new Set(places.map((p) => p.y))].sort((a, b) => a - b);
+  if (!available || g.width <= available) return { ...g, compact: false };
+
+  const margin = xs[0];
+  const share = (available - 2 * margin) / xs.length;
+  const gap = Math.min(56, Math.max(14, Math.round(share * 0.17)));
+  const w = Math.min(g.w, Math.max(NODE_MIN, Math.floor((available - 2 * margin - (xs.length - 1) * gap) / xs.length)));
+  const compact = w < NODE_COMPACT;
+  const h = compact ? COMPACT_H : g.h;
+  const rowGap = compact ? COMPACT_ROW_GAP : ys.length > 1 ? ys[1] - ys[0] - g.h : 0;
+  const nodes: typeof g.nodes = {};
+  for (const [id, p] of Object.entries(g.nodes))
+    nodes[id] = { x: margin + xs.indexOf(p.x) * (w + gap), y: margin + ys.indexOf(p.y) * (h + rowGap) };
+  return {
+    nodes, w, h, compact,
+    width: 2 * margin + xs.length * w + (xs.length - 1) * gap,
+    height: 2 * margin + ys.length * h + (ys.length - 1) * rowGap,
+  };
+}
+
+/** The short name under which an agent goes in the strip: the subtask id, or what the role does. */
+export function agentName(r: AgentRow): string {
+  switch (r.role) {
+    case 'lead': return t('shell.agentMap.name.lead');
+    case 'tests': return t('shell.agentMap.name.tests');
+    case 'critic': return t('shell.agentMap.name.critic');
+    default: return r.id;
+  }
+}
+
+/** E.g. "Codex gpt-5.3-codex", or empty when no model does the work. */
+export const agentWho = (r: AgentRow): string => [r.provider && workerShort(r.provider), r.model].filter(Boolean).join(' ');
+
+/** E.g. "Codex trocado por Gemini: troca por cota". Between two models of one provider, the models are named. */
+export function swapText(s: AgentSwap): string {
+  const model = same(s.from.provider, s.to.provider);
+  const name = (w: AgentWho) => (model && w.model ? w.model : workerShort(w.provider));
+  return t('shell.agentMap.swap', { from: name(s.from), to: name(s.to), reason: routeReasonLabel(s.reason) });
+}

@@ -238,6 +238,7 @@ public static partial class ServiceCollectionExtensions
                         return fallback;
                     return leads.Get(providerName);
                 },
+                leadNames: leads.Names,
                 webResearcher: sp.GetRequiredService<IWebResearcher>(),
                 health: sp.GetRequiredService<IWorkerHealth>(),
                 recorder: sp.GetRequiredService<ToolCallRecorder>(),
@@ -252,7 +253,8 @@ public static partial class ServiceCollectionExtensions
                 kinds: sp.GetRequiredService<IKindRegistry>(),
                 sheet: sp.GetRequiredService<ContactSheet>(),
                 exporter: sp.GetRequiredService<ArtifactExporter>(),
-                commands: sp.GetRequiredService<ICommandRunner>());
+                commands: sp.GetRequiredService<ICommandRunner>(),
+                time: sp.GetRequiredService<TimeProvider>());
         });
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();

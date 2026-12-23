@@ -186,6 +186,8 @@ public sealed class WorkerHealthTracker : IWorkerHealth
         var failure = FailureClassifier.Classify(reason);
         var (execution, quota) = Keys(worker, model);
         var now = _time.GetUtcNow();
+        // The wait of a reset time or date counts from this tracker's clock, the one the circuit opens by.
+        var retryAfter = FailureClassifier.ParseRetryAfter(reason, now);
         lock (_gate)
         {
             // Any outcome resolves the probe, also the ones that do not punish.
@@ -198,20 +200,20 @@ public sealed class WorkerHealthTracker : IWorkerHealth
             switch (failure.Class)
             {
                 case FailureClass.RateLimited:
-                    Throttle(GetOrCreate(quota), reason, failure.RetryAfter, now, cfg);
+                    Throttle(GetOrCreate(quota), reason, retryAfter, now, cfg);
                     break;
                 case FailureClass.ProviderAuthOrBilling:
-                    Fail(GetOrCreate(quota), reason, failure.RetryAfter, fatal: true, now, cfg);
+                    Fail(GetOrCreate(quota), reason, retryAfter, fatal: true, now, cfg);
                     Persist(now);
                     break;
                 case FailureClass.QuotaExhausted:
                     // "Resets in 114h59m23s" in the reason is an explicit reset even when the classifier did not read it.
                     OpenQuota(GetOrCreate(quota), worker, reason, resetsAt: null,
-                        retryAfter: failure.RetryAfter ?? QuotaSignalParser.ParseResetsIn(reason), now, cfg);
+                        retryAfter: retryAfter ?? QuotaSignalParser.ParseResetsIn(reason), now, cfg);
                     Persist(now);
                     break;
                 case FailureClass.TransientInfra:
-                    Fail(GetOrCreate(execution), reason, failure.RetryAfter, fatal: false, now, cfg);
+                    Fail(GetOrCreate(execution), reason, retryAfter, fatal: false, now, cfg);
                     break;
             }
         }

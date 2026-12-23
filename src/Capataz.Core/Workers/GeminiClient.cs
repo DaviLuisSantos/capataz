@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Capataz.Core.Completions;
 using Microsoft.Extensions.Options;
 
@@ -355,7 +356,7 @@ public sealed class GeminiClient(
                 var daily = rateLimited && IsDailyQuotaError(body, errMsg);
                 freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
                     cooldownSeconds: rateLimited && !daily ? 60 : null);
-                var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg)
+                var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg) && !SaysAccountMoney(errMsg)
                     ? " (per minute rate limit)"
                     : "";
                 return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}{hint}",
@@ -479,6 +480,18 @@ public sealed class GeminiClient(
         }
         return false;
     }
+
+    private static readonly Regex AccountMoneyPattern = new(
+        @"\bcredits?\b|\bbalance\b|billing|prepay|\bsaldo\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Whether a 429 is about the account's credit or billing, which no minute clears. The sentence every Gemini 429
+    /// carries ("check your plan and billing details") says nothing about it.
+    /// </summary>
+    private static bool SaysAccountMoney(string message) =>
+        AccountMoneyPattern.IsMatch(
+            message.Replace("check your plan and billing details", "", StringComparison.OrdinalIgnoreCase));
 
     private string? ResolveApiKey()
     {

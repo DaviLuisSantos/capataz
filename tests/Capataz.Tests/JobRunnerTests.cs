@@ -121,7 +121,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
         CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
         IWorkerHealth? health = null, IUsageSource? claudeUsage = null, Func<string, ILead?>? resolveLead = null,
-        Verifier? verifier = null)
+        Verifier? verifier = null, IReadOnlyList<string>? leadNames = null, TimeProvider? time = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -138,7 +138,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
             new JobVerifier(verifier ?? new Verifier(_wt), _wt, _store, options, _paths),
             _repair, _wt, _paths,
             budget: claudeUsage is null ? null : Build.BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
-            escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead);
+            escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead,
+            leadNames: leadNames, time: time);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -239,6 +240,88 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
         Assert.Equal(0, lead.Calls);
         Assert.Equal(1, fallback.Calls);
+    }
+
+    /// <summary>A clock that jumps to the end of each wait instead of waiting.</summary>
+    private sealed class JumpingClock : TimeProvider
+    {
+        public static readonly DateTimeOffset Start = new(2026, 12, 22, 0, 0, 0, TimeSpan.Zero);
+
+        public DateTimeOffset Now { get; private set; } = Start;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Now += dueTime;
+            ThreadPool.QueueUserWorkItem(_ => callback(state));
+            return new FiredTimer();
+        }
+
+        private sealed class FiredTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task A_lead_out_of_quota_hands_over_to_another_registered_lead()
+    {
+        var clock = new JumpingClock();
+        var lead = new FakeLead("primary")
+            .EnqueueError("Lead failed (exit 1): You've hit your 5-hour limit \u00b7 resets 11:10pm (America/Sao_Paulo)");
+        var third = new FakeLead("third").Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync([], Files(), null, leadOverride: lead, configureJob: j => j with { PlanOnly = true },
+            health: Build.WorkerHealthTracker(time: clock), resolveLead: name => name == "third" ? third : name == "primary" ? lead : null,
+            leadNames: ["primary", "third"], time: clock);
+
+        Assert.Equal((1, 1), (lead.Calls, third.Calls));
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanWaiting);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task With_every_lead_out_of_quota_the_job_waits_for_the_first_one_back()
+    {
+        var clock = new JumpingClock();
+        var lead = new FakeLead("primary").EnqueueError("Lead failed (exit 1): You've hit your weekly limit, resets in 3h");
+        var fallback = new FakeLead("reserve")
+            .EnqueueError("Lead failed (exit 1): You've hit your 5-hour limit, resets in 2h").Enqueue(new Plan([S("A")]));
+
+        var (_, events) = await RunJobAsync([], Files(), null, leadOverride: lead, fallbackLead: fallback,
+            configureJob: j => j with { PlanOnly = true }, health: Build.WorkerHealthTracker(time: clock), time: clock);
+
+        var waiting = Payload<PlanWaiting>(events, JobEventTypes.PlanWaiting);
+        Assert.Equal("reserve", waiting.Lead);
+        Assert.Equal(JumpingClock.Start.AddHours(2), waiting.Until);
+        Assert.Contains("5-hour limit", waiting.Reason);
+        Assert.Equal((1, 2), (lead.Calls, fallback.Calls));
+        Assert.Equal(waiting.Until, clock.Now);
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.PlanRejected);
+        Assert.Equal(JobEventTypes.JobCompleted, events[^1].Type);
+    }
+
+    [Fact]
+    public async Task A_wait_for_quota_past_the_ceiling_fails_the_job()
+    {
+        var clock = new JumpingClock();
+        var options = new CapatazOptions();
+        options.Admission.MaxWaitHours = 1;
+        var lead = new FakeLead("primary").EnqueueError("Lead failed (exit 1): You've hit your 5-hour limit, resets in 2h");
+
+        var (_, events) = await RunJobAsync([], Files(), null, leadOverride: lead, capatazOptions: options,
+            health: Build.WorkerHealthTracker(time: clock), time: clock);
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.StartsWith("no lead with quota left: ", failed.Reason);
+        Assert.Contains("5-hour limit", failed.Reason);
+        Assert.Equal(FailureCategory.Quota, failed.Category);
+        Assert.Equal(1, lead.Calls);
+        Assert.Equal(JumpingClock.Start.AddHours(1), clock.Now);
+        Assert.Single(events, e => e.Type == JobEventTypes.PlanWaiting);
     }
 
     [Fact]
@@ -392,8 +475,21 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal("needs_human", failed.Reason);
         Assert.Equal("needs_human", failed.FailureKind);
         Assert.Equal(["boom", "still broken"], failed.LastTestOutput);
+        Assert.Equal("integration tests failed and could not be repaired", failed.Detail);
         Assert.Equal(["A"], failed.CompletedSubtasks);
         Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+    }
+
+    [Fact]
+    public async Task A_failed_subtask_ends_the_job_with_its_reason_in_the_detail()
+    {
+        // No file scripted for "A": its run throws.
+        var (_, events) = await RunJobAsync(["A"], Files(), null);
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.StartsWith("subtask A failed: ", failed.Reason);
+        Assert.False(string.IsNullOrWhiteSpace(failed.Detail));
+        Assert.Contains(failed.Detail!, failed.Reason);
     }
 
     /// <summary>A base commit with a lockfile, so the verification plans a dependency install before the command.</summary>

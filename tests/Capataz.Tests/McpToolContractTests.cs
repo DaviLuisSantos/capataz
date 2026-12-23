@@ -52,6 +52,16 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void A_failed_job_says_why()
+    {
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Failed) with { FailureDetail = "no lead with quota left: quota" };
+
+        var view = JsonSerializer.SerializeToElement(McpJobView.Job(job), CapatazJson.Options);
+
+        Assert.Equal("no lead with quota left: quota", view.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public void A_pending_question_is_shown_with_how_to_answer_it()
     {
         var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with

@@ -39,7 +39,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
   const g = useMemo(() => layout(items), [items]);
   const byId = useMemo(() => new Map(items.map((it) => [it.id, it])), [items]);
 
-  if (items.length < 2) return null;
+  if (items.length === 0) return null;
 
   const activeId = pinnedId ?? hoveredId;
   const activeChain = activeId ? chain(items, activeId) : null;

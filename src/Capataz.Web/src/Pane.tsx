@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Composer } from './Composer';
-import { JobBlock } from './Job';
+import { JobBlock, showAgent } from './Job';
 import { PlanBar } from './PlanBar';
 import { parseInput, sessionCommands } from './commands';
 import { statusOf } from './derive';
@@ -353,7 +353,7 @@ export function Pane({ k }: { k: string }) {
 
       <PlanBar job={lastJobState} onSelectSubtask={(id) => {
         near.current = false;
-        document.getElementById(`subtask-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        showAgent(lastJobState!.id, id);
       }} />
 
       <Composer k={k} thread={thread} value={text} onValue={setText} onSubmit={submit} sending={sending} live={live}

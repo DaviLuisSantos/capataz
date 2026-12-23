@@ -12,6 +12,8 @@ public static class JobEventTypes
     public const string PlanRejected = "plan.rejected";
     public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
+    /// <summary>No lead has quota left and the job waits for it to come back: see <see cref="Events.PlanWaiting"/>.</summary>
+    public const string PlanWaiting = "plan.waiting";
     /// <summary>A root subtask started while the lead was still writing the plan: see <see cref="Events.EarlySubtaskDispatched"/>.</summary>
     public const string PlanEarlyDispatched = "plan.early_dispatched";
     /// <summary>A subtask started early was stopped and its branch deleted: see <see cref="Events.EarlySubtaskDiscarded"/>.</summary>
@@ -250,6 +252,12 @@ public sealed record PlanReplan(int Attempt, string Reason);
 
 public sealed record PlanRejected(string Reason, IReadOnlyList<LeadUsage> Attempts);
 
+/// <summary>
+/// <paramref name="Lead"/> ran out: <paramref name="Reason"/> is the error of its provider and <paramref name="Until"/> when the
+/// quota comes back (null when unknown).
+/// </summary>
+public sealed record PlanWaiting(string Lead, string Reason, DateTimeOffset? Until);
+
 public sealed record SubtaskScheduled(
     string SubtaskId,
     string TaskId,
@@ -273,7 +281,8 @@ public sealed record JobFailed(
     IReadOnlyList<string> CompletedSubtasks,
     string? FailureKind = null,
     IReadOnlyList<string>? LastTestOutput = null,
-    FailureCategory Category = FailureCategory.Other);
+    FailureCategory Category = FailureCategory.Other,
+    string? Detail = null);
 
 public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
 
