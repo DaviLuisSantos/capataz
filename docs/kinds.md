@@ -136,12 +136,16 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 
 - **They are part of the commits**, even when the repository ignores `out/`, and reach your folder with the merge. From then on git
   tracks them, and the next job can read and change them. An output whose glob starts with a wildcard (`**/*.md`) is not taken from
-  an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot, nor what `setupCommand`
-  generated and nobody changed. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
+  an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot. What `setupCommand`
+  or `copyFiles` put in the worktree and nobody changed is not committed, ignored or not. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
   unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
 - A file the job created anywhere else would reach your folder too, so the `outputs` stage points it out (`output_misplaced`),
-  unless the request names it, its folder or the root. A text or data file blocks: the repair moves its content to the outputs and
-  leaves the old file empty, and Capataz removes it. Any other type is a warning. A file that existed before the job is never touched.
+  unless the request, what was sent later or the instructions of the project name it, its folder ("grave em docs/en", "save it to
+  reports"), the root, or a place beside what exists ("ao lado de cada contrato"). What is where the request asked is an output
+  like the others: checked, audited and reviewed. A text or data file anywhere else blocks: the repair moves its content to the
+  outputs and leaves the old file empty, and Capataz removes that file, never another. Any other type is a warning.
+- When the repairs do not move it and nothing else blocks, the job is delivered with the file where it is: a warning in the stage,
+  `unverified: true` with the files named, and no automatic merge.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.

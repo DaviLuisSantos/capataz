@@ -19,6 +19,9 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
     private const int MaxFileChars = 1_000_000;
     private const int MaxWorkspaceChars = 4_000_000;
 
+    /// <summary>What was said of where the delivery goes (<see cref="RequestText"/>).</summary>
+    internal Task<string> RequestAsync(string jobId, JobCreated job, CancellationToken ct) => RequestText.ReadAsync(store, workspaces, jobId, job, ct);
+
     /// <summary>An audit that cannot be done does not pass, and says so in a warning; it never blocks.</summary>
     public async Task<CheckFinished> RunAsync(string jobId, JobCreated job, CheckStage stage, string commit,
         KindDefinition kind, CancellationToken ct)
@@ -50,7 +53,10 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
         var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
         // Where the workers write the outputs, those are the delivery, whatever their names; a part or a note is not.
         var committed = JobKinds.CommitsOutputs(kind.Name);
-        var delivered = committed ? kind.Delivered(changed) : changed.Where(p => FactualAudit.Audits(p, kind.ContractFiles));
+        var delivered = committed
+            ? StrayFiles.Delivered(changed, await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false), kind,
+                await RequestAsync(jobId, job, ct).ConfigureAwait(false), job.RepoPath)
+            : changed.Where(p => FactualAudit.Audits(p, kind.ContractFiles));
         foreach (var path in delivered)
         {
             if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content

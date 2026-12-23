@@ -95,6 +95,7 @@ public static class Reports
             return Texts.T("cli-reports.text.notReviewed", ("reason", OneLine(job.TextReview?.Skipped ?? Texts.T("cli-reports.text.noReview"))));
         return Rejects(review)
             ? Texts.T("cli-reports.text.rejected", ("summary", OneLine(review.Summary)))
+            : job.TextReview.Misplaced is { Count: > 0 } misplaced ? Texts.T("cli-reports.text.misplaced", ("files", string.Join(", ", misplaced)))
             : Texts.T(job.TextReview.Partial ? "cli-reports.text.partial" : "cli-reports.text.unchecked");
     }
 

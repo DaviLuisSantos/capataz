@@ -62,6 +62,32 @@ public class GeneralKindTests
         Assert.Contains("in out/plano.md", findings[0].Message);
     }
 
+    [Theory]
+    [InlineData("Traduza docs/guia.md e grave em docs/en", "docs/en/guia.md")]
+    [InlineData("Salve em relatorios/2026", "relatorios/2026/jan.md")]
+    [InlineData("Salve em relatórios", "relatorios/jan.md")]
+    [InlineData("Salve em `saida`", "saida/a.md")]
+    [InlineData("Coloque na pasta de relatorios", "relatorios/a.md")]
+    [InlineData("Save it to reports", "reports/a.md")]
+    [InlineData("Crie um README", "README.md")]
+    [InlineData("Gere CHANGELOG", "CHANGELOG.md")]
+    [InlineData("Escreva um resumo por cliente ao lado de cada contrato", "contratos/acme/resumo.md")]
+    public void A_file_in_the_place_the_request_gave_is_part_of_the_delivery(string request, string path)
+    {
+        string[] before = ["docs/guia.md", "contratos/acme/contrato.md"];
+
+        Assert.Empty(StrayFiles.Of([path], before, Kind, request, "/repo"));
+        Assert.Equal([path], StrayFiles.Delivered([path], before, Kind, request, "/repo"));
+    }
+
+    [Theory]
+    [InlineData("Escreva um resumo dos dados que estao em notas", "notas/resumo.md")]
+    [InlineData("Escreva o plano", "plano.md")]
+    [InlineData("Resuma o README", "resumo.md")]
+    [InlineData("Escreva um resumo por cliente ao lado de cada contrato", "outra/resumo.md")]
+    public void A_place_that_is_only_read_from_is_not_one_to_write_to(string request, string path) =>
+        Assert.Equal([path], StrayFiles.Of([path], ["contratos/a.md", "notas/b.md"], Kind, request, "/repo"));
+
     [Fact]
     public void The_workers_are_told_first_where_the_files_go_also_when_the_project_says_it()
     {

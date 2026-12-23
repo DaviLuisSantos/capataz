@@ -547,15 +547,16 @@ public sealed class RepairEngine(
     }
 
     /// <summary>
-    /// Takes out the misplaced files the repair emptied: most workers can write a file and none of them can delete one. Never a
-    /// file that existed before the job, nor one that was already empty.
+    /// Takes out the misplaced files the repair emptied: most workers can write a file and none of them can delete one. Only what
+    /// this repair was asked to move, and never a file that existed before the job, nor one that was already empty.
     /// </summary>
-    private async Task RemoveEmptiedAsync(string worktree, string before, JobCreated job, KindDefinition kind, CancellationToken ct)
+    private async Task RemoveEmptiedAsync(string worktree, string before, JobCreated job, IReadOnlyList<string> misplaced, CancellationToken ct)
     {
-        var tracked = await worktrees.ListFilesAsync(worktree, before, ct).ConfigureAwait(false);
-        var original = await worktrees.ListFilesAsync(worktree, job.BaseCommit, ct).ConfigureAwait(false);
-        foreach (var path in StrayFiles.Of(tracked, original, kind, job.Prompt, job.RepoPath).Where(StrayFiles.IsText))
+        var original = (await worktrees.ListFilesAsync(worktree, job.BaseCommit, ct).ConfigureAwait(false)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in misplaced.Where(p => !original.Contains(p)))
         {
+            if (string.IsNullOrWhiteSpace(await worktrees.ReadFileAsync(worktree, before, path, ct).ConfigureAwait(false)))
+                continue;
             var file = new FileInfo(Path.Combine(worktree, path));
             if (file is { Exists: true, LinkTarget: null, Length: <= 16 }
                 && string.IsNullOrWhiteSpace(await File.ReadAllTextAsync(file.FullName, ct).ConfigureAwait(false)))
@@ -812,8 +813,8 @@ public sealed class RepairEngine(
                 if (contract.Count > 0 && before is not null && request.Kind != RepairKind.IntegrationConflict
                     && await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) != before)
                     await worktrees.ResetSoftAsync(worktree, before, ct).ConfigureAwait(false);
-                if (job is not null && JobKinds.CommitsOutputs(kind.Name) && request.SubtaskId is null && before is not null)
-                    await RemoveEmptiedAsync(worktree, before, job, kind, ct).ConfigureAwait(false);
+                if (job is not null && before is not null && request.Misplaced is { Count: > 0 } misplaced)
+                    await RemoveEmptiedAsync(worktree, before, job, misplaced, ct).ConfigureAwait(false);
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false)
                     ?? await OwnMergeAsync(request, worktree, before, ct).ConfigureAwait(false);
                 if (committed is null)

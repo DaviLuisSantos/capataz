@@ -377,10 +377,12 @@ public sealed record TextStarted(string Provider, string? Model, string Commit);
 /// the facts passed their checks. <paramref name="Cut"/>: what the critic read only in part, for its size (the request, the contract,
 /// files of the delivery). <paramref name="Unread"/>: the delivered files it was not shown. <paramref name="Partial"/>: it judged a
 /// delivery it did not read enough of, which leaves it unverified; data cut in the middle does not count.
-/// <paramref name="Unused"/>: the calls that were paid for and gave no review.
+/// <paramref name="Unused"/>: the calls that were paid for and gave no review. <paramref name="Misplaced"/>: files delivered outside
+/// the place of the outputs, because the repairs did not move them; they leave the delivery unverified.
 /// </summary>
 public sealed record TextFinished(CriticReview? Review, string? Skipped, bool Unverified, string Commit,
-    IReadOnlyList<string>? Cut = null, bool Partial = false, IReadOnlyList<string>? Unread = null, IReadOnlyList<CriticCall>? Unused = null)
+    IReadOnlyList<string>? Cut = null, bool Partial = false, IReadOnlyList<string>? Unread = null, IReadOnlyList<CriticCall>? Unused = null,
+    IReadOnlyList<string>? Misplaced = null)
 {
     /// <summary>Whether the review verifies a delivery: a later repair makes a commit nobody read.</summary>
     public bool Verifies(string? delivered) => !Unverified && string.Equals(Commit, delivered, StringComparison.OrdinalIgnoreCase);

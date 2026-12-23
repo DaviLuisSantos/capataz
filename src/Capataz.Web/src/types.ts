@@ -218,6 +218,8 @@ export interface TextFinished {
   cut?: string[] | null;
   /** It approved without reading enough: prose was cut or a file could not be read. */
   partial?: boolean;
+  /** Files left outside the place of the outputs, which the merge would bring too. */
+  misplaced?: string[] | null;
 }
 
 export interface CriticReview {

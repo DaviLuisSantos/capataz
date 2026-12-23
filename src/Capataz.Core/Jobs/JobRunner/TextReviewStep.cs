@@ -52,7 +52,9 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
         var files = new List<ReviewedText>();
         var unread = new List<string>();
-        foreach (var path in kind.Delivered(changed, ArtifactRoles.Final))
+        var delivered = StrayFiles.Delivered(changed, await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false), kind,
+            await RequestText.ReadAsync(store, workspaces, delivery.JobId, job, ct).ConfigureAwait(false), job.RepoPath, ArtifactRoles.Final);
+        foreach (var path in delivered)
         {
             if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content
                 || content.Contains('\0'))
@@ -85,8 +87,14 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         // Neither does the approval of what was not read: rows left out of the middle of a table are more of the same, prose is not.
         var partial = unread.Count > 0 || (verdict.Cut ?? []).Any(name => !IsData(name));
         return new TextFinished(review, null, !approved || partial || !Checked(stages), commit, verdict.Cut, partial,
-            unread.Count > 0 ? unread : null, verdict.Unused);
+            unread.Count > 0 ? unread : null, verdict.Unused, Misplaced(stages));
     }
+
+    /// <summary>What the outputs stage let through where it is; null when nothing was.</summary>
+    private static IReadOnlyList<string>? Misplaced(IReadOnlyList<CheckFinished> stages) =>
+        stages.FirstOrDefault(s => s.Stage == CheckStage.Outputs.Id) is { Passed: false } outputs
+        && outputs.Findings.Where(f => f.Rule == StrayFiles.Rule && f.File is not null).Select(f => f.File!).ToList() is { Count: > 0 } files
+            ? files : null;
 
     private static bool IsData(string name) => Path.GetExtension(name).ToLowerInvariant() is ".csv" or ".tsv" or ".json";
 

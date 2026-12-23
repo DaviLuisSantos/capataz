@@ -311,24 +311,25 @@ public class RepairEngineTests : IAsyncLifetime
         }
         var path = Path.Combine(_data.Path, "seed-general");
         await _worktrees.CreateBranchWorktreeAsync(_repo.Path, path, Branch, _repo.InitialCommit);
-        await WriteAsync(path, ("plano.md", "# Plano\n"), ("vazio.md", ""));
+        await WriteAsync(path, ("plano.md", "# Plano\n"), ("vazio.md", ""), ("pendencias.txt", ""), ("lista.txt", "a\n"));
         await _worktrees.CommitAllAsync(path, "work");
         await _worktrees.RemoveWorktreeAsync(_repo.Path, path);
         await _store.AppendAsync("job1", JobEventTypes.JobCreated,
-            new JobCreated(_repo.Path, "Escreva o plano e vazio.md", null, null, [], "HEAD", _repo.InitialCommit, false, Kind: "general"));
+            new JobCreated(_repo.Path, "Escreva o plano", null, null, [], "HEAD", _repo.InitialCommit, false, Kind: "general"));
         await _store.AppendAsync("job1", EventTypes.TaskCompleted, new TaskCompleted(true, Partial: "a data"));
         string? prompt = null;
         var worker = new StubWorker("fixer", async (folder, _) =>
         {
             // The README is the repository's own: it stays, even empty.
-            await WriteAsync(folder, ("out/plano.md", "# Plano\n"), ("plano.md", "\n"), ("README.md", ""));
+            await WriteAsync(folder, ("out/plano.md", "# Plano\n"), ("plano.md", "\n"), ("README.md", ""), ("lista.txt", ""));
             return new WorkerResult(0, null, "Moved.\n\nSTATUS: complete", false, false, TimeSpan.Zero);
         }, p => prompt = p);
 
         var outcome = await Engine(worker, new FakeWorker(Bad("claude"))).RepairAsync(
-            Request("job1", "fixer") with { SubtaskId = null, Kind = RepairKind.CheckFindings, Branch = Branch, VerifyCommand = "" }, null, CancellationToken.None);
+            Request("job1", "fixer") with { SubtaskId = null, Kind = RepairKind.CheckFindings, Branch = Branch, VerifyCommand = "", Misplaced = ["plano.md", "pendencias.txt", "README.md"] }, null, CancellationToken.None);
 
-        Assert.Equal(["README.md", "out/plano.md", "vazio.md"], (await _worktrees.ListFilesAsync(_repo.Path, outcome.Commit!)).Order(StringComparer.Ordinal));
+        // Only what this repair was asked to move and had content: an empty file may be one the user made.
+        Assert.Equal(["README.md", "lista.txt", "out/plano.md", "pendencias.txt", "vazio.md"], (await _worktrees.ListFilesAsync(_repo.Path, outcome.Commit!)).Order(StringComparer.Ordinal));
         Assert.Contains("left undone: a data", prompt);
         Assert.Equal("", Assert.Single(await _store.ReadJobAsync("job1"), e => e.Type == JobEventTypes.RepairFinished).GetPayload<RepairFinished>().Partial);
     }

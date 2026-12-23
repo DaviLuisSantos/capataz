@@ -185,6 +185,27 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Single(_critic.Requests);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_file_left_outside_the_outputs_is_repaired_and_then_delivered_unverified_never_a_failure(bool repairs)
+    {
+        _commits.Files["plano.md"] = "# Plano";
+        _critic.Answers.Enqueue([]);
+        _repair = request => repairs ? Repaired($"c{_repairs.Count + 1}") : Failed(null);
+
+        var state = await RunAsync();
+
+        Assert.All(_repairs, r => Assert.Equal(["plano.md"], r.Misplaced!));
+        Assert.Equal(repairs ? _options.Checks.MaxRepairRounds : 1, _repairs.Count);
+        Assert.True(state.Unverified);
+        Assert.Equal(["plano.md"], state.TextReview!.Misplaced!);
+        Assert.Contains("plano.md", Reports.TextUnverified(state));
+        var outputs = Assert.Single(state.Checks, c => c.Stage == "outputs");
+        Assert.Equal((false, "warning", "output_misplaced"), (outputs.Passed, outputs.Findings.Single().Severity, outputs.Findings.Single().Rule));
+        Assert.True(Assert.Single(state.Checks, c => c.Stage == "facts").Passed);
+    }
+
     [Fact]
     public async Task A_call_that_gave_no_review_counts_in_the_statistics()
     {

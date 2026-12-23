@@ -450,6 +450,7 @@ export default {
   'session.thread.visualUnverified': 'O visual não foi verificado: faltou o crítico visual ou a checagem de geometria.',
   'session.thread.textNotReviewed': 'O texto não foi verificado: ninguém o revisou.',
   'session.thread.textRejected': 'O texto não foi verificado: a revisão achou problemas nele.',
+  'session.thread.textMisplaced': 'O texto não foi verificado: a revisão o aprovou, mas o pedido deixou arquivos fora do lugar das entregas, e o merge os traria junto.',
   'session.thread.textPartial': 'O texto não foi verificado: a revisão o aprovou, mas não leu tudo, porque é longo demais ou há arquivo que não é texto.',
   'session.thread.textUnchecked': 'O texto não foi verificado: a revisão o aprovou, mas nem todas as checagens de estrutura e fatos passaram, ou os arquivos mudaram depois.',
   'session.thread.autoMergeSkipped': 'Merge automático não feito.',

@@ -282,6 +282,9 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     {
         /// <summary>By worktree, what was there before the work began.</summary>
         public ConcurrentDictionary<string, IReadOnlyDictionary<string, FileMark>> Before { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>By worktree, the files that are neither ignored nor in a commit and were there before the work began.</summary>
+        public ConcurrentDictionary<string, IReadOnlyDictionary<string, FileMark>> Generated { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly record struct FileMark(long Length, DateTime Written)
@@ -321,11 +324,16 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     }
 
     /// <summary>
-    /// Called when a worktree is ready and nobody worked in it yet: the ignored outputs that are there already, such as what
-    /// the setup command generated, are not work, and <see cref="CommitAllAsync"/> takes them only once they change.
+    /// Called when a worktree is ready and nobody worked in it yet: the files git does not have that are there already, such as
+    /// what the setup command generated, are not work, and <see cref="CommitAllAsync"/> takes them only once they change. Only for
+    /// a job that asked for its ignored outputs.
     /// </summary>
     public async Task RecordIgnoredAsync(string worktree, CancellationToken ct = default)
     {
+        if (await OutputsOfAsync(worktree, ct).ConfigureAwait(false) is { } registered)
+            registered.Generated[Path.GetFullPath(worktree)] =
+                (await git.RunCheckedAsync(worktree, ["ls-files", "-z", "-o", "--exclude-standard"], ct).ConfigureAwait(false))
+                    .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToDictionary(f => f, f => FileMark.Of(worktree, f), StringComparer.Ordinal);
         if (await IgnoredOutputsAsync(worktree, ct).ConfigureAwait(false) is not { } found)
             return;
         found.Outputs.Before[Path.GetFullPath(worktree)] = found.Files.ToDictionary(f => f, f => FileMark.Of(worktree, f), StringComparer.Ordinal);
@@ -333,6 +341,10 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
 
     private async Task StageIgnoredAsync(string worktree, CancellationToken ct)
     {
+        if (!_ignoredOutputs.IsEmpty && await OutputsOfAsync(worktree, ct).ConfigureAwait(false) is { } registered
+            && registered.Generated.GetValueOrDefault(Path.GetFullPath(worktree)) is { Count: > 0 } generated)
+            foreach (var chunk in generated.Where(g => g.Value != default && g.Value == FileMark.Of(worktree, g.Key)).Select(g => g.Key).Chunk(100))
+                await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "reset", "-q", "--", .. chunk], ct).ConfigureAwait(false);
         if (await IgnoredOutputsAsync(worktree, ct).ConfigureAwait(false) is not { } found)
             return;
         var before = found.Outputs.Before.GetValueOrDefault(Path.GetFullPath(worktree));
@@ -341,13 +353,19 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
             await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "add", "-f", "--", .. chunk], ct).ConfigureAwait(false);
     }
 
-    /// <summary>The ignored files of the worktree that are outputs of the job its branch belongs to; null when no job asked for them.</summary>
-    private async Task<(IgnoredOutputs Outputs, IReadOnlyList<string> Files)?> IgnoredOutputsAsync(string worktree, CancellationToken ct)
+    /// <summary>What the job the worktree's branch belongs to asked for; null when it asked for nothing.</summary>
+    private async Task<IgnoredOutputs?> OutputsOfAsync(string worktree, CancellationToken ct)
     {
         if (_ignoredOutputs.IsEmpty)
             return null;
         var branch = (await git.RunAsync(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false)).StdOut.Trim();
-        if (_ignoredOutputs.FirstOrDefault(o => branch.StartsWith(o.Key, StringComparison.Ordinal)).Value is not { Globs.Count: > 0 } outputs)
+        return _ignoredOutputs.FirstOrDefault(o => branch.StartsWith(o.Key, StringComparison.Ordinal)).Value;
+    }
+
+    /// <summary>The ignored files of the worktree that are outputs of the job its branch belongs to; null when no job asked for them.</summary>
+    private async Task<(IgnoredOutputs Outputs, IReadOnlyList<string> Files)?> IgnoredOutputsAsync(string worktree, CancellationToken ct)
+    {
+        if (await OutputsOfAsync(worktree, ct).ConfigureAwait(false) is not { Globs.Count: > 0 } outputs)
             return null;
 
         // In an output's glob a bracket is only a bracket; case does not matter, as in the checks.
@@ -651,6 +669,13 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     public async Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct = default) =>
         (await git.RunCheckedAsync(repo, ["ls-tree", "-r", "-z", "--name-only", commit], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The text of a file of a commit; null when it is not there.</summary>
+    public async Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct = default)
+    {
+        var shown = await git.RunAsync(repo, ["show", $"{commit}:{path}"], ct).ConfigureAwait(false);
+        return shown.Success ? shown.StdOut : null;
+    }
 
     /// <summary>
     /// Restores <paramref name="paths"/> in the worktree to their state in <paramref name="commit"/> (<c>git checkout

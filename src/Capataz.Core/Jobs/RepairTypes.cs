@@ -16,6 +16,7 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
 /// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
 /// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>).
+/// <paramref name="Misplaced"/> are the files the findings ask to move, which a worker can only leave empty: those are deleted.
 /// <paramref name="Trail"/> follows what the attempts leave on the branch, for a caller that may have to take it back.
 /// </summary>
 public sealed record RepairRequest(
@@ -39,7 +40,8 @@ public sealed record RepairRequest(
     CheckFinished? FailedCheck = null,
     IReadOnlyList<string>? PromoteWarnings = null,
     string? CheckParse = null,
-    BranchTrail? Trail = null);
+    BranchTrail? Trail = null,
+    IReadOnlyList<string>? Misplaced = null);
 
 /// <summary>
 /// The commit the caller of a repair and its attempts left on the branch, also when the repair throws. An attempt that starts from

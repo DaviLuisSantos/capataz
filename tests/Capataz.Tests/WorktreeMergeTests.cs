@@ -64,6 +64,31 @@ public class WorktreeMergeTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task What_the_setup_left_in_the_worktree_is_committed_only_once_it_changes()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-setup");
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
+        var path = Path.Combine(data.Path, "w");
+        await wt.CreateBranchWorktreeAsync(repo.Path, path, "capataz/job-1/a", repo.InitialCommit);
+
+        using (wt.CommitIgnored("capataz/job-1/", ["out/**/*.md"], []))
+        {
+            foreach (var name in new[] { "gerado.txt", "mudado.txt" })
+                await File.WriteAllTextAsync(Path.Combine(path, name), "x\n");
+            await wt.RecordIgnoredAsync(path);
+            await File.WriteAllTextAsync(Path.Combine(path, "mudado.txt"), "outro\n");
+            await File.WriteAllTextAsync(Path.Combine(path, "novo.txt"), "n\n");
+
+            var commit = await wt.CommitAllAsync(path, "work");
+
+            Assert.Equal(["mudado.txt", "novo.txt"], commit!.Files.Order(StringComparer.Ordinal));
+        }
+        await wt.RemoveWorktreeAsync(repo.Path, path);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_is_left_in_place_and_can_be_resolved()
     {
         using var repo = await TempGitRepo.CreateAsync();
