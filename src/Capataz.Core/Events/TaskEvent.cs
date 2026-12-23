@@ -38,7 +38,7 @@ public static class EventTypes
     public const string VerifyFinished = "verify.finished";
     /// <summary>Existing tests the worker changed were restored from the base before verifying, or tampering was found.</summary>
     public const string TestsGuarded = "tests.guarded";
-    /// <summary>Contract files a subtask that does not own them changed were restored: see <see cref="Events.ContractGuarded"/>.</summary>
+    /// <summary>Contract files changed by a subtask that does not own them, or unduly by a repair, were restored: see <see cref="Events.ContractGuarded"/>.</summary>
     public const string ContractGuarded = "contract.guarded";
     public const string TaskCompleted = "task.completed";
     public const string TaskFailed = "task.failed";

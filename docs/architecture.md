@@ -48,7 +48,8 @@ duas interfaces, trocadas por falsos nos testes:
   prompt não muda com o tipo.
 - `WorkerRules`, `ContractFiles` e `ContractOwner`: `JobScheduler` põe em `SubtaskRunRequest`; `SubtaskPrompt` escreve as
   regras, e `QueuedSubtaskRunner` copia os arquivos do contrato e o dono para `task.created`, de onde o
-  `TaskOrchestrator` os lê para a guarda do contrato (`ContractGuard`).
+  `TaskOrchestrator` os lê para a guarda do contrato (`ContractGuard`). No reparo da integração quem guarda é o
+  `RepairEngine`, com os globs do tipo do job.
 - `RequiresContract`: `PlanValidator` exige a subtarefa de contrato, e o `JobScheduler` roda o `ContractPreparer` na
   branch dela antes de dar o sucesso, para as dependentes começarem do commit preparado.
 
@@ -56,7 +57,9 @@ duas interfaces, trocadas por falsos nos testes:
 
 - Adoção: `FolderAdoption`, em `Git`. `JobService` a chama antes de preparar o job; ela não conhece `Jobs` nem `Kinds`
   (os globs de saída chegam como lista de textos).
-- Arquivos grandes: `TaskOrchestrator` os leva para a worktree da subtarefa com `WorktreeAssets`, em `Git`.
+- Arquivos grandes: `WorktreeAssets`, em `Git`, os leva para as worktrees. Onde alguém escreve (`TaskOrchestrator`,
+  `RepairEngine`, `ContractPreparer`) é `SyncAdoptedForWriting`: cópia até o limite, link acima dele, e `LinkedOriginals`
+  confere os originais depois da execução. Nas worktrees de verificação é `SyncAdopted`, só com links.
 - Entrega: `ArtifactExporter`, em `Artifacts`, chamada depois de um merge feito, por `JobMerger` (que antes commita o
   estado da pasta adotada) e por `JobAutoMerger` (que não commita).
 

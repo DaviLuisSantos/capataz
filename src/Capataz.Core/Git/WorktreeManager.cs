@@ -463,6 +463,17 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         git.RunCheckedAsync(repo, ["diff", "--name-status", "-M", from, to], ct);
 
     /// <summary>
+    /// What changed in the files of a worktree since they were staged, as <c>--name-status</c>. During a merge the staged
+    /// version is the merged one, so this is what was edited by hand afterwards. New files are not listed.
+    /// </summary>
+    public Task<string> UnstagedNameStatusAsync(string worktree, CancellationToken ct = default) =>
+        git.RunCheckedAsync(worktree, ["diff", "--name-status", "--diff-filter=MDT"], ct);
+
+    /// <summary>Brings files of a worktree back to their staged version.</summary>
+    public Task RestoreStagedAsync(string worktree, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        paths.Count == 0 ? Task.CompletedTask : git.RunCheckedAsync(worktree, ["--literal-pathspecs", "checkout", "--", .. paths], ct);
+
+    /// <summary>
     /// Every path that differs between two commits, with forward slashes. A rename counts as both of its paths, so code
     /// moved to a document still shows as a change of code.
     /// </summary>

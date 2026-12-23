@@ -1,12 +1,15 @@
+using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
+using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Tasks;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
@@ -18,7 +21,7 @@ public class ContractGuardTests
     private static readonly string[] Identity =
         ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false"];
 
-    private sealed class EditWorker(Func<string, Task> edit) : IWorker
+    private sealed class EditWorker(Func<string, Task> edit, bool timesOut = false) : IWorker
     {
         public string Name => "editor";
 
@@ -27,7 +30,7 @@ public class ContractGuardTests
             CancellationToken cancellationToken, WorkerSettings? settings = null)
         {
             await edit(workingDirectory);
-            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", false, false, TimeSpan.Zero, 0.01m);
+            return new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "Done.", timesOut, false, TimeSpan.Zero, 0.01m);
         }
     }
 
@@ -43,10 +46,10 @@ public class ContractGuardTests
     }
 
     private static async Task<(TaskState State, IReadOnlyList<TaskEvent> Events)> RunAsync(
-        TempGitRepo repo, string baseCommit, bool owner, Func<string, Task> edit)
+        TempGitRepo repo, string baseCommit, bool owner, Func<string, Task> edit, bool timesOut = false)
     {
         await using var harness = await CoreHarness.CreateAsync();
-        var worker = new EditWorker(edit);
+        var worker = new EditWorker(edit, timesOut);
         var orchestrator = Build.TaskOrchestrator(
             harness.Store, harness.Hub, new WorkerRegistry([worker]), harness.Worktrees, new Verifier(harness.Worktrees),
             harness.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
@@ -126,5 +129,114 @@ public class ContractGuardTests
         Assert.Equal(CapatazTaskStatus.Approved, state.Status);
         Assert.DoesNotContain(events, e => e.Type == EventTypes.ContractGuarded);
         Assert.Equal("edited", await ShowAsync(repo, state.Changes!.Commit, "timeline.json"));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task The_partial_commit_of_a_worker_out_of_time_has_the_contract_back()
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+
+        var (state, events) = await RunAsync(repo, baseCommit, owner: false, async wd =>
+        {
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "edited\n");
+            await File.WriteAllTextAsync(Path.Combine(wd, "scenes", "a.txt"), "half a scene\n");
+        }, timesOut: true);
+
+        Assert.StartsWith(WorkerFailures.MaxSteps, state.Reason);
+        Assert.Equal(["scenes/a.txt"], state.Changes!.Files);
+        Assert.Equal("base-timeline", await ShowAsync(repo, state.Changes.Commit, "timeline.json"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, state.Changes.Commit, "scenes/a.motion.json"));
+        Assert.Contains(events, e => e.Type == EventTypes.ContractGuarded);
+    }
+
+    [Fact]
+    public async Task A_repair_may_edit_the_contract_but_not_drop_it()
+    {
+        const string assertions = """{"assertions":[{"kind":"staysInFrame","selector":"#a"}]}""";
+        var before = new Dictionary<string, string>
+        {
+            ["timeline.json"] = "{}", ["DESIGN.md"] = "# Design", ["a.motion.json"] = assertions, ["b.motion.json"] = assertions,
+        };
+        var after = new Dictionary<string, string>
+        {
+            ["timeline.json"] = """{"fps":30}""", ["DESIGN.md"] = "\n", ["a.motion.json"] = """{"assertions":[]}""",
+            ["b.motion.json"] = assertions.Replace("#a", "#b"), ["new.motion.json"] = """{"assertions":[]}""",
+        };
+
+        var undue = await ContractGuard.UndueInRepairAsync(
+            new ContractGuardReport([.. after.Keys], ["gone.motion.json"]),
+            path => Task.FromResult(before.GetValueOrDefault(path)), path => Task.FromResult(after.GetValueOrDefault(path)));
+
+        Assert.Equal(["gone.motion.json", "DESIGN.md", "a.motion.json"], undue);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_repair_of_the_integration_keeps_its_edit_and_gets_the_deleted_file_back()
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+        await using var harness = await CoreHarness.CreateAsync();
+        await harness.Worktrees.CreateBranchAsync(repo.Path, "capataz/integration", baseCommit);
+
+        var outcome = await RepairAsync(harness, repo, RepairKind.CheckFindings, null, async wd =>
+        {
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "corrected\n");
+        });
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(outcome.Commit, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));
+        Assert.Equal("corrected", await ShowAsync(repo, outcome.Commit!, "timeline.json"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, outcome.Commit!, "scenes/a.motion.json"));
+        var guarded = Assert.Single(await harness.Store.ReadJobAsync("job"), e => e.Type == EventTypes.ContractGuarded);
+        Assert.Equal(["scenes/a.motion.json"], guarded.GetPayload<ContractGuarded>().Restored);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_repair_of_a_conflict_leaves_the_contract_as_merged()
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+        await using var harness = await CoreHarness.CreateAsync();
+        // The other side also changes the timeline, with no conflict there: the merged version is the one to keep.
+        foreach (var (branch, timeline) in new[] { ("capataz/integration", "base-timeline\n"), ("capataz/other", "new-timeline\n") })
+        {
+            var path = Path.Combine(harness.Paths.WorktreesDirectory, "seed");
+            await harness.Worktrees.CreateBranchWorktreeAsync(repo.Path, path, branch, baseCommit);
+            await File.WriteAllTextAsync(Path.Combine(path, "same.txt"), branch + "\n");
+            await File.WriteAllTextAsync(Path.Combine(path, "timeline.json"), timeline);
+            await harness.Worktrees.CommitAllAsync(path, "change");
+            await harness.Worktrees.RemoveWorktreeAsync(repo.Path, path);
+        }
+
+        var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other", async wd =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(wd, "same.txt"), "both\n");
+            await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "edited\n");
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+        });
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal("both", await ShowAsync(repo, outcome.Commit!, "same.txt"));
+        Assert.Equal("new-timeline", await ShowAsync(repo, outcome.Commit!, "timeline.json"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, outcome.Commit!, "scenes/a.motion.json"));
+    }
+
+    private static async Task<RepairOutcome> RepairAsync(
+        CoreHarness harness, TempGitRepo repo, RepairKind kind, string? mergeBranch, Func<string, Task> edit)
+    {
+        await harness.Store.AppendAsync("job", JobEventTypes.JobCreated, new JobCreated(
+            repo.Path, "Make a video", null, null, ["editor"], "HEAD", repo.InitialCommit, false, Kind: "motion"), new EventScope("job", null));
+        var worker = new EditWorker(edit);
+        var engine = Build.RepairEngine(new WorkerRegistry([worker]), worker, harness.Worktrees, new Verifier(harness.Worktrees),
+            harness.Store, harness.Paths, Options.Create(new CapatazOptions()));
+        return await engine.RepairAsync(
+            new RepairRequest("job", null, kind, repo.Path, "capataz/integration", "Make a video", "editor", "", [], ["finding"], [], mergeBranch),
+            null, CancellationToken.None);
     }
 }

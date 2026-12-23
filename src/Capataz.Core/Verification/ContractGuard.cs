@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Capataz.Core.Git;
 
 namespace Capataz.Core.Verification;
@@ -6,9 +7,53 @@ namespace Capataz.Core.Verification;
 /// <summary>Contract files a worker touched: written or added, and deleted (a rename deletes its old path).</summary>
 public sealed record ContractGuardReport(IReadOnlyList<string> Modified, IReadOnlyList<string> Deleted);
 
-/// <summary>Detects changes to the contract files of a delivery in what a subtask that does not own them produced.</summary>
+/// <summary>
+/// Detects changes to the contract files of a delivery: in what a subtask that does not own them produced, and in what a
+/// repair of the integration left.
+/// </summary>
 public static class ContractGuard
 {
+    /// <summary>
+    /// The contract files a repair of the integration changed unduly, to be brought back. It may edit the contract, since what
+    /// a check or a review found can be in it, but not make a finding go away by dropping the contract: a deleted or renamed
+    /// file, one left blank, or an assertions file left without assertions.
+    /// </summary>
+    /// <param name="before">Content of a path when the repair started; null when it did not exist.</param>
+    /// <param name="after">Its content now.</param>
+    public static async Task<IReadOnlyList<string>> UndueInRepairAsync(
+        ContractGuardReport report, Func<string, Task<string?>> before, Func<string, Task<string?>> after)
+    {
+        var undue = new List<string>(report.Deleted);
+        foreach (var path in report.Modified)
+        {
+            if (await before(path).ConfigureAwait(false) is { } old && Emptied(old, await after(path).ConfigureAwait(false) ?? ""))
+                undue.Add(path);
+        }
+        return undue;
+    }
+
+    private static bool Emptied(string before, string after) =>
+        !string.IsNullOrWhiteSpace(before)
+        && (string.IsNullOrWhiteSpace(after) || (Assertions(before) > 0 && Assertions(after) == 0));
+
+    /// <summary>How many assertions a file has; 0 for a list that is empty or missing, null when it is not a JSON object.</summary>
+    private static int? Assertions(string text)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            if (json.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            return json.RootElement.TryGetProperty("assertions", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.GetArrayLength()
+                : 0;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Reads <c>git diff --name-status -M</c>, looking only at paths where <paramref name="isContract"/> is true.</summary>
     public static ContractGuardReport Analyze(string nameStatus, Func<string, bool> isContract)
     {

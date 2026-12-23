@@ -516,6 +516,18 @@ public sealed class TaskOrchestrator(
                 WorkspaceAttachments.CopyRequested(worktreePath);
                 var partialCommit = await worktrees.CommitAllAsync(
                     worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
+                // Later work continues from it, so what it did to the contract is undone, deletions included.
+                if (partialCommit is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
+                {
+                    var partialContract = await InspectContractAsync(state, guardBase, partialCommit.Commit, cancellationToken).ConfigureAwait(false);
+                    if (partialContract is { Deleted.Count: > 0 } or { Modified.Count: > 0 })
+                    {
+                        partialCommit = await RestoreContractAsync(
+                            state, worktreePath, guardBase, guardBase, partialCommit,
+                            [.. partialContract.Deleted.Union(partialContract.Modified, StringComparer.Ordinal)],
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                }
                 if (partialCommit is not null)
                 {
                     await AppendAsync(taskId, EventTypes.ChangesCommitted,
@@ -545,10 +557,7 @@ public sealed class TaskOrchestrator(
         // The contract belongs to one subtask: what another one did to it is undone before anything builds on the commit.
         if (commit is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
         {
-            var globs = state.ContractFiles;
-            var contract = await ContractGuard.InspectAsync(
-                worktrees, state.RepoPath, guardBase, commit.Commit, p => Jobs.ContractPlan.Matches(p, globs),
-                cancellationToken).ConfigureAwait(false);
+            var contract = await InspectContractAsync(state, guardBase, commit.Commit, cancellationToken).ConfigureAwait(false);
             if (contract.Deleted.Count > 0)
             {
                 var tampered = previous?.Commit is { } before ? commit with { Files = Union(before.Files, commit.Files)! } : commit;
@@ -671,6 +680,10 @@ public sealed class TaskOrchestrator(
             new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
             FixableFailure(ran, verification));
     }
+
+    private Task<ContractGuardReport> InspectContractAsync(TaskState state, string guardBase, string commit, CancellationToken cancellationToken) =>
+        ContractGuard.InspectAsync(
+            worktrees, state.RepoPath, guardBase, commit, p => Jobs.ContractPlan.Matches(p, state.ContractFiles), cancellationToken);
 
     /// <summary>
     /// Brings <paramref name="touched"/> back to <paramref name="guardBase"/> (a file it did not have is deleted), commits

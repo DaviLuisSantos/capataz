@@ -64,10 +64,12 @@ public sealed class RepairEngine(
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy;
 
-    private async Task<JobCreated?> JobAsync(string jobId, CancellationToken ct)
+    /// <summary>The job's request and the number of subtasks of its last plan (1 without one).</summary>
+    private async Task<(JobCreated? Job, int Subtasks)> JobAsync(string jobId, CancellationToken ct)
     {
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
-        return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
+        return (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>(),
+            events.LastOrDefault(e => e.Type == JobEventTypes.PlanCreated)?.GetPayload<PlanCreated>().Plan.Subtasks.Count ?? 1);
     }
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
@@ -566,7 +568,7 @@ public sealed class RepairEngine(
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
-            var job = await JobAsync(request.JobId, ct).ConfigureAwait(false);
+            var (job, subtasks) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
             var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktree, attachments);
             if (WorkspaceAttachments.WorktreeNote(attachments) is { } note)
@@ -582,8 +584,14 @@ public sealed class RepairEngine(
                 return AttemptResult.Fail($"worktree setup failed: {e.Message}");
             }
             // Without them a repair undoes, or never learns, what the first worker was told about the engine.
-            if (kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig).WorkerRules is { Length: > 0 } rules)
+            var kind = kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig);
+            if (kind.WorkerRules is { Length: > 0 } rules)
                 prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n";
+            // The guard of a subtask's repair is the subtask's own: there the contract may belong to whoever is repaired.
+            var contract = request.SubtaskId is null ? kind.ContractOf(subtasks) ?? [] : [];
+            // Contract files both sides of the merge have: resolving their conflict never means deleting them.
+            var conflictingContract = await FilesWithMarkersAsync(
+                worktree, conflicts.Where(f => ContractPlan.Matches(f, contract)).ToList(), ct).ConfigureAwait(false);
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(
@@ -704,6 +712,12 @@ public sealed class RepairEngine(
                 var left = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
                 if (left.Count > 0)
                     return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", left)}"], "conflict markers remain");
+                if (conflictingContract.Where(f => !File.Exists(Path.Combine(worktree, f))).ToList() is { Count: > 0 } gone)
+                {
+                    var tamper = $"contract tamper: deleted {string.Join(", ", gone)}";
+                    return new AttemptResult(null, tokens, cost, quota, [tamper], tamper);
+                }
+                await RestoreMergedContractAsync(request, worktree, contract, conflicts, ct).ConfigureAwait(false);
                 commit = await worktrees.CommitMergeAsync(worktree, $"capataz: resolve merge of {request.MergeBranch}", ct).ConfigureAwait(false);
             }
             else
@@ -711,6 +725,24 @@ public sealed class RepairEngine(
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
                 if (committed is null)
                     return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
+                if (contract.Count > 0 && before is not null)
+                {
+                    var undue = await UndueContractChangesAsync(request, worktree, before, committed.Commit, contract, ct).ConfigureAwait(false);
+                    if (undue.Count > 0)
+                    {
+                        await worktrees.RestoreFromCommitAsync(worktree, before, undue, ct).ConfigureAwait(false);
+                        var restored = await worktrees.CommitAllAsync(worktree, "restore contract files", ct).ConfigureAwait(false);
+                        await AppendAsync(request, EventTypes.ContractGuarded, new ContractGuarded(undue)).ConfigureAwait(false);
+                        var head = restored?.Commit ?? committed.Commit;
+                        if ((await worktrees.ChangedFilesAsync(worktree, before, head, ct).ConfigureAwait(false)).Count == 0)
+                        {
+                            await worktrees.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
+                            var tamper = $"contract tamper: the only change was to delete or empty {string.Join(", ", undue)}";
+                            return new AttemptResult(null, tokens, cost, quota, [tamper], tamper);
+                        }
+                        committed = new CommitInfo(head, [.. committed.Files.Except(undue, StringComparer.Ordinal)]);
+                    }
+                }
                 if (dependencySync is not null)
                 {
                     var sync = await dependencySync.SyncAndCommitAsync(
@@ -827,6 +859,34 @@ public sealed class RepairEngine(
                 lease?.Dispose();
             }
         }
+    }
+
+    private async Task<IReadOnlyList<string>> UndueContractChangesAsync(
+        RepairRequest request, string worktree, string before, string commit, IReadOnlyList<string> contract, CancellationToken ct)
+    {
+        var report = await ContractGuard.InspectAsync(
+            worktrees, request.RepoPath, before, commit, p => ContractPlan.Matches(p, contract), ct).ConfigureAwait(false);
+        var read = ContextPacket.GitReader(request.RepoPath, before);
+        return await ContractGuard.UndueInRepairAsync(report, path => read(path, ct),
+            async path => await File.ReadAllTextAsync(Path.Combine(worktree, path), ct).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A repair of a conflict only resolves the files in conflict: any other contract file it touched goes back to what the
+    /// merge gave.
+    /// </summary>
+    private async Task RestoreMergedContractAsync(
+        RepairRequest request, string worktree, IReadOnlyList<string> contract, IReadOnlyList<string> conflicts, CancellationToken ct)
+    {
+        if (contract.Count == 0)
+            return;
+        var report = ContractGuard.Analyze(
+            await worktrees.UnstagedNameStatusAsync(worktree, ct).ConfigureAwait(false), p => ContractPlan.Matches(p, contract));
+        var touched = report.Deleted.Union(report.Modified, StringComparer.Ordinal).Except(conflicts, StringComparer.Ordinal).ToList();
+        if (touched.Count == 0)
+            return;
+        await worktrees.RestoreStagedAsync(worktree, touched, ct).ConfigureAwait(false);
+        await AppendAsync(request, EventTypes.ContractGuarded, new ContractGuarded(touched)).ConfigureAwait(false);
     }
 
     private void PublishOutput(RepairRequest request, string taskId, string type, OutputLine line) =>
