@@ -571,6 +571,10 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
         git.RunCheckedAsync(worktreePath, ["reset", "--hard", "--quiet", commit], ct);
 
+    /// <summary><c>git reset --soft</c>: the same, but what those commits did stays staged. Git refuses it during a merge.</summary>
+    public Task ResetSoftAsync(string worktreePath, string commit, CancellationToken ct = default) =>
+        git.RunCheckedAsync(worktreePath, ["reset", "--soft", "--quiet", commit], ct);
+
     internal static async Task DeleteDirectoryAsync(string path)
     {
         for (var attempt = 0; ; attempt++)

@@ -542,6 +542,10 @@ public sealed class RepairEngine(
         QuotaDelta? quota = null;
         IDisposable? lease = null;
         var started = false;
+        string? before = null;
+        IReadOnlyList<string> contract = [];
+        // What is on the branch passed the contract guard, so it may stay there for the next attempt.
+        var guarded = false;
         try
         {
             // Auxiliary processes (repair, direct answer, critic) share a limited number of slots.
@@ -549,7 +553,7 @@ public sealed class RepairEngine(
                 lease = await slots.AcquireAsync(ct).ConfigureAwait(false);
 
             started = true;
-            var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
+            before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
             WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals, ct);
 
@@ -596,7 +600,7 @@ public sealed class RepairEngine(
             if (kind.WorkerRules is { Length: > 0 } rules)
                 prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n";
             // The guard of a subtask's repair is the subtask's own: there the contract may belong to whoever is repaired.
-            var contract = request.SubtaskId is null ? kind.ContractOf(subtasks) ?? [] : [];
+            contract = request.SubtaskId is null ? kind.ContractOf(subtasks) ?? [] : [];
             // Taken now: whatever the worker stages or commits later, this is what the merge gave.
             var merged = conflicts.Count > 0 && contract.Count > 0
                 ? await worktrees.StagedFilesAsync(worktree, p => ContractPlan.Matches(p, contract), ct).ConfigureAwait(false)
@@ -731,26 +735,24 @@ public sealed class RepairEngine(
                 if (restored.Count > 0)
                     await AppendAsync(request, EventTypes.ContractGuarded, new ContractGuarded(restored)).ConfigureAwait(false);
                 commit = await worktrees.CommitMergeAsync(worktree, $"capataz: resolve merge of {request.MergeBranch}", ct).ConfigureAwait(false);
+                guarded = true;
             }
             else
             {
+                // What the worker committed by itself becomes pending again, to go through the guard. Not during a merge, even
+                // one without conflicts: it would lose its second parent.
+                if (contract.Count > 0 && before is not null && request.Kind != RepairKind.IntegrationConflict
+                    && await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) != before)
+                    await worktrees.ResetSoftAsync(worktree, before, ct).ConfigureAwait(false);
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
                 if (committed is null)
                     return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 if (contract.Count > 0 && before is not null)
                 {
-                    try
-                    {
-                        (committed, var tamper) = await GuardContractAsync(request, worktree, before, committed, contract, ct).ConfigureAwait(false);
-                        if (tamper is not null)
-                            return new AttemptResult(null, tokens, cost, quota, [tamper], tamper);
-                    }
-                    catch
-                    {
-                        // The next attempt starts from the branch: it must not find there what was not guarded.
-                        await worktrees.ResetHardAsync(worktree, before, CancellationToken.None).ConfigureAwait(false);
-                        throw;
-                    }
+                    (committed, var tamper) = await GuardContractAsync(request, worktree, before, committed, contract, ct).ConfigureAwait(false);
+                    if (tamper is not null)
+                        return new AttemptResult(null, tokens, cost, quota, [tamper], tamper);
+                    guarded = true;
                 }
                 if (dependencySync is not null)
                 {
@@ -860,6 +862,19 @@ public sealed class RepairEngine(
         }
         finally
         {
+            // However the attempt ended, a commit nobody guarded (the worker's own included) must not stay on the branch: the
+            // next attempt would start from it, and the merge would deliver it.
+            if (contract.Count > 0 && before is not null && !guarded)
+            {
+                try
+                {
+                    await worktrees.ResetHardAsync(worktree, before, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    log?.LogError(e, "Could not take the unguarded work of a repair off {Branch}.", request.Branch);
+                }
+            }
             try
             {
                 if (started)
@@ -878,7 +893,7 @@ public sealed class RepairEngine(
 
     /// <summary>
     /// Brings back the contract files the repair's commit changed unduly. Returns the commit to go on from, or, with the
-    /// branch back at <paramref name="before"/>, why the attempt fails: it had done nothing else.
+    /// caller taking it off the branch, why the attempt fails: it had done nothing else.
     /// </summary>
     private async Task<(CommitInfo Commit, string? Tamper)> GuardContractAsync(
         RepairRequest request, string worktree, string before, CommitInfo committed, IReadOnlyList<string> contract, CancellationToken ct)
@@ -896,10 +911,7 @@ public sealed class RepairEngine(
         await AppendAsync(request, EventTypes.ContractGuarded, new ContractGuarded(undue)).ConfigureAwait(false);
         var head = restored?.Commit ?? committed.Commit;
         if ((await worktrees.ChangedFilesAsync(worktree, before, head, ct).ConfigureAwait(false)).Count == 0)
-        {
-            await worktrees.ResetHardAsync(worktree, before, ct).ConfigureAwait(false);
             return (committed, $"contract tamper: the only change was to delete or empty {string.Join(", ", undue)}");
-        }
         return (new CommitInfo(head, [.. committed.Files.Except(undue, StringComparer.Ordinal)]), null);
     }
 

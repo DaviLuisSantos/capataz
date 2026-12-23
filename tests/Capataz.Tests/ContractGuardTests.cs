@@ -201,11 +201,18 @@ public class ContractGuardTests
             await harness.Worktrees.RemoveWorktreeAsync(repo.Path, path);
         }
 
-        var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other",
-            wd => File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "\n"));
+        var tip = await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration");
+
+        // The worker concludes the merge itself: refused, its commit must not stay on the branch.
+        var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other", async wd =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "\n");
+            await harness.Worktrees.CommitMergeAsync(wd, "mine");
+        });
 
         Assert.False(outcome.Succeeded);
         Assert.Equal(["contract tamper: emptied timeline.json"], outcome.LastOutput);
+        Assert.Equal(tip, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));
         Assert.Equal("capataz/integration", await ShowAsync(repo, "capataz/integration", "timeline.json"));
     }
 
@@ -263,6 +270,40 @@ public class ContractGuardTests
         Assert.Equal("both", await ShowAsync(repo, outcome.Commit!, "same.txt"));
         Assert.Equal("new-timeline", await ShowAsync(repo, outcome.Commit!, "timeline.json"));
         Assert.Equal("base-assertions", await ShowAsync(repo, outcome.Commit!, "scenes/a.motion.json"));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_repair_worker_that_commits_by_itself_does_not_escape_the_guard()
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+        await using var harness = await CoreHarness.CreateAsync();
+        await harness.Worktrees.CreateBranchAsync(repo.Path, "capataz/integration", baseCommit);
+
+        var outcome = await RepairAsync(harness, repo, RepairKind.CheckFindings, null, async wd =>
+        {
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            await harness.Worktrees.CommitAllAsync(wd, "mine");
+        });
+
+        Assert.False(outcome.Succeeded);
+        Assert.Contains("contract tamper", Assert.Single(outcome.LastOutput));
+        Assert.Equal(baseCommit, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, "capataz/integration", "scenes/a.motion.json"));
+
+        // What it did besides the contract counts as its repair.
+        outcome = await RepairAsync(harness, repo, RepairKind.CheckFindings, null, async wd =>
+        {
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            await File.WriteAllTextAsync(Path.Combine(wd, "scenes", "a.txt"), "fixed\n");
+            await harness.Worktrees.CommitAllAsync(wd, "mine");
+        });
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(outcome.Commit, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));
+        Assert.Equal("fixed", await ShowAsync(repo, "capataz/integration", "scenes/a.txt"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, "capataz/integration", "scenes/a.motion.json"));
     }
 
     private static async Task<RepairOutcome> RepairAsync(
