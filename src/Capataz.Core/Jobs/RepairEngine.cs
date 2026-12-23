@@ -67,11 +67,27 @@ public sealed class RepairEngine(
     private readonly IModelPolicy _policy = policy;
 
     /// <summary>The job's request and the number of subtasks of its last plan (1 without one).</summary>
-    private async Task<(JobCreated? Job, int Subtasks)> JobAsync(string jobId, CancellationToken ct)
+    private async Task<(JobCreated? Job, int Subtasks, string? Left)> JobAsync(string jobId, CancellationToken ct)
     {
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
         return (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>(),
-            events.LastOrDefault(e => e.Type == JobEventTypes.PlanCreated)?.GetPayload<PlanCreated>().Plan.Subtasks.Count ?? 1);
+            events.LastOrDefault(e => e.Type == JobEventTypes.PlanCreated)?.GetPayload<PlanCreated>().Plan.Subtasks.Count ?? 1,
+            Left(events));
+
+        // What the workers said they left undone, as the last of them that said something sees it.
+        static string? Left(IEnumerable<TaskEvent> events)
+        {
+            var left = new List<string>();
+            foreach (var e in events)
+            {
+                if (e.Type == EventTypes.TaskCompleted && e.GetPayload<TaskCompleted>().Partial is { } partial)
+                    left.Add(partial);
+                else if (e.Type == JobEventTypes.RepairFinished
+                    && e.GetPayload<RepairFinished>() is { Succeeded: true, Partial: { } now })
+                    left = now.Length > 0 ? [now] : [];
+            }
+            return left.Count == 0 ? null : string.Join("; ", left);
+        }
     }
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
@@ -521,7 +537,7 @@ public sealed class RepairEngine(
             run.LastOutput = result.Output;
 
         await AppendAsync(request, JobEventTypes.RepairFinished,
-            new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota)).ConfigureAwait(false);
+            new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota, result.Left)).ConfigureAwait(false);
         log?.LogInformation("Repair of {Target} rung {Rung} attempt {Attempt} with {Worker}: {Outcome}",
             target, rung, attempt, workerName, result.Commit is not null ? "succeeded" : result.Reason);
         // Only now that the partial usage is in the log may the cancellation go up.
@@ -614,7 +630,7 @@ public sealed class RepairEngine(
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
-            var (job, subtasks) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
+            var (job, subtasks, leftUndone) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
             var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct, job?.Kind,
                 job?.RepoPath, job?.BaseCommit, log).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktree, attachments);
@@ -633,7 +649,14 @@ public sealed class RepairEngine(
             // Without them a repair undoes, or never learns, what the first worker was told about the engine.
             var kind = kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig);
             if (kind.WorkerRules is { Length: > 0 } rules)
-                prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n";
+                prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n- {DeclaredGaps.RepairRule}\n";
+            var reports = request.SubtaskId is null && kind.WorkerRules is { Length: > 0 };
+            if (reports)
+            {
+                if (leftUndone is not null)
+                    prompt += $"\nBefore this repair a worker said this was left undone: {leftUndone.ReplaceLineEndings(" ")}\nSay it again only if it is still so after your change.\n";
+                prompt += $"\n{WorkerStatus.Instruction}\n";
+            }
             // The guard of a subtask's repair is the subtask's own: there the contract may belong to whoever is repaired.
             contract = request.SubtaskId is null ? kind.ContractOf(subtasks) ?? [] : [];
             // Taken now: whatever the worker stages or commits later, this is what the merge gave.
@@ -728,6 +751,9 @@ public sealed class RepairEngine(
             }
             tokens = work.Tokens;
             cost = work.EstimatedCostUsd;
+            var said = reports ? WorkerStatus.Parse(work.FinalMessage) : null;
+            // Without the line it said nothing, and the message comes back as it was.
+            var left = said is null || said.Message == work.FinalMessage ? null : said.Partial ?? "";
             quota = work.Quota;
             ct.ThrowIfCancellationRequested();
             // A worker that loops is stopped; the attempt fails and the ladder goes on.
@@ -761,9 +787,9 @@ public sealed class RepairEngine(
             IReadOnlyList<string>? syncedFiles = null;
             if (conflicts.Count > 0)
             {
-                var left = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
-                if (left.Count > 0)
-                    return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", left)}"], "conflict markers remain");
+                var unresolved = await FilesWithMarkersAsync(worktree, conflicts, ct).ConfigureAwait(false);
+                if (unresolved.Count > 0)
+                    return new AttemptResult(null, tokens, cost, quota, [$"conflict markers remain in: {string.Join(", ", unresolved)}"], "conflict markers remain");
                 if (await ConflictTamperAsync(request, worktree, before, contract, conflicts, conflictingContract, ct).ConfigureAwait(false) is { } tamper)
                     return new AttemptResult(null, tokens, cost, quota, [tamper], tamper);
                 // Only the files in conflict are for the repair to resolve: any other contract file goes back to the merge's.
@@ -820,7 +846,7 @@ public sealed class RepairEngine(
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))
             {
                 ranked = true;
-                return new AttemptResult(commit, tokens, cost, quota, [], null);
+                return new AttemptResult(commit, tokens, cost, quota, [], null, Left: left);
             }
 
             // The worker must not pass by editing or switching off the tests: a skip or a removed assertion fails the
@@ -911,7 +937,7 @@ public sealed class RepairEngine(
                 }
             }
             return passed
-                ? new AttemptResult(commit, tokens, cost, quota, output, null)
+                ? new AttemptResult(commit, tokens, cost, quota, output, null, Left: left)
                 : new AttemptResult(null, tokens, cost, quota, output, verification.TimedOut ? "verification timed out"
                     : verification.Passed ? "verification failed (blocking findings)"
                     : $"verification failed (exit {verification.ExitCode})");
@@ -1093,7 +1119,7 @@ public sealed class RepairEngine(
 
     private sealed record AttemptResult(
         string? Commit, TokenUsage? Tokens, decimal? CostUsd, QuotaDelta? Quota, IReadOnlyList<string> Output, string? Reason,
-        bool Cancelled = false)
+        bool Cancelled = false, string? Left = null)
     {
         public static AttemptResult Fail(string reason) => new(null, null, null, null, [], reason);
     }

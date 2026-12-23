@@ -303,6 +303,10 @@ public sealed record RepairStarted(string Target, int Rung, int Attempt, string 
 public sealed record RepairValue(string Worker, double ValueUsd, double P1, double C1, double P2, double C2, double DelayUsd,
     double TryRung1, double Escalate, bool SkipRung1);
 
+/// <param name="Partial">
+/// What the worker says is left after the repair, "" when nothing is; it replaces what the workers before it said. Null when it said
+/// nothing, and always in a <c>code</c> job.
+/// </param>
 public sealed record RepairFinished(
     string Target,
     int Rung,
@@ -314,7 +318,8 @@ public sealed record RepairFinished(
     long DurationMs,
     string? Reason,
     // How the attempt moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
-    QuotaDelta? Quota = null);
+    QuotaDelta? Quota = null,
+    string? Partial = null);
 
 /// <summary>
 /// The branch went back to <paramref name="Commit"/>, dropping the last <paramref name="Repairs"/> repairs of the integration that

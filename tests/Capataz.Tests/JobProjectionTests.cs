@@ -331,6 +331,27 @@ public class JobProjectionTests
         Assert.Equal("a: item 64; b: item 65", s.Partial);
     }
 
+    [Theory]
+    [InlineData(null, false, "a: item 64")]
+    [InlineData("", false, null)]
+    [InlineData("o prazo", false, "o prazo")]
+    [InlineData("", true, "a: item 64")]
+    public void A_repair_says_again_what_is_left_until_it_is_undone(string? said, bool undone, string? partial)
+    {
+        var events = new List<TaskEvent>
+        {
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(1, 1, 0m)),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, Partial: "item 64"), 3, "ta", "a"),
+            E(JobEventTypes.RepairFinished, new RepairFinished("integration", 1, 1, true, "dsh", null, null, 1, null, Partial: said), 4),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, ["a", "b"], []), 6),
+        };
+        if (undone)
+            events.Insert(4, E(JobEventTypes.RepairUndone, new RepairUndone("c1", 1), 5));
+
+        Assert.Equal(partial, JobProjection.Fold(events, T0).Partial);
+    }
+
     [Fact]
     public void A_single_subtask_gives_its_reason_as_it_is_and_the_answer_loses_the_status_line()
     {

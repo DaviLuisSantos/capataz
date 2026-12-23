@@ -158,6 +158,10 @@ public sealed record JobState
     public bool NoChanges { get; init; }
     /// <summary>What the workers of a completed job said is left to do; null when all of it was done.</summary>
     public string? Partial { get; init; }
+
+    /// <summary>What the last repair that said something left undone, also before the job ends; not in the answers of the API.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? LeftByRepair { get; init; }
     /// <summary>The earlier conversation of a continuation did not fit and was cut.</summary>
     public bool ContextCut { get; init; }
     /// <summary>The checkout was behind its upstream when the job was created.</summary>
@@ -256,6 +260,8 @@ public static class JobProjection
         var directTokens = ZeroTokens;
         var directCost = 0m;
         string? directPartial = null;
+        // What was left undone before each repair of the integration, for when it is undone.
+        var leftBefore = new Stack<(Dictionary<string, string?> Subtasks, string? Direct)>();
         string? answerSession = null, answerResumedFrom = null;
         JobAutoMerged? autoMerge = null;
         RaceFinished? race = null;
@@ -307,6 +313,27 @@ public static class JobProjection
                 if (rf.Succeeded && rf.Target.StartsWith("subtask:", StringComparison.Ordinal))
                 {
                     Update(rf.Target["subtask:".Length..], s => s with { Status = SubtaskStatus.Succeeded });
+                }
+                else if (rf.Succeeded)
+                {
+                    leftBefore.Push((subtasks.ToDictionary(s => s.Id, s => s.Partial), directPartial));
+                    if (rf.Partial is { } left)
+                    {
+                        for (var i = 0; i < subtasks.Count; i++)
+                            subtasks[i] = subtasks[i] with { Partial = null };
+                        directPartial = left.Length > 0 ? left : null;
+                    }
+                }
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.RepairUndone)
+            {
+                for (var undone = e.GetPayload<RepairUndone>().Repairs; undone > 0 && leftBefore.TryPop(out var before); undone--)
+                {
+                    directPartial = before.Direct;
+                    foreach (var (id, partial) in before.Subtasks)
+                        Update(id, s => s with { Partial = partial });
                 }
                 continue;
             }
@@ -673,6 +700,7 @@ public static class JobProjection
             Decision = created.Decision,
             Advice = created.Advice,
             NoChanges = noChanges,
+            LeftByRepair = leftBefore.Count > 0 ? directPartial : null,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             ContextCut = created.ContextCut,
             Behind = behind,

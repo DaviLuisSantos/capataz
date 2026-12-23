@@ -41,7 +41,7 @@ internal sealed class JobAutoMerger(
                 // An approval by the visual critic alone, or no visual review at all, is not a verification.
                 : state.Visual?.Unverified == true ? "the visuals were not verified"
                 : state.Kind == JobKinds.General && state.TextReview?.Verifies(commit) != true ? "the text was not verified"
-                : subtasks.Any(s => s.Partial is not null) ? "the delivery is partial"
+                : subtasks.Any(s => s.Partial is not null) || state.LeftByRepair is not null ? "the delivery is partial"
                 : subtasks.Any(s => s.Warning == WorkerFailures.StepLimitWarning) ? "a worker hit the step limit"
                 : held;
             if (held is not null)
