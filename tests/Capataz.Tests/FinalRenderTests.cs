@@ -114,6 +114,24 @@ public class FinalRenderTests : IDisposable
         Assert.Equal("render", finished.GetPayload<CheckFinished>().Stage);
     }
 
+    [Fact]
+    public async Task A_cancel_while_the_repaired_commit_is_inspected_puts_the_branch_back()
+    {
+        var setup = await SetupAsync(RenderStage);
+        setup.Commands.Durations = new Queue<double>([1]);
+        using var cts = new CancellationTokenSource();
+        setup.Commands.OnRun = () =>
+        {
+            if (setup.Repairs.Count > 0)
+                cts.Cancel();
+        };
+
+        var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", cts.Token);
+
+        Assert.True(result.Cancelled);
+        Assert.Equal([("c1", null)], setup.RolledBack);
+    }
+
     private static CheckStage RenderStage => new("render", "render", "final", Collect: ["out/**/*.mp4"]);
 
     private async Task<Setup> SetupAsync(CheckStage stage, bool testsPass = true)

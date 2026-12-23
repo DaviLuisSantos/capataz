@@ -126,7 +126,7 @@ public class CheckPipelineTests : IDisposable
             [{"severity":"warning","rule":"canvas_overflow","message":"title"},{"severity":"warning","rule":"contrast","message":"low"}]
             """));
         var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(
-            new CheckStage("geometry", "geometry", "integration", "findings-json", PromoteWarnings: ["canvas_overflow"])), runner);
+            new CheckStage("geometry", "geometry", "integration", "findings-json", PromoteWarnings: ["Canvas_Overflow"])), runner);
 
         var run = await pipeline.RunAsync("job", Job(_data.Path, "motion"), "integration", "c1", CancellationToken.None);
 

@@ -126,6 +126,33 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         Assert.Equal(new RepairUndone(accepted, 2), Assert.Single(events, e => e.Type == JobEventTypes.RepairUndone).GetPayload<RepairUndone>());
     }
 
+    [Fact]
+    public async Task A_finding_repair_that_edits_an_existing_test_is_tested_as_in_the_base_and_with_its_own_tests()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "ExistingTests.cs"), "original\n");
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "-A"]);
+        await _repo.Git.RunCheckedAsync(_repo.Path,
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"]);
+        var baseCommit = (await _repo.Git.RunCheckedAsync(_repo.Path, ["rev-parse", "HEAD"])).Trim();
+        _repair.Handler = request => request.Kind == RepairKind.CheckFindings
+            ? FakeRepairEngine.Success(CommitOn(request, "ExistingTests.cs"))
+            : FakeRepairEngine.Failure();
+        var stages = new PassingStages
+        {
+            Fails = commit => !_worktrees.ChangedFilesAsync(_repo.Path, baseCommit, commit).GetAwaiter().GetResult().Contains("ExistingTests.cs"),
+        };
+
+        var events = await RunJobAsync("motion",
+            OperatingSystem.IsWindows() ? "findstr /c:original ExistingTests.cs" : "grep -q original ExistingTests.cs",
+            stages: stages, baseCommit: baseCommit);
+
+        // The worker's commit; the repaired one with the test restored; the same with the test as the repair left it.
+        Assert.Equal([true, true, false],
+            events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>().Passed));
+        Assert.Equal([RepairKind.CheckFindings, RepairKind.IntegrationTest], _repair.Calls.Select(c => c.Kind));
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
     /// <summary>What a repair leaves: a commit on the branch, and no worktree.</summary>
     private string CommitOn(RepairRequest request, string file, string? remove = null) => Task.Run(async () =>
     {
@@ -142,10 +169,10 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     }).GetAwaiter().GetResult();
 
     private async Task<List<TaskEvent>> RunJobAsync(
-        string kind, string? testCommand = null, ProjectStore? projects = null, PassingStages? stages = null)
+        string kind, string? testCommand = null, ProjectStore? projects = null, PassingStages? stages = null, string? baseCommit = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind)
+        var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", baseCommit ?? _repo.InitialCommit, false, Kind: kind)
             { TestCommand = testCommand };
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 

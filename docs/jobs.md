@@ -364,12 +364,14 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     the branch is left at the best commit. "Best" looks only at the stages, not at the result of the `testCommand`; a stage that
     failed with no readable finding (it broke or ran out of time) counts as the worst.
   - The same holds for the attempts inside one repair, when the stage reports findings: one that leaves the stage worse is taken
-    off the branch before the next attempt. With `Capataz:Repair:CleanCrossFamilyReset`, an attempt of another model family
+    off the branch before the next attempt. The warnings in `Checks:PromoteWarnings` count as `blocking` there too, and an attempt
+    that leaves a `blocking` finding failed, even when the stage's command exits 0. With `Capataz:Repair:CleanCrossFamilyReset`, an attempt of another model family
     builds on the previous one only when that one left the stage strictly better; after any other, and in every repair not compared
     this way (subtask, test, conflict), it starts from where the previous attempt started.
   - What was recorded of a discarded commit does not stand for the delivery: `repair.undone` says where the branch went back to, the
     files kept from the discarded commit are pruned, and the stages and the last test run of the commit that stayed are recorded
     again.
+  - A job cancelled during or after a repair leaves the branch at the best commit so far.
   - A repaired commit that passes the stages must also pass the job's `testCommand` before it is accepted
     (`job.verify.started` / `job.verify.finished`; `reused: true` when the repair itself was already verified with that
     command). A failure there is repaired like any other, within the same `MaxRepairRounds`.

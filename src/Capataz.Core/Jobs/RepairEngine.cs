@@ -860,11 +860,13 @@ public sealed class RepairEngine(
                 OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
-            ranked = verification.Passed;
+            var findings = checkOutput is null ? [] : CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings);
+            // The stage says no with a blocking finding too, whatever the command's exit code.
+            var passed = verification.Passed && (run.Best is null || findings.All(f => f.Severity != "blocking"));
+            ranked = passed;
             IReadOnlyList<string> output = verification.OutputTail.Where(l => run.Best is null || !VerifierStageRunner.IsMarker(l)).TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
-            if (checkOutput is not null && !verification.Passed)
+            if (checkOutput is not null && !passed)
             {
-                var findings = CheckFindings.Parse(checkOutput.ToString());
                 var tail = output;
                 output = CheckFindings.ForRepair(findings.Where(f => f.Rule != CheckFindings.UnreadableRule), tail);
                 if (run.Best is { } best)
@@ -880,9 +882,11 @@ public sealed class RepairEngine(
                         output = [.. best.Tail, CheckScore.Regression(bestRun, now)];
                 }
             }
-            return verification.Passed
+            return passed
                 ? new AttemptResult(commit, tokens, cost, quota, output, null)
-                : new AttemptResult(null, tokens, cost, quota, output, verification.TimedOut ? "verification timed out" : $"verification failed (exit {verification.ExitCode})");
+                : new AttemptResult(null, tokens, cost, quota, output, verification.TimedOut ? "verification timed out"
+                    : verification.Passed ? "verification failed (blocking findings)"
+                    : $"verification failed (exit {verification.ExitCode})");
         }
         // Once the job is cancelled, whatever breaks (a killed git or worker process included) is the cancellation.
         catch (Exception e) when (e is OperationCanceledException || ct.IsCancellationRequested)

@@ -27,6 +27,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
         if (_rendered.TryGetValue(jobId, out var last) && string.Equals(last, commit, StringComparison.OrdinalIgnoreCase))
             return new CheckStepResult(commit, false, null, []);
 
+        var repairing = false;
         try
         {
             if ((await pipeline.StagesAsync(job, FinalStage, commit, ct).ConfigureAwait(false)).Count == 0)
@@ -45,6 +46,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
                 jobId, null, RepairKind.CheckFindings, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, "",
                 [], render.Problems, [], null, BaseCommit: job.BaseCommit);
             var mark = await undo.MarkAsync(jobId, ct).ConfigureAwait(false);
+            repairing = true;
             var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
@@ -56,7 +58,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             var repaired = outcome.Commit!;
             var again = await RenderAsync(jobId, job, repaired, ct).ConfigureAwait(false);
             if (again.Cancelled)
-                return Cancelled();
+                return await UndoneAsync().ConfigureAwait(false);
             if (again.Problems is not null)
             {
                 if (CheckScore.Of(again.Run).CompareTo(CheckScore.Of(render.Run)) < 0
@@ -71,7 +73,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             var test = await repairs.Test(delivery, RepairedCommit.Of(job, request, outcome), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (test is { Cancelled: true })
-                return Cancelled();
+                return await UndoneAsync().ConfigureAwait(false);
             // The only repair of this step is spent.
             return test is { Passed: false }
                 ? new CheckStepResult(null, false, CheckStep.TestsFailed, test.OutputTail)
@@ -79,6 +81,14 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            return await UndoneAsync().ConfigureAwait(false);
+        }
+
+        // A repair cut short was not judged: the branch goes back to the accepted commit.
+        async Task<CheckStepResult> UndoneAsync()
+        {
+            if (repairing)
+                await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
             return Cancelled();
         }
     }

@@ -12,6 +12,17 @@ public static class CheckFindings
     /// <summary>The rule of the finding that stands for an output with no report in it.</summary>
     internal const string UnreadableRule = "output";
 
+    /// <summary>The findings of a stage: the warnings of the rules it promotes (<see cref="Kinds.CheckStage.PromoteWarnings"/>) block.</summary>
+    public static IReadOnlyList<CheckFinding> Parse(string stdout, IReadOnlyList<string>? promoteWarnings)
+    {
+        var findings = Parse(stdout);
+        return promoteWarnings is not { Count: > 0 }
+            ? findings
+            : findings.Select(f => f.Severity == "warning" && promoteWarnings.Contains(f.Rule, StringComparer.OrdinalIgnoreCase)
+                ? f with { Severity = "blocking" }
+                : f).ToList();
+    }
+
     public static IReadOnlyList<CheckFinding> Parse(string stdout)
     {
         if (string.IsNullOrWhiteSpace(stdout))

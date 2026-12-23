@@ -11,8 +11,8 @@ public sealed class MotionEngineTests
 {
     private const string HyperFramesPackage = """{"dependencies":{"hyperframes":"0.10.0"}}""";
 
-    private static Task<IReadOnlyList<CheckStage>> StagesAsync(string kind, Dictionary<string, string> files) =>
-        new KindStageSource(Options.Create(new CapatazOptions())).StagesAsync(
+    private static Task<IReadOnlyList<CheckStage>> StagesAsync(string kind, Dictionary<string, string> files, CapatazOptions? options = null) =>
+        new KindStageSource(Options.Create(options ?? new CapatazOptions())).StagesAsync(
             new KindRegistry().Resolve(kind, null), null,
             (path, _) => Task.FromResult(files.GetValueOrDefault(path)), CancellationToken.None);
 
@@ -65,10 +65,12 @@ public sealed class MotionEngineTests
             ["timeline.json"] = """{"fps":30,"width":1920,"height":1080,"scenes":[{"id":"intro","start":0,"duration":2}]}""",
         };
 
-        var geometry = (await StagesAsync("motion", files)).Single(s => s.Id == "geometry");
+        var options = new CapatazOptions();
+        options.Checks.PromoteWarnings = ["contrast"];
 
-        Assert.Equal(new CheckOptions().PromoteWarnings, geometry.PromoteWarnings);
-        Assert.Contains("canvas_overflow", geometry.PromoteWarnings!);
+        var geometry = (await StagesAsync("motion", files, options)).Single(s => s.Id == "geometry");
+
+        Assert.Equal(["contrast"], geometry.PromoteWarnings);
     }
 
     [Fact]

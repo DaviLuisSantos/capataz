@@ -18,15 +18,18 @@ public class CheckStepTests : IDisposable
 
     private readonly TempDir _data = new("capataz-check-step");
     private readonly List<RepairedCommit> _tested = [];
+    private readonly CancellationTokenSource _cts = new();
     private string? _undoing;
+    private bool _cancelInRepair;
     private readonly List<(string To, string? Discarded)> _rolledBack = [];
 
     public void Dispose() => _data.Dispose();
 
-    private static readonly CheckStage Geometry = new("geometry", "check-geometry", "integration", "findings-json");
+    private static readonly CheckStage Geometry = new("geometry", "check-geometry", "integration", "findings-json", PromoteWarnings: ["canvas_overflow"]);
 
     private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
-        Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null)
+        Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null,
+        Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null)
     {
         var runner = new FakeRunner((commit, _) => answer(commit));
         var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
@@ -35,6 +38,8 @@ public class CheckStepTests : IDisposable
             (request, _) =>
             {
                 requests.Add(request);
+                if (_cancelInRepair)
+                    _cts.Cancel();
                 return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
             },
             (_, commit, _) =>
@@ -50,7 +55,7 @@ public class CheckStepTests : IDisposable
             }), new RepairUndo(store, Build.ArtifactStore(new DataPaths(_data.Path), store), (_, _, _, result) => Task.FromResult(result)), Options.Create(new CapatazOptions()));
         var delivery = new JobDelivery("job", Job(_data.Path, "motion") with { TestCommand = "npm test" }, ["s1"], "prompt", "worker");
 
-        var result = await step.RunAsync(delivery, "branch", "c1", CancellationToken.None);
+        var result = await (run?.Invoke(step, delivery) ?? step.RunAsync(delivery, "branch", "c1", _cts.Token));
 
         return (result, requests, runner);
     }
@@ -64,6 +69,7 @@ public class CheckStepTests : IDisposable
         var request = Assert.Single(requests);
         Assert.Equal(RepairKind.CheckFindings, request.Kind);
         Assert.Equal("check-geometry", request.VerifyCommand);
+        Assert.Equal(["canvas_overflow"], request.PromoteWarnings);
         Assert.Equal(["[overlap] .a @ 3.2s: boxes overlap"], request.FailureOutputTail);
         Assert.Equal(["geometry", "geometry"], runner.Ran);
     }
@@ -160,6 +166,34 @@ public class CheckStepTests : IDisposable
         Assert.Equal(2, runner.Ran.Count);
         Assert.Equal(agree ? [] : [("c1", null)], _rolledBack);
         Assert.Equal([agree ? "[contrast]: low" : "[overlap] .a @ 3.2s: boxes overlap"], result.LastOutput);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cancel_after_a_repair_puts_the_branch_back_on_the_best_commit(bool inRepair)
+    {
+        _cancelInRepair = inRepair;
+
+        var (result, _, _) = await RunAsync(commit => commit == "c1" ? Exit(1, Overlap) : Exit(0), test: _ =>
+        {
+            _cts.Cancel();
+            return new VerificationResult(false, -1, false, true, TimeSpan.Zero, []);
+        });
+
+        Assert.True(result.Cancelled);
+        Assert.Equal([("c1", null)], _rolledBack);
+    }
+
+    [Fact]
+    public async Task A_cancel_in_the_repair_a_reviewer_asked_for_puts_the_branch_back_on_the_accepted_commit()
+    {
+        _cancelInRepair = true;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(_ => Exit(0), run: (step, delivery) => step.RepairAsync(
+            delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["glued words"], "failed", _cts.Token)));
+
+        Assert.Equal([("c1", null)], _rolledBack);
     }
 
     [Fact]

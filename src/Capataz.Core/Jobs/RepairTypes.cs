@@ -14,6 +14,7 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// budget context, so the engine does not have to infer them from the job's events (null = read from the job's created event).
 /// <paramref name="FailedCheck"/> is what the stage said of the branch's tip, for a stage that reports findings: the verify command
 /// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
+/// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
 /// </summary>
 public sealed record RepairRequest(
     string JobId,
@@ -33,7 +34,8 @@ public sealed record RepairRequest(
     IReadOnlyList<string>? AllowedWorkers = null,
     bool? ForceClaude = null,
     string? BaseCommit = null,
-    CheckFinished? FailedCheck = null);
+    CheckFinished? FailedCheck = null,
+    IReadOnlyList<string>? PromoteWarnings = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>

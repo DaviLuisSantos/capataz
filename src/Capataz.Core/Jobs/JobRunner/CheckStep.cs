@@ -39,8 +39,17 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         var (job, commit) = (delivery.Job, accepted.Commit!);
         var request = Request(delivery, branch, kind, job.TestCommand ?? "", findings);
         var mark = await undo.MarkAsync(delivery.JobId, ct).ConfigureAwait(false);
-        var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
+        RepairOutcome outcome;
+        try
+        {
+            outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
+            throw;
+        }
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
         {
             await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
@@ -48,10 +57,12 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         }
 
         var result = await RunAsync(delivery, branch, outcome.Commit!, RepairedCommit.Of(job, request, outcome), ct).ConfigureAwait(false);
-        if (result.Commit is not null || result.Cancelled)
+        if (result.Commit is not null)
             return result;
 
         var back = await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
+        if (result.Cancelled)
+            return result;
         if (back)
             await undo.RestoreAsync(delivery.JobId, mark, commit, accepted.Stages ?? []).ConfigureAwait(false);
         if (result.Cause is not null)
@@ -64,22 +75,21 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         CancellationToken ct)
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
-        var cancelled = new CheckStepResult(null, true, null, []);
+        Attempt? best = null;
         try
         {
-            Attempt? best = null;
             for (var round = 0; ; round++)
             {
                 var run = await pipeline.RunAsync(jobId, job, Integration, commit, ct).ConfigureAwait(false);
                 if (run.Cancelled)
-                    return cancelled;
+                    return await CancelledAsync().ConfigureAwait(false);
 
                 Attempt attempt;
                 if (run.Passed)
                 {
                     var test = repaired is null ? null : await repairs.Test(delivery, repaired, ct).ConfigureAwait(false);
                     if (test is { Cancelled: true } || ct.IsCancellationRequested)
-                        return cancelled;
+                        return await CancelledAsync().ConfigureAwait(false);
                     if (test is not { Passed: false })
                         return new CheckStepResult(commit, false, null, [], run.Stages.Count > 0 ? run.Stages : null);
                     attempt = new Attempt(commit, repaired, run, RepairKind.IntegrationTest, job.TestCommand!, test.OutputTail, TestsFailed);
@@ -95,6 +105,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                     {
                         // Only a report of findings tells the engine a worse attempt from a better one.
                         FailedCheck = stage.Parse == "findings-json" ? failed : null,
+                        PromoteWarnings = stage.PromoteWarnings,
                     };
                 }
 
@@ -118,10 +129,10 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
                 // Last, since the prompt keeps the end of the tail.
                 var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression])
-                    with { FailedCheck = best.FailedCheck };
+                    with { FailedCheck = best.FailedCheck, PromoteWarnings = best.PromoteWarnings };
                 var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested)
-                    return cancelled;
+                    return await CancelledAsync().ConfigureAwait(false);
                 if (!IntegrationRepair.Succeeded(outcome))
                 {
                     // The engine knows only the stage it repaired: what it left is kept if the others agree.
@@ -129,7 +140,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                     {
                         var kept = await pipeline.RunAsync(jobId, job, Integration, left, ct).ConfigureAwait(false);
                         if (kept.Cancelled)
-                            return cancelled;
+                            return await CancelledAsync().ConfigureAwait(false);
                         if (CheckScore.Of(kept).CompareTo(CheckScore.Of(best.Run)) > 0)
                             return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput };
                     }
@@ -158,7 +169,15 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return cancelled;
+            return await CancelledAsync().ConfigureAwait(false);
+        }
+
+        // Once something was repaired, what is on the branch may be worse than the best commit, or not judged yet.
+        async Task<CheckStepResult> CancelledAsync()
+        {
+            if (best is not null)
+                await repairs.RollBack(job.RepoPath, branch, best.Commit, null).ConfigureAwait(false);
+            return new CheckStepResult(null, true, null, []);
         }
     }
 
@@ -174,6 +193,8 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         IReadOnlyList<string> Tail, string FailureDetail)
     {
         public CheckFinished? FailedCheck { get; init; }
+
+        public IReadOnlyList<string>? PromoteWarnings { get; init; }
 
         /// <summary>Where the log was once this commit was judged (<see cref="RepairUndo.MarkAsync"/>).</summary>
         public long Mark { get; init; }

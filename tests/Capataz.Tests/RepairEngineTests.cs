@@ -185,6 +185,39 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task A_warning_the_stage_promotes_counts_as_blocking_in_an_attempt_whatever_the_exit_code(int exit)
+    {
+        var found = new List<string>();
+        var prompts = new List<string>();
+        var reports = new Queue<string>([
+            """[{"severity":"warning","rule":"canvas_overflow","message":"m"},{"severity":"warning","rule":"motion_frozen","message":"m"}]""",
+            "[]"]);
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add((await File.ReadAllTextAsync(file, ct)).Trim());
+            await File.WriteAllTextAsync(file, reports.Dequeue() + "\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 2; o.Rung2Attempts = 0; });
+
+        var outcome = await engine.RepairAsync(
+            Request("job1", "fixer") with
+            {
+                SubtaskId = null, Kind = RepairKind.CheckFindings, FailureOutputTail = ["[canvas_overflow]: m"],
+                FailedCheck = new CheckFinished("geometry", false, exit, false, 0, [new CheckFinding("blocking", "canvas_overflow", "m")], []),
+                PromoteWarnings = ["Canvas_Overflow", "motion_frozen"],
+                VerifyCommand = OperatingSystem.IsWindows() ? $"type build.txt & exit /b {exit}" : $"cat build.txt; exit {exit}",
+            }, null, CancellationToken.None);
+
+        Assert.Equal(["broken", "broken"], found);
+        Assert.Contains("regressed: introduced 1 new blocking finding(s) (motion_frozen) in the geometry stage", prompts[1]);
+        Assert.Equal(exit == 0, outcome.Succeeded);
+    }
+
+    [Theory]
     [InlineData("""[{"severity":"warning","rule":"contrast","message":"m"}]""", true)]
     [InlineData("""[{"severity":"blocking","rule":"off_frame","message":"m"}]""", false)]
     public async Task Another_family_builds_on_an_attempt_only_when_the_check_got_strictly_better(string report, bool kept)
