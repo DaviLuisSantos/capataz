@@ -127,6 +127,26 @@ public class WorkspaceBinaryFilesTests
     }
 
     [Fact]
+    public async Task Files_of_the_same_name_sent_at_once_are_all_kept_under_the_visible_name()
+    {
+        var (store, tempRoot) = CreateStore();
+        try
+        {
+            var texts = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => store.SaveTextFileAsync("ws", "my_notes.md", $"{i}")));
+            var images = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => store.SaveFileAsync("ws", "logo.png", new MemoryStream(PngBytes))));
+
+            Assert.Equal(40, texts.Concat(images).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            // What comes after the first '_' is the name shown to the user and to the workers.
+            Assert.All(texts, name => Assert.Equal("my_notes.md", name[(name.IndexOf('_') + 1)..]));
+            Assert.All(images, name => Assert.Equal("logo.png", name[(name.IndexOf('_') + 1)..]));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
     public async Task Attachments_are_copied_into_the_worktree_and_stay_out_of_the_commit()
     {
         await using var harness = await CoreHarness.CreateAsync();

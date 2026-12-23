@@ -60,6 +60,13 @@ public sealed class WorkspaceFileStore(
     public static string HashText(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
+    /// <summary>
+    /// The name on disk: a prefix that is never repeated, '_' and the name sent. The prefix has no '_' of its own, since
+    /// what follows the first one is the visible name (see <see cref="WorkspaceAttachments.ListAsync"/>).
+    /// </summary>
+    private static string StoredName(string fileName) =>
+        $"{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..8]}_{fileName}";
+
     public async Task<string> SaveTextFileAsync(string workspaceId, string fileName, string content, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
@@ -94,8 +101,7 @@ public sealed class WorkspaceFileStore(
             throw new ArgumentException($"Total workspace files would exceed maximum {opts.MaxWorkspaceFilesBytes} bytes", nameof(content));
         }
 
-        // Generate safe name (timestamp + original name to avoid collisions)
-        var safeName = $"{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}_{fileName}";
+        var safeName = StoredName(fileName);
         var filePath = Path.Combine(workspaceDir, safeName);
 
         await File.WriteAllBytesAsync(filePath, contentBytes, ct).ConfigureAwait(false);
@@ -124,7 +130,7 @@ public sealed class WorkspaceFileStore(
         var workspaceDir = Path.Combine(paths.Root, "workspace-files", workspaceId);
         Directory.CreateDirectory(workspaceDir);
 
-        var safeName = $"{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}_{fileName}";
+        var safeName = StoredName(fileName);
         var filePath = Path.Combine(workspaceDir, safeName);
         var tempPath = Path.Combine(workspaceDir, $".{Guid.NewGuid():N}.tmp");
 
