@@ -228,7 +228,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             job.TestCommand ?? "", [], findings, [], null, BaseCommit: job.BaseCommit), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
-            return Failed(findings);
+            return Failed(findings, outcome.Cause);
 
         // The checks decide on the repaired commit before the critic looks at it.
         return await checks.RunAsync(delivery, branch, outcome.Commit!, ct).ConfigureAwait(false);
@@ -239,8 +239,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
 
     private static VisualFinished Skipped(string reason, string? sheetId = null) => new(null, reason, true, sheetId);
 
-    private static CheckStepResult Failed(IReadOnlyList<string> findings) =>
-        new(null, false, "visual review findings could not be repaired", findings);
+    private static CheckStepResult Failed(IReadOnlyList<string> findings, string? cause = null) =>
+        new(null, false, "visual review findings could not be repaired", findings, Cause: cause);
 
     private static string Format(CriticFinding finding)
     {

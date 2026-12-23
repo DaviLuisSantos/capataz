@@ -43,7 +43,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
                 [], render.Problems, [], null, BaseCommit: job.BaseCommit), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
-                return Failed(outcome.LastOutput.Count > 0 ? outcome.LastOutput : render.Problems);
+                return Failed(outcome.LastOutput.Count > 0 ? outcome.LastOutput : render.Problems, outcome.Cause);
 
             var repaired = outcome.Commit!;
             var again = await RenderAsync(jobId, job, repaired, ct).ConfigureAwait(false);
@@ -129,8 +129,8 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
         return new CheckStepResult(commit, false, null, []);
     }
 
-    private static CheckStepResult Failed(IReadOnlyList<string> lastOutput) =>
-        new(null, false, "the final render failed and could not be repaired", lastOutput);
+    private static CheckStepResult Failed(IReadOnlyList<string> lastOutput, string? cause = null) =>
+        new(null, false, "the final render failed and could not be repaired", lastOutput, Cause: cause);
 
     private static CheckStepResult Cancelled() => new(null, true, null, []);
 

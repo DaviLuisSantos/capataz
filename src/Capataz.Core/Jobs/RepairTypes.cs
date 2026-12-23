@@ -33,6 +33,7 @@ public sealed record RepairRequest(
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
+/// <param name="OriginalsChanged">A file of the user's folder changed during the repair (<see cref="Git.LinkedOriginals"/>); the cause names it.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -43,7 +44,8 @@ public sealed record RepairOutcome(
     decimal CostUsd,
     decimal EscalationCostUsd,
     string? Reason,
-    string? Cause = null);
+    string? Cause = null,
+    bool OriginalsChanged = false);
 
 public interface IRepairEngine
 {

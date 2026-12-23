@@ -182,7 +182,7 @@ public sealed class JobBaseSyncer(
 
             if (!repaired.Succeeded || repaired.Commit is null)
                 return new JobBaseSyncResult(SyncStatuses.Failed, state.BaseCommit, state.IntegrationCommit, false,
-                    repaired.Reason ?? "Failed to resolve merge conflicts with HEAD.");
+                    repaired.Cause ?? repaired.Reason ?? "Failed to resolve merge conflicts with HEAD.");
 
             await store.AppendAsync(jobId, JobEventTypes.JobSynced,
                 new JobSynced("HEAD", head, repaired.Commit, true, !string.IsNullOrWhiteSpace(state.TestCommand), "conflict_resolved"),
@@ -204,7 +204,7 @@ public sealed class JobBaseSyncer(
                     null, ct).ConfigureAwait(false);
                 if (!repaired.Succeeded || repaired.Commit is null)
                     return new JobBaseSyncResult(SyncStatuses.Failed, state.BaseCommit, state.IntegrationCommit, false,
-                        repaired.Reason ?? "Tests failed after syncing with HEAD.");
+                        repaired.Cause ?? repaired.Reason ?? "Tests failed after syncing with HEAD.");
                 finalCommit = repaired.Commit;
                 wasRepaired = true;
             }

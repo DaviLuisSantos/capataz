@@ -337,7 +337,8 @@ public sealed class RepairEngine(
     /// The repair ends there: another attempt would neither bring the user's file back nor be a reason to hide the change.
     /// </summary>
     private static RepairOutcome Damaged(RunState run) =>
-        new(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, run.Damage);
+        new(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, run.Damage,
+            OriginalsChanged: true);
 
     /// <summary>
     /// Runs the fix command on the branch and verifies again; returns the verified commit, or null when there is no

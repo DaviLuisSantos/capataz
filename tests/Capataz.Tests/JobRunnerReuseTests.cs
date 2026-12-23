@@ -130,6 +130,33 @@ public sealed class JobRunnerReuseTests : IDisposable
             Assert.Contains("the review found problems", state.AutoMerge?.Message);
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_fix_for_the_critic_that_changed_a_file_of_the_user_fails_the_job()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Critic.AutoRepairBlocking = true;
+        var critic = new ScriptedCritic(_ =>
+            new CriticReview(false, "bad", [new CriticFinding("blocking", "FAKE_WORKER.txt", "wrong")], "codex", 1));
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { SkipPlan = true, Review = true, TestCommand = Passing });
+
+        await Runner(h, new FakeLead(), new DamagingRepairEngine(), critic)
+            .RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var (state, events) = await ResultAsync(h, jobId);
+        Assert.Equal(JobStatus.Failed, state.Status);
+        Assert.Equal(DamagingRepairEngine.Cause, Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>().Reason);
+    }
+
+    private sealed class DamagingRepairEngine : IRepairEngine
+    {
+        public const string Cause = "original file changed during the run: big.bin";
+
+        public Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct) =>
+            Task.FromResult(new RepairOutcome(false, null, 1, 0, [], null, 0, 0, "needs_human", Cause, OriginalsChanged: true));
+    }
+
     /// <summary>Commits <c>file</c> on the branch it is asked to repair and reports success, as a repair that passed its tests.</summary>
     private sealed class CommittingRepairEngine(WorktreeManager worktrees, string dataDir, string file) : IRepairEngine
     {

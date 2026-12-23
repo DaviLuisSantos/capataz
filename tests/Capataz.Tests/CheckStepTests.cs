@@ -17,7 +17,8 @@ public class CheckStepTests : IDisposable
 
     private static readonly CheckStage Geometry = new("geometry", "check-geometry", "integration", "findings-json");
 
-    private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(Func<string, StageRun> answer)
+    private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
+        Func<string, StageRun> answer, RepairOutcome? repaired = null)
     {
         var runner = new FakeRunner((commit, _) => answer(commit));
         var (pipeline, _) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
@@ -25,7 +26,7 @@ public class CheckStepTests : IDisposable
         var step = new CheckStep(pipeline, (request, _) =>
         {
             requests.Add(request);
-            return Task.FromResult(new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
+            return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
         }, Options.Create(new CapatazOptions()));
         var delivery = new JobDelivery("job", Job(_data.Path, "motion"), ["s1"], "prompt", "worker");
 
@@ -54,6 +55,16 @@ public class CheckStepTests : IDisposable
 
         var stage = Assert.Single(result.Stages!);
         Assert.Equal(("geometry", true), (stage.Stage, stage.Passed));
+    }
+
+    [Fact]
+    public async Task What_the_user_must_fix_for_a_repair_to_work_comes_with_the_failure()
+    {
+        var (result, _, _) = await RunAsync(_ => Exit(1, Overlap),
+            new RepairOutcome(false, null, 1, 0, [], null, 0, 0, "needs_human", "original file changed during the run: big.bin"));
+
+        Assert.Equal("checks failed and could not be repaired", result.FailureDetail);
+        Assert.Equal("original file changed during the run: big.bin", result.Cause);
     }
 
     [Fact]

@@ -38,7 +38,7 @@ public sealed class CheckStep(CheckPipeline pipeline, Func<RepairRequest, Cancel
                 if (ct.IsCancellationRequested)
                     return cancelled;
                 if (!IntegrationRepair.Succeeded(outcome))
-                    return failure;
+                    return failure with { Cause = outcome.Cause };
                 commit = outcome.Commit!;
             }
         }

@@ -38,7 +38,7 @@ internal sealed class IntegrationReviewer(
 
     /// <summary>
     /// The final commit (the repair's, when the critic had one made) and why the auto-merge is held, if it is; null after
-    /// writing the terminal event of a job cancelled here.
+    /// writing the terminal event of a job cancelled or failed here.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
     /// <param name="speculative">
@@ -95,6 +95,13 @@ internal sealed class IntegrationReviewer(
         if (reviewHeld && o.Critic.AutoRepairBlocking)
         {
             var criticRepair = await critic.RepairAsync(delivery, branch, pass!.Review, ct).ConfigureAwait(false);
+            if (criticRepair is { OriginalsChanged: true })
+            {
+                await ender.FailNeedsHumanAsync(
+                    jobId, job, delivery.Completed, "review findings could not be repaired", criticRepair.LastOutput, criticRepair.Cause)
+                    .ConfigureAwait(false);
+                return null;
+            }
             if (criticRepair is not null)
             {
                 commit = criticRepair.Commit!;

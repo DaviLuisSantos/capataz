@@ -76,7 +76,8 @@ internal sealed class CriticStep(
 
     /// <summary>
     /// Asks the repair engine to fix the critic's blocking findings on the branch. Returns the successful outcome (its commit
-    /// is the branch's new tip, already tested with the job's test command by the engine), or null.
+    /// is the branch's new tip, already tested with the job's test command by the engine), or null. A repair during which a file
+    /// of the user's folder changed is returned too: the job must not end as completed.
     /// </summary>
     internal async Task<RepairOutcome?> RepairAsync(
         JobDelivery delivery, string branch, CriticReview review, CancellationToken ct)
@@ -94,7 +95,7 @@ internal sealed class CriticStep(
                 delivery.JobId, null, RepairKind.CriticFeedback, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker,
                 job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.BaseCommit),
             ct).ConfigureAwait(false);
-        return IntegrationRepair.Succeeded(repair) ? repair : null;
+        return IntegrationRepair.Succeeded(repair) || repair.OriginalsChanged ? repair : null;
     }
 }
 
