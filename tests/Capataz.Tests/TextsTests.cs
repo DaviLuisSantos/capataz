@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Cli;
 using Capataz.Client.I18n;
+using Capataz.Core.Kinds.Engines;
 
 namespace Capataz.Tests;
 
@@ -33,6 +34,24 @@ public sealed class TextsTests : IDisposable
 
         Texts.Use("en");
         Assert.Equal("Invalid language for --lang: 'fr'. Use pt, en or auto.", Texts.T("common.lang.invalid", ("value", "fr")));
+    }
+
+    [Theory]
+    [InlineData("en", "this machine is missing the Python packages kokoro-onnx and soundfile. Run: pip install kokoro-onnx soundfile")]
+    [InlineData("pt", "esta máquina não tem os pacotes Python kokoro-onnx e soundfile. Rode: pip install kokoro-onnx soundfile")]
+    public void A_job_with_no_voice_says_what_is_missing_in_the_language_of_the_user(string language, string expected)
+    {
+        Texts.Use(language);
+        var output = new StringWriter();
+        var data = JsonSerializer.SerializeToElement(new
+        {
+            type = "job.failed",
+            payload = new { reason = $"subtask A failed: {NarrationVoice.Message(NarrationVoice.Packages)}; completed: []" },
+        });
+
+        new LiveRenderer(output, live: true).Render(new SseFrame(null, "job.failed", data));
+
+        Assert.Contains(expected, output.ToString());
     }
 
     [Fact]

@@ -63,6 +63,7 @@ public class InteractiveSessionTests : IAsyncLifetime
     [InlineData("run|x|--kind|code", "motion", true)]
     [InlineData("chat", null, true)]
     [InlineData("chat", "motion", false)]
+    [InlineData("chat", "general", false)]
     public async Task Only_code_is_warned_about_a_missing_test_command(string args, string? folderKind, bool warned)
     {
         if (folderKind is not null)
@@ -73,6 +74,9 @@ public class InteractiveSessionTests : IAsyncLifetime
 
         // The warning of the start; the job of the fake server is of code and may say it again at the end.
         Assert.Equal(warned, stderr.ToString().Contains("Warning: no test command", StringComparison.Ordinal));
+        // A folder that says no kind may still get other work: the session warns of code only.
+        if (warned && args == "chat")
+            Assert.Contains("changes to code finish without verification", stderr.ToString());
     }
 
     [Fact]

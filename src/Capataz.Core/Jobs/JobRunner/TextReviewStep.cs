@@ -140,10 +140,10 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
             }
         }
 
-        // Only the ones the request names are sent. The others may be anything the user keeps in the folder, and most have nothing to
+        // Only the ones the request names are sent, by themselves or by their folder. The others may be anything the user keeps in the folder, and most have nothing to
         // do with the request.
         var folder = Visible(await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false));
-        foreach (var path in NamedIn(job.Prompt, folder).Take(MaxNames))
+        foreach (var path in NamedIn(job.Prompt, folder).Union(InNamedFolders(job.Prompt, folder)).Take(MaxNames).ToList())
         {
             if (WorkspaceFileStore.IsBinaryName(path)
                 || await runner.ReadFileAsync(job.RepoPath, job.BaseCommit, path, ct).ConfigureAwait(false) is not { Length: <= MaxSourceChars } content
@@ -181,6 +181,27 @@ public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks,
         }
 
         static bool IsWord(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
+    }
+
+    /// <summary>
+    /// The files in the folders the request names with a slash at the end ("atas/"), and in the folders inside them, without the ones that
+    /// look like a password file. The name is the path from the root: "atas/" says nothing of "old/atas/".
+    /// </summary>
+    private static IEnumerable<string> InNamedFolders(string prompt, IReadOnlyList<string> files)
+    {
+        var text = prompt.Replace('\\', '/');
+        var named = files.SelectMany(Parents).Distinct(StringComparer.Ordinal).Where(Has).ToHashSet(StringComparer.Ordinal);
+        return files.Where(f => !SecretName().IsMatch(f) && Parents(f).Any(named.Contains));
+
+        static IEnumerable<string> Parents(string file)
+        {
+            for (var i = file.IndexOf('/'); i >= 0; i = file.IndexOf('/', i + 1))
+                yield return file[..(i + 1)];
+        }
+
+        // Followed by a name or a pattern ("atas/maio.md", "atas/*.csv"), the folder is not what is asked for.
+        bool Has(string folder) => text.Contains(folder, StringComparison.OrdinalIgnoreCase)
+            && Regex.IsMatch(text, $@"(?<![\w./-])(?:\./)?{Regex.Escape(folder)}(?![\w*/{{-]|\.\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
     [GeneratedRegex(@"secret|segredo|senha|passw(?:or)?d|credenc|credential|token|api[-_ ]?key|private[-_ ]?key|id_(?:rsa|dsa|ecdsa|ed25519)|\.env(?:\.|$)"

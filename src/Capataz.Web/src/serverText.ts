@@ -7,6 +7,9 @@ export interface ServerText { text: string; next?: string }
 
 const known = (key: Key, next?: Key): ServerText => (next ? { text: t(key), next: t(next) } : { text: t(key) });
 
+const voiceless = (missing: string) => `narration cannot be made: this machine is missing ${missing}. `
+  + 'Run: pip install kokoro-onnx soundfile (or point HYPERFRAMES_PYTHON at a venv python that has them)';
+
 const FIXED = new Map<string, ServerText>([
   ['needs_human', known('common.serverText.needsHuman', 'common.serverText.needsHumanNext')],
   ['job failed', known('common.serverText.jobFailed')],
@@ -16,6 +19,9 @@ const FIXED = new Map<string, ServerText>([
   // WorkerFailures.ClaudeLoginExpired: only the user can sign in again.
   ['The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.',
     known('common.serverText.claudeLogin', 'common.serverText.claudeLoginNext')],
+  // NarrationVoice.Message: only the user can install the voice.
+  [voiceless('the Python packages kokoro-onnx and soundfile'), known('common.serverText.voicePackages', 'common.serverText.voiceNext')],
+  [voiceless('Python 3 with the packages kokoro-onnx and soundfile'), known('common.serverText.voicePython', 'common.serverText.voiceNext')],
   ['unknown error', known('common.serverText.unknownError')],
   // Why the automatic merge held back (JobAutoMerger): these come without the final period.
   ['nothing was tested', known('common.serverText.merge.nothingTested')],

@@ -30,6 +30,26 @@ public sealed class FramePlanTests
     }
 
     [Fact]
+    public void Each_frame_says_what_it_is_and_which_ones_are_only_an_entrance()
+    {
+        var samples = FramePlan.For(TwoScenes, 40).ToDictionary(s => s.Frame);
+
+        Assert.Equal("entrance, 0.2 s after the cut", samples[42].Moment);
+        Assert.Equal("entrance, 0.3 s after the start", samples[3].Moment);
+        Assert.Equal("0.2 s before the cut", samples[38].Moment);
+        Assert.Equal("middle of the scene", samples[70].Moment);
+        Assert.Equal([0, 3, 42, 43], samples.Values.Where(s => s.IsEntrance).Select(s => s.Frame).Order());
+    }
+
+    [Fact]
+    public void A_scene_with_no_middle_frame_is_shown_by_one_that_is_not_its_entrance()
+    {
+        var samples = FramePlan.For(TwoScenes, 40).Where(s => s.Reason is "first" or "start" or "end" or "last").ToList();
+
+        Assert.Equal([39, 99], FramePlan.Sheet(samples, 2).Select(s => s.Frame));
+    }
+
+    [Fact]
     public void Over_the_limit_cut_frames_go_first()
     {
         var all = FramePlan.For(TwoScenes, 40);

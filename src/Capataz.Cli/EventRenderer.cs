@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Workers;
 
 namespace Capataz.Cli;
@@ -377,9 +378,18 @@ public sealed class EventRenderer(TextWriter output)
     private static string Percent(double fraction) =>
         (fraction * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
 
-    /// <summary>A server reason with the known text of an expired Claude login in the user's language.</summary>
-    internal static string Reason(string text) =>
-        text.Replace(WorkerFailures.ClaudeLoginExpired, Event("claudeLoginExpired"), StringComparison.Ordinal);
+    /// <summary>A server reason with the texts of an expired Claude login and of a missing voice in the user's language.</summary>
+    internal static string Reason(string text)
+    {
+        text = text.Replace(WorkerFailures.ClaudeLoginExpired, Event("claudeLoginExpired"), StringComparison.Ordinal);
+        foreach (var missing in new[] { NarrationVoice.Packages, NarrationVoice.Python })
+            text = text.Replace(NarrationVoice.Message(missing),
+                Event("voiceMissing", ("missing", VoiceMissing(missing)), ("command", NarrationVoice.Install)), StringComparison.Ordinal);
+        return text;
+    }
+
+    /// <summary>What <see cref="NarrationVoice.MissingAsync"/> found, in the user's language.</summary>
+    internal static string VoiceMissing(string missing) => Event(missing == NarrationVoice.Packages ? "voicePackages" : "voicePython");
 
     private static string Clip(string text)
     {

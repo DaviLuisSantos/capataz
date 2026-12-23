@@ -92,7 +92,7 @@
   "cli-reports.doctor.noSnapshots": "  (nenhuma medição ainda)",
   "cli-reports.doctor.openCodeMissing": "opencode não encontrado ('{executable}'; opcional)",
   "cli-reports.doctor.versionUnknown": "(versão desconhecida)",
-  "cli-reports.doctor.voiceMissing": "narração de vídeos: FALTA {missing} (só vídeos narrados precisam). Rode: {command}",
+  "cli-reports.doctor.voiceMissing": "narração de vídeos: FALTA: {missing} (só vídeos narrados precisam). Rode: {command}",
   "cli-reports.doctor.voiceOk": "narração de vídeos: ok",
   "cli-reports.doctor.mergirafConfiguredMissing": "mergiraf AUSENTE ('{configured}' não encontrado; opcional, os merges usam o git puro)",
   "cli-reports.doctor.mergirafMissing": "mergiraf não encontrado (opcional)",

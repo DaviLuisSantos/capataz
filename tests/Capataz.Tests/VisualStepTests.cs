@@ -104,7 +104,8 @@ public class VisualStepTests : IDisposable
 
         Assert.Equal("c1", result.Commit);
         Assert.Empty(setup.Repairs);
-        Assert.Equal(new FrameSample(42, 1.4, "intro", "middle"), Assert.Single(critic.Request!.Frames));
+        Assert.Equal(new FrameSample(42, 1.4, "intro", "cut", 0.2), Assert.Single(critic.Request!.Frames));
+        Assert.Contains("text='1.4s, entrance, 0.2 s after the cut (intro)'", setup.Ffmpeg.Graph);
         Assert.False(File.Exists(critic.Request.SheetPath));
         Assert.Contains("is the edge of the frame", VisualCritic.BuildPrompt(critic.Request));
         Assert.DoesNotContain("is the edge of the frame", VisualCritic.BuildPrompt(critic.Request with { Outlined = false }));
@@ -143,12 +144,13 @@ public class VisualStepTests : IDisposable
         var file = Path.Combine(_data.Path, "frame-42.png");
         await File.WriteAllBytesAsync(file, Png);
         var still = await artifacts.StoreAsync("job", file, "out/frame-42.png", ArtifactRoles.Preview, null, "stills",
-            new Dictionary<string, string> { ["frame"] = "42", ["seconds"] = "1.4", ["scene"] = "intro", ["reason"] = "middle", ["width"] = "1920", ["height"] = "1080" },
+            new Dictionary<string, string> { ["frame"] = "42", ["seconds"] = "1.4", ["scene"] = "intro", ["reason"] = "cut", ["fromCut"] = "0.2", ["width"] = "1920", ["height"] = "1080" },
             CancellationToken.None);
 
         var kinds = new RubricKinds();
         var runner = new FakeStageRunner();
         var repairs = new List<RepairRequest>();
+        var ffmpeg = new FakeFfmpeg();
         Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair = (request, _) =>
         {
             repairs.Add(request);
@@ -157,13 +159,13 @@ public class VisualStepTests : IDisposable
         var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
         var step = new VisualStep(critic, new CheckStep(pipeline, new BranchRepairs(repair,
                 (_, _, _) => Task.FromResult<Capataz.Core.Verification.VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]), (_, _, _, _) => Task.FromResult(true)),
-            new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, result) => Task.FromResult(result)), options), kinds, Build.ContactSheet(options, new FakeFfmpeg()),
+            new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, result) => Task.FromResult(result)), options), kinds, Build.ContactSheet(options, ffmpeg),
             artifacts, runner, store, options, (_, _) => Task.FromResult<IReadOnlyList<Capataz.Core.Workspaces.WorkspaceAttachment>>([]));
         var job = new JobCreated(_data.Path, "prompt", "npm test", null, [], "HEAD", "base", false, Kind: kind);
-        return new Setup(step, new JobDelivery("job", job, [], "prompt", "fake"), still!.Id, repairs, store);
+        return new Setup(step, new JobDelivery("job", job, [], "prompt", "fake"), still!.Id, repairs, store, ffmpeg);
     }
 
-    private sealed record Setup(VisualStep Step, JobDelivery Delivery, string Still, List<RepairRequest> Repairs, IEventStore Store)
+    private sealed record Setup(VisualStep Step, JobDelivery Delivery, string Still, List<RepairRequest> Repairs, IEventStore Store, FakeFfmpeg Ffmpeg)
     {
         public CheckStepResult Accepted(bool geometry)
         {
@@ -241,9 +243,12 @@ public class VisualStepTests : IDisposable
     /// <summary>Writes the sheet ffmpeg would: its path is the last argument.</summary>
     private sealed class FakeFfmpeg : ICommandRunner
     {
+        public string Graph { get; private set; } = "";
+
         public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct)
         {
+            Graph = arguments[arguments.ToList().IndexOf("-filter_complex") + 1];
             await File.WriteAllBytesAsync(arguments[^1], Png, ct);
             return new CommandResult(0, false, false, TimeSpan.Zero, "", "");
         }

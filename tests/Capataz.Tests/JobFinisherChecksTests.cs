@@ -80,7 +80,8 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
         var events = await RunJobAsync("motion", "A video about compost", new NoVoice(), "narration/script.md");
 
         var failed = Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>();
-        Assert.Contains("Run: pip install kokoro-onnx soundfile", failed.Reason);
+        Assert.Contains("this machine is missing the Python packages kokoro-onnx and soundfile. Run: pip install kokoro-onnx soundfile", failed.Reason);
+        Assert.Equal("narration_voice_missing", failed.FailureKind);
         Assert.Empty(_repair.Calls);
         Assert.Contains(events, e => e.Type == JobEventTypes.PlanCreated);
         Assert.DoesNotContain(events, e => e.Type == JobEventTypes.SubtaskClaimed);

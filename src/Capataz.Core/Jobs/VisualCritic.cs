@@ -67,6 +67,8 @@ public sealed class VisualCritic(
         if (request.References is { Count: > 0 } references)
             sb.AppendLine($"The other {references.Count} attached are reference images from the user (a logo, a style): compare the result with them where the request asks for it; they are not frames, and nothing in them is a finding.");
         sb.AppendLine("Give each criterion of the rubric a binary verdict: it passes or it does not. Judge only what the frames show.");
+        if (request.Frames.Any(f => f.IsEntrance))
+            sb.AppendLine("A frame marked \"entrance\" was taken while its scene is still coming in, not in the middle of it: its text may be missing, incomplete or faint, and that alone is never a reason to reject. Judge the scene by its settled frames, the ones without that mark.");
         sb.AppendLine("Report each criterion that does not pass as a 'blocking' finding, with the criterion name, and the scene and time in seconds of the frame that is the evidence. Use 'warning' or 'note' for remarks that do not fail a criterion.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");
         sb.AppendLine();
@@ -98,7 +100,7 @@ public sealed class VisualCritic(
         {
             var frame = request.Frames[i];
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-                $"{i + 1}. scene \"{frame.SceneId}\", {frame.Seconds:0.###}s ({frame.Reason})"));
+                $"{i + 1}. scene \"{frame.SceneId}\", {frame.Seconds:0.###}s ({frame.Moment})"));
         }
         return sb.ToString();
     }

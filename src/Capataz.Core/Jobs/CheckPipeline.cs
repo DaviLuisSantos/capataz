@@ -126,15 +126,23 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
     private static Func<string, IReadOnlyDictionary<string, string>?> FrameMeta(StageFrames frames, IReadOnlyList<string> names)
     {
         var map = FrameNames.Map(names, frames.Samples);
-        return name => !map.TryGetValue(name, out var sample) ? null : new Dictionary<string, string>
+        return name => map.TryGetValue(name, out var sample) ? Meta(sample) : null;
+
+        IReadOnlyDictionary<string, string> Meta(FrameSample sample)
         {
-            ["frame"] = sample.Frame.ToString(CultureInfo.InvariantCulture),
-            ["seconds"] = sample.Seconds.ToString("0.###", CultureInfo.InvariantCulture),
-            ["scene"] = sample.SceneId,
-            ["reason"] = sample.Reason,
-            ["width"] = frames.Width.ToString(CultureInfo.InvariantCulture),
-            ["height"] = frames.Height.ToString(CultureInfo.InvariantCulture),
-        };
+            var meta = new Dictionary<string, string>
+            {
+                ["frame"] = sample.Frame.ToString(CultureInfo.InvariantCulture),
+                ["seconds"] = sample.Seconds.ToString("0.###", CultureInfo.InvariantCulture),
+                ["scene"] = sample.SceneId,
+                ["reason"] = sample.Reason,
+                ["width"] = frames.Width.ToString(CultureInfo.InvariantCulture),
+                ["height"] = frames.Height.ToString(CultureInfo.InvariantCulture),
+            };
+            if (sample.FromCut is { } fromCut)
+                meta["fromCut"] = fromCut.ToString("0.###", CultureInfo.InvariantCulture);
+            return meta;
+        }
     }
 
     private async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> FindingsAsync(string jobId, JobCreated job, CheckStage stage, string commit, StageRun run,

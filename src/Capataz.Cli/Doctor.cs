@@ -224,7 +224,7 @@ public static class Doctor
         await CheckMergirafAsync(stdout, ReadConfigString(configPath, "Capataz", "Mergiraf"), ct);
         await CheckOpenCodeAsync(stdout, ReadConfigString(configPath, "Capataz", "OpenCode", "Executable") ?? "opencode", ct);
         stdout.WriteLine(await NarrationVoice.MissingAsync(new ProcessCommandRunner(), Environment.CurrentDirectory, ct) is { } voice
-            ? Texts.T("cli-reports.doctor.voiceMissing", ("missing", voice), ("command", NarrationVoice.Install))
+            ? Texts.T("cli-reports.doctor.voiceMissing", ("missing", EventRenderer.VoiceMissing(voice)), ("command", NarrationVoice.Install))
             : Texts.T("cli-reports.doctor.voiceOk"));
         var openRouterKey = ReadConfigString(configPath, "Capataz", "OpenRouter", "ApiKeyVariable") ?? "OPENROUTER_API_KEY";
         stdout.WriteLine(Texts.T("cli-reports.doctor.openRouterKey", ("value", Texts.T(EnvSet(openRouterKey) ? "cli-reports.doctor.yes" : "cli-reports.doctor.no"))));

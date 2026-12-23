@@ -159,7 +159,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         && meta.TryGetValue("frame", out var f) && int.TryParse(f, NumberStyles.Integer, CultureInfo.InvariantCulture, out var frame)
         && meta.TryGetValue("seconds", out var s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
         && meta.TryGetValue("scene", out var scene)
-            ? new FrameSample(frame, seconds, scene, meta.GetValueOrDefault("reason", ""))
+            ? new FrameSample(frame, seconds, scene, meta.GetValueOrDefault("reason", ""),
+                double.TryParse(meta.GetValueOrDefault("fromCut"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fromCut) ? fromCut : null)
             : new FrameSample(0, 0, "", "");
 
     /// <summary>One still per scene while they fit, then cuts; files without a scene count only when no still has one.</summary>
@@ -180,7 +181,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     private static string Label(FrameSample sample, int index) =>
         sample.Reason == PageReason ? sample.SceneId
         : sample.SceneId.Length > 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{sample.SceneId} · {sample.Seconds:0.###}s")
+            ? string.Create(CultureInfo.InvariantCulture, $"{sample.Seconds:0.###}s{(sample.Moment.Length > 0 ? $", {sample.Moment}" : "")} ({sample.SceneId})")
             : $"#{index + 1}";
 
     private static VisualFinished NotSeen(string reason, string? sheetId = null) => new(null, reason, true, sheetId);

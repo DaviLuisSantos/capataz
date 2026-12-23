@@ -77,6 +77,16 @@ describe('serverText', () => {
       .toEqual({ ok: false, text: `O merge de capataz/j1 em main tem conflito em: a.cs. ${notice}` });
   });
 
+  it('translates what a machine with no voice lacks', () => {
+    const missing = (what: string) => `subtask A failed: narration cannot be made: this machine is missing ${what}. `
+      + 'Run: pip install kokoro-onnx soundfile (or point HYPERFRAMES_PYTHON at a venv python that has them); completed: []';
+    expect(serverText(missing('the Python packages kokoro-onnx and soundfile'))).toEqual({
+      text: 'A subtarefa A falhou: a narração não pode ser feita: esta máquina não tem os pacotes Python kokoro-onnx e soundfile',
+      next: 'Rode: pip install kokoro-onnx soundfile (ou aponte HYPERFRAMES_PYTHON para o python de um venv que os tenha).',
+    });
+    expect(serverText(missing('Python 3 with the packages kokoro-onnx and soundfile')).text).toContain('não tem o Python 3 com os pacotes');
+  });
+
   it('keeps an unknown text as it came', () => {
     expect(serverText('something else.')).toEqual({ text: 'something else.' });
     expect(serverText(null)).toEqual({ text: '' });

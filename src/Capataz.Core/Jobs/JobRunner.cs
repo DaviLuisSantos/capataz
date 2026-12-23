@@ -44,6 +44,9 @@ public sealed class JobRunner
     /// <summary>Failure kind of a job stopped before the lead because its test or build command names a program that cannot be found.</summary>
     public const string CommandNotFound = "test_command_not_found";
 
+    /// <summary>Failure kind of a job stopped before any worker because its plan makes a voice this machine cannot make.</summary>
+    public const string VoiceMissing = "narration_voice_missing";
+
     /// <summary>The subtask id the live stream gives to the lead's output.</summary>
     public const string LeadSubtaskId = "lead";
 
@@ -294,7 +297,7 @@ public sealed class JobRunner
             // The plan, not the wording of the request, says whether there is a voice to make.
             if (await VoiceMissingReasonAsync(job, plan, ct).ConfigureAwait(false) is { } voiceless)
             {
-                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(voiceless, completed, CommandNotFound, null, FailureCategoryClassifier.Classify(voiceless))).ConfigureAwait(false);
+                await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(voiceless, completed, VoiceMissing, null, FailureCategoryClassifier.Classify(voiceless))).ConfigureAwait(false);
                 return;
             }
 

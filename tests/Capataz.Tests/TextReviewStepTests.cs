@@ -69,6 +69,29 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Contains("the files of the folder: privado.txt, prod.env, secrets.json, senhas.txt, Resuma", request.Unseen);
     }
 
+    [Theory]
+    [InlineData("Resuma as duas atas em atas/", true)]
+    [InlineData("Resuma as atas de .\\atas\\.", true)]
+    [InlineData("Resuma as atas", false)]
+    [InlineData("Resuma outras-atas/ e velhas/atas/", false)]
+    [InlineData("Resuma atas/*.csv e atas/nova.md", false)]
+    public async Task The_text_files_of_a_folder_named_with_a_slash_are_shown(string prompt, bool shown)
+    {
+        _commits.Folder = ["atas/maio.md", "atas/2026/junho.txt", "atas/foto.png", "atas/senhas.txt", "atas/.env", "outro.md"];
+        _commits.Files["atas/maio.md"] = "API_KEY=abc123def";
+        _prompt = prompt;
+        _critic.Answers.Enqueue([]);
+
+        await RunAsync();
+
+        var request = Assert.Single(_critic.Requests);
+        Assert.Equal(shown ? ["atas/maio.md (as it was before the job)", "atas/2026/junho.txt (as it was before the job)"] : [], request.Sources.Select(s => s.Name));
+        if (!shown)
+            return;
+        Assert.Equal("API_KEY=***", request.Sources[0].Content);
+        Assert.Contains("the files of the folder: atas/foto.png, atas/senhas.txt, outro.md", request.Unseen);
+    }
+
     [Fact]
     public async Task A_critic_that_never_approves_gets_two_repairs_and_leaves_the_job_unverified()
     {

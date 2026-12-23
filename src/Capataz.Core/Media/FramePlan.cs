@@ -24,7 +24,7 @@ public static class FramePlan
         {
             frame = Math.Clamp(frame, 0, lastFrame);
             if (!samples.TryGetValue(frame, out var existing) || Rank(reason) > Rank(existing.Reason))
-                samples[frame] = new FrameSample(frame, frame / fps, scene.Id, reason);
+                samples[frame] = new FrameSample(frame, frame / fps, scene.Id, reason, FromCut(frame / fps, scene, reason));
         }
 
         Add(0, scenes[0], "first");
@@ -54,8 +54,8 @@ public static class FramePlan
     }
 
     /// <summary>
-    /// At most <paramref name="count"/> samples for a contact sheet: one per scene while they fit (the middle one),
-    /// then cut frames, in time order.
+    /// At most <paramref name="count"/> samples for a contact sheet: one per scene while they fit (the middle one, else one that is not
+    /// its entrance), then cut frames, in time order.
     /// </summary>
     public static IReadOnlyList<FrameSample> Sheet(IReadOnlyList<FrameSample> samples, int count)
     {
@@ -65,12 +65,22 @@ public static class FramePlan
         // With more scenes (or pages) than room, the ones shown are spread over the whole piece.
         var perScene = Spread(samples
             .GroupBy(s => s.SceneId)
-            .Select(g => g.FirstOrDefault(s => s.Reason == "middle") ?? g.ElementAt(g.Count() / 2))
+            .Select(g => g.FirstOrDefault(s => s.Reason == "middle") ?? Center([.. g.Where(s => !s.IsEntrance)]) ?? Center([.. g])!)
             .ToList(), count)
             .ToList();
         var cuts = Spread(samples.Where(s => s.Reason == "cut" && !perScene.Contains(s)).ToList(), count - perScene.Count);
         return perScene.Concat(cuts).OrderBy(s => s.Frame).ToList();
     }
+
+    private static FrameSample? Center(IReadOnlyList<FrameSample> samples) => samples.Count == 0 ? null : samples[samples.Count / 2];
+
+    private static double? FromCut(double seconds, TimelineScene scene, string reason) => reason switch
+    {
+        "start" => seconds - scene.Start,
+        "cut" when seconds - scene.Start < scene.Duration / 2 => seconds - scene.Start,
+        "cut" => seconds - scene.Start - scene.Duration,
+        _ => null,
+    };
 
     private static int ToFrame(double seconds, double fps) => (int)Math.Round(seconds * fps, MidpointRounding.AwayFromZero);
 

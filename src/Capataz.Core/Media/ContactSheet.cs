@@ -67,6 +67,8 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
         const int Edge = 2, Gap = 8;
         var text = Math.Max(10, Math.Min(cellWidth, cellHeight) / 22);
         var strip = text + 2 * Gap;
+        // A long label gets smaller letters instead of losing its end: a letter is about half as wide as it is tall.
+        text = Math.Clamp((int)((cellWidth - 2 * Gap) * 1.9 / Math.Max(1, label.Length)), Math.Min(10, text), text);
         var scale = Math.Min((cellWidth - 2.0 * (Edge + Gap)) / film.Width, (cellHeight - 2.0 * Edge - Gap - strip) / film.Height);
         var (width, height) = (Math.Max(2, (int)(film.Width * scale)), Math.Max(2, (int)(film.Height * scale)));
         return $"[{index}:v]scale={width}:{height},setsar=1,format=rgb24,"
@@ -77,7 +79,7 @@ public sealed class ContactSheet(ICommandRunner runner, IOptions<CapatazOptions>
 
     // The label sits inside a filter graph, where escaping has two levels: keep only characters that need none.
     private static string Clean(string label) =>
-        string.Concat(label.Select(c => char.IsLetterOrDigit(c) || " .-_#@+/()".Contains(c) ? c : ' '));
+        string.Concat(label.Select(c => char.IsLetterOrDigit(c) || " .,-_#@+/()".Contains(c) ? c : ' '));
 
     // Windows builds of ffmpeg often have no fontconfig setup, so drawtext needs a font file there.
     private static string FontOption()

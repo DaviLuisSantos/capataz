@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Capataz.Core.Media;
 
 /// <summary><paramref name="Anchors"/> are the narration sentences the scene covers: a draft has them and no times.</summary>
@@ -11,7 +13,26 @@ public sealed record Timeline(double Fps, int Width, int Height, IReadOnlyList<T
 }
 
 /// <summary><paramref name="Reason"/> is start, middle, end, cut, first or last.</summary>
-public sealed record FrameSample(int Frame, double Seconds, string SceneId, string Reason);
+/// <param name="FromCut">For a start or cut frame: the seconds since its scene began, or, when negative, until it ends.</param>
+public sealed record FrameSample(int Frame, double Seconds, string SceneId, string Reason, double? FromCut = null)
+{
+    /// <summary>What the frame is, in words.</summary>
+    public string Moment => (Reason, FromCut) switch
+    {
+        ("first", _) => "entrance, first frame of the video",
+        ("last", _) => "last frame of the video",
+        ("middle", _) => "middle of the scene",
+        ("end", _) => "end of the scene",
+        (_, >= 0) => $"entrance, {Text(FromCut.Value)} s after the {(Seconds - FromCut < 0.002 ? "start" : "cut")}",
+        (_, < 0) => $"{Text(-FromCut.Value)} s before the cut",
+        _ => Reason,
+    };
+
+    /// <summary>Whether the scene is only coming in: its text may not be complete yet.</summary>
+    public bool IsEntrance => Reason is "first" or "start" || FromCut >= 0;
+
+    private static string Text(double seconds) => seconds.ToString("0.##", CultureInfo.InvariantCulture);
+}
 
 /// <summary>The frames a stage renders as stills; <paramref name="Width"/> and <paramref name="Height"/> are the composition's.</summary>
 public sealed record StageFrames(IReadOnlyList<FrameSample> Samples, int Width, int Height);

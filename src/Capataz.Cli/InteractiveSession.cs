@@ -576,7 +576,7 @@ public sealed class InteractiveSession(
         if (final.Behind is { } behind)
             stderr.WriteLine(Text("warning", ("message", BehindText(behind) + ".")));
         if (final.Reason is not null)
-            stdout.WriteLine("  " + Text("reason", ("reason", final.Reason))
+            stdout.WriteLine("  " + Text("reason", ("reason", EventRenderer.Reason(final.Reason)))
                 + (final.FailureKind is not null ? $" [{final.FailureKind}]" : ""));
         if (final.Status == JobStatus.Failed && final.LastTestOutput.Count > 0)
         {

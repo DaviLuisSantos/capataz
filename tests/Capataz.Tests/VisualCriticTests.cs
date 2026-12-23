@@ -53,6 +53,19 @@ public sealed class VisualCriticTests
         Assert.Contains("scene \"intro\", 1.4s (start)", gemini.Request.Prompt);
     }
 
+    [Fact]
+    public void An_entrance_frame_alone_is_no_reason_to_reject()
+    {
+        const string Rule = "never a reason to reject";
+        var entrance = new FrameSample(42, 4.2, "demo", "cut", 0.2);
+
+        var prompt = VisualCritic.BuildPrompt(Request with { Frames = [new FrameSample(70, 7, "demo", "middle"), entrance] });
+
+        Assert.Contains("scene \"demo\", 4.2s (entrance, 0.2 s after the cut)", prompt);
+        Assert.Contains(Rule, prompt);
+        Assert.DoesNotContain(Rule, VisualCritic.BuildPrompt(Request with { Frames = [new FrameSample(0, 0, "p1", "page")] }));
+    }
+
     [Theory]
     [InlineData("I approve it.")]
     [InlineData("""{"summary":"fine","findings":[]}""")]

@@ -256,7 +256,7 @@ public class CheckPipelineTests : IDisposable
         var worktree = Path.Combine(_data.Path, "worktree");
         Directory.CreateDirectory(Path.Combine(worktree, "frames"));
         File.WriteAllText(Path.Combine(worktree, "frames", "element-042.jpeg"), "still");
-        var frames = new StageFrames([new FrameSample(42, 1.4, "intro", "middle")], 1920, 1080);
+        var frames = new StageFrames([new FrameSample(42, 1.4, "intro", "cut", -0.2)], 1920, 1080);
         var runner = new FakeRunner((_, _) => Exit(0)) { Worktree = worktree };
         var (pipeline, store) = await NewPipelineAsync(_data.Path,
             new FakeSource(new CheckStage("stills", "stills", "integration", Collect: ["frames/**"], Frames: frames)), runner);
@@ -265,7 +265,7 @@ public class CheckPipelineTests : IDisposable
 
         var events = await store.ReadJobAsync("job", 0, CancellationToken.None);
         var meta = events.Single(e => e.Type == JobEventTypes.ArtifactStored).GetPayload<ArtifactStored>().Meta!;
-        Assert.Equal(("42", "1.4", "intro", "middle"), (meta["frame"], meta["seconds"], meta["scene"], meta["reason"]));
+        Assert.Equal(("42", "1.4", "intro", "cut", "-0.2"), (meta["frame"], meta["seconds"], meta["scene"], meta["reason"], meta.GetValueOrDefault("fromCut")));
         Assert.Equal(("1920", "1080"), (meta["width"], meta["height"]));
     }
 
