@@ -63,6 +63,16 @@ public class DocumentKindTests
         Assert.Contains(Kind.Outputs, o => o.Glob == "out/**/*.pdf" && o.Role == ArtifactRoles.Final);
     }
 
+    /// <summary>"R$ 2.700,00" opens a formula in Typst, and the document does not compile.</summary>
+    [Fact]
+    public void The_workers_of_a_typst_document_are_told_to_escape_the_dollar_sign()
+    {
+        var rule = Assert.Single(Kind.WorkerRules!.Split('\n'), l => l.Contains(@"\$"));
+
+        Assert.StartsWith("- In a Typst document,", rule);
+        Assert.Contains(@"R\$ 2.700,00", rule);
+    }
+
     [Fact]
     public void A_single_subtask_document_needs_no_contract()
     {

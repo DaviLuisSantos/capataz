@@ -28,6 +28,7 @@ internal static class DocumentKind
         - Write the content the request asks for, in its language, with no placeholder text; never make up data, sources or quotes.
         - A fact nobody gave (an e-mail, a site, a phone number, a date, a price, a figure) is left out, or the text says it is not available. A made-up one is found by a check.
         - Every image and data file the document uses is in the repository and referenced by a relative path.
+        - In a Typst document, a literal dollar sign in the text is written \$ (R\$ 2.700,00), since a bare one opens a formula; inside a quoted string it takes no backslash.
         - Do not compile the document: the checks run afterwards and come back to you as findings.
         """;
 
