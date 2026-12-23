@@ -23,13 +23,28 @@ public sealed record CheckStage(string Id, string Command, string When, string P
     public static CheckStage Facts { get; } = new("facts", "", "integration", FactsParse);
 }
 
+/// <param name="WorkingFiles">Globs of what the workers write on the way to the outputs, besides the contract.</param>
 public sealed record KindDefinition(string Name, string? LeadRules, string? WorkerRules,
     IReadOnlyList<string> ContractFiles, IReadOnlyList<OutputSpec> Outputs, IReadOnlyList<CheckStage> Checks,
-    string? VisualRubric, bool RequiresContract = false, bool ContractWhenSplit = false, string? TextRubric = null)
+    string? VisualRubric, bool RequiresContract = false, bool ContractWhenSplit = false, string? TextRubric = null,
+    IReadOnlyList<string>? WorkingFiles = null)
 {
     /// <summary>The contract files of a plan with that many subtasks; null when it needs no contract.</summary>
     public IReadOnlyList<string>? ContractOf(int subtasks) =>
         RequiresContract || (ContractWhenSplit && subtasks > 1) ? ContractFiles : null;
+
+    /// <summary>
+    /// The paths that are a delivery, in their order: the outputs (all, or those of <paramref name="role"/>), without the
+    /// contract and the working files. One of these counts only for a glob that starts by its file or folder.
+    /// </summary>
+    public IReadOnlyList<string> Delivered(IEnumerable<string> paths, string? role = null)
+    {
+        IReadOnlyList<OutputSpec> outputs = role is null ? Outputs : [.. Outputs.Where(o => o.Role == role)];
+        var named = outputs.Select(o => Start(o.Glob)).Where(s => s.IndexOfAny(['*', '?']) < 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return OutputFiles.Of(paths, outputs, [.. ContractFiles.Concat(WorkingFiles ?? []).Where(g => !named.Contains(Start(g)))]);
+
+        static string Start(string glob) => glob.Replace('\\', '/').Split('/').FirstOrDefault(part => part != ".") ?? "";
+    }
 }
 
 public interface IKindRegistry

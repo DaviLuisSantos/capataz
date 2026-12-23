@@ -118,6 +118,7 @@ public class FactualAuditTests
     [InlineData("4002-4321 é o número novo da nossa central")]
     [InlineData("| Nome | Contatos |\n|---|---|\n| Ana | 3456-3890 |")]
     [InlineData("| Canal | Custo por contato |\n|---|---|\n| Loja | 1500-2500 |")]
+    [InlineData("| Canal | Contato com clientes |\n|---|---|\n| Loja | 1500-2500 |")]
     [InlineData("Banco Central, processo 4521-8890")]
     [InlineData("| Local | Atendimento |\n|---|---|\n| Loja | 2500-4000 |")]
     [InlineData("De 1500-2500 kcal")]
@@ -159,6 +160,7 @@ public class FactualAuditTests
     [InlineData("a.json", "{\"phoneNumbers\": [\n\"98765-4321\"],\n\"pedido\": \"1234-5678\"}")]
     [InlineData("a.json", "{\"contato_comercial\": \"98765-4321\",\n\"contatos\": \"3456-3890\"}")]
     [InlineData("a.csv", "nome,contato,reservas\nAna,98765-4321,3456-3890")]
+    [InlineData("a.csv", "nome,Contato Comercial,contato_com_clientes\nAna,98765-4321,3456-3890")]
     public void The_name_of_a_value_says_whether_it_is_a_phone(string path, string text) =>
         Assert.Equal([("blocking", true), ("warning", false)],
             Audit(text, path: path).Select(f => (f.Severity, f.Message.Contains("98765-4321"))));

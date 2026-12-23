@@ -27,6 +27,9 @@ public static class FactualAudit
 {
     public const string UngroundedRule = "ungrounded_entity", DraftRule = "draft_marker";
 
+    /// <summary>The rule of the finding that names a delivered file whose facts nobody checked.</summary>
+    public const string NotAuditedRule = "not_audited";
+
     // The prompt of a repair keeps the end of a long list, so the blocking ones, which come first, must always fit.
     private const int MaxBlocking = 30, MaxOthers = 20, MaxLines = 5;
 

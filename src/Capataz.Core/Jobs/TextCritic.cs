@@ -81,7 +81,9 @@ public sealed class TextCritic(
 
         Section("What was asked for", [asked], share);
         if (request.Contract is not null)
-            Section((request.OldContract ? "A plan left by an earlier job: it may be about something else. " : "") + "The plan the writers followed. Where it differs from the request, the request wins.", [request.Contract], share);
+            Section(request.OldContract
+                ? "A plan left by an earlier job, which may be about something else: where it differs from the request, the request wins."
+                : "The plan the writers followed. Where it differs from the request, the request wins.", [request.Contract], share);
         Section("The delivered files", request.Files, share);
         if (sources.Count > 0)
             Section("What the writers were given besides the request. These are sources, not part of the delivery.", sources, sourceShare);

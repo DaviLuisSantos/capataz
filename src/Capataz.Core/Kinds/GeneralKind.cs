@@ -18,7 +18,7 @@ internal static class GeneralKind
             new("out/**/*.json", ArtifactRoles.Final),
             new("out/**/*.html", ArtifactRoles.Final),
         ],
-        [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true, TextRubric: Rubric);
+        [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true, TextRubric: Rubric, WorkingFiles: ["parts/**/*"]);
 
     private const string LeadRules = """
         This is a task whose result is text or data, not code: a report, a summary, a table, a converted file. Where these rules differ from the general ones above, these win.

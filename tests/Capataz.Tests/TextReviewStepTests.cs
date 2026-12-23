@@ -117,6 +117,20 @@ public sealed class TextReviewStepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_delivery_with_no_text_at_all_says_which_files_nobody_read()
+    {
+        _commits.Text = null;
+        _commits.Files["out/b.txt"] = "a\0b";
+
+        var state = await RunAsync();
+
+        Assert.True(state.Unverified);
+        Assert.Empty(_critic.Requests);
+        Assert.Equal(["out/a.md", "out/b.txt"], state.TextReview!.Unread!);
+        Assert.Contains("out/a.md, out/b.txt", state.TextReview.Skipped);
+    }
+
+    [Fact]
     public async Task A_file_too_large_for_the_audit_of_the_facts_leaves_the_job_unverified()
     {
         _commits.Files["out/b.csv"] = string.Concat(Enumerable.Repeat("a,b\n", 300_000));
@@ -251,6 +265,9 @@ public sealed class TextReviewStepTests : IDisposable
         /// <summary>Files delivered next to out/a.md, with their content; null when it cannot be read.</summary>
         public Dictionary<string, string?> Files { get; } = [];
 
+        /// <summary>What out/a.md says; null when it cannot be read.</summary>
+        public string? Text { get; set; } = "# Resumo\n";
+
         /// <summary>The commit whose out/a.md the stages refuse.</summary>
         public string? Broken { get; set; }
 
@@ -258,7 +275,7 @@ public sealed class TextReviewStepTests : IDisposable
             Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
-            Task.FromResult(Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : "# Resumo\n");
+            Task.FromResult(Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : Text);
 
         public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(["notas.txt", ".gitignore"]);

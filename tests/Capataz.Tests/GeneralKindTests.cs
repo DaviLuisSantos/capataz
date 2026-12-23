@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Artifacts;
+using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
@@ -103,7 +104,19 @@ public class GeneralKindTests
     [Fact]
     public void The_contract_is_no_delivery_even_where_the_globs_match_it() =>
         Assert.Equal(["notas.md", "out/BRIEF.md"],
-            OutputFiles.Of(["brief.md", "notas.md", "out/BRIEF.md"], [new OutputSpec("**/*.md", ArtifactRoles.Final)], Kind.ContractFiles));
+            (Kind with { Outputs = [new OutputSpec("**/*.md", ArtifactRoles.Final)] }).Delivered(["brief.md", "notas.md", "out/BRIEF.md"]));
+
+    [Theory]
+    [InlineData("**/*.md", "notas.md", "out/BRIEF.md", "out/parts/a.md")]
+    [InlineData("parts/**/*.md", "parts/a.md")]
+    [InlineData("./Parts/a.md", "parts/a.md")]
+    [InlineData("BRIEF.md", "BRIEF.md")]
+    public void The_working_files_are_a_delivery_only_where_the_project_names_them(string glob, params string[] delivered)
+    {
+        var kind = new KindRegistry().Resolve(JobKinds.General, new RepoConfig(null, null, null, Outputs: [new RepoOutput(glob)]));
+
+        Assert.Equal(delivered, kind.Delivered(["BRIEF.md", "parts/a.md", "notas.md", "out/BRIEF.md", "out/parts/a.md"]));
+    }
 
     [Theory]
     [InlineData("[a](dados.csv) ![b](../img/a%20b.png \"titulo\") [c](/README.md#uso)")]

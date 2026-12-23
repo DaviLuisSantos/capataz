@@ -17,9 +17,6 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
 
     private const int MaxNames = 40;
 
-    /// <summary>The rule of the finding the audit of the facts leaves for a file it did not read.</summary>
-    private const string NotAudited = "not_audited";
-
     // A repair of what a reviewer found in the diff: its prompt says nothing of code.
     protected override RepairKind Repair => RepairKind.CriticFeedback;
 
@@ -55,7 +52,7 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
         var files = new List<ReviewedText>();
         var unread = new List<string>();
-        foreach (var path in OutputFiles.Of(changed, [.. kind.Outputs.Where(o => o.Role == ArtifactRoles.Final)]))
+        foreach (var path in kind.Delivered(changed, ArtifactRoles.Final))
         {
             if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content
                 || content.Contains('\0'))
@@ -64,7 +61,8 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
                 files.Add(new ReviewedText(path, content));
         }
         if (files.Count == 0)
-            return Skipped(commit, "no text to review");
+            return unread.Count == 0 ? Skipped(commit, "no text to review")
+                : Skipped(commit, $"no text to review, could not be read as text: {Names(unread)}") with { Unread = unread };
 
         var brief = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
         var contract = string.IsNullOrWhiteSpace(brief) ? null : new ReviewedText(ContractFile, brief);
@@ -99,7 +97,7 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         return stages.Any(s => s.Stage == CheckStage.Outputs.Id && s.Passed)
             && (facts is null
                 ? !options.Value.Checks.FactualAudit.Enabled
-                : facts.Passed && facts.Findings.All(f => f.Rule != NotAudited));
+                : facts.Passed && facts.Findings.All(f => f.Rule != FactualAudit.NotAuditedRule));
     }
 
     /// <summary>What the workers were given besides the request; what cannot be shown is added to <paramref name="unseen"/>.</summary>
@@ -137,8 +135,10 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
             .Where(f => !f.StartsWith('.') && !f.Contains("/."))
             .ToList();
         if (folder.Count > 0)
-            unseen.Add($"the files of the folder: {string.Join(", ", folder.Take(MaxNames))}"
-                + (folder.Count > MaxNames ? $" and {folder.Count - MaxNames} more" : ""));
+            unseen.Add($"the files of the folder: {Names(folder)}");
         return sources;
     }
+
+    private static string Names(IReadOnlyList<string> files) =>
+        string.Join(", ", files.Take(MaxNames)) + (files.Count > MaxNames ? $" and {files.Count - MaxNames} more" : "");
 }

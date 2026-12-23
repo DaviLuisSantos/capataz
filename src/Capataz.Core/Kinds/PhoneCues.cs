@@ -128,8 +128,8 @@ internal sealed partial class PhoneCues
     [GeneratedRegex(@"\b(?:central|atendimento|reservas?|contatos?)\b", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex WeakWord();
 
-    // "Contato", "contato_comercial"; "Custo por contato" is a figure.
-    [GeneratedRegex(@"^\W*contato\b", RegexOptions.IgnoreCase, Timeout)]
+    // "Contato", "contato_comercial"; "Custo por contato" and "Contato com clientes" are figures.
+    [GeneratedRegex(@"^\W*contato\b(?!\s+com\b)", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex ContactName();
 
     // A connective is no measure: "ou no balcão", "de segunda a sexta". "De" anything else is one: "de soja", "de janeiro a março".

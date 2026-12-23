@@ -138,7 +138,6 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         return new CommitText(text.ToString(), files.Count - wanted.Count, entries[true].Count());
     }
 
-
     /// <summary>The command, after a line that tells its output from what the dependency install printed.</summary>
     internal static string Marked(string command) => $"echo {OutputMarker}&& {command}";
 
