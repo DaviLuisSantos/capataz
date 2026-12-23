@@ -28,7 +28,8 @@ public sealed class TypstEngine : IDocumentEngine
         var pdf = $"{MakeFolder("out")} && typst compile \"{entry}\" \"out/{Path.GetFileNameWithoutExtension(entry)}.pdf\"";
         return
         [
-            new("compile", pdf, "integration"),
+            // Typst prints on the error output, and only the standard one is kept whole.
+            new("compile", $"{pdf} 2>&1", "integration", CheckStage.TypstParse),
             new(DocumentKind.PagesStage,
                 $"{MakeFolder("out/.capataz/pages")} && typst compile --ppi 100 \"{entry}\" \"out/.capataz/pages/p-{{0p}}.png\"",
                 "integration", Collect: [DocumentKind.PagesGlob]),

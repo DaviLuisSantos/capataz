@@ -56,6 +56,9 @@ a `testCommand`; the automatic merge still asks for a `testCommand`.
 In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
 static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
 
+In a Typst document, `compile` reports each error (`typst_error`) and warning (`typst_warning`) with its file and line. Errors
+block; a warning, such as a font this machine does not have, does not.
+
 `outputs` runs no command either, and looks only at the outputs this job added or changed. It blocks when:
 
 - the job wrote no output (`output_missing`), or one is empty (`output_empty`);

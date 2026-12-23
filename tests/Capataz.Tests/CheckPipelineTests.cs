@@ -122,6 +122,22 @@ public class CheckPipelineTests : IDisposable
         Assert.Equal("contrast", Assert.Single(stage.Findings).Rule);
     }
 
+    [Theory]
+    [InlineData(0, "warning: unknown font family: x", true, "typst_warning")]
+    [InlineData(1, "error: unknown variable: foo", false, "typst_error")]
+    [InlineData(1, "typst is not a command", false, "exit")]
+    public async Task A_typst_stage_reports_what_typst_says_and_a_failure_it_does_not_explain(int exit, string said, bool passes, string rule)
+    {
+        var runner = new FakeRunner((_, _) => Exit(exit, said, said));
+        var (pipeline, _) = await NewPipelineAsync(_data.Path, new FakeSource(
+            new CheckStage("compile", "typst compile", "integration", CheckStage.TypstParse)), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "document"), "integration", "c1", CancellationToken.None);
+
+        Assert.Equal(passes, run.Passed);
+        Assert.Equal(rule, Assert.Single(Assert.Single(run.Stages).Findings).Rule);
+    }
+
     [Fact]
     public async Task A_promoted_warning_blocks_the_stage_and_the_others_stay_warnings()
     {

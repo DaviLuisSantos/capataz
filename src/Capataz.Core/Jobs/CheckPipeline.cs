@@ -4,6 +4,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
@@ -56,7 +57,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 if (run.Cancelled || ct.IsCancellationRequested)
                     return new CheckRun(false, true, finished);
 
-                var findings = Findings(stage, run);
+                var findings = await FindingsAsync(job, stage, commit, run, ct).ConfigureAwait(false);
                 var check = new CheckFinished(stage.Id, run.Passed && findings.All(f => f.Severity != "blocking"), run.ExitCode,
                     run.TimedOut, (long)run.Duration.TotalMilliseconds, findings, run.OutputTail,
                     artifacts.Count > 0 ? artifacts : null);
@@ -136,10 +137,20 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         };
     }
 
-    private static IReadOnlyList<CheckFinding> Findings(CheckStage stage, StageRun run)
+    private async Task<IReadOnlyList<CheckFinding>> FindingsAsync(JobCreated job, CheckStage stage, string commit, StageRun run,
+        CancellationToken ct)
     {
         if (stage.Parse == "findings-json")
             return CheckFindings.Parse(run.StdOut, stage.PromoteWarnings);
+
+        if (stage.Parse == CheckStage.TypstParse)
+        {
+            var files = await runner.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
+            var found = TypstDiagnostics.Parse(run.StdOut, files);
+            // A run that ended without an error of Typst (timed out, no program) is told by its output.
+            if (run.Passed || (!run.TimedOut && found.Any(f => f.Severity == "blocking")))
+                return found;
+        }
 
         return run.Passed ? [] : [new CheckFinding("blocking", "exit", string.Join('\n', run.OutputTail))];
     }

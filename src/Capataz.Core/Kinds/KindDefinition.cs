@@ -13,6 +13,9 @@ public sealed record CheckStage(string Id, string Command, string When, string P
     /// <summary>The <c>Parse</c> of a stage with no command: <see cref="FactualAudit"/> on what the job wrote.</summary>
     public const string FactsParse = "facts";
 
+    /// <summary>The <c>Parse</c> of a stage that runs <c>typst compile</c>: <see cref="Engines.TypstDiagnostics"/>.</summary>
+    public const string TypstParse = "typst";
+
     /// <summary>The <c>Parse</c> of a stage with no command: <see cref="GeneralValidator"/> on the outputs the job wrote.</summary>
     public const string OutputsParse = "outputs";
 
