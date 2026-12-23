@@ -286,6 +286,10 @@ public sealed class CliRunner(
         if (question && change)
             return Usage(Texts.T("cli-run.useEither", ("first", "--question"), ("second", "--change")));
 
+        // A single task has no project: its instructions and files would not reach the worker.
+        if (args.Get("worker") is not null && !string.IsNullOrWhiteSpace(args.Get("workspace")))
+            return Usage(Texts.T("cli-run.useEither", ("first", "--workspace"), ("second", "--worker")));
+
         int? race = null;
         if (args.Get("race") is { } rawRace)
         {
@@ -425,8 +429,8 @@ public sealed class CliRunner(
     private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null, string? workspaceId = null)
     {
         workspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim();
-        // A project whose sessions are chats does not make a chat of a run.
-        bool? chat = workspaceId is null ? null : false;
+        // A project whose sessions are chats does not make a chat of a run; a continued job stays what it is.
+        bool? chat = workspaceId is null || continuesFrom is not null ? null : false;
         var request = continuesFrom is not null
             ? new CreateJobRequest(
                 null, prompt, null, null, s.ExplicitWorkers ? s.Workers : null, null,

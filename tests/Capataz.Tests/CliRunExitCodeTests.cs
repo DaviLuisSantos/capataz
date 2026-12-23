@@ -152,7 +152,19 @@ public class CliRunExitCodeTests : IAsyncLifetime
 
         using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
         Assert.Equal("w1", body.RootElement.GetProperty("workspaceId").GetString());
-        Assert.False(body.RootElement.GetProperty("chat").GetBoolean());
+        // The job it continues may be a chat.
+        var chat = body.RootElement.TryGetProperty("chat", out var sent) ? sent.ValueKind : JsonValueKind.Null;
+        Assert.Equal(args.Contains("--continue") ? JsonValueKind.Null : JsonValueKind.False, chat);
+    }
+
+    [Fact]
+    public async Task A_single_task_refuses_a_workspace_it_would_not_use()
+    {
+        var (runner, server, stdout, stderr) = Setup(JobStatus.Completed);
+
+        Assert.Equal(2, await runner.RunAsync(["run", "do it", "--worker", "codex", "--workspace", "w1"], CancellationToken.None));
+        Assert.Contains("--workspace", stderr.ToString());
+        Assert.DoesNotContain("workspace", stdout.ToString());
     }
 
     [Fact]
