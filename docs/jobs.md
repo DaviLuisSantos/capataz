@@ -375,7 +375,9 @@ repaired commit, and the visual critic looks at it again: each look writes its o
 There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings.
 
-When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked.
+When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked. A provider paused after failures
+or without budget is not asked; with none left, the review is skipped and `skipped` says why for each. A review that was made
+counts in the budget and in the statistics as `visual-critic`.
 
 An approved review with the `geometry` stage passed verifies the job, also without a `testCommand`. A visual review never fails
 a job by not happening. The job completes with `unverified: true`, even with a passing

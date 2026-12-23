@@ -2,6 +2,7 @@ using Capataz.Tests.Support;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -41,6 +42,21 @@ public class BudgetGuardTests
         var spent = await guard.MoneySpentAsync(UsageEnv.Utc(2026, 3, 10), UsageEnv.Utc(2026, 3, 11), default);
 
         Assert.Equal(0.30m, spent);
+    }
+
+    [Fact]
+    public async Task A_visual_review_counts_as_money_or_as_a_claude_call_of_its_provider()
+    {
+        using var env = await UsageEnv.CreateAsync(Now);
+        foreach (var (provider, cost) in new[] { ("gemini", 0.25m), ("claude", 0.10m) })
+            await env.Store.AppendAsync("job", JobEventTypes.VisualFinished,
+                new VisualFinished(new CriticReview(true, "", [], provider, 5, new TokenUsage(10, 0, 0, 5, 0), cost)), new EventScope("job", null));
+        await env.Store.AppendAsync("job", JobEventTypes.VisualFinished, new VisualFinished(null, "skipped", true), new EventScope("job", null));
+
+        var status = await Guard(env, _ => { }).GetStatusAsync(Now, default);
+
+        Assert.Equal(0.25m, status.MoneySpentUsd);
+        Assert.Equal(1, status.ClaudeCallsToday);
     }
 
     [Fact]

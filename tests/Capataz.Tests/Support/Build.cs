@@ -91,9 +91,11 @@ internal static class Build
     /// <summary>Without <paramref name="completions"/> no provider takes images, so no model is ever called.</summary>
     public static VisualCritic VisualCritic(
         IOptions<CapatazOptions>? options = null,
-        TextCompletionRegistry? completions = null) =>
+        TextCompletionRegistry? completions = null,
+        IWorkerHealth? health = null,
+        IBudgetGuard? budget = null) =>
         new(completions ?? new TextCompletionRegistry([]), options ?? Options.Create(new CapatazOptions()),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<VisualCritic>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<VisualCritic>.Instance, health!, budget!);
 
     public static VisualStep VisualStep(
         IEventStore store,

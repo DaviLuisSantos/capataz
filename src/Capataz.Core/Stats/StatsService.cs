@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Stats;
 
-internal enum UsageRole { Lead, Worker, Escalation, Advisor }
+internal enum UsageRole { Lead, Worker, Escalation, Advisor, Visual }
 
 /// <summary>One paid-or-subscription call extracted from the event log.</summary>
 internal sealed record UsageRecord(
@@ -36,11 +36,13 @@ internal static class UsageCollector
         EventTypes.WorkerFinished,
         JobEventTypes.RepairFinished,
         JobEventTypes.AdvisorAnswered,
+        JobEventTypes.VisualFinished,
     ];
 
     public const string LeadName = "lead";
     public const string RouterName = "router";
     public const string AdvisorName = "advisor";
+    public const string VisualCriticName = "visual-critic";
     private const string ClaudeWorkerName = "claude";
 
     public static string NormalizeProvider(string? name)
@@ -129,6 +131,16 @@ internal static class UsageCollector
                         p.Tokens?.OutputTokens ?? 0, p.CostUsd ?? 0m, p.DurationMs, e.OccurredAt, true,
                         p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null,
                         ExtractApiKeyHash(e.Payload), "claude"));
+                    break;
+                }
+                case JobEventTypes.VisualFinished:
+                {
+                    // Skipped: nobody answered, so there is nothing to count.
+                    if (e.GetPayload<VisualFinished>().Review is not { } r)
+                        break;
+                    var claude = string.Equals(r.Provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
+                    records.Add(Make(UsageRole.Visual, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, e.OccurredAt, claude, options)
+                        with { Worker = VisualCriticName });
                     break;
                 }
                 case JobEventTypes.RepairFinished:

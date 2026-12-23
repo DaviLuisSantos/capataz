@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Completions;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -10,12 +12,15 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Reviews the contact sheet of a delivery on the first configured provider that accepts images; when it fails or answers
-/// nonsense, on the other one. With no answer the review is skipped: it never approves and never fails the job.
+/// nonsense, on the other one. A provider with an open circuit or without budget is not asked. With no answer the review is
+/// skipped: it never approves and never fails the job.
 /// </summary>
 public sealed class VisualCritic(
     TextCompletionRegistry completions,
     IOptions<CapatazOptions> options,
-    ILogger<VisualCritic> logger) : IVisualCritic
+    ILogger<VisualCritic> logger,
+    IWorkerHealth health,
+    IBudgetGuard budget) : IVisualCritic
 {
     private static readonly string ReviewSchema = JsonSerializer.Serialize(new
     {
@@ -47,7 +52,19 @@ public sealed class VisualCritic(
         required = new[] { "approved", "summary", "findings" },
     });
 
-    public (string Provider, string? Model)? Choose() => Candidates().Select(c => ((string, string?)?)c).FirstOrDefault();
+    /// <summary>
+    /// The one a review asks first, as far as it is known without reading the budget. With every circuit open it is still the
+    /// configured one: the review then says why nobody was asked.
+    /// </summary>
+    public (string Provider, string? Model)? Choose()
+    {
+        var candidates = Candidates();
+        if (candidates.Count == 0)
+            return null;
+        var healthy = candidates.FindIndex(c => health.IsAvailable(c.Provider));
+        // The configured model belongs to the provider configured first.
+        return healthy <= 0 ? candidates[0] : (candidates[healthy].Provider, null);
+    }
 
     private List<(string Provider, string? Model)> Candidates()
     {
@@ -71,12 +88,44 @@ public sealed class VisualCritic(
         {
             var (provider, model) = candidates[i];
             // The configured model belongs to the provider asked first.
-            var verdict = await AskAsync(completions.Find(provider)!, provider, i == 0 ? model : null, request, ct).ConfigureAwait(false);
+            var verdict = await RefusalAsync(provider, ct).ConfigureAwait(false) is { } refusal
+                ? Skip(provider, null, refusal)
+                : await AskAsync(completions.Find(provider)!, provider, i == 0 ? model : null, request, ct).ConfigureAwait(false);
             if (verdict.Review is not null)
                 return verdict;
-            first = first is null ? verdict : first with { Skipped = $"{first.Skipped}; {provider}: {verdict.Skipped}" };
+            first = first is null ? verdict : first with { Skipped = $"{first.Provider}: {first.Skipped}; {provider}: {verdict.Skipped}" };
         }
         return first ?? new VisualVerdict(null, null, null, "no available provider takes images");
+    }
+
+    /// <summary>Why the provider is not to be called now; null when it may be.</summary>
+    private async Task<string?> RefusalAsync(string provider, CancellationToken ct)
+    {
+        if (!health.IsAvailable(provider))
+            return health.GetStatus(provider).LastFailureReason is { Length: > 0 } last
+                ? $"paused after failures ({last})"
+                : "paused after failures";
+        // While they are kept on free models these spend no budget.
+        if (provider is "gemini" or "openrouter" or "ollama" && !Hedge.IsPaid(provider, options.Value))
+            return null;
+        try
+        {
+            var decision = provider == "claude"
+                ? await budget.CheckClaudeCallAsync(null, false, ct).ConfigureAwait(false)
+                : await budget.CheckWorkerAsync(provider, [provider], null, null, false, ct).ConfigureAwait(false);
+            return decision.Action == BudgetAction.Refuse ? decision.Reason ?? "out of budget" : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "VisualCritic could not read the budget for {Provider}", provider);
+            return null;
+        }
+    }
+
+    private void SafeHealth(Action<IWorkerHealth> action)
+    {
+        try { action(health); }
+        catch (Exception ex) { logger.LogDebug(ex, "VisualCritic could not record provider health."); }
     }
 
     private async Task<VisualVerdict> AskAsync(
@@ -97,6 +146,11 @@ public sealed class VisualCritic(
             ct.ThrowIfCancellationRequested();
 
             var answered = result.Model ?? model;
+            // An answer that is not a review is not the provider's fault.
+            if (result.Success)
+                SafeHealth(h => h.RecordSuccess(provider));
+            else if (!result.NotRun)
+                SafeHealth(h => h.RecordFailure(provider, $"visual critic: {result.Error ?? "no response from provider"}"));
             if (!result.Success || (result.Json ?? result.Raw) is not { } json)
                 return Skip(provider, answered, result.Error ?? "the visual critic gave no answer");
 
@@ -107,6 +161,7 @@ public sealed class VisualCritic(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "VisualCritic ({Provider}) failed.", provider);
+            SafeHealth(h => h.RecordFailure(provider, $"visual critic: {ex.Message}"));
             return Skip(provider, model, ex.Message);
         }
     }
