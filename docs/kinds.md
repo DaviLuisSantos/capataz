@@ -5,8 +5,9 @@ A kind says what a job delivers and how that is checked: `code` (the default), `
 
 In a folder or a thread of another kind than `code`, a request is a change, and the router can only answer it as a question when:
 
-- it says that nothing is to change ("sem alterar nenhum arquivo", "do not change anything", "read-only"); or
-- every sentence ends with `?`, and it does not open with a request ("pode", "poderia", "consegue", "can", "could", "would", "will you").
+- it says that nothing is to change ("sem alterar nenhum arquivo", "do not change anything", "read-only"), not only a part of it: "Não altere os arquivos do
+  tema" does not turn an order into a question; or
+- every sentence ends with `?`, and it does not open with a request ("pode", "poderia", "consegue", "dá para", "tem como", "que tal", "can", "could", "would", "will you").
 
 `--question` settles it: the request is answered and nothing changes.
 

@@ -35,7 +35,7 @@ public static partial class ChangeOrder
     private static partial Regex NoneOfThem();
 
     // "Pode escrever um relatório?" is an order, whatever its mark.
-    [GeneratedRegex(@"^\W*(?:(?:por favor|pfv?|please)\W+)?(?:(?:voce|vc)\s+)?(?:pode|poderia|consegue|can|could|would|will you)\b")]
+    [GeneratedRegex(@"^\W*(?:(?:por favor|pfv?|please)\W+)?(?:(?:voce|vc)\s+)?(?:pode|poderia|consegue|da pr?a(?:ra)?|tem como|que tal|can|could|would|will you)\b")]
     private static partial Regex Asking();
 
     // A dot inside a name or a number ends nothing.
@@ -45,18 +45,33 @@ public static partial class ChangeOrder
     [GeneratedRegex(@"\?\W*$")]
     private static partial Regex QuestionMark();
 
+    // "Nao altere os arquivos do tema", "do not change the files in data/": only that part is not to change. Up to the end of the clause.
+    [GeneratedRegex(@"\b(?:sem|nao|without|do not|don't)\s+(?:alter|mud|modific|mex|chang|modify|touch|edit)\w*\s+(?:em\s+)?"
+        + @"(?:(?:nenhum|qualquer|any|the|os?)\s+)?(?:nada|arquivos?|codigo|coisa|anything|files?|code)\s+"
+        + @"(?:(?:d[aeo]s?|em|n[ao]s?|que|existentes?|atua(?:l|is)|in|of|from|under|inside|that)\b|[\w-]*[./]\w)(?:[^.!?,;\n]|[.!?](?=\S))*")]
+    private static partial Regex LimitedReadOnly();
+
+    [GeneratedRegex(@"^\W*(?:(?:por favor|pfv?|please)\W+)?(?:expli(?:que|ca)|descrev[ae]|analis[ae]|list[ae]|mostr[ae]|resum[ae]|verifi(?:que|ca)|"
+        + @"confira|revis[ae]|explain|describe|analy[sz]e|list|show|summari[sz]e|check|review)\b")]
+    private static partial Regex Reading();
+
     /// <summary>
     /// Whether the answer may be the text itself: the prompt says that nothing is to change, or only asks, every sentence with its
-    /// question mark, without opening with a request ("pode", "can you").
+    /// question mark, without opening with a request ("pode", "can you"). One that forbids changing only a part says nothing by that:
+    /// the rest of it must ask, or only tell to read.
     /// </summary>
     public static bool MayBeQuestion(string? prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             return false;
         var plain = PlainText.Fold(prompt);
-        return ReadOnly().IsMatch(plain) || NoneOfThem().IsMatch(plain)
-            || (!Asking().IsMatch(plain)
-                && SentenceEnd().Split(plain).Where(s => !string.IsNullOrWhiteSpace(s)).All(s => QuestionMark().IsMatch(s)));
+        var rest = LimitedReadOnly().Replace(plain, "");
+        if (ReadOnly().IsMatch(rest) || NoneOfThem().IsMatch(rest))
+            return true;
+        if (rest != plain && Reading().IsMatch(rest) && !RuleAdvisor.OrdersChange(rest))
+            return true;
+        var sentences = SentenceEnd().Split(rest).Where(s => s.Any(char.IsLetterOrDigit)).ToList();
+        return sentences.Count > 0 && !Asking().IsMatch(rest) && sentences.All(s => QuestionMark().IsMatch(s));
     }
 
     /// <summary>

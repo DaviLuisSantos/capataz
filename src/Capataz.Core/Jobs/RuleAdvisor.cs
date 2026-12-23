@@ -35,6 +35,9 @@ public static partial class RuleAdvisor
         + @"migr(?:ar|e|a)|escrev(?:er|a|e))\b")]
     private static partial Regex ChangeWords();
 
+    /// <param name="plain">Lower case, without accents.</param>
+    internal static bool OrdersChange(string plain) => ChangeWords().IsMatch(plain);
+
     // The request opens as a question and ends as one. "tem como", "por que nao" and the like ask for a change.
     [GeneratedRegex(@"^\W*(?:o ?que(?! tal)|qual|quais|como|onde|quando|quant[oa]s?|quem|cade|existem?|tem(?! como)|"
         + @"por ?que(?! nao)|what|which|how(?! about)|where|why(?! not| don)|when|who|is|are|does|do)\b[\s\S]*\?\s*$")]
