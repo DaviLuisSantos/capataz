@@ -133,7 +133,7 @@ internal sealed partial class PhoneCues
     private static partial Regex ContactName();
 
     // A connective is no measure: "ou no balcão", "de segunda a sexta". "De" anything else is one: "de soja", "de janeiro a março".
-    [GeneratedRegex(@"^(?:[ \t]+(?:e|ou)[ \t]+\d{4}[‐‑–-]\d{4})*[ \t]+(?!(?:e|ou(?![ \t]+(?:mais|menos)\b)|com|para|todos|todas)\b"
+    [GeneratedRegex(@"^(?:[ \t]+(?:e|ou)[ \t]+\d{4}[‐‑–-]\d{4})*[ \t]+(?!(?:e|ou(?![ \t]+(?:mais|menos)\b))\b"
         + @"|(?:d(?:e|as)[ \t]+)?(?:(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|seg|ter|qua|qui|sex|s[áa]b|dom)\b"
         + @"|\d{1,2}(?:[ \t]*h|:|[ \t]+[àa]s\b)))\p{L}", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex NextWord();
