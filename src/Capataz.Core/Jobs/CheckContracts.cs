@@ -1,5 +1,6 @@
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Verification;
 
 namespace Capataz.Core.Jobs;
 
@@ -22,6 +23,30 @@ public interface IStageRunner
 
 /// <summary><paramref name="Passed"/>: no blocking stage failed.</summary>
 public sealed record CheckRun(bool Passed, bool Cancelled, IReadOnlyList<CheckFinished> Stages);
+
+/// <summary>A commit a repair made after the verification of the integration.</summary>
+/// <param name="Tested">The repair engine already ran the job's test command on it, and it passed with <paramref name="Output"/>.</param>
+public sealed record RepairedCommit(string Commit, bool Tested, IReadOnlyList<string> Output)
+{
+    /// <summary>What a successful repair left; the engine verifies its commit with the command of the request.</summary>
+    internal static RepairedCommit Of(JobCreated job, RepairRequest request, RepairOutcome outcome) => new(
+        outcome.Commit!,
+        !string.IsNullOrWhiteSpace(job.TestCommand)
+            && string.Equals(request.VerifyCommand.Trim(), job.TestCommand.Trim(), StringComparison.Ordinal),
+        outcome.LastOutput);
+}
+
+/// <summary>What the steps after the verification may do to the integration branch.</summary>
+/// <param name="Repair">Runs a repair; the commit of a successful one is the branch's new tip.</param>
+/// <param name="Test">Holds a repaired commit to the job's test command; null when the job has none.</param>
+/// <param name="RollBack">
+/// Moves a branch of a repository back to a commit (third argument). With the commit being discarded (fourth), only when it is the
+/// tip; without it, only when the tip descends from the commit. False when the branch was left where it is.
+/// </param>
+public sealed record BranchRepairs(
+    Func<RepairRequest, CancellationToken, Task<RepairOutcome>> Repair,
+    Func<JobDelivery, RepairedCommit, CancellationToken, Task<VerificationResult?>> Test,
+    Func<string, string, string, string?, CancellationToken, Task<bool>> RollBack);
 
 /// <summary>A non-null <paramref name="Commit"/> means the delivery was accepted.</summary>
 /// <param name="Stages">The stages of the run that accepted the delivery; null when none ran.</param>

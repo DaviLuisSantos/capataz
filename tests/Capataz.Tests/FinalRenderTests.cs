@@ -7,6 +7,7 @@ using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
+using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -67,6 +68,19 @@ public class FinalRenderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repaired_commit_that_breaks_the_test_command_is_not_delivered()
+    {
+        var setup = await SetupAsync(RenderStage, testsPass: false);
+        setup.Commands.Durations = new Queue<double>([1, 2]);
+
+        var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", CancellationToken.None);
+
+        Assert.Null(result.Commit);
+        Assert.Equal("integration tests failed and could not be repaired", result.FailureDetail);
+        Assert.Equal(["1 failed"], result.LastOutput);
+    }
+
+    [Fact]
     public async Task A_cancelled_render_writes_nothing_more()
     {
         var setup = await SetupAsync(RenderStage);
@@ -84,7 +98,7 @@ public class FinalRenderTests : IDisposable
 
     private static CheckStage RenderStage => new("render", "render", "final", Collect: ["out/**/*.mp4"]);
 
-    private async Task<Setup> SetupAsync(CheckStage stage)
+    private async Task<Setup> SetupAsync(CheckStage stage, bool testsPass = true)
     {
         var paths = new DataPaths(_data.Path);
         var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
@@ -100,11 +114,15 @@ public class FinalRenderTests : IDisposable
         var pipeline = new CheckPipeline(new NoKinds(), new OneStage(stage), runner,
             Build.ArtifactCollector(paths, store, options), store, options);
         var render = new FinalRender(pipeline, new MediaProbe(commands, options), Build.ArtifactStore(paths, store, options), runner, store,
-            (request, _) =>
-            {
-                repairs.Add(request);
-                return Task.FromResult(new RepairOutcome(true, "c2", 1, 0, [], null, 0, 0, null));
-            }, options);
+            new BranchRepairs(
+                (request, _) =>
+                {
+                    repairs.Add(request);
+                    return Task.FromResult(new RepairOutcome(true, "c2", 1, 0, [], null, 0, 0, null));
+                },
+                (_, commit, _) => Task.FromResult<VerificationResult?>(
+                    new VerificationResult(testsPass && !commit.Tested, 1, false, false, TimeSpan.Zero, ["1 failed"])),
+                (_, _, _, _, _) => Task.FromResult(true)), options);
         var job = new JobCreated(_data.Path, "prompt", null, null, [], "HEAD", "base", false, Kind: "motion");
         return new Setup(render, new JobDelivery("job", job, [], "prompt", "fake"), runner, commands, repairs, store);
     }

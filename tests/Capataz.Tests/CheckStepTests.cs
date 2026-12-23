@@ -1,6 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
+using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 using static Capataz.Tests.CheckPipelineTests;
@@ -11,24 +12,39 @@ public class CheckStepTests : IDisposable
 {
     private const string Overlap = """[{"severity":"blocking","rule":"overlap","message":"boxes overlap","selector":".a","timeSeconds":3.2}]""";
 
+    private const string OverlapAndFrozen = """[{"severity":"blocking","rule":"overlap","message":"boxes overlap","selector":".a","timeSeconds":3.2},{"severity":"blocking","rule":"motion_frozen","message":"nothing moves"}]""";
+
     private readonly TempDir _data = new("capataz-check-step");
+    private readonly List<RepairedCommit> _tested = [];
+    private readonly List<(string To, string? Discarded)> _rolledBack = [];
 
     public void Dispose() => _data.Dispose();
 
     private static readonly CheckStage Geometry = new("geometry", "check-geometry", "integration", "findings-json");
 
     private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
-        Func<string, StageRun> answer, RepairOutcome? repaired = null)
+        Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null)
     {
         var runner = new FakeRunner((commit, _) => answer(commit));
         var (pipeline, _) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
         var requests = new List<RepairRequest>();
-        var step = new CheckStep(pipeline, (request, _) =>
-        {
-            requests.Add(request);
-            return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
-        }, Options.Create(new CapatazOptions()));
-        var delivery = new JobDelivery("job", Job(_data.Path, "motion"), ["s1"], "prompt", "worker");
+        var step = new CheckStep(pipeline, new BranchRepairs(
+            (request, _) =>
+            {
+                requests.Add(request);
+                return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
+            },
+            (_, commit, _) =>
+            {
+                _tested.Add(commit);
+                return Task.FromResult(test?.Invoke(commit));
+            },
+            (_, _, to, discarded, _) =>
+            {
+                _rolledBack.Add((to, discarded));
+                return Task.FromResult(true);
+            }), Options.Create(new CapatazOptions()));
+        var delivery = new JobDelivery("job", Job(_data.Path, "motion") with { TestCommand = "npm test" }, ["s1"], "prompt", "worker");
 
         var result = await step.RunAsync(delivery, "branch", "c1", CancellationToken.None);
 
@@ -65,6 +81,38 @@ public class CheckStepTests : IDisposable
 
         Assert.Equal("checks failed and could not be repaired", result.FailureDetail);
         Assert.Equal("original file changed during the run: big.bin", result.Cause);
+    }
+
+    [Fact]
+    public async Task A_repair_that_adds_a_blocking_finding_is_discarded_and_the_next_one_starts_from_the_best_commit()
+    {
+        var (result, requests, runner) = await RunAsync(commit => commit switch
+        {
+            "c1" => Exit(1, Overlap),
+            "fix1" => Exit(1, OverlapAndFrozen),
+            _ => Exit(0),
+        });
+
+        Assert.Equal("fix2", result.Commit);
+        Assert.Equal([("c1", "fix1")], _rolledBack);
+        Assert.Equal(
+            ["[overlap] .a @ 3.2s: boxes overlap",
+                "Previous repair attempt regressed: introduced 1 new blocking finding(s) (motion_frozen) in the geometry stage and was discarded. Its changes are not in this working copy."],
+            requests[1].FailureOutputTail);
+        Assert.Equal(3, runner.Ran.Count);
+    }
+
+    [Fact]
+    public async Task A_repaired_commit_that_breaks_the_test_command_is_repaired_again_before_it_is_accepted()
+    {
+        var (result, requests, _) = await RunAsync(commit => commit == "c1" ? Exit(1, Overlap) : Exit(0),
+            test: commit => new VerificationResult(commit.Commit != "fix1", 1, false, false, TimeSpan.Zero, ["1 failed"]));
+
+        Assert.Equal("fix2", result.Commit);
+        Assert.Equal((RepairKind.IntegrationTest, "npm test"), (requests[1].Kind, requests[1].VerifyCommand));
+        Assert.Equal(["1 failed"], requests[1].FailureOutputTail);
+        // The engine ran the stage's command on the first repair, and the test command itself on the second.
+        Assert.Equal([("fix1", false), ("fix2", true)], _tested.Select(t => (t.Commit, t.Tested)));
     }
 
     [Fact]

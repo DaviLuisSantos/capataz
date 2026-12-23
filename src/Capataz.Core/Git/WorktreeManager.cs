@@ -437,6 +437,13 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     public Task MoveBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
         git.RunCheckedAsync(repo, ["update-ref", $"refs/heads/{branch}", commit], ct);
 
+    /// <summary>
+    /// Same as <see cref="MoveBranchAsync"/>, only when the branch is still at <paramref name="expectedTip"/>; false when it is not.
+    /// </summary>
+    public async Task<bool> TryMoveBranchAsync(
+        string repo, string branch, string commit, string expectedTip, CancellationToken ct = default) =>
+        (await git.RunAsync(repo, ["update-ref", $"refs/heads/{branch}", commit, expectedTip], ct).ConfigureAwait(false)).Success;
+
     /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
     public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
     {

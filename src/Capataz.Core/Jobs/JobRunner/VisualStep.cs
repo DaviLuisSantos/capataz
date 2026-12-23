@@ -13,10 +13,11 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Looks at the stills of the accepted round, sending what the review blocks to a repair and looking again at what it left.
-/// A delivery that could not be looked at, or that is still blocked after the last repair, is accepted as unverified. Kinds without a visual rubric are left alone.
+/// A delivery that could not be looked at, or that is still blocked after the last repair, is accepted as unverified; so is the
+/// accepted commit when the stages or the test command no longer pass after a repair. Kinds without a visual rubric are left alone.
 /// </summary>
 public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegistry kinds, ContactSheet sheet, ArtifactStore artifacts,
-    IStageRunner runner, IEventStore store, Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options,
+    IStageRunner runner, IEventStore store, IOptions<CapatazOptions> options,
     Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
 {
     /// <summary>A model's taste can keep moving: past this, a person decides.</summary>
@@ -45,8 +46,10 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
                 var blocking = await LookAsync(delivery, commit, rubric, accepted.Stages ?? [], ct).ConfigureAwait(false);
                 if (blocking.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
                     return accepted;
-                accepted = await RepairAsync(delivery, branch, commit, blocking, ct).ConfigureAwait(false);
-                if (accepted.Commit is not { } repaired)
+                accepted = await checks.RepairAsync(delivery, branch, accepted, RepairKind.VisualFeedback, blocking,
+                    "visual review findings could not be repaired", ct).ConfigureAwait(false);
+                // The same commit: the repair was undone, and the last look, which blocks it, already says it is unverified.
+                if (accepted.Commit is not { } repaired || string.Equals(repaired, commit, StringComparison.OrdinalIgnoreCase))
                     return accepted;
                 commit = repaired;
             }
@@ -215,32 +218,10 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             ? string.Create(CultureInfo.InvariantCulture, $"{sample.SceneId} · {sample.Seconds:0.###}s")
             : $"#{index + 1}";
 
-    private async Task<CheckStepResult> RepairAsync(JobDelivery delivery, string branch, string commit,
-        IReadOnlyList<string> findings, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (options.Value.Checks.MaxRepairRounds <= 0)
-            return Failed(findings);
-
-        var job = delivery.Job;
-        var outcome = await repair(new RepairRequest(
-            delivery.JobId, null, RepairKind.VisualFeedback, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker,
-            job.TestCommand ?? "", [], findings, [], null, BaseCommit: job.BaseCommit), ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
-            return Failed(findings, outcome.Cause);
-
-        // The checks decide on the repaired commit before the critic looks at it.
-        return await checks.RunAsync(delivery, branch, outcome.Commit!, ct).ConfigureAwait(false);
-    }
-
     private Task FinishAsync(string jobId, VisualFinished finished) =>
         store.AppendAsync(jobId, JobEventTypes.VisualFinished, finished, new EventScope(jobId, null), CancellationToken.None);
 
     private static VisualFinished Skipped(string reason, string? sheetId = null) => new(null, reason, true, sheetId);
-
-    private static CheckStepResult Failed(IReadOnlyList<string> findings, string? cause = null) =>
-        new(null, false, "visual review findings could not be repaired", findings, Cause: cause);
 
     private static string Format(CriticFinding finding)
     {

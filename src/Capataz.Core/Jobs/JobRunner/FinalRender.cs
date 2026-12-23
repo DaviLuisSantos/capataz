@@ -8,9 +8,12 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Runs the final stages on the accepted commit and inspects the videos they made, repairing once.</summary>
+/// <summary>
+/// Runs the final stages on the accepted commit and inspects the videos they made, repairing once. The repaired commit must also
+/// pass the job's test command; one that renders worse than the accepted commit is taken off the branch.
+/// </summary>
 public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, ArtifactStore artifacts, IStageRunner runner, IEventStore store,
-    Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options)
+    BranchRepairs repairs, IOptions<CapatazOptions> options)
 {
     private const string FinalStage = "final";
     private const string MediaStage = "media";
@@ -38,18 +41,36 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
                 return Failed(render.Problems);
 
             // No verify command: rendering again here is the verification, and the repair would only render twice.
-            var outcome = await repair(new RepairRequest(
+            var request = new RepairRequest(
                 jobId, null, RepairKind.CheckFindings, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, "",
-                [], render.Problems, [], null, BaseCommit: job.BaseCommit), ct).ConfigureAwait(false);
+                [], render.Problems, [], null, BaseCommit: job.BaseCommit);
+            var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
+            {
+                await repairs.RollBack(job.RepoPath, branch, commit, null, ct).ConfigureAwait(false);
                 return Failed(outcome.LastOutput.Count > 0 ? outcome.LastOutput : render.Problems, outcome.Cause);
+            }
 
             var repaired = outcome.Commit!;
             var again = await RenderAsync(jobId, job, repaired, ct).ConfigureAwait(false);
             if (again.Cancelled)
                 return Cancelled();
-            return again.Problems is null ? Accepted(jobId, repaired) : Failed(again.Problems);
+            if (again.Problems is not null)
+            {
+                if (CheckScore.Of(again.Run).CompareTo(CheckScore.Of(render.Run)) < 0)
+                    await repairs.RollBack(job.RepoPath, branch, commit, repaired, ct).ConfigureAwait(false);
+                return Failed(again.Problems);
+            }
+
+            var test = await repairs.Test(delivery, RepairedCommit.Of(job, request, outcome), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (test is { Cancelled: true })
+                return Cancelled();
+            // The only repair of this step is spent.
+            return test is { Passed: false }
+                ? new CheckStepResult(null, false, CheckStep.TestsFailed, test.OutputTail)
+                : Accepted(jobId, repaired);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -61,21 +82,23 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
     {
         var run = await pipeline.RunAsync(jobId, job, FinalStage, commit, ct).ConfigureAwait(false);
         if (run.Cancelled || ct.IsCancellationRequested)
-            return new Render(true, null);
+            return new Render(true, null, run);
 
         if (!run.Passed)
         {
             var failed = run.Stages.Last(s => !s.Passed);
             var blocking = Blocking(failed.Findings);
-            return new Render(false, blocking.Count > 0 ? CheckFindings.Format(blocking) : failed.OutputTail);
+            return new Render(false, blocking.Count > 0 ? CheckFindings.Format(blocking) : failed.OutputTail, run);
         }
 
-        var media = Blocking(await InspectAsync(jobId, job, commit, run, ct).ConfigureAwait(false));
-        return new Render(false, media.Count > 0 ? CheckFindings.Format(media) : null);
+        if (await InspectAsync(jobId, job, commit, run, ct).ConfigureAwait(false) is not { } media)
+            return new Render(false, null, run);
+        return new Render(false, media.Passed ? null : CheckFindings.Format(Blocking(media.Findings)),
+            new CheckRun(media.Passed, false, [.. run.Stages, media]));
     }
 
-    /// <summary>Inspects the final videos of the run against the timeline of the commit, and writes what it found.</summary>
-    private async Task<IReadOnlyList<CheckFinding>> InspectAsync(string jobId, JobCreated job, string commit, CheckRun run,
+    /// <summary>Inspects the final videos of the run against the timeline of the commit, and writes what it found; null when there was nothing to compare.</summary>
+    private async Task<CheckFinished?> InspectAsync(string jobId, JobCreated job, string commit, CheckRun run,
         CancellationToken ct)
     {
         var collected = run.Stages.SelectMany(s => s.Artifacts ?? []).ToHashSet(StringComparer.Ordinal);
@@ -85,7 +108,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             .Where(a => collected.Contains(a.Id) && a.Role == ArtifactRoles.Final && a.Mime is "video/mp4" or "video/webm")
             .ToList();
         if (videos.Count == 0 || await ExpectationAsync(job, commit, ct).ConfigureAwait(false) is not { } expected)
-            return [];
+            return null;
 
         var clock = Stopwatch.StartNew();
         var findings = new List<CheckFinding>();
@@ -101,10 +124,10 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
 
         ct.ThrowIfCancellationRequested();
         var passed = Blocking(findings).Count == 0;
-        await store.AppendAsync(jobId, JobEventTypes.CheckFinished,
-            new CheckFinished(MediaStage, passed, passed ? 0 : 1, false, clock.ElapsedMilliseconds, findings, [], inspected),
+        var check = new CheckFinished(MediaStage, passed, passed ? 0 : 1, false, clock.ElapsedMilliseconds, findings, [], inspected);
+        await store.AppendAsync(jobId, JobEventTypes.CheckFinished, check,
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-        return findings;
+        return check;
     }
 
     /// <summary>What the timeline of the commit promises; null when there is no readable one to compare with.</summary>
@@ -137,6 +160,6 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
     private static List<CheckFinding> Blocking(IEnumerable<CheckFinding> findings) =>
         findings.Where(f => f.Severity == "blocking").ToList();
 
-    /// <summary>One render of a commit: <paramref name="Problems"/> is null when it is good.</summary>
-    private sealed record Render(bool Cancelled, IReadOnlyList<string>? Problems);
+    /// <summary>One render of a commit: <paramref name="Problems"/> is null when it is good. <paramref name="Run"/> includes the media check.</summary>
+    private sealed record Render(bool Cancelled, IReadOnlyList<string>? Problems, CheckRun Run);
 }

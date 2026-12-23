@@ -357,10 +357,19 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
 - **`subtask`**: the commands of these stages are the check of a subtask that has no build command.
 - **`integration`**: run once the test command accepts the integration commit, before the review result counts. Blocking
   findings go to a repair and the stages run again, up to `Capataz:Checks:MaxRepairRounds` (default `3`) repairs. The
-  review then looks at the repaired commit; the test command is not run again on it.
+  review then looks at the repaired commit.
+  - A repair never makes the delivery worse: commits are compared by the stages they clear, then by fewer `blocking` findings,
+    then by fewer warnings. A repair strictly below the best commit so far is discarded: the integration branch goes back to
+    that commit, and the next repair starts there, told what the discarded one broke. A tie is kept. When the repairs run out,
+    the branch is left at the best commit.
+  - A repaired commit that passes the stages must also pass the job's `testCommand` before it is accepted
+    (`job.verify.started` / `job.verify.finished`; `reused: true` when the repair itself was already verified with that
+    command). A failure there is repaired like any other, within the same `MaxRepairRounds`.
 - **`final`**: run after the review and before the auto-merge. The videos they produce are inspected with `ffprobe` and
   `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). A failure
-  gets one repair and one more render (none with `MaxRepairRounds` `0`), and the same commit is not rendered twice.
+  gets one repair and one more render (none with `MaxRepairRounds` `0`), and the same commit is not rendered twice. The
+  repaired commit must also pass the `testCommand`, with no repair left if it does not; one that renders worse than the
+  commit before it is taken off the branch.
 
 A job whose `integration` or `final` stages still fail ends as `job.failed` with `failureKind: "needs_human"` and the last
 findings. When a stage needed a repair, `integrationCommit` of the completed job is the repaired commit; a repair of the
@@ -378,10 +387,12 @@ there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
 
-A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages decide on the
-repaired commit, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
+A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages and the `testCommand` decide on the
+repaired commit, with repairs of their own as above, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
 There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
-ends as `job.failed` with `failureKind: "needs_human"` and the findings.
+ends as `job.failed` with `failureKind: "needs_human"` and the findings. When a repair was made but the stages or the
+`testCommand` can no longer pass, it is undone: the branch goes back to the commit that had passed them, which is delivered with
+`unverified: true`, since its last look still blocks it. A cause only the user can fix still fails the job.
 
 When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked. A provider paused after failures
 or without budget is not asked; with none left, the review is skipped and `skipped` says why for each. A review that was made

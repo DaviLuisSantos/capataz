@@ -150,8 +150,9 @@ public class VisualStepTests : IDisposable
             return Task.FromResult(new RepairOutcome(true, $"c{repairs.Count + 1}", 1, 0, [], null, 0, 0, null));
         };
         var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, options);
-        var step = new VisualStep(critic, new CheckStep(pipeline, repair, options), kinds, Build.ContactSheet(options, new FakeFfmpeg()),
-            artifacts, runner, store, repair, options, (_, _) => Task.FromResult<IReadOnlyList<Capataz.Core.Workspaces.WorkspaceAttachment>>([]));
+        var step = new VisualStep(critic, new CheckStep(pipeline, new BranchRepairs(repair,
+                (_, _, _) => Task.FromResult<Capataz.Core.Verification.VerificationResult?>(null), (_, _, _, _, _) => Task.FromResult(true)), options), kinds, Build.ContactSheet(options, new FakeFfmpeg()),
+            artifacts, runner, store, options, (_, _) => Task.FromResult<IReadOnlyList<Capataz.Core.Workspaces.WorkspaceAttachment>>([]));
         var job = new JobCreated(_data.Path, "prompt", "npm test", null, [], "HEAD", "base", false, Kind: kind);
         return new Setup(step, new JobDelivery("job", job, [], "prompt", "fake"), still!.Id, repairs, store);
     }

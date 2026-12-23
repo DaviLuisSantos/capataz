@@ -5,7 +5,9 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
+using Capataz.Core.Media;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
@@ -85,7 +87,51 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         Assert.Contains("the visuals were not verified", merge.Message);
     }
 
-    private async Task<List<TaskEvent>> RunJobAsync(string kind, string? testCommand = null, ProjectStore? projects = null)
+    [Fact]
+    public async Task A_visual_repair_that_ends_up_breaking_the_test_command_is_undone_and_the_accepted_commit_is_delivered_unverified()
+    {
+        _visual.Findings = [new CriticFinding("blocking", "legibility", "glued words")];
+        // The visual repair breaks a stage; the repair of the stage breaks the tests; that one cannot be repaired.
+        _repair.Handler = request => request.Kind switch
+        {
+            RepairKind.VisualFeedback => FakeRepairEngine.Success(CommitOn(request.Branch, "bad-stage.txt")),
+            RepairKind.CheckFindings => FakeRepairEngine.Success(CommitOn(request.Branch, "bad-test.txt", remove: "bad-stage.txt")),
+            _ => FakeRepairEngine.Failure(),
+        };
+        var stages = new PassingStages
+        {
+            Fails = commit => _worktrees.ChangedFilesAsync(_repo.Path, _repo.InitialCommit, commit).GetAwaiter().GetResult()
+                .Contains("bad-stage.txt"),
+            Still = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0],
+        };
+
+        var events = await RunJobAsync("motion", $"git diff --quiet {_repo.InitialCommit} HEAD -- bad-test.txt", stages: stages);
+
+        Assert.Equal([RepairKind.VisualFeedback, RepairKind.CheckFindings, RepairKind.IntegrationTest], _repair.Calls.Select(c => c.Kind));
+        Assert.Equal([true, false],
+            events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>().Passed));
+        var accepted = events.First(e => e.Type == JobEventTypes.IntegrationMerged).GetPayload<IntegrationMerged>().Commit;
+        var completed = Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
+        Assert.Equal(accepted, completed.IntegrationCommit);
+        Assert.Equal(accepted, await _worktrees.ResolveCommitAsync(_repo.Path, "refs/heads/" + completed.IntegrationBranch));
+        Assert.True(JobProjection.Fold(events, DateTimeOffset.UtcNow).Unverified);
+    }
+
+    /// <summary>What a repair leaves: a commit on the branch, and no worktree.</summary>
+    private string CommitOn(string branch, string file, string? remove = null) => Task.Run(async () =>
+    {
+        var path = Path.Combine(_data.Path, "repair-" + file);
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, path, branch);
+        await File.WriteAllTextAsync(Path.Combine(path, file), "x\n");
+        if (remove is not null)
+            File.Delete(Path.Combine(path, remove));
+        var commit = await _worktrees.CommitAllAsync(path, "repair");
+        await _worktrees.RemoveWorktreeAsync(_repo.Path, path);
+        return commit!.Commit;
+    }).GetAwaiter().GetResult();
+
+    private async Task<List<TaskEvent>> RunJobAsync(
+        string kind, string? testCommand = null, ProjectStore? projects = null, PassingStages? stages = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind)
@@ -94,7 +140,7 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
 
         // The programs a motion job needs are not expected on the machine of the tests.
         var options = Options.Create(new CapatazOptions { ValidateCommands = false });
-        var stages = new PassingStages();
+        stages ??= new PassingStages();
         var runner = Build.JobRunner(
             new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", ["a.txt"], [], "done", "fake")])),
             Build.JobScheduler(new OneFileSubtaskRunner(this), _store, _repair, paths: _paths),
@@ -103,33 +149,51 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
             new JobVerifier(new Verifier(_worktrees), _worktrees, _store, options, _paths),
             _repair, _worktrees, _paths, critic: new SilentCritic(),
             checks: Build.CheckPipeline(_store, _paths, _worktrees, options, source: stages, runner: stages),
-            stageRunner: stages, visualCritic: _visual,
+            stageRunner: stages, visualCritic: _visual, sheet: Build.ContactSheet(options, new FakeFfmpeg()),
             merger: projects is null ? null : new BranchMerger(new GitClient()), projects: projects);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
         return [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];
     }
 
-    /// <summary>One integration stage that always passes; no final stage.</summary>
+    /// <summary>One integration stage, which passes unless told otherwise; no final stage.</summary>
     private sealed class PassingStages : IStageSource, IStageRunner
     {
+        public Func<string, bool> Fails { get; init; } = _ => false;
+
+        /// <summary>When set, the image the stage leaves for the visual critic.</summary>
+        public byte[]? Still { get; init; }
+
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
             Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
             Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
-            Task.FromResult<IReadOnlyList<CheckStage>>([new("lint", "lint", "integration")]);
+            Task.FromResult<IReadOnlyList<CheckStage>>([new(Still is null ? "lint" : "stills", "lint", "integration", Collect: Still is null ? null : ["out/*.png"])]);
 
-        public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
-            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) =>
-            Task.FromResult(new StageRun(true, 0, false, false, TimeSpan.Zero, "", []));
+        public async Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
+        {
+            if (Still is not null && afterRun is not null)
+            {
+                using var worktree = new TempDir("capataz-finisher-stage");
+                Directory.CreateDirectory(Path.Combine(worktree.Path, "out"));
+                await File.WriteAllBytesAsync(Path.Combine(worktree.Path, "out", "still.png"), Still, ct);
+                await afterRun(worktree.Path, ct);
+            }
+
+            var failed = Fails(commit);
+            return new StageRun(!failed, failed ? 1 : 0, false, false, TimeSpan.Zero, "", failed ? ["broken"] : []);
+        }
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
             Task.FromResult<string?>(null);
     }
 
-    /// <summary>A provider is there, but the stages kept no still to review.</summary>
+    /// <summary>A provider is there; without findings it gives no review.</summary>
     private sealed class AvailableCritic : IVisualCritic
     {
         public int Chosen { get; private set; }
+
+        public IReadOnlyList<CriticFinding> Findings { get; set; } = [];
 
         public (string Provider, string? Model)? Choose()
         {
@@ -138,7 +202,20 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         }
 
         public Task<VisualVerdict> ReviewAsync(VisualRequest request, CancellationToken ct) =>
-            Task.FromResult(new VisualVerdict(null, null, null, "not asked in this test"));
+            Task.FromResult(Findings.Count == 0
+                ? new VisualVerdict(null, null, null, "not asked in this test")
+                : new VisualVerdict(new CriticReview(false, "seen", Findings, "fake", 1, null, null), "fake", null, null));
+    }
+
+    /// <summary>Writes the sheet ffmpeg would: its path is the last argument.</summary>
+    private sealed class FakeFfmpeg : ICommandRunner
+    {
+        public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
+            TimeSpan timeout, CancellationToken ct)
+        {
+            await File.WriteAllBytesAsync(arguments[^1], [1], ct);
+            return new CommandResult(0, false, false, TimeSpan.Zero, "", "");
+        }
     }
 
     private sealed class SilentCritic : IDiffCritic

@@ -102,7 +102,6 @@ internal static class Build
         DataPaths paths,
         WorktreeManager worktrees,
         CheckStep checks,
-        Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair,
         IOptions<CapatazOptions>? options = null,
         IVisualCritic? critic = null,
         IKindRegistry? kinds = null,
@@ -111,7 +110,7 @@ internal static class Build
     {
         options ??= Options.Create(new CapatazOptions());
         return new(critic ?? VisualCritic(options), checks, kinds ?? new KindRegistry(), sheet ?? ContactSheet(options),
-            ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, repair, options,
+            ArtifactStore(paths, store, options), runner ?? StageRunner(worktrees, paths), store, options,
             (_, _) => Task.FromResult<IReadOnlyList<WorkspaceAttachment>>([]));
     }
 

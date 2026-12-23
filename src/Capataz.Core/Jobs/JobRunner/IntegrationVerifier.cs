@@ -164,6 +164,39 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
         }
     }
 
+    /// <summary>
+    /// Holds a commit repaired after <see cref="VerifyAsync"/> to the same test command, with the same guard of the existing tests.
+    /// A run the repair engine already made is recorded, not made again. Null without a test command; what fails is for the caller
+    /// to repair.
+    /// </summary>
+    internal async Task<VerificationResult?> RetestAsync(JobDelivery delivery, RepairedCommit repaired, CancellationToken ct)
+    {
+        var (jobId, job, commit) = (delivery.JobId, delivery.Job, repaired.Commit);
+        if (string.IsNullOrWhiteSpace(job.TestCommand))
+            return null;
+
+        TestOverlay? overlay;
+        VerificationResult result;
+        if (repaired.Tested)
+        {
+            result = await verifier.ReuseAsync(jobId, commit, job.TestCommand, IntegrationRepair.Passed(repaired.Output)).ConfigureAwait(false);
+            overlay = await protection.FinalOverlayAsync(job, commit, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            (overlay, var tamper) = await protection.GuardTestsAsync(jobId, job, commit, ct).ConfigureAwait(false);
+            if (tamper is not null)
+                return new VerificationResult(false, 1, false, false, TimeSpan.Zero, [tamper]);
+            result = await verifier.VerifyAsync(jobId, job.RepoPath, commit, job.TestCommand, ct, overlay, job.BaseCommit).ConfigureAwait(false);
+        }
+
+        // Whatever passed with restored tests must also hold with the branch's own tests.
+        return overlay is null || !result.Passed || result.Cancelled
+            ? result
+            : await verifier.VerifyAsync(jobId, job.RepoPath, commit, TestProtection.OwnTestCommand(job.TestCommand, overlay), ct,
+                overlay: null, baseCommit: job.BaseCommit).ConfigureAwait(false);
+    }
+
     /// <summary>The verification of the branch's own tests, started next to the main one and cancellable apart from it.</summary>
     private sealed class OwnRun
     {

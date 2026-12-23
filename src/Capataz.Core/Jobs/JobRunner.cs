@@ -143,19 +143,21 @@ public sealed class JobRunner
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);
         var protection = new TestProtection(eventLog, worktrees, options, logger);
-        var checkStep = new CheckStep(checks, repairs.RepairAsync, options);
+        var integrationVerifier = new IntegrationVerifier(verifier, protection, repairs, ender);
+        var branchRepairs = new BranchRepairs(repairs.RepairAsync, integrationVerifier.RetestAsync, repairs.RollBackAsync);
+        var checkStep = new CheckStep(checks, branchRepairs, options);
         finisher = new JobFinisher(
             eventLog,
             new IntegrationMerger(eventLog, ender, integrator, repairs, worktrees, paths),
-            new IntegrationVerifier(verifier, protection, repairs, ender),
+            integrationVerifier,
             new IntegrationReviewer(
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
-            new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, repairs.RepairAsync, options, AttachmentsAsync),
-            new FinalRender(checks, probe, artifacts, stageRunner, store, repairs.RepairAsync, options),
+            new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, options, AttachmentsAsync),
+            new FinalRender(checks, probe, artifacts, stageRunner, store, branchRepairs, options),
             ender);
         raceFinisher = new RaceFinisher(
             eventLog, finisher, verifier, worktrees, store, options, critic, tieJudge, paths, logger);
