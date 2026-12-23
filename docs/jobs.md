@@ -369,8 +369,9 @@ there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
 
-A `blocking` finding gets one repair (none with `Capataz:Checks:MaxRepairRounds` `0`), and the `integration` stages then
-decide on the repaired commit; the visual critic is not asked again. When the repair fails or changes nothing, the job
+A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages decide on the
+repaired commit, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
+There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings.
 
 When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked.
@@ -381,6 +382,7 @@ a job by not happening. The job completes with `unverified: true`, even with a p
 
 - there was no review: the critic is disabled, no available provider takes images, there were no stills, the contact
   sheet could not be built, or the provider failed (`visual.finished` says why in `skipped`);
+- the last look still has `blocking` findings, after the last repair;
 - no `geometry` stage passed: the approval of a model alone verifies nothing.
 
 A job that ends this way is never merged automatically: `job.auto_merge` is written as skipped, with the reason

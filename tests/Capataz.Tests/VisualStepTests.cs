@@ -35,10 +35,11 @@ public class VisualStepTests : IDisposable
     }
 
     [Fact]
-    public async Task A_blocking_finding_goes_to_one_repair_and_the_critic_is_not_asked_again()
+    public async Task A_blocking_finding_goes_to_a_repair_and_the_critic_looks_at_what_it_left()
     {
         var critic = new FakeCritic
         {
+            BlockingLooks = 1,
             Findings = [new CriticFinding("blocking", "hierarchy", "the title is lost", 1.4, "intro"),
                 new CriticFinding("warning", "palette", "close enough")],
         };
@@ -47,16 +48,34 @@ public class VisualStepTests : IDisposable
         var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
 
         Assert.Equal("c2", result.Commit);
-        Assert.Equal(1, critic.Reviews);
+        Assert.Equal(2, critic.Reviews);
         var request = Assert.Single(setup.Repairs);
         Assert.Equal(RepairKind.VisualFeedback, request.Kind);
         Assert.Equal("npm test", request.VerifyCommand);
         Assert.Equal(["[hierarchy] intro @ 1.4s: the title is lost"], request.FailureOutputTail);
         var events = await setup.VisualEventsAsync();
-        Assert.Equal([JobEventTypes.VisualStarted, JobEventTypes.VisualFinished], events.Select(e => e.Type));
-        var finished = events[1].GetPayload<VisualFinished>();
+        Assert.Equal([JobEventTypes.VisualStarted, JobEventTypes.VisualFinished, JobEventTypes.VisualStarted, JobEventTypes.VisualFinished],
+            events.Select(e => e.Type));
+        Assert.Equal("c2", events[2].GetPayload<VisualStarted>().Commit);
+        Assert.False(events[1].GetPayload<VisualFinished>().Review!.Approved);
+        var finished = events[3].GetPayload<VisualFinished>();
+        Assert.True(finished.Review!.Approved);
         Assert.False(finished.Unverified);
         Assert.NotNull(finished.Sheet);
+    }
+
+    [Fact]
+    public async Task A_critic_that_still_blocks_after_two_repairs_leaves_the_delivery_unverified()
+    {
+        var critic = new FakeCritic { Findings = [new CriticFinding("blocking", "legibility", "glued words")] };
+        var setup = await SetupAsync(critic);
+
+        var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
+
+        Assert.Equal("c3", result.Commit);
+        Assert.Equal(2, setup.Repairs.Count);
+        Assert.Equal(3, critic.Reviews);
+        Assert.True((await setup.VisualEventsAsync())[^1].GetPayload<VisualFinished>().Unverified);
     }
 
     [Fact]
@@ -128,7 +147,7 @@ public class VisualStepTests : IDisposable
         Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair = (request, _) =>
         {
             repairs.Add(request);
-            return Task.FromResult(new RepairOutcome(true, "c2", 1, 0, [], null, 0, 0, null));
+            return Task.FromResult(new RepairOutcome(true, $"c{repairs.Count + 1}", 1, 0, [], null, 0, 0, null));
         };
         var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, options);
         var step = new VisualStep(critic, new CheckStep(pipeline, repair, options), kinds, Build.ContactSheet(options, new FakeFfmpeg()),
@@ -158,6 +177,9 @@ public class VisualStepTests : IDisposable
 
         public IReadOnlyList<CriticFinding> Findings { get; init; } = [];
 
+        /// <summary>Looks that report <see cref="Findings"/>; the ones after them approve.</summary>
+        public int BlockingLooks { get; init; } = int.MaxValue;
+
         public Action? OnReview { get; init; }
 
         public int Reviews { get; private set; }
@@ -172,8 +194,9 @@ public class VisualStepTests : IDisposable
             Request = request;
             OnReview?.Invoke();
             ct.ThrowIfCancellationRequested();
-            var approved = Findings.All(f => f.Severity != "blocking");
-            var review = new CriticReview(approved, "seen", Findings, "fake", 1, null, null);
+            var findings = Reviews <= BlockingLooks ? Findings : [];
+            var approved = findings.All(f => f.Severity != "blocking");
+            var review = new CriticReview(approved, "seen", findings, "fake", 1, null, null);
             return Task.FromResult(new VisualVerdict(review, "fake", null, null));
         }
     }
@@ -188,14 +211,21 @@ public class VisualStepTests : IDisposable
         public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
             Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
             Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
-            Task.FromResult<IReadOnlyList<CheckStage>>([new("geometry", "check", "integration")]);
+            Task.FromResult<IReadOnlyList<CheckStage>>([new("geometry", "check", "integration"), new("stills", "snapshot", "integration", Collect: ["out/*.png"])]);
     }
 
     private sealed class FakeStageRunner : IStageRunner
     {
-        public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
-            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) =>
-            Task.FromResult(new StageRun(true, 0, false, false, TimeSpan.Zero, "", []));
+        public async Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
+        {
+            using var worktree = new TempDir("capataz-visual-stage");
+            Directory.CreateDirectory(Path.Combine(worktree.Path, "out"));
+            await File.WriteAllBytesAsync(Path.Combine(worktree.Path, "out", $"{commit}.png"), Png, ct);
+            if (afterRun is not null)
+                await afterRun(worktree.Path, ct);
+            return new StageRun(true, 0, false, false, TimeSpan.Zero, "", []);
+        }
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
             Task.FromResult<string?>(null);

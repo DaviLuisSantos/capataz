@@ -32,7 +32,7 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
 4. **`integration` stages** on the merged commit; blocking findings go to a repair.
 5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as
-   reference.
+   reference. What it blocks goes to a repair, and it looks again at the result (at most two repairs).
 6. **`final` stages**: the render, kept as the `final` file of the job.
 
 `testCommand` is optional in `motion` and `document`: the stages do the checking. The details of each step are in

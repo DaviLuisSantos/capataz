@@ -19,7 +19,7 @@ public static class McpJobView
         "NOT VERIFIED: no testCommand was given, so no tests were run on this result. Read the diff (capataz_diff_job) and run the tests yourself before relying on it.";
 
     public const string VisualUnverifiedNotice =
-        "NOT VERIFIED: the visual result could not be checked (no review, or no geometry check). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
+        "NOT VERIFIED: the visual result could not be checked (no review, no geometry check, or the review still blocks it). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
 
     public static object Job(JobState job) => new
     {

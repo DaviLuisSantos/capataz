@@ -12,13 +12,16 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>
-/// Looks at the stills of the accepted round, sending what the review blocks to one repair. A delivery that could not be
-/// looked at is accepted as unverified. Kinds without a visual rubric are left alone.
+/// Looks at the stills of the accepted round, sending what the review blocks to a repair and looking again at what it left.
+/// A delivery that could not be looked at, or that is still blocked after the last repair, is accepted as unverified. Kinds without a visual rubric are left alone.
 /// </summary>
 public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegistry kinds, ContactSheet sheet, ArtifactStore artifacts,
     IStageRunner runner, IEventStore store, Func<RepairRequest, CancellationToken, Task<RepairOutcome>> repair, IOptions<CapatazOptions> options,
     Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
 {
+    /// <summary>A model's taste can keep moving: past this, a person decides.</summary>
+    private const int MaxRepairs = 2;
+
     private const int MaxReferences = 3;
     private const long MaxReferenceBytes = 5 * 1024 * 1024;
 
@@ -37,10 +40,16 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
 
         try
         {
-            var blocking = await LookAsync(delivery, commit, rubric, accepted.Stages ?? [], ct).ConfigureAwait(false);
-            if (blocking.Count == 0)
-                return accepted;
-            return await RepairAsync(delivery, branch, commit, blocking, ct).ConfigureAwait(false);
+            for (var repairs = 0; ; repairs++)
+            {
+                var blocking = await LookAsync(delivery, commit, rubric, accepted.Stages ?? [], ct).ConfigureAwait(false);
+                if (blocking.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
+                    return accepted;
+                accepted = await RepairAsync(delivery, branch, commit, blocking, ct).ConfigureAwait(false);
+                if (accepted.Commit is not { } repaired)
+                    return accepted;
+                commit = repaired;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -137,7 +146,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
 
             // The approval of a model alone verifies nothing: the geometry has to have been checked too.
             var measured = stages.Any(s => s.Stage == GeometryStage && s.Passed);
-            return new VisualFinished(review, null, !measured, stored?.Id);
+            var blocked = review.Findings.Any(f => f.Severity == "blocking");
+            return new VisualFinished(review, null, !measured || blocked, stored?.Id);
         }
         finally
         {
@@ -219,7 +229,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
             return Failed(findings);
 
-        // The checks decide on the repaired commit; the critic is not asked a second time.
+        // The checks decide on the repaired commit before the critic looks at it.
         return await checks.RunAsync(delivery, branch, outcome.Commit!, ct).ConfigureAwait(false);
     }
 
