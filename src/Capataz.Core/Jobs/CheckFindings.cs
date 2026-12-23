@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Capataz.Core.Events;
+using Capataz.Core.Kinds.Engines;
 
 namespace Capataz.Core.Jobs;
 
@@ -21,6 +22,15 @@ public static class CheckFindings
             : findings.Select(f => f.Severity == "warning" && promoteWarnings.Contains(f.Rule, StringComparer.OrdinalIgnoreCase)
                 ? f with { Severity = "blocking" }
                 : f).ToList();
+    }
+
+    /// <summary>
+    /// What <c>typst compile</c> reported; null when it ended without an error of Typst (timed out, no program): its output tells then.
+    /// </summary>
+    internal static IReadOnlyList<CheckFinding>? ParseTypst(string stdout, IReadOnlyList<string> files, bool passed, bool timedOut)
+    {
+        var found = TypstDiagnostics.Parse(stdout, files);
+        return passed || (!timedOut && found.Any(f => f.Severity == "blocking")) ? found : null;
     }
 
     public static IReadOnlyList<CheckFinding> Parse(string stdout)

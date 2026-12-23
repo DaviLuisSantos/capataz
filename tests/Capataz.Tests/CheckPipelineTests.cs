@@ -48,6 +48,11 @@ public class CheckPipelineTests : IDisposable
         /// <summary>What the job wrote, by path or, for one commit, by commit:path; null fails the reading of the changes.</summary>
         public Dictionary<string, string>? Written { get; init; }
 
+        /// <summary>The paths of every commit.</summary>
+        public IReadOnlyList<string> Files { get; init; } = [];
+
+        public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) => Task.FromResult(Files);
+
         public string Base { get; init; } = "";
 
         /// <summary>PDF and Office files of the base.</summary>

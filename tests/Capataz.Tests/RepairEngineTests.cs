@@ -245,6 +245,44 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(["broken", kept ? report : "broken"], found);
     }
 
+    /// <summary>Round by round: other errors, the first ones again, the uncovered ones moved, none.</summary>
+    [Fact]
+    public async Task An_attempt_that_uncovers_the_next_typst_errors_stays_and_one_that_brings_back_the_first_is_undone()
+    {
+        static string Error(string message, string place) => $"error: {message}\n  ┌─ C:\\verify\\{place}\n";
+        var first = Error("expected content", "a.typ:1:1");
+        var next = Error("unclosed delimiter", "build.txt:4:2") + Error("unknown variable: x", "build.txt:4:9");
+        var found = new List<string>();
+        var prompts = new List<string>();
+        var reports = new Queue<string>([next, first, "ok"]);
+        StubWorker Writes(string name) => new(name, async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add(await File.ReadAllTextAsync(file, ct));
+            await File.WriteAllTextAsync(file, reports.Dequeue(), ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(Writes("codex"), Writes("claude"),
+            o => { o.CleanCrossFamilyReset = true; o.Rung1Attempts = 1; o.Rung2Attempts = 2; });
+
+        var outcome = await engine.RepairAsync(
+            Request("job1", "codex") with
+            {
+                SubtaskId = null, Kind = RepairKind.CheckFindings, FailureOutputTail = ["[typst_error]: a.typ:1:1: expected content"],
+                FailedCheck = new CheckFinished("compile", false, 1, false, 0,
+                    [new CheckFinding("blocking", "typst_error", "a.typ:1:1: expected content", "a.typ")], []),
+                CheckParse = Capataz.Core.Kinds.CheckStage.TypstParse,
+                VerifyCommand = OperatingSystem.IsWindows()
+                    ? "type build.txt & findstr /b /c:ok build.txt >nul" : "cat build.txt; grep -q ^ok build.txt",
+            }, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(["broken\n", next, next], found.Select(f => f.ReplaceLineEndings("\n")));
+        Assert.Contains("[typst_error]: build.txt:4:2: unclosed delimiter", prompts[1]);
+        Assert.DoesNotContain("┌─", prompts[1]);
+        Assert.Contains("brought back 1 error(s) that had been solved", prompts[2]);
+    }
+
     [Fact]
     public async Task A_repair_of_a_video_gets_the_rules_its_workers_had()
     {

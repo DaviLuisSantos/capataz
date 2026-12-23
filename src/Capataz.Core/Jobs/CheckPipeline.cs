@@ -146,9 +146,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         if (stage.Parse == CheckStage.TypstParse)
         {
             var files = await runner.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
-            var found = TypstDiagnostics.Parse(run.StdOut, files);
-            // A run that ended without an error of Typst (timed out, no program) is told by its output.
-            if (run.Passed || (!run.TimedOut && found.Any(f => f.Severity == "blocking")))
+            if (CheckFindings.ParseTypst(run.StdOut, files, run.Passed, run.TimedOut) is { } found)
                 return found;
         }
 

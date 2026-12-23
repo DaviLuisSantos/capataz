@@ -29,7 +29,8 @@ namespace Capataz.Core.Jobs;
 /// <c>Repair.CleanCrossFamilyReset</c>, when the next attempt is of another model family: the branch goes back to where
 /// it was before the failed attempt, whose diff is only shown in the prompt as a diagnostic.
 /// With <see cref="RepairRequest.FailedCheck"/> the branch only moves forward to an attempt the check finds no worse: any other goes
-/// back to the best commit so far, and the next prompt says what it broke. One it finds strictly better is kept across families too.
+/// back to the best commit so far, and the next prompt says what it broke. One it finds strictly better, or that solved all the errors
+/// and uncovered others (<see cref="CheckScore.NextLayer"/>), is kept across families too.
 /// An attempt sets the worktree up (<c>.capataz.json</c>) before the worker runs, streams the worker's output and activity
 /// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck,
 /// and runs inside a <paramref name="slots"/> slot when one is given.
@@ -78,6 +79,7 @@ public sealed class RepairEngine(
     {
         var o = options.Value;
         var run = new RunState(request.FailureOutputTail);
+        run.PastErrors.UnionWith(request.PastErrors ?? []);
         var target = request.SubtaskId is null ? "integration" : $"subtask:{request.SubtaskId}";
         var trigger = request.Kind switch
         {
@@ -191,7 +193,8 @@ public sealed class RepairEngine(
             return Succeeded(run, raced);
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause,
-            BestCommit: run.Best is { IsStart: false } best ? best.Commit : null);
+            BestCommit: run.Best is { IsStart: false } best ? best.Commit : null,
+            PastErrors: run.Best is { } last ? [.. run.PastErrors.Except(CheckScore.Errors(RunOf(last.Check)))] : null);
     }
 
     /// <summary>
@@ -584,7 +587,10 @@ public sealed class RepairEngine(
             }
             run.Previous = (family, before);
             if (request is { Kind: RepairKind.CheckFindings, SubtaskId: null, FailedCheck: { } failedCheck } && before is not null)
+            {
                 run.Best ??= new BestAttempt(before, failedCheck, request.FailureOutputTail, IsStart: true, Improved: false);
+                run.PastErrors.UnionWith(CheckScore.Errors(RunOf(failedCheck)));
+            }
             run.BestBefore = run.Best;
 
             IReadOnlyList<string> conflicts = [];
@@ -864,7 +870,11 @@ public sealed class RepairEngine(
                 OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
-            var findings = checkOutput is null ? [] : CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings);
+            IReadOnlyList<CheckFinding> findings = checkOutput is null ? []
+                : request.CheckParse != CheckStage.TypstParse ? CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings)
+                : CheckFindings.ParseTypst(checkOutput.ToString(),
+                    await worktrees.ListFilesAsync(request.RepoPath, commit, ct).ConfigureAwait(false), verification.Passed, verification.TimedOut)
+                    ?? [new CheckFinding("blocking", CheckFindings.UnreadableRule, string.Join('\n', verification.OutputTail))];
             // The stage says no with a blocking finding too, whatever the command's exit code.
             var passed = verification.Passed && (run.Best is null || findings.All(f => f.Severity != "blocking"));
             ranked = passed;
@@ -877,13 +887,16 @@ public sealed class RepairEngine(
                 {
                     var check = new CheckFinished(best.Check.Stage, false, verification.ExitCode, verification.TimedOut,
                         (long)verification.Duration.TotalMilliseconds, findings, tail);
-                    var (bestRun, now) = (new CheckRun(false, false, [best.Check]), new CheckRun(false, false, [check]));
-                    var order = CheckScore.Of(now).CompareTo(CheckScore.Of(bestRun));
+                    var (bestRun, now) = (RunOf(best.Check), RunOf(check));
+                    var order = CheckScore.Compare(bestRun, now, run.PastErrors);
                     ranked = order >= 0;
                     if (ranked)
+                    {
                         run.Best = new BestAttempt(commit, check, output, IsStart: best.IsStart && order == 0, Improved: order > 0);
+                        run.PastErrors.UnionWith(CheckScore.Errors(now));
+                    }
                     else
-                        output = [.. best.Tail, CheckScore.Regression(bestRun, now)];
+                        output = [.. best.Tail, CheckScore.Regression(bestRun, now, run.PastErrors)];
                 }
             }
             return passed
@@ -1065,8 +1078,11 @@ public sealed class RepairEngine(
     }
 
     /// <param name="IsStart">Nothing better than the commit the repair started from yet.</param>
-    /// <param name="Improved">Its attempt left the check strictly better than the best before it.</param>
+    /// <param name="Improved">Its attempt left the check strictly better than the best before it, or uncovered the next errors.</param>
     private sealed record BestAttempt(string Commit, CheckFinished Check, IReadOnlyList<string> Tail, bool IsStart, bool Improved);
+
+    /// <summary>A failed check alone, to be compared with another of the same stage.</summary>
+    private static CheckRun RunOf(CheckFinished check) => new(false, false, [check]);
 
     private sealed class RunState(IReadOnlyList<string> initialOutput)
     {
@@ -1082,6 +1098,8 @@ public sealed class RepairEngine(
         public BestAttempt? Best;
         /// <summary><see cref="Best"/> when the last attempt started.</summary>
         public BestAttempt? BestBefore;
+        /// <summary>The errors of the commits that were on the branch (<see cref="CheckScore.Errors"/>), the current one's included.</summary>
+        public readonly HashSet<string> PastErrors = new(StringComparer.Ordinal);
         /// <summary>The earlier job like this one, recalled by the first attempt that needs it; shared by the race.</summary>
         public Task<string?>? SimilarJob;
         /// <summary>Set when an attempt changed a file of the user's folder (see <see cref="LinkedOriginals.Damage"/>).</summary>

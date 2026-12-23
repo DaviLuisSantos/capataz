@@ -635,6 +635,11 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return unlocked;
     }
 
+    /// <summary>The paths of a commit, relative and with forward slashes.</summary>
+    public async Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct = default) =>
+        (await git.RunCheckedAsync(repo, ["ls-tree", "-r", "-z", "--name-only", commit], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
     /// <summary>
     /// Restores <paramref name="paths"/> in the worktree to their state in <paramref name="commit"/> (<c>git checkout
     /// commit -- paths</c>). Paths that do not exist in that commit are ignored. Returns the paths restored.

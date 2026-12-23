@@ -42,6 +42,12 @@ public static partial class TypstDiagnostics
         return findings.Count <= MaxFindings ? findings : findings.Take(MaxFindings).ToList();
     }
 
+    /// <summary>
+    /// The same error wherever it is in its file: an edit above it moves it, and fixing some of its places leaves the others.
+    /// </summary>
+    public static string Identity(CheckFinding finding) =>
+        Position().Replace(OtherPlaces().Replace(finding.Message, ""), "");
+
     private static List<Diagnostic> Read(string output, IReadOnlyList<string> files)
     {
         var found = new List<Diagnostic>();
@@ -81,6 +87,12 @@ public static partial class TypstDiagnostics
         return files.Where(f => full == f || full.EndsWith("/" + f, StringComparison.OrdinalIgnoreCase)).MaxBy(f => f.Length)
             ?? full[(full.LastIndexOf('/') + 1)..];
     }
+
+    [GeneratedRegex(@" \(also at [^()]*\)$")]
+    private static partial Regex OtherPlaces();
+
+    [GeneratedRegex(@":\d+:\d+")]
+    private static partial Regex Position();
 
     [GeneratedRegex(@"^(error|warning): (.+)$")]
     private static partial Regex Header();

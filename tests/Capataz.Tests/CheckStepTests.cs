@@ -29,9 +29,10 @@ public class CheckStepTests : IDisposable
 
     private async Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunAsync(
         Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null,
-        Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null, CheckStage? stage = null, Dictionary<string, string>? written = null)
+        Func<CheckStep, JobDelivery, Task<CheckStepResult>>? run = null, CheckStage? stage = null, Dictionary<string, string>? written = null,
+        Func<int, RepairOutcome>? repair = null)
     {
-        var runner = new FakeRunner((commit, _) => answer(commit)) { Written = written };
+        var runner = new FakeRunner((commit, _) => answer(commit)) { Written = written, Files = written?.Keys.ToList() ?? [] };
         var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(stage ?? Geometry), runner);
         var requests = new List<RepairRequest>();
         var step = new CheckStep(pipeline, new BranchRepairs(
@@ -40,7 +41,7 @@ public class CheckStepTests : IDisposable
                 requests.Add(request);
                 if (_cancelInRepair)
                     _cts.Cancel();
-                return Task.FromResult(repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
+                return Task.FromResult(repair?.Invoke(requests.Count) ?? repaired ?? new RepairOutcome(true, $"fix{requests.Count}", 1, 0, [], null, 0, 0, null));
             },
             (_, commit, _) =>
             {
@@ -209,6 +210,84 @@ public class CheckStepTests : IDisposable
             delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["glued words"], "failed", false, _cts.Token)));
 
         Assert.Equal([("c1", null)], _rolledBack);
+    }
+
+    private static readonly CheckStage Compile = new("compile", "typst compile", "integration", CheckStage.TypstParse);
+
+    private static string TypstError(string message, params string[] places) =>
+        string.Concat(places.Select(p => $"error: {message}\n  ┌─ C:\\verify\\0\\{p.Replace('/', '\\')}\n\n"));
+
+    // A real document: the six errors of one part hid the two of a later one.
+    private static readonly string Part3 = TypstError("expected content, found array", [.. new[] { 15, 22, 29, 36, 43, 50 }.Select(l => $"parts/03.typ:{l}:2")]);
+    private static readonly string Part6 = TypstError("unclosed delimiter", "parts/06.typ:42:30") + TypstError("unknown variable: ferramentas", "parts/06.typ:42:48");
+
+    private Task<(CheckStepResult Result, List<RepairRequest> Requests, FakeRunner Runner)> RunTypstAsync(params string[] afterEachRepair) =>
+        RunAsync(commit => (commit == "c1" ? Part3 : afterEachRepair[int.Parse(commit["left".Length..]) - 1]) is { Length: > 0 } errors
+                ? Exit(1, errors) : Exit(0),
+            // The engine only takes for solved what compiles; the rest it leaves as its best commit.
+            stage: Compile, written: new() { ["parts/3.typ"] = "", ["parts/03.typ"] = "", ["parts/06.typ"] = "" }, repair: n => n <= afterEachRepair.Length && afterEachRepair[n - 1].Length == 0
+                ? new RepairOutcome(true, $"left{n}", 2, 1, [], null, 0, 0, null)
+                : new RepairOutcome(false, null, 2, 1, [], null, 0, 0, "needs_human", BestCommit: $"left{n}"));
+
+    [Fact]
+    public async Task A_failed_repair_that_solved_every_error_and_uncovered_others_is_where_the_next_round_starts()
+    {
+        var (result, requests, runner) = await RunTypstAsync(Part6, "");
+
+        Assert.Equal("left2", result.Commit);
+        Assert.Empty(_rolledBack);
+        Assert.Equal(2, requests.Count);
+        Assert.All(requests, r => Assert.Equal((CheckStage.TypstParse, "compile"), (r.CheckParse, r.FailedCheck?.Stage)));
+        Assert.Contains("parts/03.typ:15:2", Assert.Single(requests[0].FailureOutputTail));
+        Assert.Equal(["[typst_error]: parts/06.typ:42:30: unclosed delimiter", "[typst_error]: parts/06.typ:42:48: unknown variable: ferramentas"],
+            requests[1].FailureOutputTail);
+        // c1, left1 and left2: a commit judged after the failed repair is not compiled again.
+        Assert.Equal(3, runner.Ran.Count);
+    }
+
+    [Fact]
+    public async Task Errors_that_always_uncover_others_stop_at_the_round_limit_with_the_last_ones()
+    {
+        var (result, requests, _) = await RunTypstAsync([.. Enumerable.Range(1, 9).Select(n => TypstError($"error {n}", $"parts/{n}.typ:1:1"))]);
+
+        Assert.Null(result.Commit);
+        Assert.Equal(3, requests.Count);
+        Assert.Equal(["[typst_error]: parts/3.typ:1:1: error 3"], result.LastOutput);
+        Assert.Empty(_rolledBack);
+    }
+
+    [Fact]
+    public async Task Errors_solved_before_that_come_back_end_the_repair_at_the_commit_that_had_solved_them()
+    {
+        var (result, requests, _) = await RunTypstAsync(Part6, Part3);
+
+        Assert.Null(result.Commit);
+        Assert.Equal(2, requests.Count);
+        Assert.Equal([("left1", null)], _rolledBack);
+        Assert.Contains("parts/06.typ", result.LastOutput[0]);
+    }
+
+    [Theory]
+    [InlineData("parts/03.typ:19:2")]
+    [InlineData("parts/03.typ:19:2", "parts/06.typ:1:1")]
+    public async Task An_error_that_only_moved_is_not_solved(params string[] places)
+    {
+        var (result, requests, _) = await RunTypstAsync(TypstError("expected content, found array", places));
+
+        Assert.Null(result.Commit);
+        Assert.Single(requests);
+        Assert.Equal([("c1", null)], _rolledBack);
+    }
+
+    /// <summary>A stage that reports everything at once hides nothing: there more findings, even if all new, are a worse commit.</summary>
+    [Fact]
+    public void Only_a_stage_that_stops_at_the_first_errors_has_a_next_layer()
+    {
+        static CheckRun Run(string rule, params string[] messages) =>
+            new(false, false, [new CheckFinished("s", false, 1, false, 0, [.. messages.Select(m => new CheckFinding("blocking", rule, m))], [])]);
+
+        Assert.True(CheckScore.Compare(Run("typst_error", "a"), Run("typst_error", "b", "c"), new HashSet<string>()) > 0);
+        Assert.True(CheckScore.Compare(Run("overlap", "a"), Run("motion_frozen", "b", "c"), new HashSet<string>()) < 0);
     }
 
     [Fact]

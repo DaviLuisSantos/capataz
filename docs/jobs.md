@@ -370,6 +370,11 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     that leaves a `blocking` finding failed, even when the stage's command exits 0. With `Capataz:Repair:CleanCrossFamilyReset`, an attempt of another model family
     builds on the previous one only when that one left the stage strictly better; after any other, and in every repair not compared
     this way (subtask, test, conflict), it starts from where the previous attempt started.
+  - Typst stops at the first part with errors, so solving them may uncover those of a later part. In its `compile` stage, a commit
+    where none of the reported errors is left and only others appeared counts as better, even with more errors, inside one repair and
+    between two. When a repair fails but leaves such a commit, the next round starts from it instead of ending the job, within the
+    same `MaxRepairRounds` (and `Capataz:Repair:MaxClaudeCalls`). An error is the same wherever it is in its file, and one solved in
+    an earlier commit that comes back makes the commit worse. A stage that reports everything at once (`geometry`) has no such exception.
   - What was recorded of a discarded commit does not stand for the delivery: `repair.undone` says where the branch went back to, the
     files kept from the discarded commit are pruned, and the stages and the last test run of the commit that stayed are recorded
     again.

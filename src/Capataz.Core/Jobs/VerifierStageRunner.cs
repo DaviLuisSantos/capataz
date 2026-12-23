@@ -81,9 +81,8 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         throw new GitException($"git show {commit}:{relative} failed ({shown.ExitCode}): {shown.StdErr.Trim()}");
     }
 
-    public async Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
-        (await _git.RunCheckedAsync(repo, ["ls-tree", "-r", "-z", "--name-only", commit], ct).ConfigureAwait(false))
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
+        worktrees.ListFilesAsync(repo, commit, ct);
 
     public async Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
         (await _git.RunCheckedAsync(repo, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", from, to], ct).ConfigureAwait(false))

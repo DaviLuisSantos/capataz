@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Kinds.Engines;
 
 namespace Capataz.Core.Jobs;
 
@@ -24,8 +25,44 @@ public readonly record struct CheckScore(int PassedStages, int BlockingCount, in
         return blocking != 0 ? blocking : other.WarningCount.CompareTo(WarningCount);
     }
 
+    /// <summary>
+    /// Whether the errors of <paramref name="best"/> are solved and <paramref name="now"/> has only others, at the same stage. Typst
+    /// stops at the first part with errors, so those of a later part appear only then, and may be more. The count says nothing of
+    /// such a commit; in a stage that reports everything at once it does, and this is never true.
+    /// </summary>
+    /// <param name="past">The errors of every commit the repairs went through (<see cref="Errors"/>): one that comes back is no progress.</param>
+    internal static bool NextLayer(CheckRun best, CheckRun now, IReadOnlySet<string> past)
+    {
+        if (best.Passed || now.Passed || now.Stages[^1].TimedOut || best.Stages.Count != now.Stages.Count
+            || best.Stages[^1].Stage != now.Stages[^1].Stage)
+            return false;
+        var (before, after) = (Errors(best), Errors(now));
+        return before.Count > 0 && after.Count > 0 && !after.Overlaps(before) && !after.Overlaps(past);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="now"/> is better (positive), as good (zero) or worse than <paramref name="best"/>: by score, except that
+    /// the next errors of <see cref="NextLayer"/> are progress and an error solved in an earlier commit that is back is a step back.
+    /// </summary>
+    public static int Compare(CheckRun best, CheckRun now, IReadOnlySet<string> past) =>
+        NextLayer(best, now, past) ? 1
+        : Of(best).PassedStages == Of(now).PassedStages && Returned(best, now, past).Any() ? -1
+        : Of(now).CompareTo(Of(best));
+
+    private static IEnumerable<string> Returned(CheckRun best, CheckRun now, IReadOnlySet<string> past) =>
+        Errors(now).Where(past.Contains).Except(Errors(best));
+
+    /// <summary>What identifies the errors of a stage that stops at the first ones; empty for any other stage.</summary>
+    internal static HashSet<string> Errors(CheckRun run)
+    {
+        var blocking = Blocking(run).ToList();
+        return blocking.All(f => f.Rule == TypstDiagnostics.ErrorRule)
+            ? blocking.Select(TypstDiagnostics.Identity).ToHashSet(StringComparer.Ordinal)
+            : [];
+    }
+
     /// <summary>Tells the next repair what the discarded one made worse than <paramref name="best"/>.</summary>
-    internal static string Regression(CheckRun best, CheckRun discarded)
+    internal static string Regression(CheckRun best, CheckRun discarded, IReadOnlySet<string> past)
     {
         var known = Blocking(best).CountBy(f => f.Rule).ToDictionary(StringComparer.Ordinal);
         var introduced = (Unreadable(discarded) ? [] : Blocking(discarded)).CountBy(f => f.Rule)
@@ -34,7 +71,11 @@ public readonly record struct CheckScore(int PassedStages, int BlockingCount, in
             .ToList();
         var stage = discarded.Passed ? null : discarded.Stages[^1].Stage;
 
-        var what = introduced.Count > 0
+        var returned = Returned(best, discarded, past).Count();
+
+        var what = returned > 0
+            ? $"brought back {returned} error(s) that had been solved, in the {stage} stage,"
+            : introduced.Count > 0
             ? $"introduced {introduced.Sum(r => r.Count)} new blocking finding(s) ({string.Join(", ", introduced.Select(r => r.Rule))}) in the {stage} stage"
             : Unreadable(discarded) && !Unreadable(best)
                 ? $"the {stage} stage failed without a readable report"

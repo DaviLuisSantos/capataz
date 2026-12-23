@@ -6,7 +6,8 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Runs the integration stages on the integrated commit, sending what they find back to be repaired. A repair that leaves the
 /// commit worse than the best one so far (<see cref="CheckScore"/>) is taken off the branch, and one that passes the stages must
-/// also pass the job's test command.
+/// also pass the job's test command. One that solved every error and uncovered others is where the next round starts, even
+/// when the repair itself failed: each of these rounds counts towards <c>Checks.MaxRepairRounds</c>.
 /// </summary>
 public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, RepairUndo undo, IOptions<CapatazOptions> options)
 {
@@ -83,11 +84,15 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         Attempt? best = null;
+        // What the stages said of a commit already judged after a failed repair.
+        CheckRun? judged = null;
+        var past = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             for (var round = 0; ; round++)
             {
-                var run = await pipeline.RunAsync(jobId, job, Integration, commit, ct).ConfigureAwait(false);
+                var run = judged ?? await pipeline.RunAsync(jobId, job, Integration, commit, ct).ConfigureAwait(false);
+                judged = null;
                 if (run.Cancelled)
                     return await CancelledAsync().ConfigureAwait(false);
 
@@ -111,23 +116,25 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         CheckFindings.ForRepair(failed.Findings, failed.OutputTail), ChecksFailed)
                     {
                         // Only a report of findings tells the engine a worse attempt from a better one.
-                        FailedCheck = stage.Parse == "findings-json" ? failed : null,
+                        FailedCheck = stage.Parse == "findings-json" || CheckScore.Errors(run).Count > 0 ? failed : null,
                         PromoteWarnings = stage.PromoteWarnings,
+                        Parse = stage.Parse,
                     };
                 }
 
                 // The next repair starts from the tip of the branch: a worse commit must not be there, nor stay after a failure.
                 string? regression = null;
-                if (best is not null && CheckScore.Of(run).CompareTo(CheckScore.Of(best.Run)) < 0)
+                if (best is not null && CheckScore.Compare(best.Run, run, past) < 0)
                 {
                     if (!await repairs.RollBack(job.RepoPath, branch, best.Commit, commit).ConfigureAwait(false))
                         throw Moved(branch, best.Commit);
                     await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
-                    regression = CheckScore.Regression(best.Run, run);
+                    regression = CheckScore.Regression(best.Run, run, past);
                 }
                 else
                 {
                     best = attempt with { Mark = await undo.MarkAsync(jobId, ct).ConfigureAwait(false) };
+                    past.UnionWith(CheckScore.Errors(run));
                 }
 
                 var failure = new CheckStepResult(null, false, best.FailureDetail, best.Tail);
@@ -136,7 +143,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
                 // Last, since the prompt keeps the end of the tail.
                 var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression])
-                    with { FailedCheck = best.FailedCheck, PromoteWarnings = best.PromoteWarnings };
+                    with { FailedCheck = best.FailedCheck, PromoteWarnings = best.PromoteWarnings, CheckParse = best.Parse, PastErrors = [.. past] };
                 var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested)
                     return await CancelledAsync().ConfigureAwait(false);
@@ -148,7 +155,13 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         var kept = await pipeline.RunAsync(jobId, job, Integration, left, ct).ConfigureAwait(false);
                         if (kept.Cancelled)
                             return await CancelledAsync().ConfigureAwait(false);
-                        if (CheckScore.Of(kept).CompareTo(CheckScore.Of(best.Run)) > 0)
+                        past.UnionWith(outcome.PastErrors ?? []);
+                        if (outcome.Cause is null && CheckScore.NextLayer(best.Run, kept, past))
+                        {
+                            (commit, judged, repaired) = (left, kept, new RepairedCommit(left, false, []));
+                            continue;
+                        }
+                        if (CheckScore.Compare(best.Run, kept, past) > 0)
                             return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput };
                     }
 
@@ -202,6 +215,8 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         public CheckFinished? FailedCheck { get; init; }
 
         public IReadOnlyList<string>? PromoteWarnings { get; init; }
+
+        public string? Parse { get; init; }
 
         /// <summary>Where the log was once this commit was judged (<see cref="RepairUndo.MarkAsync"/>).</summary>
         public long Mark { get; init; }
