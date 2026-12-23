@@ -21,6 +21,7 @@ namespace Capataz.Tests;
 /// otherwise it returns at once and passes. The output goes to CAPATAZ_UI_OUT, or to docs/ui of the repository.
 /// With CAPATAZ_UI_CAPTURE=self the other captures run instead: each starts a server of its own, on a free port and with
 /// temporary data, in the light and in the dark theme. They need ffmpeg on the PATH, and a current wwwroot (npm run build).
+/// Their pictures show local paths, so without CAPATAZ_UI_OUT they go to "capataz-ui" in the temporary folder, not to docs/ui.
 /// </summary>
 public class UiCapture
 {
@@ -66,7 +67,9 @@ public class UiCapture
             .WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
         await Shot(page, outDir, "pedido-escalado.png");
 
-        // The commands editor (the gear next to the project in the sidebar).
+        // The commands editor (the gear next to the project in the sidebar, in the view by project, shown on hover).
+        await page.GetByText("Por projeto", new PageGetByTextOptions { Exact = true }).ClickAsync();
+        await page.Locator(".ptree-main").First.HoverAsync();
         await page.Locator("button[aria-label^='Comandos de']").First.ClickAsync();
         await page.Locator(".cmd-editor").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
         await Shot(page, outDir, "edicao-comandos.png");
@@ -82,9 +85,12 @@ public class UiCapture
             try
             {
                 var more = timeline.GetByText("Ver atividade").First;
+                await timeline.Locator(".tl-wrap").Or(more).First.WaitForAsync(new LocatorWaitForOptions { Timeout = 20_000 });
                 if (await more.CountAsync() > 0)
                     await more.ClickAsync(new LocatorClickOptions { Timeout = 5_000 });
                 await timeline.Locator(".tl-wrap").First.WaitForAsync(new LocatorWaitForOptions { Timeout = 20_000 });
+                // The box is there before the events are.
+                await Assertions.Expect(timeline.GetByText("Carregando a atividade")).ToHaveCountAsync(0, new() { Timeout = 20_000 });
                 await Shot(timeline, outDir, $"{key}.png");
             }
             catch (TimeoutException)
@@ -133,13 +139,22 @@ public class UiCapture
             await page.RunAndWaitForResponseAsync(
                 () => page.Locator(".side-panel-tab", new() { HasText = "Prévia" }).ClickAsync(),
                 r => r.Headers.TryGetValue("content-type", out var type) && type == "application/pdf");
-            // A frame that was really painted: having the data is not enough.
-            await page.Locator(".preview-tab video").EvaluateAsync(
-                "v => new Promise(done => { v.requestVideoFrameCallback(() => done()); v.currentTime = 1; })");
-            await page.WaitForFunctionAsync("() => document.querySelector('.preview-tab video').readyState === 4");
+            // The frame at one second, sought and painted: having the data is not enough.
+            var video = page.Locator(".preview-tab video");
+            await video.EvaluateAsync("""
+                v => Promise.all([
+                  new Promise(done => v.addEventListener('seeked', done, { once: true })),
+                  new Promise(done => v.requestVideoFrameCallback(done)),
+                  Promise.resolve(v.currentTime = 1),
+                ]).then(() => {})
+                """);
+            await StillAsync(video);
             foreach (var (name, picture, ready) in new[]
             {
-                ("abertura.mp4", "video", "video"), ("relatorio.pdf", "pdf", "iframe"),
+                ("abertura.mp4", "video", "video"),
+                // Edge blocks its PDF viewer inside the iframe with sandbox="", and the picture shows the icon of that. This
+                // only proves that the frame is there, not that the document can be read.
+                ("relatorio.pdf", "pdf", "iframe"),
                 ("resumo.md", "markdown", ".file-text h1"), ("vendas.csv", "csv", ".file-text table"),
             })
             {
@@ -193,10 +208,18 @@ public class UiCapture
 
             await field.PressAsync("Enter");
             await Assertions.Expect(page.Locator(".picker")).ToHaveCountAsync(0);
-            // The warning depends on what the server says about the folder: without the answer its absence proves nothing.
-            await page.RunAndWaitForResponseAsync(() => page.ReloadAsync(), r => r.Url.Contains("/ui/project?"));
+            // The warning depends on what the server says about the folder: its absence proves nothing until the page has used
+            // that answer. The Contexto tab shows it: "Configurar" goes away once the folder is known not to be a repository.
+            var answer = await page.RunAndWaitForResponseAsync(() => page.ReloadAsync(), r => r.Url.Contains("/ui/project?"));
+            await answer.FinishedAsync();
             await Assertions.Expect(page.Locator(".pane-folder")).ToContainTextAsync("clientes");
             await page.Locator(".empty h1").WaitForAsync();
+            await page.Locator(".pane-head").GetByRole(AriaRole.Button, new() { Name = "Contexto" }).ClickAsync();
+            var panel = page.Locator(".side-panel");
+            await panel.GetByText("Comandos").First.WaitForAsync();
+            await Assertions.Expect(panel.GetByRole(AriaRole.Button, new() { Name = "Configurar" })).ToHaveCountAsync(0);
+            await panel.Locator(".side-panel-head > .icon-btn").ClickAsync();
+            await Assertions.Expect(panel).ToHaveCountAsync(0);
             await Assertions.Expect(page.GetByText(UseAnyway)).ToHaveCountAsync(0);
             await Shot(page, outDir, $"pasta-sem-git-recarregada-{suffix}.png");
 
@@ -287,10 +310,28 @@ public class UiCapture
         return jobId;
     }
 
+    /// <summary>
+    /// Waits until two pictures in a row are the same. The loading ring of the browser's player is in a closed shadow root,
+    /// out of reach of a selector, and it stays for a while after the frame is there.
+    /// </summary>
+    private static async Task StillAsync(ILocator element)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var last = await element.ScreenshotAsync();
+        while (true)
+        {
+            var next = await element.ScreenshotAsync();
+            if (next.AsSpan().SequenceEqual(last))
+                return;
+            Assert.True(DateTime.UtcNow < deadline, "The element never stopped changing.");
+            last = next;
+        }
+    }
+
     private static string OutDir()
     {
-        var outDir = Environment.GetEnvironmentVariable("CAPATAZ_UI_OUT") is { Length: > 0 } custom
-            ? custom
+        var outDir = Environment.GetEnvironmentVariable("CAPATAZ_UI_OUT") is { Length: > 0 } custom ? custom
+            : Environment.GetEnvironmentVariable("CAPATAZ_UI_CAPTURE") == Self ? Path.Combine(Path.GetTempPath(), "capataz-ui")
             : Path.Combine(FindRepoRoot(), "docs", "ui");
         Directory.CreateDirectory(outDir);
         return outDir;
