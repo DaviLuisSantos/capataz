@@ -23,7 +23,9 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     {
     }
 
-    public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+    public Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct) => RunAsync(request, new StartTurn(null), ct);
+
+    public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, StartTurn turn, CancellationToken ct)
     {
         var subtask = request.Subtask;
         var taskId = Guid.CreateVersion7().ToString("N");
@@ -36,6 +38,10 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
             new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
 
         var prompt = SubtaskPrompt.Build(request);
+        // Reads the stages of the kind from git, so how long it takes says nothing about who goes first.
+        var check = await CheckCommandAsync(request).ConfigureAwait(false);
+        // Before the task exists, so that nobody finds one that is not in the queue. A cancelled one goes on: it is ended below.
+        await turn.WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await store.AppendAsync(taskId, EventTypes.TaskCreated,
             new TaskCreated(
                 request.RepoPath,
@@ -50,12 +56,13 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 subtask.Title,
                 request.Model,
                 request.Effort,
-                await CheckCommandAsync(request).ConfigureAwait(false),
+                check,
                 request.ContractFiles,
                 request.ContractOwner),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         // A question answers someone waiting at the screen: it goes ahead of batch work.
         queue.Enqueue(taskId, WorkerPrompts.IsReadOnly(prompt) ? TaskPriority.Interactive : TaskPriority.Batch);
+        turn.Give();
 
         await WaitForTerminalAsync(taskId, subscription.Reader, ct).ConfigureAwait(false);
 

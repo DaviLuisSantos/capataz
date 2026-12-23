@@ -6,6 +6,46 @@ namespace Capataz.Core.Jobs;
 public interface ISubtaskRunner
 {
     Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct);
+
+    /// <summary>
+    /// The same run, in the order of <paramref name="turn"/>. A runner that prepares something before it queues the subtask does it
+    /// first and only queues in turn; one that does not know turns is called in turn.
+    /// </summary>
+    async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, StartTurn turn, CancellationToken ct)
+    {
+        await turn.WaitAsync(ct).ConfigureAwait(false);
+        var run = RunAsync(request, ct);
+        turn.Give();
+        return await run.ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Keeps the order in which the scheduler started the ready subtasks until they are queued: the queue serves them as they come.
+/// They are prepared at the same time; only the queueing waits for the one before, and never the run. The exception is a job with
+/// scouts: a scout is a run of its own that may take minutes, so a subtask that starts one holds nobody, and the order is not kept.
+/// </summary>
+/// <param name="previous">The <see cref="Given"/> of the subtask started before in the same pass; null for the first.</param>
+public sealed class StartTurn(Task? previous)
+{
+    private readonly TaskCompletionSource _given = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Ends when this subtask and all before it were queued or will not be, or when a scout released it.</summary>
+    public Task Given => _given.Task;
+
+    public Task WaitAsync(CancellationToken ct) => previous?.WaitAsync(ct) ?? Task.CompletedTask;
+
+    /// <summary>This subtask was queued, or ended without being. The next one still waits for those before this one.</summary>
+    public void Give()
+    {
+        if (previous is null || previous.IsCompleted)
+            _given.TrySetResult();
+        else
+            _ = previous.ContinueWith(_ => _given.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>The next one goes ahead without waiting for this one nor for those before it.</summary>
+    public void Release() => _given.TrySetResult();
 }
 
 public sealed record SubtaskRunRequest(

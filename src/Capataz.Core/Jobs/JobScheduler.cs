@@ -450,22 +450,6 @@ public sealed class JobScheduler(
                 || reason.StartsWith("Worker finished without an answer", StringComparison.Ordinal));
     }
 
-    /// <summary>
-    /// Keeps the order in which the scheduler started the ready subtasks until they reach the runner, whose queue serves them as
-    /// they come. They are still prepared at the same time: only the call to the runner waits for the one before.
-    /// </summary>
-    private sealed class StartTurn(Task? previous)
-    {
-        private readonly TaskCompletionSource _given = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>Ends when the subtask reached the runner, or will not hold the next one.</summary>
-        public Task Given => _given.Task;
-
-        public Task WaitAsync(CancellationToken ct) => previous?.WaitAsync(ct) ?? Task.CompletedTask;
-
-        public void Give() => _given.TrySetResult();
-    }
-
     /// <param name="turn">Null when nothing else starts with it.</param>
     private async Task<Attempt> StartAsync(
         SubtaskRunRequest request, JobCreated job, Func<int> subtaskCount, string? repoMap, IReadOnlySet<string> staleFiles,
@@ -517,8 +501,7 @@ public sealed class JobScheduler(
             // The handoff is made once: the failover and the repair reuse the one in the request.
             if (!race && !job.Question && job.Scout && _scout is not null && request.Handoff is null)
             {
-                // A scout is a run of its own and may take minutes: the others do not wait for it.
-                turn?.Give();
+                turn?.Release();
                 var handoff = await RunScoutAsync(request, job, repoMap, ct).ConfigureAwait(false);
                 if (handoff is not null)
                     request = request with { Handoff = handoff };
@@ -526,9 +509,6 @@ public sealed class JobScheduler(
 
             // Only the run gets the packet: a repair works on a changed branch, where the copied contents are stale.
             var packet = await BuildContextPacketAsync(request, staleFiles, repoMap, ct).ConfigureAwait(false);
-
-            if (turn is not null)
-                await turn.WaitAsync(ct).ConfigureAwait(false);
 
             SubtaskOutcome outcome;
             while (true)
@@ -695,9 +675,7 @@ public sealed class JobScheduler(
                 }
                 held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate, quota);
             }
-            var run = runner.RunAsync(request, ct);
-            turn?.Give();
-            return await run.ConfigureAwait(false);
+            return await (turn is null ? runner.RunAsync(request, ct) : runner.RunAsync(request, turn, ct)).ConfigureAwait(false);
         }
         finally
         {
