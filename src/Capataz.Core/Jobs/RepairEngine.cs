@@ -597,7 +597,7 @@ public sealed class RepairEngine(
                 prompt += DiscardedAttempt(discarded);
             var (job, subtasks) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
             var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct, job?.Kind,
-                job?.RepoPath, job?.BaseCommit).ConfigureAwait(false);
+                job?.RepoPath, job?.BaseCommit, log).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktree, attachments);
             if (WorkspaceAttachments.WorktreeNote(attachments) is { } note)
                 prompt += $"\n\n{note}\n";
@@ -761,7 +761,8 @@ public sealed class RepairEngine(
                 if (contract.Count > 0 && before is not null && request.Kind != RepairKind.IntegrationConflict
                     && await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) != before)
                     await worktrees.ResetSoftAsync(worktree, before, ct).ConfigureAwait(false);
-                var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false);
+                var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false)
+                    ?? await OwnMergeAsync(request, worktree, before, ct).ConfigureAwait(false);
                 if (committed is null)
                     return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
                 if (contract.Count > 0 && before is not null)
@@ -938,6 +939,21 @@ public sealed class RepairEngine(
                 lease?.Dispose();
             }
         }
+    }
+
+    /// <summary>
+    /// The merge a worker committed by itself, when there was no conflict to resolve; null when the branch did not move
+    /// forward or does not have the other side.
+    /// </summary>
+    private async Task<CommitInfo?> OwnMergeAsync(RepairRequest request, string worktree, string? before, CancellationToken ct)
+    {
+        if (request is not { Kind: RepairKind.IntegrationConflict, MergeBranch: { } other } || before is null
+            || await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) is not { } head || head == before
+            || !await worktrees.IsAncestorAsync(worktree, before, head, ct).ConfigureAwait(false)
+            || !await worktrees.IsAncestorAsync(worktree, other, head, ct).ConfigureAwait(false))
+            return null;
+        var files = await worktrees.ChangedFilesAsync(worktree, before, head, ct).ConfigureAwait(false);
+        return files.Count > 0 ? new CommitInfo(head, files) : null;
     }
 
     /// <summary>

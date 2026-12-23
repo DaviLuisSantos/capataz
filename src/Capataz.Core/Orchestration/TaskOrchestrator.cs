@@ -209,7 +209,7 @@ public sealed class TaskOrchestrator(
                 state.RepoPath, worktreePath, options?.Value.PlainFolders ?? new PlainFolderOptions(), originals, cancellationToken);
             var job = await JobOfAsync(state).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
-                workspaces, paths, job?.WorkspaceId, cancellationToken, job?.Kind, job?.RepoPath, job?.BaseCommit).ConfigureAwait(false));
+                workspaces, paths, job?.WorkspaceId, cancellationToken, job?.Kind, job?.RepoPath, job?.BaseCommit, logger).ConfigureAwait(false));
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {

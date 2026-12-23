@@ -306,6 +306,45 @@ public class ContractGuardTests
         Assert.Equal("base-assertions", await ShowAsync(repo, "capataz/integration", "scenes/a.motion.json"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Slow")]
+    public async Task A_merge_without_conflicts_that_the_repair_worker_commits_itself_is_its_repair(bool merges)
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+        await using var harness = await CoreHarness.CreateAsync();
+        foreach (var branch in new[] { "integration", "other" })
+        {
+            var path = Path.Combine(harness.Paths.WorktreesDirectory, "seed");
+            await harness.Worktrees.CreateBranchWorktreeAsync(repo.Path, path, "capataz/" + branch, baseCommit);
+            await File.WriteAllTextAsync(Path.Combine(path, branch + ".txt"), branch + "\n");
+            await harness.Worktrees.CommitAllAsync(path, "change");
+            await harness.Worktrees.RemoveWorktreeAsync(repo.Path, path);
+        }
+        var tip = await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration");
+
+        var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other", async wd =>
+        {
+            // A commit that dropped the merge does not have the work of the other branch.
+            if (!merges)
+                await repo.Git.RunCheckedAsync(wd, ["merge", "--abort"]);
+            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            await File.WriteAllTextAsync(Path.Combine(wd, "scenes", "a.txt"), "adjusted\n");
+            await harness.Worktrees.CommitMergeAsync(wd, "mine");
+        });
+
+        Assert.Equal(merges, outcome.Succeeded);
+        Assert.Equal(merges ? outcome.Commit : tip, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));
+        if (!merges)
+            return;
+        Assert.Equal("other", await ShowAsync(repo, outcome.Commit!, "other.txt"));
+        Assert.Equal("adjusted", await ShowAsync(repo, outcome.Commit!, "scenes/a.txt"));
+        Assert.Equal("base-assertions", await ShowAsync(repo, outcome.Commit!, "scenes/a.motion.json"));
+        Assert.True(await harness.Worktrees.IsAncestorAsync(repo.Path, "capataz/other", outcome.Commit!));
+    }
+
     private static async Task<RepairOutcome> RepairAsync(
         CoreHarness harness, TempGitRepo repo, RepairKind kind, string? mergeBranch, Func<string, Task> edit)
     {

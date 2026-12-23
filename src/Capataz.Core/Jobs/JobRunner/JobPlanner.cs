@@ -5,6 +5,7 @@ using Capataz.Core.Kinds;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -13,7 +14,7 @@ namespace Capataz.Core.Jobs;
 internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
     LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IKindRegistry kinds,
-    IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
+    IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments, ILogger logger)
 {
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
@@ -62,12 +63,22 @@ internal sealed class JobPlanner(
         // map and the checkout start after the lookup.
         var workersTask = workerList.LeadWorkersAsync(job, ct);
         var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
-        var cacheKey = PlanCache.Key(
-            leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
-            job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
-            job.ExecutesPlan, job.Kind, kind.LeadRules,
-            WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)));
-        if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
+        string? cacheKey = null;
+        try
+        {
+            cacheKey = PlanCache.Key(
+                leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
+                job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
+                job.ExecutesPlan, job.Kind, kind.LeadRules,
+                WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)));
+        }
+        // With no key this plan is not reused either: nobody knows which texts it was made from.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Job {JobId}: an attached text could not be read, so no earlier plan is reused", jobId);
+        }
+        if (cacheKey is not null
+            && await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = preparation.RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.

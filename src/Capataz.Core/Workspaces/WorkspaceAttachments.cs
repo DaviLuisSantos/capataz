@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Capataz.Core.Contracts;
 using Capataz.Core.Git;
+using Microsoft.Extensions.Logging;
 
 namespace Capataz.Core.Workspaces;
 
@@ -36,7 +37,7 @@ public static class WorkspaceAttachments
     /// <see cref="Folder"/> is not used. Not looked at in a job of code, whose names stay as they are.</param>
     public static async Task<IReadOnlyList<WorkspaceAttachment>> ListAsync(
         IWorkspaceStore workspaces, DataPaths paths, string? workspaceId, CancellationToken ct, string? kind = null,
-        string? repoPath = null, string? baseCommit = null)
+        string? repoPath = null, string? baseCommit = null, ILogger? logger = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId)
             || await workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false) is not { } detail)
@@ -52,6 +53,9 @@ public static class WorkspaceAttachments
             var tracked = await new GitClient().RunAsync(repoPath, ["ls-tree", "--name-only", "-z", baseCommit, $"{Folder}/"], ct).ConfigureAwait(false);
             if (tracked.Success)
                 names.UnionWith(tracked.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(p => Path.GetFileName(p)));
+            else
+                logger?.LogWarning("Could not list {Folder} in {Commit} of {Repo}, so an attachment may take the name of a file of the project: {Error}",
+                    Folder, baseCommit, repoPath, tracked.StdErr.Trim());
         }
         foreach (var item in detail.ContextItems)
         {

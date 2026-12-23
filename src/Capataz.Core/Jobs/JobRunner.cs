@@ -123,7 +123,7 @@ public sealed class JobRunner
         this.stageRunner = stageRunner;
 
         Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(JobCreated job, CancellationToken ct) =>
-            WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit);
+            WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit, logger);
 
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
@@ -143,7 +143,8 @@ public sealed class JobRunner
             catalog,
             kinds,
             options,
-            AttachmentsAsync);
+            AttachmentsAsync,
+            logger);
 
         var repairs = new IntegrationRepair(repairEngine, worktrees, logger);
         var protection = new TestProtection(eventLog, worktrees, options, logger);

@@ -9,6 +9,7 @@ using Capataz.Core.Jobs;
 using Capataz.Core.Verification;
 using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -264,6 +265,60 @@ public class WorkspaceBinaryFilesTests
         Assert.Equal("vendas-2.csv", Assert.Single(attachments).Name);
         Assert.Equal("do projeto", await File.ReadAllTextAsync(Path.Combine(repo.Path, WorkspaceAttachments.Folder, "vendas.csv")));
         Assert.Null(await harness.Worktrees.CommitAllAsync(repo.Path, "nada"));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_base_that_git_cannot_list_is_logged_and_the_attachments_still_come()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var (_, job, workspaces, _) = await GeneralJobAsync(harness, repo, "notas.txt");
+        var logger = new WarningLogger();
+
+        var attachments = await WorkspaceAttachments.ListAsync(
+            workspaces, harness.Paths, job.WorkspaceId, default, job.Kind, job.RepoPath, "nothing", logger);
+
+        Assert.Equal("vendas.csv", Assert.Single(attachments).Name);
+        Assert.Contains("nothing", Assert.Single(logger.Warnings));
+    }
+
+    private sealed class WarningLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task An_attached_text_that_cannot_be_read_costs_the_reuse_of_the_plan_and_not_the_job()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var (id, job, workspaces, stored) = await GeneralJobAsync(harness, repo, "notas.txt");
+        var options = Options.Create(harness.Options);
+        var lead = new FakeLead();
+        lead.Enqueue(new Plan([new Subtask("a", "Resumo", "Escreva o resumo", ["out/a.md"], [], "existe", job.AllowedWorkers[0])]));
+        var runner = Build.JobRunner(lead, harness.Scheduler, harness.Store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(harness.Worktrees, harness.Paths, harness.Store),
+            new JobVerifier(new Verifier(harness.Worktrees), harness.Worktrees, harness.Store, options, harness.Paths),
+            harness.Repair, harness.Worktrees, harness.Paths, harness.Guard, policy: harness.Policy, workspaces: workspaces);
+
+        using (new FileStream(stored, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            await runner.RunAsync(id, job, default, default).WaitAsync(TestTimeouts.Flow);
+
+        var created = Assert.Single(await harness.Store.ReadJobAsync(id), e => e.Type == JobEventTypes.PlanCreated);
+        Assert.Null(created.GetPayload<PlanCreated>().CacheKey);
     }
 
     /// <summary>Answers no plan, and keeps what it was given and what it could read.</summary>
