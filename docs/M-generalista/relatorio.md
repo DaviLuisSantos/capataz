@@ -233,3 +233,6 @@ de forma direta.
    de texto, onde os jobs terminam verificados.
 10. **Não verificado.** Vídeo narrado completo, `scene_container_collapsed` e `output_misplaced` num job real, e a escada de reparo
     com todos os providers de pé: aqui o `claude` resolveu 4 de 4 tentativas, o `gemini` 0 de 4 e o `opencode` 0 de 3.
+
+Depois desta rodada, os itens 1, 5 e 8 receberam correção no código e o 9 só mudou de texto. Nenhum deles foi conferido num job
+real.
