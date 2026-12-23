@@ -21,7 +21,8 @@ public sealed class KindRegistry : IKindRegistry
 
         if (repo?.Outputs is not { Count: > 0 } outputs) return definition;
 
-        return definition with { Outputs = [.. outputs.Select(ToSpec)] };
+        var own = definition with { Outputs = [.. outputs.Select(ToSpec)] };
+        return name == JobKinds.General ? own with { WorkerRules = GeneralKind.WorkerRulesFor(own.Outputs) } : own;
     }
 
     private static OutputSpec ToSpec(RepoOutput output)

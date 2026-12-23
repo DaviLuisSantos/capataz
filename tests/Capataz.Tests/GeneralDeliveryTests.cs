@@ -90,7 +90,11 @@ public sealed class GeneralDeliveryTests : IDisposable
         Write("out/resumo.md", "do usuario\n")(folder.Path);
         // The first run writes in the wrong place: only the repair creates the file, in a folder git ignores.
         _writer.Steps.Enqueue(Write("resumo.md", "# Resumo\n"));
-        _writer.Steps.Enqueue(Write("out/resumo.md", "# Resumo\n\nVeja as [notas](../notas.txt).\n"));
+        _writer.Steps.Enqueue(root =>
+        {
+            Write("out/resumo.md", "# Resumo\n\nVeja as [notas](../notas.txt).\n")(root);
+            Write("resumo.md", "")(root);
+        });
 
         var job = await RunAsync(folder.Path);
 
@@ -106,6 +110,7 @@ public sealed class GeneralDeliveryTests : IDisposable
         Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
         Assert.Contains("out/resumo.anterior.md", merge.Message);
         Assert.StartsWith("# Resumo", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.md")));
+        Assert.False(File.Exists(Path.Combine(folder.Path, "resumo.md")));
         Assert.Equal("do usuario\n", File.ReadAllText(Path.Combine(folder.Path, "out", "resumo.anterior.md")));
 
         // What the user changes in it meanwhile is there too.
@@ -161,7 +166,7 @@ public sealed class GeneralDeliveryTests : IDisposable
         await _git.RunCheckedAsync(repo.Path, ["add", "-A"]);
         await _git.RunCheckedAsync(repo.Path, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "setup"]);
         // Nothing in out/ but the file of the setup: the check or the test has to say so, and a repair writes the output.
-        _writer.Steps.Enqueue(Write("rascunho.txt", "x"));
+        _writer.Steps.Enqueue(Write("rascunho.dat", "x"));
         if (!byFixCommand)
             _writer.Steps.Enqueue(Write("out/OUTRO.CSV", "nome,valor\nAna,1\n"));
 

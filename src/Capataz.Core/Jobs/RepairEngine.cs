@@ -530,6 +530,23 @@ public sealed class RepairEngine(
         return (result.Commit, result.Reason);
     }
 
+    /// <summary>
+    /// Takes out the misplaced files the repair emptied: most workers can write a file and none of them can delete one. Never a
+    /// file that existed before the job, nor one that was already empty.
+    /// </summary>
+    private async Task RemoveEmptiedAsync(string worktree, string before, JobCreated job, KindDefinition kind, CancellationToken ct)
+    {
+        var tracked = await worktrees.ListFilesAsync(worktree, before, ct).ConfigureAwait(false);
+        var original = await worktrees.ListFilesAsync(worktree, job.BaseCommit, ct).ConfigureAwait(false);
+        foreach (var path in StrayFiles.Of(tracked, original, kind, job.Prompt, job.RepoPath).Where(StrayFiles.IsText))
+        {
+            var file = new FileInfo(Path.Combine(worktree, path));
+            if (file is { Exists: true, LinkTarget: null, Length: <= 16 }
+                && string.IsNullOrWhiteSpace(await File.ReadAllTextAsync(file.FullName, ct).ConfigureAwait(false)))
+                file.Delete();
+        }
+    }
+
     private async Task<AttemptResult> ExecuteAsync(
         RepairRequest request, RouteResolution route, IWorker? worker, RunState run, LinkedOriginals originals,
         CapatazOptions o, ILogger? log, CancellationToken ct)
@@ -763,6 +780,8 @@ public sealed class RepairEngine(
                 if (contract.Count > 0 && before is not null && request.Kind != RepairKind.IntegrationConflict
                     && await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) != before)
                     await worktrees.ResetSoftAsync(worktree, before, ct).ConfigureAwait(false);
+                if (job is not null && JobKinds.CommitsOutputs(kind.Name) && request.SubtaskId is null && before is not null)
+                    await RemoveEmptiedAsync(worktree, before, job, kind, ct).ConfigureAwait(false);
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false)
                     ?? await OwnMergeAsync(request, worktree, before, ct).ConfigureAwait(false);
                 if (committed is null)

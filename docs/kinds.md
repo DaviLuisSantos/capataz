@@ -120,6 +120,9 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
   an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot, nor what `setupCommand`
   generated and nobody changed. The contract (`BRIEF.md`) is no output, and in a job that wrote one neither are the parts (`parts/`),
   unless a glob starts by that name (`parts/**/*.md`): `**/*.md` does not count them.
+- A file the job created anywhere else would reach your folder too, so the `outputs` stage points it out (`output_misplaced`),
+  unless the request names it, its folder or the root. A text or data file blocks: the repair moves its content to the outputs and
+  leaves the old file empty, and Capataz removes it. Any other type is a warning. A file that existed before the job is never touched.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.

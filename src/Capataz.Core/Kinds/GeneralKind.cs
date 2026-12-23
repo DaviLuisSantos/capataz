@@ -20,6 +20,13 @@ internal static class GeneralKind
         ],
         [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true, TextRubric: Rubric, WorkingFiles: ["parts/**/*"]);
 
+    /// <summary>Where the workers are told to write, which a project's own <c>outputs</c> replace.</summary>
+    private const string Place = "in the folder out/ (such as out/relatorio.md)";
+
+    /// <summary>The rules for a project that names its own outputs.</summary>
+    public static string WorkerRulesFor(IReadOnlyList<OutputSpec> outputs) =>
+        WorkerRules.Replace(Place, $"at a path that matches one of: {string.Join(", ", outputs.Select(o => o.Glob))}", StringComparison.Ordinal);
+
     private const string LeadRules = """
         This is a task whose result is text or data, not code: a report, a summary, a table, a converted file. Where these rules differ from the general ones above, these win.
         - The result is one or more files in out/ (.md, .txt, .csv, .json or .html), unless "outputs" in .capataz.json says otherwise. Name each one in "files" and in the acceptance, with its format.
@@ -30,9 +37,10 @@ internal static class GeneralKind
         - The worker does not see these rules: its description names the inputs to read and the format of every file it writes.
         """;
 
-    private const string WorkerRules = """
+    private const string WorkerRules = $"""
+        - Every file you deliver goes {Place}, never in the root of the repository, unless the task gives the path of another place. A file anywhere else is refused. Create no other file, not even a draft.
         - Read BRIEF.md, when it exists, and every input the task names before writing anything.
-        - Write the complete result to the files the task names (in out/ when it names none), in the language of the request. What is only in your final message is not delivered.
+        - Write the complete result to those files, in the language of the request. What is only in your final message is not delivered.
         - Use only what the request, its attachments and the repository say. Never make up data, sources or quotes: a fact nobody gave is left out, or the text says it is not available.
         - No placeholder text and no draft marker.
         - A .json file is strict JSON, with no comments. A .csv file has a header and the same number of columns in every row; quote a value that holds the delimiter, a quote or a line break.

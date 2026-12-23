@@ -29,8 +29,10 @@ internal sealed class OutputsCheckStep(IStageRunner runner, ArtifactCollector co
 
             var files = await runner.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
             findings.AddRange(GeneralValidator.Run(written, kind.Outputs, Exists(job.RepoPath, files)));
+            var before = await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false);
+            findings.AddRange(StrayFiles.Findings(StrayFiles.Of(changed, before, kind, job.Prompt, job.RepoPath), kind.Outputs));
             ran = true;
-            if (findings.Count == 0)
+            if (findings.All(f => f.Severity != "blocking"))
                 artifacts.AddRange(await KeepAsync(jobId, job.RepoPath, commit, stage, kind, [.. written.Select(w => w.Path)], ct).ConfigureAwait(false));
         }
         catch (Exception e) when (!ct.IsCancellationRequested)

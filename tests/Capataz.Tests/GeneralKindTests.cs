@@ -39,6 +39,39 @@ public class GeneralKindTests
     public void Something_has_to_be_delivered_and_have_content(string path, string content, string? rule) =>
         Assert.Equal(rule, GeneralValidator.Run([new AuditedText(path, content)], Kind.Outputs, _ => true).SingleOrDefault()?.Rule);
 
+    [Theory]
+    [InlineData("Escreva o plano a partir de notas/a.md", "plano.md", "notas/b.md")]
+    [InlineData("Escreva out/plano.md", "plano.md", "notas/b.md")]
+    [InlineData("Escreva plano.md", "plano.md", "notas/b.md")]
+    [InlineData("Escreva na pasta notas", "plano.md")]
+    [InlineData("Atualize tudo e grave `notas/b.md`", "plano.md")]
+    public void What_the_job_created_outside_the_outputs_is_misplaced_unless_the_request_names_it(string request, params string[] strays) =>
+        Assert.Equal(strays, StrayFiles.Of(
+            ["antigo.md", "BRIEF.md", "parts/a.md", ".x/c.md", "out/plano.md", "plano.md", "notas/b.md"], ["antigo.md"], Kind, request, "/repo"));
+
+    [Fact]
+    public void A_file_asked_for_by_its_name_or_in_the_root_stays_and_only_text_blocks()
+    {
+        Assert.Empty(StrayFiles.Of(["guia.md", "out/a.md"], [], Kind, "Escreva guia.md", "/repo"));
+        Assert.Empty(StrayFiles.Of(["guia.md", "out/a.md"], [], Kind, @"Escreva C:\Meus Docs\p\guia.md", @"C:\Meus Docs\p"));
+        Assert.Empty(StrayFiles.Of(["guia.md"], [], Kind, "Escreva um guia na raiz do projeto", "/repo"));
+
+        var findings = StrayFiles.Findings(["plano.md", "gerar.py"], Kind.Outputs).ToList();
+
+        Assert.Equal(["blocking", "warning"], findings.Select(f => f.Severity));
+        Assert.Contains("in out/plano.md", findings[0].Message);
+    }
+
+    [Fact]
+    public void The_workers_are_told_first_where_the_files_go_also_when_the_project_says_it()
+    {
+        var own = new KindRegistry().Resolve(JobKinds.General, new RepoConfig(null, null, null, Outputs: [new RepoOutput("saida/*.md")]));
+
+        Assert.Contains("out/", Kind.WorkerRules!.Split('\n')[0]);
+        Assert.Contains("saida/*.md", own.WorkerRules!.Split('\n')[0]);
+        Assert.DoesNotContain("out/", own.WorkerRules);
+    }
+
     [Fact]
     public void A_preview_alone_is_not_the_delivery_and_an_output_of_any_extension_is()
     {
