@@ -49,6 +49,11 @@ public class OpenCodeWorkerTests
             setInterval(() => {}, 1000);
             return;
           }
+          if (model.includes('locked') && fs.readFileSync('calls.txt', 'utf8').trim().split('\n').length < 2) {
+            console.error('Error: Unexpected error database is locked');
+            process.exitCode = 1;
+            return;
+          }
           if (model.includes('degraded')) {
             // OpenRouter passing on an upstream outage as a 400 (seen with Nvidia on 2026-12-21).
             console.log(JSON.stringify({ type: 'error', error: { name: 'APIError', data: {
@@ -171,6 +176,18 @@ public class OpenCodeWorkerTests
         Assert.StartsWith("Fix soma & keep \"quotes\"", input);
         Assert.Contains(WorkerPrompts.EditOnly, input);
         Assert.Equal("test-key", answer.GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task A_locked_database_starts_the_same_model_again()
+    {
+        using var dir = new TempDir("capataz-opencode-locked");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/locked:free"), dir.Path);
+
+        Assert.Null(result.FailureReason);
+        Assert.Equal(new[] { "openrouter/a/locked:free", "openrouter/a/locked:free" }, Calls(dir.Path));
     }
 
     [Fact]

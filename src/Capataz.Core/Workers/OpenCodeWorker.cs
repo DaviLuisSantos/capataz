@@ -26,6 +26,9 @@ public sealed partial class OpenCodeWorker(
     /// <summary>Failed model calls in a row, with no progress between them, before the next model takes the run.</summary>
     private const int MaxFailedCalls = 3;
 
+    /// <summary>How many times a run that found the database of OpenCode locked starts again.</summary>
+    private const int MaxLockedStarts = 5;
+
     /// <summary>How long a model that just failed goes after the others in the next runs.</summary>
     private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);
 
@@ -88,6 +91,7 @@ public sealed partial class OpenCodeWorker(
         // answer, and the OpenCode Zen ones have an allowance of their own.
         var usedUp = 0;
         string? otherError = null;
+        var lockedStarts = 0;
 
         for (var i = 0; i < models.Count; i++)
         {
@@ -145,6 +149,17 @@ public sealed partial class OpenCodeWorker(
 
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
+            // Several OpenCode processes starting together dispute its database, and the loser exits before calling the model.
+            if (!process.TimedOut && !process.Cancelled && !run.Stopped && run.Tokens is null && run.FinalMessage is null
+                && run.ErrorTail?.Contains("database is locked", StringComparison.OrdinalIgnoreCase) == true
+                && lockedStarts < MaxLockedStarts)
+            {
+                lockedStarts++;
+                await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(200, 600) * lockedStarts), clock, cancellationToken)
+                    .ConfigureAwait(false);
+                i--;
+                continue;
+            }
             var dailyLimit = free && run.DailyFreeLimit;
             if (dailyLimit)
                 usedUp++;
