@@ -181,7 +181,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
               {item.group && item.group !== items[i - 1]?.group && <div class="picker-group">{item.group}</div>}
               <div id={`picker-${i}`} role="option" aria-selected={i === cur} class={`picker-item${i === cur ? ' sel' : ''}`}
                 title={item.path} onMouseMove={() => setIndex(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => activate(item)}>
-                <Icon name="folder" size={14} />
+                <Icon name={item.adopt ? 'folderPlus' : 'folder'} size={14} />
                 <span class="picker-name">{item.name}</span>
                 <span class="picker-path">{browsing ? '' : item.path}</span>
                 {item.isRepo && <span class="chip t-ok">git</span>}

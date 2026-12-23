@@ -41,7 +41,7 @@ function Table({ file }: { file: LoadedText }) {
         table.moreColumns && t('job.previewTab.firstColumns', { n: MAX_COLUMNS }),
         table.cutCells && t('job.previewTab.cutCells', { n: MAX_CELL.toLocaleString(locale()) }),
       ]} />
-      <div class="md file-text">
+      <div class="md md-table-wrap file-text">
         <table>
           <thead><tr>{table.header.map((cell, i) => <th key={i} scope="col">{cell}</th>)}</tr></thead>
           <tbody>{table.rows.map((row, r) => <tr key={r}>{row.map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>

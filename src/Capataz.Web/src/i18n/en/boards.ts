@@ -317,7 +317,7 @@ export default {
   'boards.drawer.knowledge.one': 'Knowledge ({n} item)',
   'boards.drawer.knowledge.other': 'Knowledge ({n} items)',
   'boards.drawer.noKnowledge': 'No knowledge items.',
-  'boards.drawer.itemChars': '{included} / {original} chars',
+  'boards.drawer.itemChars': '{included} / {original} characters',
   'boards.drawer.truncated': 'Truncated',
   'boards.drawer.overflow': 'Over limit',
   'boards.drawer.missing': 'Missing',

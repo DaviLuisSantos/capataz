@@ -248,12 +248,14 @@ export function Pane({ k }: { k: string }) {
     || !!ctxBudget?.instructionsTruncated
     || !!ctxBudget?.items.some((i) => i.truncated || i.overflow);
 
+  // The drawer adds and removes items: the count of the button follows them.
+  const ctxItems = paneWorkspaceId ? workspaceDetails.value[paneWorkspaceId]?.contextItems.length : undefined;
   useEffect(() => {
     if (!paneWorkspaceId) { setCtxBudget(null); return; }
     let alive = true;
     getWorkspaceContextBudget(paneWorkspaceId).then((b) => { if (alive) setCtxBudget(b); });
     return () => { alive = false; };
-  }, [paneWorkspaceId]);
+  }, [paneWorkspaceId, ctxItems]);
 
   const panelTab = panels.value[k]?.tab;
   const togglePanel = (tab: PanelTab) => (panelTab === tab ? closePanel(k) : openPanel(k, { tab }));

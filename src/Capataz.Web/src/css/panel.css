@@ -12,6 +12,7 @@
 /* The context content has its own frame outside the panel: drop it here. */
 .side-panel .ctx-drawer { position: static; width: auto !important; min-width: 0; max-width: none; overflow: visible; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .side-panel .ctx-head .icon-btn { display: none; }
+.side-panel .ctx-head { flex-wrap: wrap; }
 
 /* A narrow pane: the panel goes over the conversation. */
 @container pane (max-width: 640px) {
