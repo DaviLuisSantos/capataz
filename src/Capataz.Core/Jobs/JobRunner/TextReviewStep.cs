@@ -1,14 +1,16 @@
+using System.Text.RegularExpressions;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
 /// <summary>Has the text a job delivers read against the request, for the kinds with a text rubric.</summary>
-public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRegistry kinds, IStageRunner runner, IEventStore store,
+public sealed partial class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRegistry kinds, IStageRunner runner, IEventStore store,
     IWorkspaceStore workspaces, DataPaths paths, IOptions<CapatazOptions> options)
     : ReviewStep<TextStarted, TextFinished>(checks, kinds, store, options)
 {
@@ -147,7 +149,7 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
                 || await runner.ReadFileAsync(job.RepoPath, job.BaseCommit, path, ct).ConfigureAwait(false) is not { Length: <= MaxSourceChars } content
                 || content.Contains('\0'))
                 continue;
-            sources.Add(new ReviewedText($"{path} (as it was before the job)", content));
+            sources.Add(new ReviewedText($"{path} (as it was before the job)", SecretMask.Apply(content)!));
             folder.Remove(path);
         }
         if (folder.Count > 0)
@@ -155,14 +157,18 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
         return sources;
     }
 
-    /// <summary>The files the request names, by their path or by a name only one of them has.</summary>
+    /// <summary>
+    /// The files the request names, by their path or by a name only one of them has. A name with no extension and no folder is also a
+    /// common word, and one that looks like a password file is never sent: it is only named.
+    /// </summary>
     private static List<string> NamedIn(string prompt, IReadOnlyList<string> files)
     {
         var text = prompt.Replace('\\', '/');
         var single = files.GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() == 1 && Path.HasExtension(g.Key))
             .ToDictionary(g => g.First(), g => g.Key, StringComparer.Ordinal);
-        return [.. files.Where(f => Has(f) || (single.TryGetValue(f, out var name) && Has(name)))];
+        return [.. files.Where(f => !SecretName().IsMatch(f) && (f.Contains('/') || Path.HasExtension(f))
+            && (Has(f) || (single.TryGetValue(f, out var name) && Has(name))))];
 
         bool Has(string name)
         {
@@ -176,6 +182,10 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
 
         static bool IsWord(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
     }
+
+    [GeneratedRegex(@"secret|segredo|senha|passw(?:or)?d|credenc|credential|token|api[-_ ]?key|private[-_ ]?key|id_(?:rsa|dsa|ecdsa|ed25519)|\.env(?:\.|$)"
+        + @"|\.(?:pem|key|pfx|p12|kdbx?|jks|keystore|ppk)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SecretName();
 
     internal static List<string> Visible(IEnumerable<string> files) => [.. files.Where(f => !f.StartsWith('.') && !f.Contains("/."))];
 

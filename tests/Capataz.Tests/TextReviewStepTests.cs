@@ -56,17 +56,17 @@ public sealed class TextReviewStepTests : IDisposable
     [Fact]
     public async Task A_file_of_the_folder_the_request_names_is_shown_as_it_was_and_the_others_are_only_named()
     {
-        _commits.Folder = ["notas.txt", "dados/vendas.csv", "privado.txt", ".env"];
-        _commits.Files["notas.txt"] = "reuniao dia 12";
-        _prompt = "Resuma notas.txt e dados/vendas.csv, e ignore o .env";
+        _commits.Folder = ["notas.txt", "dados/vendas.csv", "privado.txt", ".env", "prod.env", "secrets.json", "senhas.txt", "Resuma"];
+        _commits.Files["notas.txt"] = "reuniao dia 12 API_KEY=abc123def";
+        _prompt = "Resuma notas.txt e dados/vendas.csv, e ignore o .env, prod.env, secrets.json e senhas.txt";
         _critic.Answers.Enqueue([]);
 
         await RunAsync();
 
         var request = Assert.Single(_critic.Requests);
         Assert.Equal(["notas.txt (as it was before the job)", "dados/vendas.csv (as it was before the job)"], request.Sources.Select(s => s.Name));
-        Assert.Equal("reuniao dia 12", request.Sources[0].Content);
-        Assert.Contains("the files of the folder: privado.txt", request.Unseen);
+        Assert.Equal("reuniao dia 12 API_KEY=***", request.Sources[0].Content);
+        Assert.Contains("the files of the folder: privado.txt, prod.env, secrets.json, senhas.txt, Resuma", request.Unseen);
     }
 
     [Fact]

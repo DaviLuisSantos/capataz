@@ -43,6 +43,6 @@ internal static class DocumentKind
         4. contrast: all text reads against its background.
         5. figures: figures and tables are readable at this size of page.
         6. content: the document covers what the request listed. Pages may have been left out of the sheet: do not fail what they could hold.
-        7. grounding: every contact, date, time, price, statistic, quote or source shown is in the request or follows from it. One that contradicts the request, or that is specific and nobody gave, is invented and fails. When something listed as not shown to you may hold it, that you did not find it proves nothing: it is a warning that asks to check it there. A blank left to be filled in or a draft marker fails. {DeclaredGaps.ReviewRule}
+        7. grounding: every contact, date, time, price, statistic, quote or source shown is in the request or follows from it. One that contradicts the request, or that is specific and nobody gave, is invented and fails. An invented rule, condition or policy (a deadline, a fee, a requirement, a right) is an invented fact too. When something listed as not shown to you may hold it, that you did not find it proves nothing: it is a warning that asks to check it there. Common knowledge needs no source, nor does content the request asks to be invented. A blank left to be filled in or a draft marker fails, except a blank the request wants, as in a form, a template or the line of a signature. {DeclaredGaps.ReviewRule}
         """;
 }
