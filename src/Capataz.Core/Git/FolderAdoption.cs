@@ -39,7 +39,7 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>Why <paramref name="folder"/> cannot be adopted; null when it can. Only reads.</summary>
-    public static string? Refusal(string folder, PlainFolderOptions options)
+    public static string? Refusal(string folder, PlainFolderOptions options, CancellationToken ct = default)
     {
         var full = Normalize(folder);
         if (!Directory.Exists(full))
@@ -60,7 +60,7 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
         if (standard.Any(p => PathComparer.Equals(full, Normalize(p))))
             return $"'{full}' is a standard folder of the user's profile.";
 
-        return TrackableFiles(full).Take(options.MaxFiles + 1).Count() > options.MaxFiles
+        return TrackableFiles(full, ct).Take(options.MaxFiles + 1).Count() > options.MaxFiles
             ? $"'{full}' has more than {options.MaxFiles} files (PlainFolders:MaxFiles)."
             : null;
     }
@@ -204,13 +204,14 @@ public sealed class FolderAdoption(GitClient git, WorktreeManager worktrees, Dat
     }
 
     /// <summary>The files of the folder outside the fixed folders; links to directories are not followed.</summary>
-    private static IEnumerable<FileInfo> TrackableFiles(string root)
+    private static IEnumerable<FileInfo> TrackableFiles(string root, CancellationToken ct = default)
     {
         var all = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
         var pending = new Stack<DirectoryInfo>();
         pending.Push(new DirectoryInfo(root));
         while (pending.TryPop(out var directory))
         {
+            ct.ThrowIfCancellationRequested();
             foreach (var entry in directory.EnumerateFileSystemInfos("*", all))
             {
                 if (PathComparer.Equals(entry.Name, ".git"))

@@ -1,4 +1,5 @@
 import { fixOemDeep } from './fixOem';
+import { serverText } from './serverText';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public body: string = '') {
@@ -13,7 +14,7 @@ function messageOf(status: number, text: string): string {
     if (j.detail) return String(j.detail);
     if (j.errors) {
       return Object.entries(j.errors as Record<string, string[] | string>)
-        .map(([k, v]) => `${k ? k + ': ' : ''}${[].concat(v as never).join(', ')}`).join('; ');
+        .map(([k, v]) => `${k ? k + ': ' : ''}${[].concat(v as never).map((m) => serverText(String(m)).text).join(', ')}`).join('; ');
     }
     if (j.title) return String(j.title);
   } catch {

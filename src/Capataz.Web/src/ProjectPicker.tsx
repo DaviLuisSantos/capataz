@@ -3,11 +3,11 @@ import { ApiError, getJson } from './api';
 import { baseName } from './fmt';
 import { t } from './i18n';
 import { serverLine } from './serverText';
-import { acceptFolder, addFolder, folderAccepted, folders, picker, pickFolder } from './store';
+import { acceptFolder, addFolder, folderAccepted, folders, picker, pickFolder, refreshProject } from './store';
 import type { FolderEntry, FolderListing, ProjectInfo } from './types';
 import { Icon } from './ui';
 
-interface Item extends FolderEntry { group?: string; up?: boolean }
+interface Item extends FolderEntry { group?: string; up?: boolean; adopt?: boolean }
 
 /** Text that starts like a path browses folders; anything else searches the known repositories. */
 const isPath = (q: string) => /^([a-z]:|[\\/~])/i.test(q);
@@ -65,13 +65,20 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   }, [browsing, dir]);
 
   const current = browsing && listing?.dir === dir ? listing : null;
+  const repository = current?.data?.isRepo ? current.data.path ?? '' : '';
+  useEffect(() => { if (repository) refreshProject(repository).catch(() => { /* keeps what was known */ }); }, [repository]);
   const unversioned = current?.data && !current.data.isRepo ? current.data.path ?? '' : '';
 
   useEffect(() => {
     if (!unversioned) return;
     let stale = false;
-    getJson<ProjectInfo>('/ui/project?path=' + encodeURIComponent(unversioned))
-      .then((info) => { if (!stale) setBrowsed({ dir: unversioned, info }); })
+    refreshProject(unversioned)
+      .then((info) => {
+        if (stale) return;
+        setBrowsed({ dir: unversioned, info });
+        // The row of the action goes first: a selection the user already moved stays on its folder.
+        if (!info.isRepo && !info.refusal) setIndex((i) => (i > 0 ? i + 1 : 0));
+      })
       .catch(() => { /* no offer */ });
     return () => { stale = true; };
   }, [unversioned]);
@@ -95,6 +102,7 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
     items = data.entries.filter((e) => e.name.toLowerCase().includes(f))
       .sort((a, b) => Number(b.name.toLowerCase().startsWith(f)) - Number(a.name.toLowerCase().startsWith(f)));
     if (!f && data.path && data.isRepo) items.unshift({ name: t('shell.picker.use', { name: baseName(data.path) }), path: data.path, isRepo: true });
+    if (here && !here.refusal) items.unshift({ name: t('shell.shared.useAnyway'), path: here.path, isRepo: false, adopt: true });
     if (!f && data.parent != null) items.push({ name: '..', path: data.parent!, isRepo: false, up: true });
   }
   const cur = Math.min(index, Math.max(0, items.length - 1));
@@ -104,7 +112,12 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   const type = (q: string) => { setQuery(q); setIndex(0); setError(''); setPlain(null); };
   const enter = (item: Item) => { type(item.path ? withSeparator(item.path) : '~'); input.current?.focus(); };
 
-  const use = (path: string) => { close(); onPick(path); };
+  const use = (path: string) => {
+    // Closed (Escape) while the server was answering: nothing was picked.
+    if (picker.value?.onPick !== onPick) return;
+    close();
+    onPick(path);
+  };
   const take = (info: ProjectInfo) => {
     if (info.isRepo || (!info.refusal && folderAccepted(info.path))) { use(info.path); return; }
     setError(info.refusal ? '' : t('shell.shared.notRepo'));
@@ -119,7 +132,10 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
   };
 
   /** A repository is chosen; any other folder is opened. The "Usar" row is the one for the folder itself. */
-  const activate = (item: Item) => (item.isRepo && !item.up ? choose(item.path) : enter(item));
+  const activate = (item: Item) => {
+    if (item.adopt) acceptFolder(item.path);
+    return item.adopt || (item.isRepo && !item.up) ? choose(item.path) : enter(item);
+  };
 
   const native = async () => {
     setError('');
@@ -176,14 +192,14 @@ function PickerModal({ onPick }: { onPick: (path: string) => void }) {
           ))}
         </div>
         {error && <p class="field-err" role="alert">{error}</p>}
-        {offered && (offered.refusal
-          ? <p class="field-err" role="alert">{serverLine(offered.refusal)}</p>
-          : (
-            <div>
-              <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(offered.path); choose(offered.path); }}>{t('shell.shared.useAnyway')}</button>
-              <p class="muted">{t('shell.shared.historyOutside')}</p>
-            </div>
-          ))}
+        {offered?.refusal && <p class="field-err" role="alert">{serverLine(offered.refusal)}</p>}
+        {offered && !offered.refusal && (
+          <div>
+            {/* While browsing the folder, the action is the first row of the list. */}
+            {plain && <button type="button" class="btn btn-sm" onClick={() => { acceptFolder(plain.path); choose(plain.path); }}>{t('shell.shared.useAnyway')}</button>}
+            <p class="muted">{t('shell.shared.historyOutside')}</p>
+          </div>
+        )}
         <div class="picker-foot">
           <span>{browsing ? t('shell.picker.footBrowsing') : t('shell.picker.foot')}</span>
           <button type="button" class="btn btn-sm" onClick={native}>{t('shell.picker.systemDialog')}</button>

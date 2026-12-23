@@ -849,6 +849,13 @@ export async function ensureProject(path: string): Promise<ProjectInfo | null> {
   } catch { return null; }
 }
 
+/** Asks the server again: what is cached about a folder (not a repository, refused) may no longer hold. */
+export async function refreshProject(path: string): Promise<ProjectInfo> {
+  const info = await getJson<ProjectInfo>('/ui/project?path=' + encodeURIComponent(path));
+  projectInfos.value = { ...projectInfos.value, [norm(path)]: info };
+  return info;
+}
+
 export const projectInfo = (path: string | null | undefined) => (path ? projectInfos.value[norm(path)] ?? null : null);
 
 /** Whether the folder's branch is behind its upstream. Only a hint: any failure means no warning. */

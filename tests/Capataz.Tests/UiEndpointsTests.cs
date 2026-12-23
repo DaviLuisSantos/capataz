@@ -263,12 +263,18 @@ public class UiEndpointsTests : IClassFixture<UiEndpointsTests.Host>
     public async Task A_folder_without_git_that_cannot_be_adopted_says_why()
     {
         using var dir = new TempDir("capataz-plain");
+        using var enabled = _root.WithWebHostBuilder(b => b.UseSetting("Capataz:PlainFolders:Enabled", "true"));
+        using var client = enabled.CreateClient();
 
-        var drive = await _client.GetFromJsonAsync<ProjectInfo>($"/ui/project?path={Uri.EscapeDataString(Path.GetPathRoot(dir.Path)!)}", CapatazJson.Options);
-        var plain = await _client.GetFromJsonAsync<ProjectInfo>($"/ui/project?path={Uri.EscapeDataString(dir.Path)}", CapatazJson.Options);
+        Task<ProjectInfo?> Inspect(HttpClient http, string path) =>
+            http.GetFromJsonAsync<ProjectInfo>($"/ui/project?path={Uri.EscapeDataString(path)}", CapatazJson.Options);
+        var drive = await Inspect(client, Path.GetPathRoot(dir.Path)!);
+        var plain = await Inspect(client, dir.Path);
+        var disabled = await Inspect(_client, dir.Path);
 
         Assert.Contains("is the root of a drive", drive!.Refusal);
         Assert.Null(plain!.Refusal);
+        Assert.Contains("PlainFolders:Enabled is off", disabled!.Refusal);
     }
 
     // ---- remote ----

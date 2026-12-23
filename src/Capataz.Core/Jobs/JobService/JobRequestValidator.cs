@@ -238,7 +238,7 @@ internal sealed class JobRequestValidator(
             else if (!settings.PlainFolders.Enabled || request.AdoptFolder != true)
                 Error("repoPath", $"'{repoPath}' is not a git repository. To work on a folder without git, send "
                     + "adoptFolder: true with PlainFolders:Enabled on.");
-            else if (FolderAdoption.Refusal(repoPath, settings.PlainFolders) is { } refusal)
+            else if (FolderAdoption.Refusal(repoPath, settings.PlainFolders, ct) is { } refusal)
                 Error("repoPath", refusal);
             else
             {

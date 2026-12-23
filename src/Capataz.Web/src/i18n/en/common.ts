@@ -98,6 +98,9 @@ export default {
   'common.serverText.subtaskFailed': 'Subtask {id} failed: {reason}',
 
   'common.serverText.folder.driveRoot': "'{folder}' is the root of a drive: choose a folder inside it.",
+  'common.serverText.folder.missing': "'{folder}' does not exist.",
+  'common.serverText.folder.disabled': "'{folder}' is not a git repository. To use the folder, turn on “Accept folders without git” in Settings (group “Folders without git”).",
+  'common.serverText.folder.notRepo': "'{folder}' is not a git repository. Turn on “Accept folders without git” in Settings and choose “Use this folder anyway”.",
   'common.serverText.folder.profile': "'{folder}' is your user folder: choose a folder inside it.",
   'common.serverText.folder.standard': "'{folder}' is a standard folder of your user: choose a folder inside it.",
   'common.serverText.folder.tooManyFiles': "'{folder}' has more than {max} files (PlainFolders:MaxFiles).",

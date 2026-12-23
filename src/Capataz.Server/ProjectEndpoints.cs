@@ -80,7 +80,7 @@ public static class ProjectEndpoints
         var info = await InspectAsync(store, raw, ct);
         if (info.IsRepo)
             await store.RememberFolderAsync(info.Path);
-        return Results.Ok(WithRefusal(info, options.Value));
+        return Results.Ok(WithRefusal(info, options.Value, ct));
     }
 
     private static async Task<IResult> GetProjectAsync(
@@ -88,7 +88,7 @@ public static class ProjectEndpoints
     {
         if (string.IsNullOrWhiteSpace(path))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["path"] = ["A pasta é obrigatória."] });
-        return Results.Ok(WithRefusal(await InspectAsync(store, path, ct), options.Value));
+        return Results.Ok(WithRefusal(await InspectAsync(store, path, ct), options.Value, ct));
     }
 
     private static async Task<IResult> PutProjectAsync(SaveProjectRequest? request, ProjectStore store, CancellationToken ct)
@@ -174,10 +174,22 @@ public static class ProjectEndpoints
     }
 
     /// <summary>The same check a job on the folder goes through, so the UI does not offer what would be refused.</summary>
-    private static ProjectInfo WithRefusal(ProjectInfo info, CapatazOptions options) =>
-        info.IsRepo || !Directory.Exists(info.Path)
-            ? info
-            : info with { Refusal = FolderAdoption.Refusal(info.Path, options.PlainFolders) };
+    private static ProjectInfo WithRefusal(ProjectInfo info, CapatazOptions options, CancellationToken ct)
+    {
+        if (info.IsRepo || !Directory.Exists(info.Path))
+            return info;
+        if (!options.PlainFolders.Enabled)
+            return info with { Refusal = $"'{info.Path}' is not a git repository and PlainFolders:Enabled is off." };
+        try
+        {
+            return info with { Refusal = FolderAdoption.Refusal(info.Path, options.PlainFolders, ct) };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Only a hint for the UI: the job still goes through the check.
+            return info;
+        }
+    }
 
     private static Task<ProjectInfo> InspectAsync(ProjectStore store, string raw, CancellationToken ct)
     {

@@ -74,6 +74,11 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
   [/^'(?<folder>.*)' is the user's profile folder\.$/, 'common.serverText.folder.profile'],
   [/^'(?<folder>.*)' is a standard folder of the user's profile\.$/, 'common.serverText.folder.standard'],
   [/^'(?<folder>.*)' has more than (?<max>\d+) files \(PlainFolders:MaxFiles\)\.$/, 'common.serverText.folder.tooManyFiles'],
+  [/^'(?<folder>.*)' does not exist\.$/, 'common.serverText.folder.missing'],
+  [/^'(?<folder>.*)' is not a git repository and PlainFolders:Enabled is off\.$/, 'common.serverText.folder.disabled'],
+  // JobRequestValidator: a request on a folder without git that did not accept it, or with the setting off.
+  [/^'(?<folder>.*)' is not a git repository\. To work on a folder without git, send adoptFolder: true with PlainFolders:Enabled on\.$/,
+    'common.serverText.folder.notRepo'],
   // ConfigSchema.
   [/^Valor inválido; opções: (?<options>.*)\.$/s, 'common.serverText.config.invalidChoice'],
 ];

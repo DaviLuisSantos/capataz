@@ -19,6 +19,12 @@ describe('serverText', () => {
       .toBe("'C:\\data' tem mais de 20000 arquivos (PlainFolders:MaxFiles).");
   });
 
+  it('says which setting turns folders without git on', () => {
+    expect(serverText("'C:\\data' is not a git repository and PlainFolders:Enabled is off.").text).toContain('Aceitar pastas sem git');
+    expect(serverText("'C:\\data' is not a git repository. To work on a folder without git, send adoptFolder: true with PlainFolders:Enabled on.").text)
+      .toContain('Aceitar pastas sem git');
+  });
+
   it('translates failure reasons and drops an empty completed list', () => {
     expect(serverText('subtask s2 failed: needs_human; completed: []'))
       .toEqual({ text: 'A subtarefa s2 falhou: precisa de uma decisão sua', next: decide });
