@@ -18,10 +18,10 @@ que viaja.
 | 6 | comandos e MCP por tipo de entrega; anexos binários nos jobs, no chat e no crítico | `5760853`, `17baa16` |
 | 7 | tipo `document` (Typst e Marp), `capataz new`, `docs/kinds.md`, skill | `5760853`, `d0e3dfa` |
 | 7 | correções da revisão final e do primeiro job real | `1c5014e` |
-| 7 | correções das rodadas de jobs reais | `3436eed`, `6d5d187`, `3f8cd49`, `f0ca794`, `39845dd` |
+| 7 | correções das rodadas de jobs reais | `3436eed`, `6d5d187`, `3f8cd49`, `f0ca794`, `39845dd`, `77b6b81` |
 | 7 | medição final (T25), parcial: sem linha de base e com um caso só | `docs/M-motion/relatorio.md` |
 
-Última verificação (22/12/2026, em `39845dd`): build sem erros, `dotnet test tests/Capataz.Tests` 3424 passaram / 12 pulados,
+Última verificação (22/12/2026, em `77b6b81`): build sem erros, `dotnet test tests/Capataz.Tests` 3424 passaram / 12 pulados,
 `npm test` 616. Os jobs reais estão em `docs/M-motion/relatorio.md`.
 
 ## Decisões da execução (fases 6 e 7)
@@ -38,8 +38,9 @@ que viaja.
 ## Pendências conhecidas
 
 Fases 6 e 7:
-- **HyperFrames dividido em cenas falhou nas 4 tentativas reais.** Na última só restavam avisos, que o `--strict` do estágio
-  `geometry` transforma em falha. Decidir o `--strict` e provar um vídeo de ponta a ponta; detalhes no relatório;
+- HyperFrames dividido em cenas completou só na quinta tentativa real, sem o `--strict` (`77b6b81`): uma execução, taxa de acerto
+  desconhecida;
+- o crítico não olha de novo depois do reparo que ele pediu: conserto pela metade passa como `unverified`;
 - reparo de achado pode piorar o projeto, e o documento pode trazer dados inventados (relatório, itens 3 e 4);
 - casos narrado e de dados não rodaram, e a linha de base da T0 nunca existiu;
 - os comandos do Typst nunca rodaram: ele não está instalado nesta máquina (`winget install Typst.Typst`);
