@@ -155,7 +155,7 @@ public sealed class QuotaFloorTests : IAsyncLifetime
     public async Task A_planned_job_gets_only_workers_with_quota()
     {
         _signals.Value = Quotas(Used("codex", 95));
-        _factory.Lead.Enqueue(new Plan([new Subtask("a", "A", "Do a", ["free1.txt"], [], "done", "fake-a")]));
+        _factory.Lead.Enqueue(new Plan([new Subtask("a", "Write a file", "Do a", ["free1.txt"], [], "done", "fake-a")]));
         var client = Start();
 
         var job = await RunAsync(client, new { repoPath = _repo.Path, prompt = "Add the thing", skipPlan = false });

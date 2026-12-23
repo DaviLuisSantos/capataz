@@ -221,7 +221,7 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         Assert.False(first.ContextCut);
 
         _router.Handler = _ => Route("claude");
-        _factory.Lead.Enqueue(new Plan([new Subtask("A", "A", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
+        _factory.Lead.Enqueue(new Plan([new Subtask("A", "Write a file", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
         var failed = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });
         var escalated = await client.WaitForJobTerminalAsync(failed.EscalatedTo!);
 

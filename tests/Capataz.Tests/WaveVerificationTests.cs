@@ -12,9 +12,9 @@ public class WaveVerificationTests
     // Wave 1: A and B (verifyAlone=false) run in parallel; wave 2: C needs both.
     private static Plan WavePlan() => new(
     [
-        new Subtask("A", "A", "Do A", ["a.txt"], [], "a.txt exists", "fake-a", VerifyAlone: false),
-        new Subtask("B", "B", "Do B", ["b.txt"], [], "b.txt exists", "fake-b", VerifyAlone: false),
-        new Subtask("C", "C", "Do C", ["c.txt"], ["A", "B"], "c.txt exists", "fake-c"),
+        new Subtask("A", "Write a.txt", "Do A", ["a.txt"], [], "a.txt exists", "fake-a", VerifyAlone: false),
+        new Subtask("B", "Write b.txt", "Do B", ["b.txt"], [], "b.txt exists", "fake-b", VerifyAlone: false),
+        new Subtask("C", "Write c.txt", "Do C", ["c.txt"], ["A", "B"], "c.txt exists", "fake-c"),
     ], "Two waves");
 
     private const string Passing = "exit 0";
