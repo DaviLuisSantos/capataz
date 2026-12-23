@@ -6,13 +6,13 @@ namespace Capataz.Core.Jobs;
 /// How far a commit got in the stages: more stages cleared, then fewer blocking findings, then fewer warnings. The greater, the better.
 /// </summary>
 /// <param name="PassedStages">Stages that did not stop the run (one that is not blocking never does).</param>
-/// <param name="BlockingCount">Blocking findings of the stage that stopped the run.</param>
+/// <param name="BlockingCount">Blocking findings of the stage that stopped the run; the most there can be when it left no readable finding.</param>
 /// <param name="WarningCount">Warnings of every stage.</param>
 public readonly record struct CheckScore(int PassedStages, int BlockingCount, int WarningCount) : IComparable<CheckScore>
 {
     public static CheckScore Of(CheckRun run) => new(
         run.Stages.Count - (run.Passed ? 0 : 1),
-        Blocking(run).Count(),
+        Unreadable(run) ? int.MaxValue : Blocking(run).Count(),
         run.Stages.Sum(s => s.Findings.Count(f => f.Severity == "warning")));
 
     public int CompareTo(CheckScore other)
@@ -28,7 +28,7 @@ public readonly record struct CheckScore(int PassedStages, int BlockingCount, in
     internal static string Regression(CheckRun best, CheckRun discarded)
     {
         var known = Blocking(best).CountBy(f => f.Rule).ToDictionary(StringComparer.Ordinal);
-        var introduced = Blocking(discarded).CountBy(f => f.Rule)
+        var introduced = (Unreadable(discarded) ? [] : Blocking(discarded)).CountBy(f => f.Rule)
             .Select(r => (Rule: r.Key, Count: r.Value - known.GetValueOrDefault(r.Key)))
             .Where(r => r.Count > 0)
             .ToList();
@@ -36,11 +36,17 @@ public readonly record struct CheckScore(int PassedStages, int BlockingCount, in
 
         var what = introduced.Count > 0
             ? $"introduced {introduced.Sum(r => r.Count)} new blocking finding(s) ({string.Join(", ", introduced.Select(r => r.Rule))}) in the {stage} stage"
+            : Unreadable(discarded) && !Unreadable(best)
+                ? $"the {stage} stage failed without a readable report"
             : stage is not null && Of(discarded).PassedStages < Of(best).PassedStages
                 ? $"the {stage} stage no longer passed"
                 : "left more warnings than before";
         return $"Previous repair attempt regressed: {what} and was discarded. Its changes are not in this working copy.";
     }
+
+    /// <summary>A stage that broke or ran out of time says nothing of the commit: having no finding is not having no problem.</summary>
+    private static bool Unreadable(CheckRun run) =>
+        !run.Passed && !run.Stages[^1].Findings.Any(f => f.Severity is "blocking" or "warning" && f.Rule != CheckFindings.UnreadableRule);
 
     private static IEnumerable<CheckFinding> Blocking(CheckRun run) =>
         run.Passed ? [] : run.Stages[^1].Findings.Where(f => f.Severity == "blocking");

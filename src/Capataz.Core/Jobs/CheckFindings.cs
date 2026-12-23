@@ -9,6 +9,9 @@ public static class CheckFindings
 {
     private const int TailLines = 20;
 
+    /// <summary>The rule of the finding that stands for an output with no report in it.</summary>
+    internal const string UnreadableRule = "output";
+
     public static IReadOnlyList<CheckFinding> Parse(string stdout)
     {
         if (string.IsNullOrWhiteSpace(stdout))
@@ -29,7 +32,7 @@ public static class CheckFindings
             json |= TryRead(line, findings);
         }
 
-        return json ? findings : [new CheckFinding("blocking", "output", string.Join('\n', lines.TakeLast(TailLines)))];
+        return json ? findings : [new CheckFinding("blocking", UnreadableRule, string.Join('\n', lines.TakeLast(TailLines)))];
     }
 
     public static IReadOnlyList<string> Format(IEnumerable<CheckFinding> findings) => findings.Select(Format).ToList();

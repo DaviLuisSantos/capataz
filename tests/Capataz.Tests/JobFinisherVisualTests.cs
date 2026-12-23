@@ -94,8 +94,8 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         // The visual repair breaks a stage; the repair of the stage breaks the tests; that one cannot be repaired.
         _repair.Handler = request => request.Kind switch
         {
-            RepairKind.VisualFeedback => FakeRepairEngine.Success(CommitOn(request.Branch, "bad-stage.txt")),
-            RepairKind.CheckFindings => FakeRepairEngine.Success(CommitOn(request.Branch, "bad-test.txt", remove: "bad-stage.txt")),
+            RepairKind.VisualFeedback => FakeRepairEngine.Success(CommitOn(request, "bad-stage.txt")),
+            RepairKind.CheckFindings => FakeRepairEngine.Success(CommitOn(request, "bad-test.txt", remove: "bad-stage.txt")),
             _ => FakeRepairEngine.Failure(),
         };
         var stages = new PassingStages
@@ -108,25 +108,36 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         var events = await RunJobAsync("motion", $"git diff --quiet {_repo.InitialCommit} HEAD -- bad-test.txt", stages: stages);
 
         Assert.Equal([RepairKind.VisualFeedback, RepairKind.CheckFindings, RepairKind.IntegrationTest], _repair.Calls.Select(c => c.Kind));
-        Assert.Equal([true, false],
+        Assert.Equal([true, false, true],
             events.Where(e => e.Type == JobEventTypes.JobVerifyFinished).Select(e => e.GetPayload<JobVerifyFinished>().Passed));
         var accepted = events.First(e => e.Type == JobEventTypes.IntegrationMerged).GetPayload<IntegrationMerged>().Commit;
         var completed = Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
         Assert.Equal(accepted, completed.IntegrationCommit);
         Assert.Equal(accepted, await _worktrees.ResolveCommitAsync(_repo.Path, "refs/heads/" + completed.IntegrationBranch));
-        Assert.True(JobProjection.Fold(events, DateTimeOffset.UtcNow).Unverified);
+        // Whoever takes the newest of each sees the accepted commit, not the discarded ones.
+        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        Assert.True(state.Unverified);
+        var stage = Assert.Single(state.Checks);
+        Assert.True(stage.Passed);
+        Assert.Equal(["stills", "visual"], state.Artifacts.Select(a => a.Stage));
+        Assert.Equal(stage.Artifacts!, state.Artifacts.Where(a => a.Stage == "stills").Select(a => a.Id));
+        Assert.Equal(accepted, events.Last(e => e.Type == JobEventTypes.JobVerifyStarted).GetPayload<JobVerifyStarted>().Commit);
+        Assert.True(events.Last(e => e.Type == JobEventTypes.JobVerifyFinished).GetPayload<JobVerifyFinished>().Reused);
+        Assert.Equal(new RepairUndone(accepted, 2), Assert.Single(events, e => e.Type == JobEventTypes.RepairUndone).GetPayload<RepairUndone>());
     }
 
     /// <summary>What a repair leaves: a commit on the branch, and no worktree.</summary>
-    private string CommitOn(string branch, string file, string? remove = null) => Task.Run(async () =>
+    private string CommitOn(RepairRequest request, string file, string? remove = null) => Task.Run(async () =>
     {
         var path = Path.Combine(_data.Path, "repair-" + file);
-        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, path, branch);
+        await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, path, request.Branch);
         await File.WriteAllTextAsync(Path.Combine(path, file), "x\n");
         if (remove is not null)
             File.Delete(Path.Combine(path, remove));
         var commit = await _worktrees.CommitAllAsync(path, "repair");
         await _worktrees.RemoveWorktreeAsync(_repo.Path, path);
+        await _store.AppendAsync(request.JobId, JobEventTypes.RepairFinished,
+            new RepairFinished("integration", 1, 1, true, "fake", null, null, 1, null), new EventScope(request.JobId, null));
         return commit!.Commit;
     }).GetAwaiter().GetResult();
 

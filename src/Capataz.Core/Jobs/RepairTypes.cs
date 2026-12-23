@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Capataz.Core.Events;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -11,6 +12,8 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// <paramref name="Model"/> and <paramref name="Effort"/> are the settings the repaired worker ran with (the policy's planned
 /// model and effort of the first attempt); <paramref name="AllowedWorkers"/> and <paramref name="ForceClaude"/> are the job's own
 /// budget context, so the engine does not have to infer them from the job's events (null = read from the job's created event).
+/// <paramref name="FailedCheck"/> is what the stage said of the branch's tip, for a stage that reports findings: the verify command
+/// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
 /// </summary>
 public sealed record RepairRequest(
     string JobId,
@@ -29,10 +32,12 @@ public sealed record RepairRequest(
     string? Effort = null,
     IReadOnlyList<string>? AllowedWorkers = null,
     bool? ForceClaude = null,
-    string? BaseCommit = null);
+    string? BaseCommit = null,
+    CheckFinished? FailedCheck = null);
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
+/// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
 /// <param name="OriginalsChanged">A file of the user's folder changed during the repair (<see cref="Git.LinkedOriginals"/>); the cause names it.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
@@ -45,7 +50,8 @@ public sealed record RepairOutcome(
     decimal EscalationCostUsd,
     string? Reason,
     string? Cause = null,
-    bool OriginalsChanged = false);
+    bool OriginalsChanged = false,
+    string? BestCommit = null);
 
 public interface IRepairEngine
 {

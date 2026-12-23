@@ -76,6 +76,8 @@ public sealed class EventRenderer(TextWriter output)
                     : Event("testGuardRestored", ("files", string.Join(", ", Strings(p, "restored"))));
             case EventTypes.ContractGuarded:
                 return Event("contractGuardRestored", ("files", string.Join(", ", Strings(p, "restored"))));
+            case JobEventTypes.RepairUndone:
+                return Event("repairUndone", ("commit", Short(Str(p, "commit"))));
             case JobEventTypes.ContractPrepared:
                 return Event("contractPrepared", ("scenes", Int(p, "scenes")), ("duration", Duration(SecondsAsMs(p, "durationSeconds"))),
                     ("commit", Short(Str(p, "commit"))));

@@ -10,6 +10,7 @@
   "cli-events.event.timedOut": ", tempo esgotado",
   "cli-events.event.testGuard": "guarda de testes: {findings}",
   "cli-events.event.testGuardRestored": "guarda de testes: restaurou {files}",
+  "cli-events.event.repairUndone": "reparo desfeito: a branch voltou para {commit}",
   "cli-events.event.contractGuardRestored": "guarda do contrato: restaurou {files}",
   "cli-events.event.contractPrepared": "contrato preparado: {scenes} cena(s), {duration} ({commit})",
   "cli-events.event.folderAdopted": "pasta adotada: {root} ({commit}), {large} arquivo(s) grande(s) fora do histórico",

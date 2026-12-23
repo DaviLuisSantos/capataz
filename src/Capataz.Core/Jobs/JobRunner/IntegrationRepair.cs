@@ -32,15 +32,15 @@ internal sealed class IntegrationRepair(IRepairEngine repairEngine, WorktreeMana
     /// Takes the commits of a repair off the branch (see <see cref="BranchRepairs"/>). The branch is checked out nowhere: the repair
     /// engine removes its worktree.
     /// </summary>
-    internal async Task<bool> RollBackAsync(string repo, string branch, string commit, string? discarded, CancellationToken ct)
+    internal async Task<bool> RollBackAsync(string repo, string branch, string commit, string? discarded)
     {
-        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", ct).ConfigureAwait(false);
+        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", CancellationToken.None).ConfigureAwait(false);
         if (string.Equals(tip, commit, StringComparison.OrdinalIgnoreCase))
             return true;
         var ours = tip is not null && (discarded is not null
             ? string.Equals(tip, discarded, StringComparison.OrdinalIgnoreCase)
-            : await worktrees.IsAncestorAsync(repo, commit, tip, ct).ConfigureAwait(false));
-        if (ours && await worktrees.TryMoveBranchAsync(repo, branch, commit, tip!, ct).ConfigureAwait(false))
+            : await worktrees.IsAncestorAsync(repo, commit, tip, CancellationToken.None).ConfigureAwait(false));
+        if (ours && await worktrees.TryMoveBranchAsync(repo, branch, commit, tip!, CancellationToken.None).ConfigureAwait(false))
             return true;
         logger.LogWarning("The branch {Branch} is at {Tip}: it was not moved back to {Commit}.", branch, tip, commit);
         return false;

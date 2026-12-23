@@ -1,6 +1,8 @@
 using Capataz.Core;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
+using Capataz.Core.Persistence;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
@@ -16,6 +18,7 @@ public class CheckStepTests : IDisposable
 
     private readonly TempDir _data = new("capataz-check-step");
     private readonly List<RepairedCommit> _tested = [];
+    private string? _undoing;
     private readonly List<(string To, string? Discarded)> _rolledBack = [];
 
     public void Dispose() => _data.Dispose();
@@ -26,7 +29,7 @@ public class CheckStepTests : IDisposable
         Func<string, StageRun> answer, RepairOutcome? repaired = null, Func<RepairedCommit, VerificationResult>? test = null)
     {
         var runner = new FakeRunner((commit, _) => answer(commit));
-        var (pipeline, _) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(Geometry), runner);
         var requests = new List<RepairRequest>();
         var step = new CheckStep(pipeline, new BranchRepairs(
             (request, _) =>
@@ -39,11 +42,12 @@ public class CheckStepTests : IDisposable
                 _tested.Add(commit);
                 return Task.FromResult(test?.Invoke(commit));
             },
-            (_, _, to, discarded, _) =>
+            (_, _, after, _) => Task.FromResult<IReadOnlyList<string>>(after == _undoing ? ["src/a.ts"] : []),
+            (_, _, to, discarded) =>
             {
                 _rolledBack.Add((to, discarded));
                 return Task.FromResult(true);
-            }), Options.Create(new CapatazOptions()));
+            }), new RepairUndo(store, Build.ArtifactStore(new DataPaths(_data.Path), store), (_, _, _, result) => Task.FromResult(result)), Options.Create(new CapatazOptions()));
         var delivery = new JobDelivery("job", Job(_data.Path, "motion") with { TestCommand = "npm test" }, ["s1"], "prompt", "worker");
 
         var result = await step.RunAsync(delivery, "branch", "c1", CancellationToken.None);
@@ -81,6 +85,7 @@ public class CheckStepTests : IDisposable
 
         Assert.Equal("checks failed and could not be repaired", result.FailureDetail);
         Assert.Equal("original file changed during the run: big.bin", result.Cause);
+        Assert.Equal([("c1", null)], _rolledBack);
     }
 
     [Fact]
@@ -113,6 +118,31 @@ public class CheckStepTests : IDisposable
         Assert.Equal(["1 failed"], requests[1].FailureOutputTail);
         // The engine ran the stage's command on the first repair, and the test command itself on the second.
         Assert.Equal([("fix1", false), ("fix2", true)], _tested.Select(t => (t.Commit, t.Tested)));
+    }
+
+    [Fact]
+    public async Task A_repair_of_the_tests_that_undoes_the_workers_change_is_refused_and_rolled_back()
+    {
+        _undoing = "fix2";
+
+        var (result, _, _) = await RunAsync(commit => commit == "c1" ? Exit(1, Overlap) : Exit(0),
+            test: commit => new VerificationResult(commit.Commit != "fix1", 1, false, false, TimeSpan.Zero, ["1 failed"]));
+
+        Assert.Null(result.Commit);
+        Assert.Contains("src/a.ts", result.FailureDetail);
+        Assert.Equal([("fix1", "fix2")], _rolledBack);
+    }
+
+    [Fact]
+    public void A_stage_that_ran_out_of_time_with_nothing_to_say_is_worse_than_one_with_findings()
+    {
+        static CheckScore Score(params CheckFinding[] findings) =>
+            CheckScore.Of(new CheckRun(false, false, [new CheckFinished("geometry", false, 1, true, 0, findings, [])]));
+
+        var found = Score(new CheckFinding("blocking", "a", ""), new CheckFinding("blocking", "b", ""));
+
+        Assert.True(Score().CompareTo(found) < 0);
+        Assert.True(Score(new CheckFinding("blocking", "output", "Killed")).CompareTo(found) < 0);
     }
 
     [Fact]

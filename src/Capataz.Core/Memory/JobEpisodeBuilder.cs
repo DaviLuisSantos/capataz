@@ -99,6 +99,16 @@ public static partial class JobEpisodeBuilder
                     repairs.Add(line);
                     (repair.Succeeded ? fixes : failures).Add(line);
                     break;
+                case JobEventTypes.RepairUndone:
+                    for (var left = e.GetPayload<RepairUndone>().Repairs; left > 0; left--)
+                    {
+                        var last = fixes.FindLastIndex(f => f.StartsWith("integration: ", StringComparison.Ordinal));
+                        if (last < 0)
+                            break;
+                        failures.Add(Line($"{fixes[last]} - desfeito"));
+                        fixes.RemoveAt(last);
+                    }
+                    break;
             }
         }
 

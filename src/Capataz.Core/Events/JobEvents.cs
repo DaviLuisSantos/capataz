@@ -32,6 +32,8 @@ public static class JobEventTypes
     public const string JobVerifyFinished = "job.verify.finished";
     public const string RepairStarted = "repair.started";
     public const string RepairFinished = "repair.finished";
+    /// <summary>Repairs of the integration were taken off its branch: see <see cref="Events.RepairUndone"/>.</summary>
+    public const string RepairUndone = "repair.undone";
     public const string EscalationStarted = "escalation.started";
     public const string BudgetWarning = "budget.warning";
     public const string BudgetBlocked = "budget.blocked";
@@ -302,6 +304,12 @@ public sealed record RepairFinished(
     string? Reason,
     // How the attempt moved the subscription windows (Claude only, null when its stream had no rate_limit_event).
     QuotaDelta? Quota = null);
+
+/// <summary>
+/// The branch went back to <paramref name="Commit"/>, dropping the last <paramref name="Repairs"/> repairs of the integration that
+/// had succeeded and were not undone yet.
+/// </summary>
+public sealed record RepairUndone(string Commit, int Repairs);
 
 /// <summary><paramref name="Value"/>: the expected-value reckoning that skipped rung 1, when that is why.</summary>
 public sealed record EscalationStarted(string Target, int FromRung, int ToRung, string Worker, RepairValue? Value = null);

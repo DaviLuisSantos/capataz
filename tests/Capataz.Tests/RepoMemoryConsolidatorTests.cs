@@ -129,6 +129,27 @@ public class RepoMemoryConsolidatorTests
     }
 
     [Fact]
+    public async Task A_repair_taken_off_the_branch_proves_nothing()
+    {
+        using var dir = new TempDir();
+        var events = await EventsAsync(dir);
+        var (repo, commit) = await RepoAsync();
+        using var owned = repo;
+        await Created(events, "j1", repo.Path, commit);
+        await SubtaskCommitted(events, "j1", "s1", commit, "src/A.cs");
+        await Repair(events, "j1", "integration", "visual_feedback", succeeded: true);
+        await Append(events, "j1", JobEventTypes.RepairUndone, new RepairUndone(commit, 1));
+        await Verified(events, "j1");
+        await Critic(events, "j1", new CriticFinding("blocking", "src/B.cs", "falta validar nulo"));
+        await Completed(events, "j1");
+        var memory = new RecordingMemory();
+
+        await NewConsolidator(events, memory).ConsolidateAsync("j1", default);
+
+        Assert.Equal(MemoryStatuses.Candidate, Assert.Single(memory.Items).Status);
+    }
+
+    [Fact]
     public async Task Findings_without_proof_stay_candidates_and_the_refused_ones_say_why()
     {
         using var dir = new TempDir();

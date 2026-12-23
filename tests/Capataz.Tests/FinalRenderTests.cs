@@ -81,6 +81,24 @@ public class FinalRenderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repair_that_renders_worse_is_taken_off_the_branch_with_what_it_left()
+    {
+        var setup = await SetupAsync(RenderStage);
+        setup.Commands.Durations = new Queue<double>([1]);
+        setup.Runner.FailsAt = "c2";
+
+        var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", CancellationToken.None);
+
+        Assert.Null(result.Commit);
+        Assert.StartsWith("[duration]", Assert.Single(result.LastOutput));
+        Assert.Equal([("c1", "c2")], setup.RolledBack);
+        var events = await setup.EventsAsync();
+        var videos = events.Where(e => e.Type == JobEventTypes.ArtifactStored).Select(e => e.GetPayload<ArtifactStored>().Id).ToList();
+        Assert.Equal(videos[1], Assert.Single(events, e => e.Type == JobEventTypes.ArtifactPruned).GetPayload<ArtifactPruned>().Id);
+        Assert.Equal(["render", "media"], events.TakeLast(2).Select(e => e.GetPayload<CheckFinished>().Stage));
+    }
+
+    [Fact]
     public async Task A_cancelled_render_writes_nothing_more()
     {
         var setup = await SetupAsync(RenderStage);
@@ -111,6 +129,7 @@ public class FinalRenderTests : IDisposable
         var runner = new FakeStageRunner(_data.Path);
         var commands = new FakeCommands();
         var repairs = new List<RepairRequest>();
+        var rolledBack = new List<(string To, string? Discarded)>();
         var pipeline = new CheckPipeline(new NoKinds(), new OneStage(stage), runner,
             Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
         var render = new FinalRender(pipeline, new MediaProbe(commands, options), Build.ArtifactStore(paths, store, options), runner, store,
@@ -122,13 +141,18 @@ public class FinalRenderTests : IDisposable
                 },
                 (_, commit, _) => Task.FromResult<VerificationResult?>(
                     new VerificationResult(testsPass && !commit.Tested, 1, false, false, TimeSpan.Zero, ["1 failed"])),
-                (_, _, _, _, _) => Task.FromResult(true)), options);
+                (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                (_, _, to, discarded) =>
+                {
+                    rolledBack.Add((to, discarded));
+                    return Task.FromResult(true);
+                }), new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, result) => Task.FromResult(result)), options);
         var job = new JobCreated(_data.Path, "prompt", null, null, [], "HEAD", "base", false, Kind: "motion");
-        return new Setup(render, new JobDelivery("job", job, [], "prompt", "fake"), runner, commands, repairs, store);
+        return new Setup(render, new JobDelivery("job", job, [], "prompt", "fake"), runner, commands, repairs, rolledBack, store);
     }
 
     private sealed record Setup(FinalRender Render, JobDelivery Delivery, FakeStageRunner Runner, FakeCommands Commands,
-        List<RepairRequest> Repairs, IEventStore Store)
+        List<RepairRequest> Repairs, List<(string To, string? Discarded)> RolledBack, IEventStore Store)
     {
         public Task<IReadOnlyList<TaskEvent>> EventsAsync() => Store.ReadJobAsync("job", 0, CancellationToken.None);
     }
@@ -151,6 +175,8 @@ public class FinalRenderTests : IDisposable
     {
         public List<string> Commits { get; } = [];
 
+        public string? FailsAt { get; set; }
+
         public async Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
             Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
         {
@@ -160,7 +186,7 @@ public class FinalRenderTests : IDisposable
             await File.WriteAllBytesAsync(Path.Combine(worktree, "out", "video.mp4"), [0, 0, 0, 24, .. "ftypisom"u8.ToArray(), 0, 0, 0, 0], ct);
             if (afterRun is not null)
                 await afterRun(worktree, ct);
-            return new StageRun(true, 0, false, false, TimeSpan.Zero, "", []);
+            return new StageRun(commit != FailsAt, 0, false, false, TimeSpan.Zero, "", []);
         }
 
         public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>

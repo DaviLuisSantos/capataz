@@ -147,6 +147,44 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_attempt_that_leaves_the_check_worse_is_taken_off_the_branch_and_the_next_one_is_told_why()
+    {
+        static string Finding(string severity, string rule) => $"{{\"severity\":\"{severity}\",\"rule\":\"{rule}\",\"message\":\"m\"}}";
+        var found = new List<string>();
+        var prompts = new List<string>();
+        // Worse, then better, then worse again: none passes.
+        var reports = new Queue<string>([
+            $"[{Finding("blocking", "overlap")},{Finding("blocking", "motion_frozen")}]",
+            $"[{Finding("warning", "contrast")}]",
+            $"[{Finding("blocking", "off_frame")}]"]);
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add((await File.ReadAllTextAsync(file, ct)).Trim());
+            await File.WriteAllTextAsync(file, reports.Dequeue() + "\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 3; o.Rung2Attempts = 0; });
+        var start = new CheckFinished("geometry", false, 1, false, 0, [new CheckFinding("blocking", "overlap", "m")], []);
+
+        var outcome = await engine.RepairAsync(
+            Request("job1", "fixer") with
+            {
+                SubtaskId = null, Kind = RepairKind.CheckFindings, FailedCheck = start, FailureOutputTail = ["[overlap]: m"],
+                VerifyCommand = OperatingSystem.IsWindows() ? "type build.txt & exit /b 1" : "cat build.txt; exit 1",
+            }, null, CancellationToken.None);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal("broken", found[1]);
+        Assert.Contains("regressed: introduced 1 new blocking finding(s) (motion_frozen) in the geometry stage", prompts[1]);
+        Assert.Contains("contrast", found[2]);
+        Assert.Equal("[contrast]: m", outcome.LastOutput[0]);
+        Assert.Contains("(off_frame)", outcome.LastOutput[1]);
+        Assert.Equal(outcome.BestCommit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
+        Assert.Contains("contrast", await _worktrees.DiffAsync(_repo.Path, _repo.InitialCommit, Branch));
+    }
+
+    [Fact]
     public async Task A_repair_of_a_video_gets_the_rules_its_workers_had()
     {
         await _store.AppendAsync("job1", JobEventTypes.JobCreated,

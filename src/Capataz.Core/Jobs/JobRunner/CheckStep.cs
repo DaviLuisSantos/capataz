@@ -8,7 +8,7 @@ namespace Capataz.Core.Jobs;
 /// commit worse than the best one so far (<see cref="CheckScore"/>) is taken off the branch, and one that passes the stages must
 /// also pass the job's test command.
 /// </summary>
-public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOptions<CapatazOptions> options)
+public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, RepairUndo undo, IOptions<CapatazOptions> options)
 {
     /// <summary>The same detail as a failure of the first verification: it is the same command that fails.</summary>
     internal const string TestsFailed = "integration tests failed and could not be repaired";
@@ -38,11 +38,12 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOp
 
         var (job, commit) = (delivery.Job, accepted.Commit!);
         var request = Request(delivery, branch, kind, job.TestCommand ?? "", findings);
+        var mark = await undo.MarkAsync(delivery.JobId, ct).ConfigureAwait(false);
         var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
         {
-            await repairs.RollBack(job.RepoPath, branch, commit, null, ct).ConfigureAwait(false);
+            await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
             return failure with { Cause = outcome.Cause };
         }
 
@@ -50,7 +51,9 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOp
         if (result.Commit is not null || result.Cancelled)
             return result;
 
-        var back = await repairs.RollBack(job.RepoPath, branch, commit, null, ct).ConfigureAwait(false);
+        var back = await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
+        if (back)
+            await undo.RestoreAsync(delivery.JobId, mark, commit, accepted.Stages ?? []).ConfigureAwait(false);
         if (result.Cause is not null)
             return result;
         return back ? accepted : throw Moved(branch, commit);
@@ -86,21 +89,27 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOp
                     // The pipeline stops at the blocking stage that failed: it is the last one.
                     var failed = run.Stages[^1];
                     var stages = await pipeline.StagesAsync(job, Integration, commit, ct).ConfigureAwait(false);
-                    attempt = new Attempt(commit, repaired, run, RepairKind.CheckFindings, stages.First(s => s.Id == failed.Stage).Command,
-                        CheckFindings.ForRepair(failed.Findings, failed.OutputTail), ChecksFailed);
+                    var stage = stages.First(s => s.Id == failed.Stage);
+                    attempt = new Attempt(commit, repaired, run, RepairKind.CheckFindings, stage.Command,
+                        CheckFindings.ForRepair(failed.Findings, failed.OutputTail), ChecksFailed)
+                    {
+                        // Only a report of findings tells the engine a worse attempt from a better one.
+                        FailedCheck = stage.Parse == "findings-json" ? failed : null,
+                    };
                 }
 
                 // The next repair starts from the tip of the branch: a worse commit must not be there, nor stay after a failure.
                 string? regression = null;
                 if (best is not null && CheckScore.Of(run).CompareTo(CheckScore.Of(best.Run)) < 0)
                 {
-                    if (!await repairs.RollBack(job.RepoPath, branch, best.Commit, commit, ct).ConfigureAwait(false))
+                    if (!await repairs.RollBack(job.RepoPath, branch, best.Commit, commit).ConfigureAwait(false))
                         throw Moved(branch, best.Commit);
+                    await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
                     regression = CheckScore.Regression(best.Run, run);
                 }
                 else
                 {
-                    best = attempt;
+                    best = attempt with { Mark = await undo.MarkAsync(jobId, ct).ConfigureAwait(false) };
                 }
 
                 var failure = new CheckStepResult(null, false, best.FailureDetail, best.Tail);
@@ -108,15 +117,36 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOp
                     return failure;
 
                 // Last, since the prompt keeps the end of the tail.
-                var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression]);
+                var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression])
+                    with { FailedCheck = best.FailedCheck };
                 var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested)
                     return cancelled;
                 if (!IntegrationRepair.Succeeded(outcome))
                 {
+                    // The engine knows only the stage it repaired: what it left is kept if the others agree.
+                    if (outcome.BestCommit is { } left)
+                    {
+                        var kept = await pipeline.RunAsync(jobId, job, Integration, left, ct).ConfigureAwait(false);
+                        if (kept.Cancelled)
+                            return cancelled;
+                        if (CheckScore.Of(kept).CompareTo(CheckScore.Of(best.Run)) > 0)
+                            return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput };
+                    }
+
                     // The attempts that failed left their commits on the branch.
-                    await repairs.RollBack(job.RepoPath, branch, best.Commit, null, ct).ConfigureAwait(false);
+                    if (await repairs.RollBack(job.RepoPath, branch, best.Commit, null).ConfigureAwait(false) && outcome.BestCommit is not null)
+                        await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
                     return failure with { Cause = outcome.Cause };
+                }
+
+                // A green test can be a false green: the repair may have undone the workers' change in production code.
+                if (best.Kind == RepairKind.IntegrationTest
+                    && await repairs.Undone(job, best.Commit, outcome.Commit!, ct).ConfigureAwait(false) is { Count: > 0 } undone)
+                {
+                    if (await repairs.RollBack(job.RepoPath, branch, best.Commit, outcome.Commit).ConfigureAwait(false))
+                        await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
+                    return failure with { FailureDetail = IntegrationVerifier.UndoneDetail(undone), LastOutput = outcome.LastOutput };
                 }
 
                 // A repair that changed nothing leaves the commit as tested as it was.
@@ -141,5 +171,11 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, IOp
 
     /// <summary>A commit that did not pass, and the repair it asks for.</summary>
     private sealed record Attempt(string Commit, RepairedCommit? Repaired, CheckRun Run, RepairKind Kind, string Command,
-        IReadOnlyList<string> Tail, string FailureDetail);
+        IReadOnlyList<string> Tail, string FailureDetail)
+    {
+        public CheckFinished? FailedCheck { get; init; }
+
+        /// <summary>Where the log was once this commit was judged (<see cref="RepairUndo.MarkAsync"/>).</summary>
+        public long Mark { get; init; }
+    }
 }

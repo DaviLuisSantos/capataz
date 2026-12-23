@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 /// pass the job's test command; one that renders worse than the accepted commit is taken off the branch.
 /// </summary>
 public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, ArtifactStore artifacts, IStageRunner runner, IEventStore store,
-    BranchRepairs repairs, IOptions<CapatazOptions> options)
+    BranchRepairs repairs, RepairUndo undo, IOptions<CapatazOptions> options)
 {
     private const string FinalStage = "final";
     private const string MediaStage = "media";
@@ -44,11 +44,12 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             var request = new RepairRequest(
                 jobId, null, RepairKind.CheckFindings, job.RepoPath, branch, delivery.OriginalPrompt, delivery.DefaultWorker, "",
                 [], render.Problems, [], null, BaseCommit: job.BaseCommit);
+            var mark = await undo.MarkAsync(jobId, ct).ConfigureAwait(false);
             var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
             {
-                await repairs.RollBack(job.RepoPath, branch, commit, null, ct).ConfigureAwait(false);
+                await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
                 return Failed(outcome.LastOutput.Count > 0 ? outcome.LastOutput : render.Problems, outcome.Cause);
             }
 
@@ -58,8 +59,12 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
                 return Cancelled();
             if (again.Problems is not null)
             {
-                if (CheckScore.Of(again.Run).CompareTo(CheckScore.Of(render.Run)) < 0)
-                    await repairs.RollBack(job.RepoPath, branch, commit, repaired, ct).ConfigureAwait(false);
+                if (CheckScore.Of(again.Run).CompareTo(CheckScore.Of(render.Run)) < 0
+                    && await repairs.RollBack(job.RepoPath, branch, commit, repaired).ConfigureAwait(false))
+                {
+                    await undo.RestoreAsync(jobId, mark, commit, render.Run.Stages).ConfigureAwait(false);
+                    return Failed(render.Problems);
+                }
                 return Failed(again.Problems);
             }
 

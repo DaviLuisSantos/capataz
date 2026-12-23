@@ -10,6 +10,7 @@
   "cli-events.event.timedOut": ", timed out",
   "cli-events.event.testGuard": "test guard: {findings}",
   "cli-events.event.testGuardRestored": "test guard: restored {files}",
+  "cli-events.event.repairUndone": "repair undone: the branch is back at {commit}",
   "cli-events.event.contractGuardRestored": "contract guard: restored {files}",
   "cli-events.event.contractPrepared": "contract prepared: {scenes} scene(s), {duration} ({commit})",
   "cli-events.event.folderAdopted": "folder adopted: {root} ({commit}), {large} large file(s) left out of the history",

@@ -49,14 +49,17 @@ public sealed record RepairedCommit(string Commit, bool Tested, IReadOnlyList<st
 /// <summary>What the steps after the verification may do to the integration branch.</summary>
 /// <param name="Repair">Runs a repair; the commit of a successful one is the branch's new tip.</param>
 /// <param name="Test">Holds a repaired commit to the job's test command; null when the job has none.</param>
+/// <param name="Undone">The production files of the workers, changed at the first commit, that the second brought back to the job's base.</param>
 /// <param name="RollBack">
 /// Moves a branch of a repository back to a commit (third argument). With the commit being discarded (fourth), only when it is the
-/// tip; without it, only when the tip descends from the commit. False when the branch was left where it is.
+/// tip; without it, only when the tip descends from the commit. False when the branch was left where it is. Not cancellable: a
+/// cancelled job must not keep a discarded commit either.
 /// </param>
 public sealed record BranchRepairs(
     Func<RepairRequest, CancellationToken, Task<RepairOutcome>> Repair,
     Func<JobDelivery, RepairedCommit, CancellationToken, Task<VerificationResult?>> Test,
-    Func<string, string, string, string?, CancellationToken, Task<bool>> RollBack);
+    Func<JobCreated, string, string, CancellationToken, Task<IReadOnlyList<string>>> Undone,
+    Func<string, string, string, string?, Task<bool>> RollBack);
 
 /// <summary>A non-null <paramref name="Commit"/> means the delivery was accepted.</summary>
 /// <param name="Stages">The stages of the run that accepted the delivery; null when none ran.</param>

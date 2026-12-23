@@ -110,7 +110,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             if (undone.Count > 0)
             {
                 await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed,
-                    $"o reparo desfez a mudança do worker em {string.Join(", ", undone)}", repair.LastOutput).ConfigureAwait(false);
+                    UndoneDetail(undone), repair.LastOutput).ConfigureAwait(false);
                 return null;
             }
 
@@ -163,6 +163,9 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
                 await ownRun.DiscardAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>Why a repair whose tests passed is refused.</summary>
+    internal static string UndoneDetail(IReadOnlyList<string> files) => $"o reparo desfez a mudança do worker em {string.Join(", ", files)}";
 
     /// <summary>
     /// Holds a commit repaired after <see cref="VerifyAsync"/> to the same test command, with the same guard of the existing tests.

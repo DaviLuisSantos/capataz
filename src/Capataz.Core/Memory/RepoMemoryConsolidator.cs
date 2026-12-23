@@ -91,7 +91,7 @@ public sealed partial class RepoMemoryConsolidator(
         var triggers = new Dictionary<(string Target, int Rung, int Attempt), string>();
         var repairs = new List<RepairFinished>();
         var blocking = new List<CriticFinding>();
-        RepairFinished? fixedBy = null;
+        var fixes = new List<RepairFinished>();
         var verified = false;
 
         foreach (var e in events)
@@ -127,11 +127,22 @@ public sealed partial class RepoMemoryConsolidator(
                     var repair = e.GetPayload<RepairFinished>();
                     repairs.Add(repair);
                     if (repair.Succeeded)
-                        fixedBy ??= repair;
+                        fixes.Add(repair);
+                    break;
+                case JobEventTypes.RepairUndone:
+                    // What was taken off the branch fixed nothing.
+                    for (var left = e.GetPayload<RepairUndone>().Repairs; left > 0; left--)
+                    {
+                        var last = fixes.FindLastIndex(f => f.Target == "integration");
+                        if (last < 0)
+                            break;
+                        fixes.RemoveAt(last);
+                    }
+                    verified &= fixes.Count > 0;
                     break;
                 case JobEventTypes.JobVerifyFinished:
                     // Only a verification after the repair says anything about it.
-                    if (fixedBy is not null)
+                    if (fixes.Count > 0)
                         verified = e.GetPayload<JobVerifyFinished>().Passed;
                     break;
                 case JobEventTypes.CriticFinished:
@@ -152,7 +163,7 @@ public sealed partial class RepoMemoryConsolidator(
         if (repoKey.Length > 0 && (repairs.Count > 0 || blocking.Count > 0))
         {
             var job = new Job(jobId, created, repoKey, lastCommit ?? created.BaseCommit,
-                scheduled, committed, triggers, repairs, blocking, fixedBy, verified);
+                scheduled, committed, triggers, repairs, blocking, fixes.FirstOrDefault(), verified);
             added = await LearnAsync(job, rejected, ct).ConfigureAwait(false);
         }
 

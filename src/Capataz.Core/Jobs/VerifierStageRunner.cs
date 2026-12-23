@@ -29,7 +29,7 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         Func<string, CancellationToken, Task>? afterRun, CancellationToken ct)
     {
         // Parsed output must not start with what the dependency install printed, so the command marks where its own begins.
-        var command = stage.Parse == "findings-json" ? $"echo {OutputMarker}&& {stage.Command}" : stage.Command;
+        var command = stage.Parse == "findings-json" ? Marked(stage.Command) : stage.Command;
         var id = string.Concat(stage.Id.Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
         // Its own folder per run: jobs running the same stage at once must not remove each other's worktree.
         var verifyPath = paths.VerifyWorktree($"stage-{id}-{Guid.NewGuid().ToString("N")[..8]}");
@@ -118,5 +118,9 @@ public sealed class VerifierStageRunner(Verifier verifier, WorktreeManager workt
         return new CommitText(text.ToString(), files.Count - wanted.Count);
     }
 
-    private static bool IsMarker(string line) => line.Trim() == OutputMarker;
+
+    /// <summary>The command, after a line that tells its output from what the dependency install printed.</summary>
+    internal static string Marked(string command) => $"echo {OutputMarker}&& {command}";
+
+    internal static bool IsMarker(string line) => line.Trim() == OutputMarker;
 }
