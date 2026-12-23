@@ -88,7 +88,7 @@ public sealed class TextCritic(
         if (sources.Count > 0)
             Section("What the writers were given besides the request. These are sources, not part of the delivery.", sources, sourceShare);
         if (unseen.Count > 0)
-            Section("Not shown to you: the names of what exists and the writers could read. A fact may come from there.",
+            Section("Not shown to you: the names of what exists and the writers could read. A fact may come from there: that it is not in what you see is no proof that it was invented.",
                 [new ReviewedText("names", string.Join('\n', unseen.Select(item => "- " + OneLine(item))))], int.MaxValue);
 
         return (sb.ToString(), [.. main.Where(f => f.Content.Length > share).Select(f => f.Name)]);

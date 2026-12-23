@@ -20,6 +20,9 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
     /// <summary>A model's taste can keep moving: past this, a person decides.</summary>
     private const int MaxRepairs = 2;
 
+    // The prompt of a repair keeps the end of a long list, and what blocks comes first.
+    private const int MaxLines = 50;
+
     protected abstract RepairKind Repair { get; }
 
     /// <summary>The detail of the failure when the findings could not be repaired.</summary>
@@ -62,10 +65,10 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
         {
             for (var repairs = 0; ; repairs++)
             {
-                var blocking = await LookAsync(delivery, commit, kind, accepted.Stages ?? [], ct).ConfigureAwait(false);
-                if (blocking.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
+                var findings = await LookAsync(delivery, commit, kind, accepted.Stages ?? [], ct).ConfigureAwait(false);
+                if (findings.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
                     return accepted;
-                accepted = await checks.RepairAsync(delivery, branch, accepted, Repair, blocking, FailureDetail, KeepsUnrepaired, ct).ConfigureAwait(false);
+                accepted = await checks.RepairAsync(delivery, branch, accepted, Repair, findings, FailureDetail, KeepsUnrepaired, ct).ConfigureAwait(false);
                 // The same commit: there was no repair or it was undone, and the last look, which blocks it, already says it is unverified.
                 if (accepted.Commit is not { } repaired || string.Equals(repaired, commit, StringComparison.OrdinalIgnoreCase))
                     return accepted;
@@ -98,7 +101,10 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
         return string.IsNullOrWhiteSpace(RubricOf(kind)) ? null : kind;
     }
 
-    /// <summary>Reviews once, writing the events; returns the blocking findings.</summary>
+    /// <summary>
+    /// Reviews once, writing the events; returns what a repair has to fix, none when nothing blocks. The warnings go along: they
+    /// start no repair, and would otherwise be read by nobody who can act on them.
+    /// </summary>
     private async Task<IReadOnlyList<string>> LookAsync(JobDelivery delivery, string commit, KindDefinition kind,
         IReadOnlyList<CheckFinished> stages, CancellationToken ct)
     {
@@ -129,8 +135,16 @@ public abstract class ReviewStep<TStarted, TFinished>(CheckStep checks, IKindReg
         }
 
         await FinishAsync(jobId, finished).ConfigureAwait(false);
-        return ReviewOf(finished)?.Findings.Where(f => f.Severity == "blocking").Select(Format).ToList() ?? [];
+        var found = ReviewOf(finished)?.Findings ?? [];
+        var blocking = found.Where(f => f.Severity == "blocking").Select(Format).ToList();
+        var warnings = found.Where(f => f.Severity == "warning").Select(Format).ToList();
+        if (blocking.Count == 0 || warnings.Count == 0)
+            return blocking;
+        List<string> all = [.. blocking, SecondaryTitle, .. warnings];
+        return all.Sum(f => f.Split('\n').Length) <= MaxLines ? all : blocking;
     }
+
+    internal const string SecondaryTitle = "Secondary, not blocking. Check each one, and correct it when it is right:";
 
     /// <summary>The review, in a sentence ("visual review").</summary>
     protected abstract string ReviewName { get; }

@@ -52,7 +52,10 @@ public class VisualStepTests : IDisposable
         var request = Assert.Single(setup.Repairs);
         Assert.Equal(RepairKind.VisualFeedback, request.Kind);
         Assert.Equal("npm test", request.VerifyCommand);
-        Assert.Equal(["[hierarchy] intro @ 1.4s: the title is lost"], request.FailureOutputTail);
+        // The warning alone would start no repair: here it goes along.
+        Assert.Equal("[hierarchy] intro @ 1.4s: the title is lost", request.FailureOutputTail[0]);
+        Assert.Equal("[palette] close enough", request.FailureOutputTail[^1]);
+        Assert.Null(critic.Request!.Unseen);
         var events = await setup.VisualEventsAsync();
         Assert.Equal([JobEventTypes.VisualStarted, JobEventTypes.VisualFinished, JobEventTypes.VisualStarted, JobEventTypes.VisualFinished],
             events.Select(e => e.Type));

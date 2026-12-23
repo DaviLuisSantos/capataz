@@ -130,15 +130,47 @@ public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRe
             }
         }
 
-        // Named, not sent: they may be anything the user keeps in the folder, and most have nothing to do with the request.
-        var folder = (await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false))
-            .Where(f => !f.StartsWith('.') && !f.Contains("/."))
-            .ToList();
+        // Only the ones the request names are sent. The others may be anything the user keeps in the folder, and most have nothing to
+        // do with the request.
+        var folder = Visible(await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false));
+        foreach (var path in NamedIn(job.Prompt, folder).Take(MaxNames))
+        {
+            if (WorkspaceFileStore.IsBinaryName(path)
+                || await runner.ReadFileAsync(job.RepoPath, job.BaseCommit, path, ct).ConfigureAwait(false) is not { Length: <= MaxSourceChars } content
+                || content.Contains('\0'))
+                continue;
+            sources.Add(new ReviewedText($"{path} (as it was before the job)", content));
+            folder.Remove(path);
+        }
         if (folder.Count > 0)
             unseen.Add($"the files of the folder: {Names(folder)}");
         return sources;
     }
 
-    private static string Names(IReadOnlyList<string> files) =>
+    /// <summary>The files the request names, by their path or by a name only one of them has.</summary>
+    private static List<string> NamedIn(string prompt, IReadOnlyList<string> files)
+    {
+        var text = prompt.Replace('\\', '/');
+        var single = files.GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() == 1 && Path.HasExtension(g.Key))
+            .ToDictionary(g => g.First(), g => g.Key, StringComparer.Ordinal);
+        return [.. files.Where(f => Has(f) || (single.TryGetValue(f, out var name) && Has(name)))];
+
+        bool Has(string name)
+        {
+            for (var i = text.IndexOf(name, StringComparison.OrdinalIgnoreCase); i >= 0; i = text.IndexOf(name, i + 1, StringComparison.OrdinalIgnoreCase))
+            {
+                if ((i == 0 || !IsWord(text[i - 1])) && (i + name.Length == text.Length || !IsWord(text[i + name.Length])))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool IsWord(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
+    }
+
+    internal static List<string> Visible(IEnumerable<string> files) => [.. files.Where(f => !f.StartsWith('.') && !f.Contains("/."))];
+
+    internal static string Names(IReadOnlyList<string> files) =>
         string.Join(", ", files.Take(MaxNames)) + (files.Count > MaxNames ? $" and {files.Count - MaxNames} more" : "");
 }

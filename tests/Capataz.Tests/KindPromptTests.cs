@@ -49,6 +49,21 @@ public sealed class KindPromptTests
     }
 
     [Fact]
+    public void Who_reviews_facts_accepts_a_declared_gap_and_is_told_what_it_was_not_shown()
+    {
+        var document = new KindRegistry().Resolve("document", null);
+        var request = new VisualRequest("Um folheto", null, document.VisualRubric!, "sheet.png", [], Unseen: ["the attachment precos.csv"]);
+
+        var prompt = VisualCritic.BuildPrompt(request);
+
+        Assert.Contains("- the attachment precos.csv", prompt);
+        Assert.Contains("only the request", VisualCritic.BuildPrompt(request with { Unseen = [] }));
+        Assert.DoesNotContain("Not shown to you", VisualCritic.BuildPrompt(request with { Unseen = null }));
+        Assert.All([document.VisualRubric!, new KindRegistry().Resolve("general", null).TextRubric!],
+            rubric => Assert.Contains("\"to be confirmed\"", rubric));
+    }
+
+    [Fact]
     public void The_kind_rules_come_after_the_request_and_before_the_previous_error()
     {
         var prompt = LeadPrompt.JobPart(Lead with { KindRules = Motion.LeadRules });

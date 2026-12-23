@@ -32,7 +32,7 @@ internal static class DocumentKind
         - Do not compile the document: the checks run afterwards and come back to you as findings.
         """;
 
-    private const string Rubric = """
+    private const string Rubric = $"""
         The images are pages of the document, in order. Name the page (p1, p2...) as the scene of a finding; the time does not apply.
         1. overflow: no text, table or figure is cut off or runs past the margin or over another element.
         2. fill: no page is almost empty, except a cover, a divider or the last one.
@@ -40,6 +40,6 @@ internal static class DocumentKind
         4. contrast: all text reads against its background.
         5. figures: figures and tables are readable at this size of page.
         6. content: the document covers what the request listed. Pages may have been left out of the sheet: do not fail what they could hold.
-        7. grounding: every contact, statistic, quote or source shown is in the request or follows from it. One the request does not give is a warning, since it may come from an attachment you do not see; it is blocking when it contradicts the request or is plainly a placeholder.
+        7. grounding: every contact, date, time, price, statistic, quote or source shown is in the request or follows from it. One that contradicts the request, or that is specific and nobody gave, is invented and fails. When something listed as not shown to you may hold it, that you did not find it proves nothing: it is a warning that asks to check it there. A blank left to be filled in or a draft marker fails. {DeclaredGaps.ReviewRule}
         """;
 }

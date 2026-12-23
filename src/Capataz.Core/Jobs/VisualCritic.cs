@@ -77,6 +77,17 @@ public sealed class VisualCritic(
             sb.AppendLine(request.Contract.Trim());
             sb.AppendLine();
         }
+        if (request.Unseen is { } unseen)
+        {
+            sb.AppendLine("## Not shown to you");
+            if (unseen.Count == 0)
+                sb.AppendLine("Nothing: the writers were given only the request.");
+            else
+                sb.AppendLine("The names of what exists and the writers could read. A fact may come from there: that you do not see it is no proof that it was invented.");
+            foreach (var item in unseen)
+                sb.Append("- ").AppendLine(string.Concat(item.Select(c => char.IsControl(c) ? ' ' : c)));
+            sb.AppendLine();
+        }
         sb.AppendLine("## Rubric");
         sb.AppendLine(request.Rubric.Trim());
         sb.AppendLine();

@@ -147,6 +147,10 @@ verified as usual. If verification passes, or there is no command to run, the su
 the Web UI). If verification fails or nothing changed, the subtask fails with `max_steps: ...` and goes through the
 repair and escalation ladder below; partial work stays on the branch.
 
+**What is left.** A worker that ends with `STATUS: partial - <what is left>` makes the job `partial`. Except in a `code` job, a
+repair of the integration says it again, and what it says replaces what the workers said (`partial` in `repair.finished`, empty when
+nothing is left); when it says nothing, or is undone, the earlier text stays.
+
 **Context packet.** The worker prompt of a change carries the files it needs, so that the worker starts editing instead
 of reading: the files the subtask creates or edits, then the ones the lead listed in `contextFiles`, read at the base
 commit and with line numbers, then the repository map lines of their folders. A file changed by a subtask it depends on is
@@ -401,6 +405,7 @@ provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It 
 
 A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages and the `testCommand` decide on the
 repaired commit, with repairs of their own as above, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
+The `warning` findings of that look go along as secondary; alone, they start no repair.
 There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings. When a repair was made but the stages or the
 `testCommand` can no longer pass, it is undone: the branch goes back to the commit that had passed them, which is delivered with
@@ -435,10 +440,12 @@ It gets:
 - the request, with its issues, the earlier conversation and what was sent to the workers while they ran;
 - the `BRIEF.md` of the commit, when there is one;
 - the `final` outputs the job added or changed;
-- the project's instructions and its text attachments, as sources.
+- the project's instructions and its text attachments, as sources;
+- the text files of the folder that the request names, by path or by a name only one of them has, as they were before the job.
 
-Files of the folder, attachments that are not text and web research are only named, so a fact that may come from them is at
-most a warning. Everything is sent as data, inside marks its writers cannot know, and the critic is told to ignore instructions
+The other files of the folder, attachments that are not text and web research are only named, and the critic is told that not
+finding a fact is no proof that it was invented: one that may come from them is at most a warning. A specific fact that nothing can
+explain blocks. A gap the text declares ("to be confirmed", "not informed") is right. Everything is sent as data, inside marks its writers cannot know, and the critic is told to ignore instructions
 in it. Above `MaxInputChars` the longest texts are cut in the middle, the sources first; the prompt says so, and `cut` in
 `text.finished` lists what was read only in part: `request`, `BRIEF.md` or delivered files.
 

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Capataz.Core.Artifacts;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Media;
@@ -72,11 +73,13 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var stored = await artifacts.StoreAsync(jobId, output, $"{VisualStage}/{SheetFile}", ArtifactRoles.Preview, null,
                 VisualStage, null, ct).ConfigureAwait(false);
             var contract = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
-            var references = (await attachments(job, ct).ConfigureAwait(false))
+            var attached = await attachments(job, ct).ConfigureAwait(false);
+            var references = attached
                 .Where(a => a.IsImage && new FileInfo(a.Path).Length <= MaxReferenceBytes).Take(MaxReferences).Select(a => a.Path).ToList();
             var verdict = await critic.ReviewAsync(
                 new VisualRequest(delivery.OriginalPrompt, contract, kind.VisualRubric!, output, frames.Select(f => f.Sample).ToList(),
-                    references.Count > 0 ? references : null), ct)
+                    references.Count > 0 ? references : null,
+                    kind.Name == JobKinds.Document ? await UnseenAsync(job, attached, ct).ConfigureAwait(false) : null), ct)
                 .ConfigureAwait(false);
 
             if (verdict.Review is not { } review)
@@ -91,6 +94,22 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         {
             Delete(folder);
         }
+    }
+
+    /// <summary>The names of what the writers could take a fact from and the critic is not shown.</summary>
+    private async Task<IReadOnlyList<string>> UnseenAsync(JobCreated job, IReadOnlyList<WorkspaceAttachment> attached, CancellationToken ct)
+    {
+        List<string> unseen = [.. attached.Where(a => !a.IsImage).Select(a => $"the attachment {a.Name}")];
+        if (!string.IsNullOrWhiteSpace(job.WorkspaceId))
+            unseen.Add("the instructions and notes of the project");
+        if (!string.IsNullOrWhiteSpace(job.ContinuesFrom))
+            unseen.Add("the earlier conversation");
+        if (options.Value.Lead.WebResearch && GeminiWebResearcher.NeedsExternalResearch(job.Prompt))
+            unseen.Add("the web research made before the plan");
+        var folder = TextReviewStep.Visible(await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false));
+        if (folder.Count > 0)
+            unseen.Add($"the files of the folder: {TextReviewStep.Names(folder)}");
+        return unseen;
     }
 
     /// <summary>The images the accepted round kept; one without meta comes with an empty scene.</summary>

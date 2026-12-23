@@ -54,6 +54,22 @@ public sealed class TextReviewStepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_of_the_folder_the_request_names_is_shown_as_it_was_and_the_others_are_only_named()
+    {
+        _commits.Folder = ["notas.txt", "dados/vendas.csv", "privado.txt", ".env"];
+        _commits.Files["notas.txt"] = "reuniao dia 12";
+        _prompt = "Resuma notas.txt e dados/vendas.csv, e ignore o .env";
+        _critic.Answers.Enqueue([]);
+
+        await RunAsync();
+
+        var request = Assert.Single(_critic.Requests);
+        Assert.Equal(["notas.txt (as it was before the job)", "dados/vendas.csv (as it was before the job)"], request.Sources.Select(s => s.Name));
+        Assert.Equal("reuniao dia 12", request.Sources[0].Content);
+        Assert.Contains("the files of the folder: privado.txt", request.Unseen);
+    }
+
+    [Fact]
     public async Task A_critic_that_never_approves_gets_two_repairs_and_leaves_the_job_unverified()
     {
         for (var i = 0; i < 4; i++)
@@ -205,6 +221,8 @@ public sealed class TextReviewStepTests : IDisposable
         Assert.Equal(("cancelled", true), (finished.Skipped, finished.Unverified));
     }
 
+    private string _prompt = "Resuma as notas";
+
     private Func<RepairRequest, RepairOutcome>? _repair;
 
     private static RepairOutcome Repaired(string commit) => new(true, commit, 1, 0, [], null, 0, 0, null);
@@ -222,7 +240,7 @@ public sealed class TextReviewStepTests : IDisposable
         await using (var context = await factory.CreateDbContextAsync())
             await TestDb.MigrateAsync(context);
         _store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
-        var job = new JobCreated(_data.Path, "Resuma as notas", testCommand, null, [], "HEAD", "base", false, Kind: JobKinds.General);
+        var job = new JobCreated(_data.Path, _prompt, testCommand, null, [], "HEAD", "base", false, Kind: JobKinds.General);
         await _store.AppendAsync("job", JobEventTypes.JobCreated, job, new EventScope("job", null));
 
         var options = Options.Create(_options);
@@ -265,6 +283,9 @@ public sealed class TextReviewStepTests : IDisposable
         /// <summary>Files delivered next to out/a.md, with their content; null when it cannot be read.</summary>
         public Dictionary<string, string?> Files { get; } = [];
 
+        /// <summary>The files of every commit.</summary>
+        public IReadOnlyList<string> Folder { get; set; } = ["notas.txt", ".gitignore"];
+
         /// <summary>What out/a.md says; null when it cannot be read.</summary>
         public string? Text { get; set; } = "# Resumo\n";
 
@@ -278,7 +299,7 @@ public sealed class TextReviewStepTests : IDisposable
             Task.FromResult(Files.TryGetValue(path, out var content) ? content : commit == Broken ? "# Resumo\n\nTODO\n" : Text);
 
         public Task<IReadOnlyList<string>> ListFilesAsync(string repo, string commit, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(["notas.txt", ".gitignore"]);
+            Task.FromResult(Folder);
 
         public Task<IReadOnlyList<string>> ChangedFilesAsync(string repo, string from, string to, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(["out/a.md", "parts/a.md", .. Files.Keys]);
