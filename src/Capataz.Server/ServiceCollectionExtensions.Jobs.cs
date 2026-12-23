@@ -93,7 +93,8 @@ public static partial class ServiceCollectionExtensions
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
             recall: sp.GetRequiredService<MemoryRecall>(),
             jobMcp: sp.GetRequiredService<JobMcp>(),
-            workspaces: sp.GetRequiredService<IWorkspaceStore>()));
+            workspaces: sp.GetRequiredService<IWorkspaceStore>(),
+            kinds: sp.GetRequiredService<IKindRegistry>()));
         services.AddSingleton<JobIntegrator>();
         services.AddSingleton<JobVerifier>(sp => new JobVerifier(
             sp.GetRequiredService<Verifier>(),

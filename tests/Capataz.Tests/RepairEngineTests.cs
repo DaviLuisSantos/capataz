@@ -147,6 +147,22 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_repair_of_a_video_gets_the_rules_its_workers_had()
+    {
+        await _store.AppendAsync("job1", JobEventTypes.JobCreated,
+            new JobCreated(_repo.Path, "Make a video", null, null, [], "HEAD", _repo.InitialCommit, false, Kind: "motion"),
+            new EventScope("job1", null));
+        var prompts = new List<string>();
+        var worker = new StubWorker("fixer", (_, _) =>
+            Task.FromResult(new WorkerResult(0, null, null, false, false, TimeSpan.Zero)), prompts.Add);
+
+        await Engine(worker, new FakeWorker(Bad("claude"))).RepairAsync(Request("job1", "fixer"), null, CancellationToken.None);
+
+        Assert.Contains("## Rules for this kind of job", prompts[0]);
+        Assert.Contains("is not itself a clip", prompts[0]);
+    }
+
+    [Fact]
     public async Task An_expired_claude_login_ends_the_ladder_and_the_next_repair_does_not_call_claude()
     {
         var calls = 0;

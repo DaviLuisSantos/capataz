@@ -5,6 +5,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -50,7 +51,8 @@ public sealed class RepairEngine(
     ToolCallRecorder recorder,
     MemoryRecall recall,
     JobMcp jobMcp,
-    IWorkspaceStore workspaces) : IRepairEngine
+    IWorkspaceStore workspaces,
+    IKindRegistry kinds) : IRepairEngine
 {
     /// <summary>The rung of the race run when a subtask's escalation failed too (<c>Repair.RaceAfterRung2</c>).</summary>
     public const int RaceRung = 3;
@@ -62,11 +64,10 @@ public sealed class RepairEngine(
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy;
 
-    private async Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(string jobId, CancellationToken ct)
+    private async Task<JobCreated?> JobAsync(string jobId, CancellationToken ct)
     {
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
-        var job = events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
-        return await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct).ConfigureAwait(false);
+        return events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>();
     }
 
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
@@ -539,7 +540,8 @@ public sealed class RepairEngine(
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
-            var attachments = await AttachmentsAsync(request.JobId, ct).ConfigureAwait(false);
+            var job = await JobAsync(request.JobId, ct).ConfigureAwait(false);
+            var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktree, attachments);
             if (WorkspaceAttachments.WorktreeNote(attachments) is { } note)
                 prompt += $"\n\n{note}\n";
@@ -553,6 +555,9 @@ public sealed class RepairEngine(
             {
                 return AttemptResult.Fail($"worktree setup failed: {e.Message}");
             }
+            // Without them a repair undoes, or never learns, what the first worker was told about the engine.
+            if (kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig).WorkerRules is { Length: > 0 } rules)
+                prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n";
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(

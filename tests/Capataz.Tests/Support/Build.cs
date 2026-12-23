@@ -293,7 +293,8 @@ internal static class Build
             recorder: recorder!,
             recall: recall ?? MemoryRecall(store, options),
             jobMcp: JobMcp(store, options),
-            workspaces: null!);
+            workspaces: null!,
+            kinds: new KindRegistry());
 
     /// <summary>
     /// The memory recall of a test: over <paramref name="memory"/> and <paramref name="search"/> when given; without a
