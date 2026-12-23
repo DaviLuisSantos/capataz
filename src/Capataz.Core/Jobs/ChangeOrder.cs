@@ -30,6 +30,18 @@ public static partial class ChangeOrder
         + @"(?:nada|arquivos?|codigo|anything|files?|code)\b|\b(?:read[- ]only|(?:so|somente|apenas) leitura)\b")]
     private static partial Regex ReadOnly();
 
+    // One sentence only: what follows the question may be the order ("Por que ficou azul? Troque.").
+    [GeneratedRegex(@"^\W*(?:qual|quais|quant[oa]s?|quando|quem|onde|por ?que|como|o que|what|which|who|when|where|why|how)\b"
+        + @"(?:[^?.!:;\n]|[.:](?=\S))*\?\s*$")]
+    private static partial Regex Interrogative();
+
+    /// <summary>
+    /// True only for a single sentence that opens with an interrogative word and ends with a question mark. "Pode escrever um
+    /// relatório?" is an order, whatever its mark.
+    /// </summary>
+    public static bool IsPlainQuestion(string? prompt) =>
+        !string.IsNullOrWhiteSpace(prompt) && Interrogative().IsMatch(PlainText.Fold(prompt));
+
     /// <summary>
     /// True only when there is no doubt: the prompt opens with an order to change, asks nothing, does not forbid changes and
     /// does not ask for a text that could be the answer (unless it names the file to put it in).

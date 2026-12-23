@@ -209,8 +209,10 @@ internal sealed class JobPreparer(
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
-        // A request that names a kind other than code asks for a delivery: like one that says it is a change.
-        var declaredChange = request.Question == false || JobKinds.Normalize(request.Kind) != JobKinds.Code;
+        // A kind other than code asks for a delivery, like a request that says it is a change. When the kind comes from the
+        // folder or the thread, the router still decides on what is plainly a question.
+        var declaredChange = request.Question == false || (validated.Kind != JobKinds.Code
+            && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.IsPlainQuestion(request.Prompt)));
         if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))
         {

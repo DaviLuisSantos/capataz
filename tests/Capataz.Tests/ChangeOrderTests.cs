@@ -5,6 +5,18 @@ namespace Capataz.Tests;
 public class ChangeOrderTests
 {
     [Theory]
+    [InlineData("Quais cores o theme.typ define?", true)]
+    [InlineData("Por que a capa ficou azul?", true)]
+    [InlineData("How many pages does it have?", true)]
+    [InlineData("Por que a capa ficou azul? Troque para verde.", false)]
+    [InlineData("Por que a capa ficou azul? Pode trocar?", false)]
+    [InlineData("Pode escrever um comunicado?", false)]
+    [InlineData("Como combinado, escreva o comunicado", false)]
+    [InlineData("Quem somos: escreva a página. Ficou claro?", false)]
+    public void Only_a_single_sentence_that_asks_is_plainly_a_question(string prompt, bool expected) =>
+        Assert.Equal(expected, ChangeOrder.IsPlainQuestion(prompt));
+
+    [Theory]
     [InlineData("crie o arquivo VELOCIDADE-TESTE.md na raiz do repo com o conteudo: teste")]
     [InlineData("Crie um resumo do projeto no arquivo docs/resumo.md")]
     [InlineData("Corrija o typo Helo para Hello no README.md")]

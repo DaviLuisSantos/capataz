@@ -26,11 +26,20 @@ public sealed class JobKindRequestTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private JobService Start()
+    /// <summary>Takes every request for a question, as the real one did with "Escreva um comunicado...".</summary>
+    private sealed class QuestionRouter : IRouter
+    {
+        public Task<RouteDecision> DecideAsync(RouteRequest request, CancellationToken ct) =>
+            Task.FromResult(new RouteDecision(true, "dsh", null, null, false, "reason", "haiku"));
+    }
+
+    private JobService Start(bool routed = false)
     {
         _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
-            services.Configure<CapatazOptions>(o => o.Router.Enabled = false);
+            services.Configure<CapatazOptions>(o => o.Router.Enabled = routed);
+            if (routed)
+                services.AddSingleton<IRouter>(new QuestionRouter());
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "dsh", FileName = "dsh.txt" }));
         }));
         _host.CreateClient();
@@ -77,6 +86,25 @@ public sealed class JobKindRequestTests : IAsyncLifetime
         Assert.Equal(JobKinds.Motion, continued.Kind);
         await WaitTerminalAsync(service, configured.Id);
         await WaitTerminalAsync(service, continued.Id);
+    }
+
+    [Theory]
+    [InlineData("document", "Escreva um comunicado sobre a feira", null, false)]
+    [InlineData("motion", "Um vídeo curto sobre a feira", null, false)]
+    [InlineData("general", "Pode escrever um relatório da feira?", null, false)]
+    [InlineData("document", "Quantas páginas tem o comunicado?", null, true)]
+    [InlineData("document", "Escreva um comunicado sobre a feira", true, true)]
+    [InlineData("code", "Escreva um comunicado sobre a feira", null, true)]
+    public async Task In_a_folder_of_a_kind_the_router_cannot_turn_an_order_into_a_question(
+        string kind, string prompt, bool? asked, bool question)
+    {
+        var service = Start(routed: true);
+        File.WriteAllText(Path.Combine(_repo.Path, RepoConfig.FileName), $$"""{ "kind": "{{kind}}" }""");
+
+        var job = await service.CreateAsync(new CreateJobRequest(_repo.Path, prompt, null, null, null, null, null, Question: asked));
+
+        Assert.Equal((question, question ? JobKinds.Code : kind), (job.Question, job.Kind));
+        await WaitTerminalAsync(service, job.Id);
     }
 
     [Fact]
