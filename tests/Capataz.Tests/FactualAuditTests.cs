@@ -253,6 +253,46 @@ public class FactualAuditTests
         Assert.Contains(relaxed, f => f.Severity == "blocking" && f.Message.Contains("37%"));
     }
 
+    [Theory]
+    [InlineData("2026-09-05", "alta;05-09-26")]
+    [InlineData("5 de setembro de 2026", "05.09.26")]
+    [InlineData("September 5, 2026", "2026/09/05")]
+    [InlineData("05/09/2026", "Sep 5, 2026")]
+    public void A_date_in_another_format_or_language_is_the_same(string text, string given) => Assert.Empty(Audit(text, given));
+
+    private const string Calls = """
+        id;regiao;tipo;horas;reaberto
+        1;Norte;sem sinal;10,5;nao
+        2;Norte;lentidão;2,5;sim
+        3;Serra;Sem Sinal;40,0;nao
+        4;Serra;fatura;1.007,0;nao
+        5;Sul;fatura;3,3;nao
+        6;Sul;lentidao;4,0;sim
+        7;Sul;lentidao;5,0;nao
+        """;
+
+    [Theory]
+    [InlineData("Foram 1.072,3 horas no total")]
+    [InlineData("O tempo médio foi de 153,19 reais")]
+    [InlineData("| Serra | 98% | 1.047,00 |")]
+    [InlineData("A Serra tem 29% dos chamados")]
+    [InlineData("Fatura é rápida. Sem sinal e lentidão somam 71% dos chamados")]
+    [InlineData("Aprovado por 58 dos 71 moradores (81,7%)")]
+    public void A_figure_that_a_simple_sum_over_the_sources_gives_is_known(string text) =>
+        Assert.Empty(Audit(text, $"58 a favor, de 71\n{Calls}"));
+
+    [Fact]
+    public void The_other_figures_come_in_one_warning_with_their_places()
+    {
+        const string Text = "Total de 1.072,9 horas\n\nO Norte tem 98% das horas\n\n5 x 88,04 dá R$ 440,20\n\nDia 12/03/2026";
+
+        var findings = Audit(Text, $"5;88,04\n{Calls}");
+
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, f => Assert.Equal("warning", f.Severity));
+        Assert.StartsWith("Calculated or not found in the sources, check: main.md:1 \"1.072,9\", 3 \"98%\", 5 \"R$ 440,20\".", findings[0].Message);
+    }
+
     [Fact]
     public void A_repeated_fact_is_one_finding_and_a_long_list_is_cut()
     {

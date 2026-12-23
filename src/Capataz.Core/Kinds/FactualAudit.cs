@@ -31,7 +31,7 @@ public static class FactualAudit
     public const string NotAuditedRule = "not_audited";
 
     // The prompt of a repair keeps the end of a long list, so the blocking ones, which come first, must always fit.
-    private const int MaxBlocking = 30, MaxOthers = 20, MaxLines = 5;
+    private const int MaxBlocking = 30, MaxOthers = 20, MaxLines = 5, MaxFigures = 40;
 
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -63,6 +63,9 @@ public static class FactualAudit
 
         var subjects = DraftSubjects.Of(corpus.Request);
         var findings = new List<CheckFinding>();
+        var derived = new Lazy<DerivedFigures>(() => new DerivedFigures(corpus.Texts, known));
+        var unknownFigures = new List<(string Path, string Text)>();
+        var unread = corpus.Unread is null ? "" : $" Not read: {corpus.Unread}.";
         foreach (var text in texts)
         {
             var content = DeliveredText.Of(text.Path, text.Content);
@@ -87,18 +90,37 @@ public static class FactualAudit
                         text.Path);
                 }));
 
-            foreach (var group in FactExtractor.Facts(content, text.Path).Where(f => !known.Has(f)).GroupBy(f => (f.Kind, f.Keys[0])))
+            var unknown = FactExtractor.Facts(content, text.Path).Where(f => !known.Has(f)).ToLookup(f => f.Kind == FactKind.Number);
+            if (figures is not null)
+            {
+                unknownFigures.AddRange(unknown[true]
+                    .Where(f => !derived.Value.Confirms(f, lines.TextAt(f.Index), f.Index - lines.StartOf(lines.LineOf(f.Index))))
+                    .GroupBy(f => f.Keys[0])
+                    // The path once: the list is for a person too.
+                    .Select((g, i) => (text.Path, $"{Where(text.Path, lines, g.Select(f => f.Index))[(i == 0 ? 0 : text.Path.Length + 1)..]} \"{g.First().Text}\"")));
+            }
+
+            foreach (var group in unknown[false].GroupBy(f => (f.Kind, f.Keys[0])))
             {
                 var fact = group.First();
                 var severity = fact.IsContact ? contacts : figures;
                 if (severity is null)
                     continue;
-                var unread = corpus.Unread is null ? "" : $" Not read: {corpus.Unread}.";
                 findings.Add(new CheckFinding(severity, UngroundedRule,
                     $"{Where(text.Path, lines, group.Select(f => f.Index))}: {Name(fact.Kind)} \"{fact.Text}\" is not in the request, its attachments or "
                     + $"the files the repository already had.{unread} {Advice(fact)}",
                     text.Path));
             }
+        }
+
+        // One for all of them, and first: most are the result of a sum, and a long list would hide the one that is not.
+        if (unknownFigures.Count > 0)
+        {
+            var more = unknownFigures.Count > MaxFigures ? $" and {unknownFigures.Count - MaxFigures} more" : "";
+            findings.Insert(0, new CheckFinding(figures!, UngroundedRule,
+                $"Calculated or not found in the sources, check: {string.Join(", ", unknownFigures.Take(MaxFigures).Select(f => f.Text))}{more}.{unread} "
+                + "Keep only those that follow from what was given.",
+                unknownFigures.Select(f => f.Path).Distinct().Count() == 1 ? unknownFigures[0].Path : null));
         }
 
         return [.. Capped(findings, "blocking", MaxBlocking), .. Capped(findings, "warning", MaxOthers)];
@@ -135,8 +157,7 @@ public static class FactualAudit
         FactKind.Phone => "the phone number",
         FactKind.LocalNumber => "the number",
         FactKind.Date => "the date",
-        FactKind.Time => "the time",
-        _ => "the figure",
+        _ => "the time",
     };
 
     private static string Advice(Fact fact) => fact.IsContact

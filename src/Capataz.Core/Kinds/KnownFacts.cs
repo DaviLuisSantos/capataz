@@ -43,6 +43,8 @@ internal sealed partial class KnownFacts
         return _lines.Contains(words) || (words.Contains(' ') && _words.Any(w => w.Contains($" {words} ", StringComparison.Ordinal)));
     }
 
+    public bool HasNumber(decimal value) => _known[FactKind.Number].Contains(FactExtractor.Key(value));
+
     private bool HasPhone(string digits) => _phones.Contains(PhoneKey(digits))
         || DialPrefixes.Any(p => digits.Length >= p.Prefix.Length + p.Shortest && digits.StartsWith(p.Prefix, StringComparison.Ordinal)
             && _phones.Contains(PhoneKey(digits.AsSpan(p.Prefix.Length))));
@@ -121,7 +123,7 @@ internal sealed partial class KnownFacts
             AddUrl(match.Value);
 
         foreach (var pattern in new[]
-            { FactExtractor.IsoDate(), FactExtractor.NumericDate(), FactExtractor.DayMonth(), FactExtractor.MonthDay(), ShortDate() })
+            { FactExtractor.IsoDate(), FactExtractor.NumericDate(), FactExtractor.DayMonth(), FactExtractor.MonthDay(), ShortDate(), ShortYearDate(), YearFirstDate() })
         {
             foreach (Match match in pattern.Matches(text))
             {
@@ -190,6 +192,13 @@ internal sealed partial class KnownFacts
 
     [GeneratedRegex(@"(?<![\d/.,-])(?<d>\d{1,2})[/-](?<m>\d{1,2})(?![\d/-]|[.,]\d)", RegexOptions.None, Timeout)]
     private static partial Regex ShortDate();
+
+    // With a bar it is read in the audited text too; with these it may also be a code there.
+    [GeneratedRegex(@"(?<![\w./-])(?<d>\d{1,2})(?<sep>[.-])(?<m>\d{1,2})\k<sep>(?<y>\d{2})(?![\w/-]|\.\d)", RegexOptions.None, Timeout)]
+    private static partial Regex ShortYearDate();
+
+    [GeneratedRegex(@"(?<![\w./-])(?<iso>(?<y>(?:19|20)\d{2})(?<sep>[/.])(?<m>\d{1,2})\k<sep>(?<d>\d{1,2}))(?![\d/-]|\.\d)", RegexOptions.None, Timeout)]
+    private static partial Regex YearFirstDate();
 
     // "das 8 às 18h", "14 horas", "9 to 5pm".
     [GeneratedRegex(@"(?<![\w:.,/-])(?<h>[01]?\d|2[0-3])(?:\s?(?:horas?|hours?|hrs?|o'clock)\b"
