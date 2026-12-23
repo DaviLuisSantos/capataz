@@ -321,8 +321,8 @@ file is undone in its commit (`contract.guarded` lists the paths); deleting or r
 commit of a worker that runs out of time both are undone, since the repair continues from it. A repair of the integration may
 edit the contract, because what a check or a review found can be in it, but a contract file it deletes, renames, leaves blank
 or leaves with no assertions is brought back, and an attempt that did nothing else fails. The repair of a merge conflict may
-only change the contract files that are in conflict. The repair of a single subtask is told not to edit the contract, but
-is not guarded.
+only change the contract files that are in conflict, and fails when it empties one that neither side had emptied. The
+repair of a single subtask is told not to edit the contract, but is not guarded.
 
 **Narration first.** When the contract subtask succeeds and its branch has `narration/script.md` and a draft
 `timeline.json` (scenes with `anchors`, no `start` or `duration`), Capataz narrates the script, aligns the words

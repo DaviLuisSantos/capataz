@@ -174,6 +174,42 @@ public class ContractGuardTests
     }
 
     [Fact]
+    public void A_conflict_may_not_be_resolved_by_emptying_the_contract_unless_one_side_had_done_it()
+    {
+        const string assertions = """{"assertions":[{"kind":"staysInFrame"}]}""";
+        const string none = """{"assertions":[]}""";
+
+        Assert.True(ContractGuard.EmptiedInConflict([assertions, assertions], none));
+        Assert.True(ContractGuard.EmptiedInConflict([assertions, null], ""));
+        Assert.False(ContractGuard.EmptiedInConflict([assertions, none], none));
+        Assert.False(ContractGuard.EmptiedInConflict([assertions, assertions], assertions));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_conflict_in_the_contract_resolved_by_emptying_it_is_refused()
+    {
+        var (repo, baseCommit) = await RepoWithContractAsync();
+        using var cleanup = repo;
+        await using var harness = await CoreHarness.CreateAsync();
+        foreach (var branch in new[] { "capataz/integration", "capataz/other" })
+        {
+            var path = Path.Combine(harness.Paths.WorktreesDirectory, "seed");
+            await harness.Worktrees.CreateBranchWorktreeAsync(repo.Path, path, branch, baseCommit);
+            await File.WriteAllTextAsync(Path.Combine(path, "timeline.json"), branch + "\n");
+            await harness.Worktrees.CommitAllAsync(path, "change");
+            await harness.Worktrees.RemoveWorktreeAsync(repo.Path, path);
+        }
+
+        var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other",
+            wd => File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "\n"));
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(["contract tamper: emptied timeline.json"], outcome.LastOutput);
+        Assert.Equal("capataz/integration", await ShowAsync(repo, "capataz/integration", "timeline.json"));
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task A_repair_of_the_integration_keeps_its_edit_and_gets_the_deleted_file_back()
     {
@@ -218,7 +254,9 @@ public class ContractGuardTests
         {
             await File.WriteAllTextAsync(Path.Combine(wd, "same.txt"), "both\n");
             await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "edited\n");
-            File.Delete(Path.Combine(wd, "scenes", "a.motion.json"));
+            // Staged, the changes are the index: only what the merge gave can tell them.
+            await repo.Git.RunCheckedAsync(wd, ["rm", "-q", "scenes/a.motion.json"]);
+            await repo.Git.RunCheckedAsync(wd, ["add", "-A"]);
         });
 
         Assert.True(outcome.Succeeded);

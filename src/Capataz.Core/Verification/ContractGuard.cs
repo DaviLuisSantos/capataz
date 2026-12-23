@@ -32,6 +32,16 @@ public static class ContractGuard
         return undue;
     }
 
+    /// <summary>
+    /// The resolution of a conflict dropped the content of a contract file: it is empty (see <see cref="Emptied"/>) next to
+    /// every side that has the file. When one side had emptied it, that side may win.
+    /// </summary>
+    public static bool EmptiedInConflict(IReadOnlyList<string?> sides, string after)
+    {
+        var present = sides.OfType<string>().ToList();
+        return present.Count > 0 && present.TrueForAll(side => Emptied(side, after));
+    }
+
     private static bool Emptied(string before, string after) =>
         !string.IsNullOrWhiteSpace(before)
         && (string.IsNullOrWhiteSpace(after) || (Assertions(before) > 0 && Assertions(after) == 0));

@@ -6,6 +6,9 @@ namespace Capataz.Core.Git;
 
 public sealed record CommitInfo(string Commit, IReadOnlyList<string> Files);
 
+/// <summary>A file of the index: its mode and the object with its content.</summary>
+public sealed record StagedFile(string Path, string Mode, string Object);
+
 public sealed record MergeResult(bool Succeeded, string? HeadCommit, string? ConflictBranch, IReadOnlyList<string> ConflictFiles);
 
 /// <summary>Creates, commits in and removes git worktrees for tasks.</summary>
@@ -463,15 +466,46 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         git.RunCheckedAsync(repo, ["diff", "--name-status", "-M", from, to], ct);
 
     /// <summary>
-    /// What changed in the files of a worktree since they were staged, as <c>--name-status</c>. During a merge the staged
-    /// version is the merged one, so this is what was edited by hand afterwards. New files are not listed.
+    /// The staged version of the files <paramref name="include"/> accepts, without the ones in conflict. During a merge it is
+    /// what the merge gave.
     /// </summary>
-    public Task<string> UnstagedNameStatusAsync(string worktree, CancellationToken ct = default) =>
-        git.RunCheckedAsync(worktree, ["diff", "--name-status", "--diff-filter=MDT"], ct);
+    public async Task<IReadOnlyList<StagedFile>> StagedFilesAsync(string worktree, Func<string, bool> include, CancellationToken ct = default)
+    {
+        var files = new List<StagedFile>();
+        // "<mode> <object> <stage>\t<path>"; a stage above 0 is one side of a conflict.
+        foreach (var entry in (await git.RunCheckedAsync(worktree, ["ls-files", "-s", "-z"], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = entry.IndexOf('\t');
+            var fields = entry[..tab].Split(' ');
+            var path = entry[(tab + 1)..];
+            if (fields[2] == "0" && include(path))
+                files.Add(new StagedFile(path, fields[0], fields[1]));
+        }
+        return files;
+    }
 
-    /// <summary>Brings files of a worktree back to their staged version.</summary>
-    public Task RestoreStagedAsync(string worktree, IReadOnlyList<string> paths, CancellationToken ct = default) =>
-        paths.Count == 0 ? Task.CompletedTask : git.RunCheckedAsync(worktree, ["--literal-pathspecs", "checkout", "--", .. paths], ct);
+    /// <summary>
+    /// Stages everything and brings the files that are no longer as in <paramref name="files"/> back to it, whether or not
+    /// somebody staged or committed the change in between. Returns the paths restored.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> StageAndRestoreAsync(string worktree, IReadOnlyList<StagedFile> files, CancellationToken ct = default)
+    {
+        if (files.Count == 0)
+            return [];
+        await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
+        var paths = files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        var now = await StagedFilesAsync(worktree, paths.Contains, ct).ConfigureAwait(false);
+        var changed = files.Except(now).ToList();
+        if (changed.Count == 0)
+            return [];
+        await git.RunCheckedAsync(worktree,
+            ["update-index", "--add", "--replace", .. changed.SelectMany(f => new[] { "--cacheinfo", $"{f.Mode},{f.Object},{f.Path}" })],
+            ct).ConfigureAwait(false);
+        var restored = changed.Select(f => f.Path).ToList();
+        await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "checkout", "--", .. restored], ct).ConfigureAwait(false);
+        return restored;
+    }
 
     /// <summary>
     /// Every path that differs between two commits, with forward slashes. A rename counts as both of its paths, so code
