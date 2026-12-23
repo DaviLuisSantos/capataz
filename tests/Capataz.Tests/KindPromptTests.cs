@@ -63,6 +63,14 @@ public sealed class KindPromptTests
             rubric => Assert.Contains("\"to be confirmed\"", rubric));
     }
 
+    [Theory]
+    [InlineData("motion", "\"bySec\": 6.5")]
+    [InlineData("document", "#set text(lang: \"pt\"")]
+    [InlineData("document", "#context counter(page)")]
+    [InlineData("document", "never \"* \"")]
+    public void The_workers_are_told_what_real_jobs_got_wrong(string kind, string rule) =>
+        Assert.Contains(rule, new KindRegistry().Resolve(kind, null).WorkerRules);
+
     [Fact]
     public void The_kind_rules_come_after_the_request_and_before_the_previous_error()
     {

@@ -28,7 +28,7 @@ internal static class MotionKind
         - In a Remotion project, the root composition has the id in "composition" of timeline.json, or "Main" when it has none.
         - The assembly (root composition, transitions) is the last subtask and depends on every scene.
         - Never return an atomic plan.
-        - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id (#intro-title) and name elements inside the scene, never the root of the scene. keepsMoving appears once, without withinSelector: with a selector it counts the whole film, so a scene that starts later always fails.
+        - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id (#intro-title) and name elements inside the scene, never the root of the scene. bySec is a time of the video, the start of the scene plus the time inside it. keepsMoving appears once, without withinSelector: with a selector it counts the whole film, so a scene that starts later always fails.
         - With narration, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). The scene times are then unknown: do not use appearsBy.
         - The contract worker does not see these rules: its description gives the format of every file it writes (this one description may be longer than the limit).
 
@@ -52,7 +52,8 @@ internal static class MotionKind
     private const string WorkerRules = """
         - Read DESIGN.md and timeline.json before writing anything; if your subtask creates them, write them first.
         - Use the tokens of the contract (colors, fonts, type scale, safe margin, curves, durations, transitions); never a loose value.
-        - Place things in time relative to the anchor of your scene (its start in timeline.json), never at an absolute time of the video.
+        - Place things in time relative to the anchor of your scene (its start in timeline.json), never at an absolute time of the video. Only the *.motion.json files are the other way round, as the next rule says.
+        - In a *.motion.json file every time (bySec) counts from the start of the video, not of the scene: the start of the scene in timeline.json plus the time inside it. A title that is in 2.5 s after the start of a scene that starts at 4 s has "bySec": 6.5.
         - In a Remotion project the composition to render is registered with the id in "composition" of timeline.json, or "Main" when it has none.
         - In a Remotion project the duration reaches the composition through calculateMetadata, which reads timeline.json (at the root of the project: src/Root.tsx imports "../timeline.json").
         - In a Remotion project the root composition mounts each scene in its own <Sequence from={start} durationInFrames={duration}> (or TransitionSeries.Sequence), in frames of timeline.json: without one a scene stays mounted for the whole video and covers the others. Inside it useCurrentFrame() starts at 0, and that holds for everything in it, a crossfade wrapper included: nothing takes a "from" prop or subtracts the start of the scene, or it shows up late, after an empty stretch.
