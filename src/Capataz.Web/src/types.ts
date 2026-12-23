@@ -277,7 +277,7 @@ export interface JobState extends JobSummary {
   planAttempts: { model?: string | null; provider?: string | null }[];
   subtasks: SubtaskState[];
   tokens: TokenUsage;
-  costByRole: { lead: number; workers: number; escalation: number; repair: number };
+  costByRole: { lead: number; workers: number; escalation: number; repair: number; review?: number };
   completedSubtasks: string[];
   lastTestOutput: string[];
   lastEventId: number;

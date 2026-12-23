@@ -253,6 +253,7 @@ export default {
   'job.decisionsTab.swaps.other': '{n} trocas/failovers',
   'job.decisionsTab.cost': 'lead {lead} · workers {workers}',
   'job.decisionsTab.repairCost': 'reparo {cost}',
+  'job.decisionsTab.reviewCost': 'revisão {cost}',
   'job.decisionsTab.turn': 'Turno {n}',
   'job.decisionsTab.advisor': 'assessor: {exit} · {worker} ({rule}{confidence})',
   'job.diffTab.empty': 'Nenhuma alteração para mostrar.',

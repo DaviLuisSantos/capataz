@@ -3,7 +3,23 @@ import { t, tn } from '../i18n';
 import { clip, providerModelLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from '../fmt';
 import { closePanel, type PanelState } from '../panel';
 import { jobData, liveSummary, refreshJob } from '../store';
-import type { Thread } from '../types';
+import type { JobState, Thread } from '../types';
+
+/** O custo somado dos turnos, por papel; vazio quando nada custou. */
+export function costText(costs: (JobState['costByRole'] | undefined)[]): string {
+  const sum = (of: (c: JobState['costByRole']) => number) => costs.reduce((total, c) => total + (c ? of(c) : 0), 0);
+  const lead = sum((c) => c.lead);
+  const workers = sum((c) => c.workers);
+  const repair = sum((c) => c.repair + c.escalation);
+  // Um servidor de versão anterior não manda o custo das revisões.
+  const review = sum((c) => c.review ?? 0);
+  if (lead + workers + repair + review <= 0) return '';
+  return [
+    t('job.decisionsTab.cost', { lead: usd4(lead), workers: usd4(workers) }),
+    repair > 0 && t('job.decisionsTab.repairCost', { cost: usd4(repair) }),
+    review > 0 && t('job.decisionsTab.reviewCost', { cost: usd4(review) }),
+  ].filter(Boolean).join(' · ');
+}
 
 export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
   useEffect(() => {
@@ -15,14 +31,7 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
   if (!thread) return null;
 
   const turns = thread.jobs.map((sum) => ({ sum, full: jobData.value[sum.id]?.j ?? null }));
-  const cost = turns.reduce((acc, turn) => {
-    const c = turn.full?.costByRole;
-    return {
-      lead: acc.lead + (c?.lead ?? 0),
-      workers: acc.workers + (c?.workers ?? 0),
-      repair: acc.repair + (c?.repair ?? 0) + (c?.escalation ?? 0),
-    };
-  }, { lead: 0, workers: 0, repair: 0 });
+  const cost = costText(turns.map((turn) => turn.full?.costByRole));
   const swaps = turns.filter((turn) => {
     if (turn.full) return workerChain(turn.full).hadSwap;
     return false;
@@ -40,9 +49,7 @@ export function DecisionsTab({ k, thread }: { k: string; thread: Thread | null; 
         <span class="card-meta mono">
           {tn('job.decisionsTab.turns', turns.length)}
           {swaps > 0 ? ` · ${tn('job.decisionsTab.swaps', swaps)}` : ''}
-          {(cost.lead + cost.workers + cost.repair) > 0
-            ? ` · ${t('job.decisionsTab.cost', { lead: usd4(cost.lead), workers: usd4(cost.workers) })}${cost.repair > 0 ? ` · ${t('job.decisionsTab.repairCost', { cost: usd4(cost.repair) })}` : ''}`
-            : ''}
+          {cost ? ` · ${cost}` : ''}
         </span>
       </div>
       <div class="decisions-list">

@@ -232,7 +232,7 @@ review anything: **the tests are the judge**.
 
 The job state adds `integrationBranch`, `integrationCommit`, `suggestedMergeCommand` (`git merge <branch>`, only
 when completed), `lastTestOutput`, `failureKind` and `costByRole` (`lead`, `workers`, `escalation` = Claude
-worker, `repair` = rungs 1 and 3); `estimatedCostUsd` is their sum. The `ClaudeWorker` is also registered as the `claude`
+worker, `repair` = rungs 1 and 3, `scout`, `review` = the visual and text reviews of the delivery); `estimatedCostUsd` is their sum. The `ClaudeWorker` is also registered as the `claude`
 worker, but the lead only gets it when you list it in `allowedWorkers`.
 
 | Setting | Default | Meaning |
