@@ -110,6 +110,7 @@ export default {
   'common.serverText.merge.stepLimit': 'a worker hit the step limit',
   'common.serverText.merge.detached': 'The repository is on a detached HEAD; check out a branch first.',
   'common.serverText.merge.alreadyMerged': '{branch} was already merged into {current} ({commit}); nothing was changed.',
+  'common.serverText.merge.locked': 'The merge cannot replace {files}: another program has it open. Close it and merge again. Nothing was changed.',
   'common.serverText.merge.dirty': 'Branch {current} has uncommitted changes.',
   'common.serverText.merge.dirtyNext': 'Commit or stash them and click Merge again.',
   'common.serverText.merge.moved':

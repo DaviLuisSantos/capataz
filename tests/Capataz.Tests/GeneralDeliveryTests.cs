@@ -149,4 +149,26 @@ public sealed class GeneralDeliveryTests : IDisposable
         Assert.True(File.Exists(Path.Combine(repo.Path, "out", "dados.csv")));
         Assert.DoesNotContain(await _host.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id), e => e.Type == JobEventTypes.ArtifactsExported);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_the_setup_generated_is_no_delivery_and_the_case_of_a_name_does_not_matter(bool byFixCommand)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        Write(".gitignore", "out/\n")(repo.Path);
+        Write(".capataz.json", """{"setupCommand":"mkdir out && echo gerado> out/gerado.md","fixCommand":"echo a,b> out/OUTRO.CSV"}""")(repo.Path);
+        await _git.RunCheckedAsync(repo.Path, ["add", "-A"]);
+        await _git.RunCheckedAsync(repo.Path, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "setup"]);
+        // Nothing in out/ but the file of the setup: the check or the test has to say so, and a repair writes the output.
+        _writer.Steps.Enqueue(Write("rascunho.txt", "x"));
+        if (!byFixCommand)
+            _writer.Steps.Enqueue(Write("out/OUTRO.CSV", "nome,valor\nAna,1\n"));
+
+        var job = await RunAsync(repo.Path, byFixCommand ? "git ls-files --error-unmatch out/OUTRO.CSV" : null);
+
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.Empty(_writer.Steps);
+        Assert.Equal("out/OUTRO.CSV", (await _git.RunCheckedAsync(repo.Path, ["ls-tree", "-r", "--name-only", job.IntegrationBranch!, "out/"])).Trim());
+    }
 }

@@ -68,6 +68,7 @@ public class GeneralKindTests
     [InlineData("valor\n1,5\n2,7")]
     [InlineData("nome\nAna\nBia")]
     [InlineData("a,b\n,\n1,")]
+    [InlineData("nome|valor\nAna|1,5\nBia|2")]
     public void A_table_with_the_same_columns_passes(string content) => Assert.Empty(Rules("a.csv", content));
 
     [Theory]
@@ -87,9 +88,29 @@ public class GeneralKindTests
     }
 
     [Theory]
+    [InlineData("a.csv")]
+    [InlineData("a.json")]
+    public void A_file_in_utf16_is_told_to_be_saved_as_utf8(string path)
+    {
+        var read = System.Text.Encoding.UTF8.GetString([0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes("[1]\n[2]")]);
+
+        var finding = Assert.Single(GeneralValidator.Run([new AuditedText(path, read)], [new OutputSpec("*", "final")], _ => true));
+
+        Assert.Equal(GeneralValidator.EncodingRule, finding.Rule);
+        Assert.Contains("save it as UTF-8", finding.Message);
+    }
+
+    [Fact]
+    public void The_contract_is_no_delivery_even_where_the_globs_match_it() =>
+        Assert.Equal(["notas.md", "out/BRIEF.md"],
+            OutputFiles.Of(["brief.md", "notas.md", "out/BRIEF.md"], [new OutputSpec("**/*.md", ArtifactRoles.Final)], Kind.ContractFiles));
+
+    [Theory]
     [InlineData("[a](dados.csv) ![b](../img/a%20b.png \"titulo\") [c](/README.md#uso)")]
     [InlineData("[a](https://x.com/y.md) [b](#secao) [c](mailto:a@b.com) [d](//cdn.x/y)")]
     [InlineData("`[a](nada.md)`\n```\n[a](nada.md)\n```\n<!-- [a](nada.md) -->")]
+    [InlineData("codigo:\n\n    [a](nada.md)\n\n\t[b](nada.md)\n\n- item\n\n      [c](nada.md)")]
+    [InlineData("o valor a[i](x) e m[0][1](y)")]
     [InlineData("[a](<../img/a b.png>) [pasta](../img/) [fim]\n\n[fim]: dados.csv \"x\"\n[^1]: nota")]
     public void A_link_that_leads_somewhere_or_is_not_a_path_passes(string content) =>
         Assert.Empty(Rules("out/a.md", content, "out/dados.csv", "img/a b.png", "img", "README.md"));
@@ -99,6 +120,9 @@ public class GeneralKindTests
     [InlineData("[ref]\n\n[ref]: nada.md", "out/a.md:3")]
     [InlineData("```\nx\n```\n[a](dados.csv)", "out/a.md:4")]
     [InlineData("[a](../../fora.md)", "out/a.md:1")]
+    [InlineData("- item\n\n    [a](nada.md)", "out/a.md:3")]
+    [InlineData("texto\n    [a](nada.md)", "out/a.md:2")]
+    [InlineData("[![x](https://a.b/c.png)](nada.md)", "out/a.md:1")]
     public void A_link_that_leads_nowhere_blocks(string content, string place)
     {
         var finding = Assert.Single(GeneralValidator.Run([new AuditedText("out/a.md", content)], Kind.Outputs, _ => false));

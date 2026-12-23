@@ -12,10 +12,11 @@ namespace Capataz.Core.Kinds;
 public static partial class GeneralValidator
 {
     public const string MissingRule = "output_missing", EmptyRule = "output_empty", JsonRule = "json_invalid",
-        CsvHeaderRule = "csv_header", CsvColumnsRule = "csv_columns", CsvQuoteRule = "csv_quote", LinkRule = "broken_link";
+        CsvHeaderRule = "csv_header", CsvColumnsRule = "csv_columns", CsvQuoteRule = "csv_quote", EncodingRule = "not_utf8", LinkRule = "broken_link";
 
     // The prompt of a repair keeps the end of a long list.
     private const int MaxFindings = 30, MaxPlaces = 5;
+    private const int MaxLinkText = 2000;
     private const int Timeout = 5000;
 
     /// <param name="written">The outputs this job added or changed.</param>
@@ -42,7 +43,13 @@ public static partial class GeneralValidator
                 findings.Add(new CheckFinding("blocking", EmptyRule, $"{path} is empty.", path));
                 continue;
             }
-            findings.AddRange(Path.GetExtension(path).ToLowerInvariant() switch
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension is ".json" or ".csv" or ".tsv" && IsUtf16(content))
+            {
+                findings.Add(new CheckFinding("blocking", EncodingRule, $"{path} is not UTF-8 (it looks like UTF-16): save it as UTF-8.", path));
+                continue;
+            }
+            findings.AddRange(extension switch
             {
                 ".json" => Json(path, content),
                 ".csv" => Csv(path, content, null),
@@ -57,6 +64,10 @@ public static partial class GeneralValidator
             : [.. findings.Take(MaxFindings - 1), new CheckFinding("blocking", findings[MaxFindings - 1].Rule,
                 $"{findings.Count - MaxFindings + 1} more findings were left out.")];
     }
+
+    /// <summary>Read as UTF-8, UTF-16 has a NUL beside every Latin letter, and a mark at the start that is no character.</summary>
+    private static bool IsUtf16(string content) =>
+        content.Contains('\0') || content.StartsWith("\uFFFD\uFFFD", StringComparison.Ordinal);
 
     private static IEnumerable<CheckFinding> Json(string path, string content)
     {
@@ -82,7 +93,7 @@ public static partial class GeneralValidator
             skipped = 1;
         }
 
-        char[] candidates = delimiter is { } known ? [known] : [',', ';', '\t'];
+        char[] candidates = delimiter is { } known ? [known] : [',', ';', '\t', '|'];
         var tables = candidates.Select(c => CsvTable.Read(content, c)).ToList();
         if (tables[0].Rows.Count == 0 || tables.Any(t => t.Rows[0].Blank))
             return [new CheckFinding("blocking", CsvHeaderRule, $"{path}: the first line has to be the header, and it is blank.", path)];
@@ -113,10 +124,11 @@ public static partial class GeneralValidator
         var text = content.Replace("\r\n", "\n");
         text = Fence().Replace(text, Blank);
         text = Comment().Replace(text, Blank);
+        text = WithoutIndentedCode(text);
         text = CodeSpan().Replace(text, Blank);
 
         var lines = new LineIndex(text);
-        return InlineLink().Matches(text).Concat(Definition().Matches(text))
+        return InlineLink().Matches(text).Where(m => HasLinkText(text, m.Index)).Concat(Definition().Matches(text))
             .OrderBy(m => m.Index)
             .Select(m => (Line: lines.LineOf(m.Index), Target: (m.Groups["angle"].Success ? m.Groups["angle"] : m.Groups["target"]).Value))
             .Where(link => Relative(link.Target) is { } target && !Leads(path, target, exists))
@@ -124,6 +136,61 @@ public static partial class GeneralValidator
             .Select(g => new CheckFinding("blocking", LinkRule,
                 $"{path}:{string.Join(", ", g.Select(l => l.Line).Distinct().Take(MaxPlaces))}: the link \"{g.Key}\" leads to no file. "
                 + "It is read from the folder of this file: correct it or take the link out.", path));
+    }
+
+    /// <summary>Empties the lines of code by indentation: four columns past the text around them, after a blank line.</summary>
+    private static string WithoutIndentedCode(string text)
+    {
+        var lines = text.Split('\n');
+        // Where the text of each open list item starts: a line indented up to there belongs to the item.
+        var items = new Stack<int>();
+        var free = true;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i]))
+            {
+                free = true;
+                continue;
+            }
+            var indent = 0;
+            foreach (var c in lines[i].TakeWhile(c => c is ' ' or '\t'))
+                indent += c == '\t' ? 4 - indent % 4 : 1;
+            while (free && items.Count > 0 && indent < items.Peek())
+                items.Pop();
+            if (free && indent >= (items.Count > 0 ? items.Peek() : 0) + 4)
+            {
+                lines[i] = "";
+                continue;
+            }
+            var item = ListItem().Match(lines[i]);
+            if (item.Success)
+            {
+                while (items.Count > 0 && indent < items.Peek())
+                    items.Pop();
+                items.Push(indent + item.Groups["marker"].Length);
+            }
+            // Only a paragraph goes on in an indented line.
+            free = lines[i].TrimStart().StartsWith('#');
+        }
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Whether the bracket at <paramref name="close"/> ends the text of a link. Glued to a word, as in <c>a[i](x)</c>, it is
+    /// taken for code written in the prose.
+    /// </summary>
+    private static bool HasLinkText(string text, int close)
+    {
+        var depth = 0;
+        for (var i = close; i >= 0 && close - i <= MaxLinkText; i--)
+        {
+            if (text[i] is not ('[' or ']') || (i > 0 && text[i - 1] == '\\'))
+                continue;
+            depth += text[i] == ']' ? 1 : -1;
+            if (depth == 0)
+                return i == 0 || !(char.IsLetterOrDigit(text[i - 1]) || text[i - 1] is '_' or ']');
+        }
+        return false;
     }
 
     /// <summary>The path a link names; null when it is an address, an anchor or nothing.</summary>
@@ -166,6 +233,9 @@ public static partial class GeneralValidator
     [GeneratedRegex(@"^[ \t>]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?<fence>`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t>]*\k<fence>[`~]*[ \t]*$|\z)|\z)",
         RegexOptions.Singleline | RegexOptions.Multiline, Timeout)]
     private static partial Regex Fence();
+
+    [GeneratedRegex(@"\A[ \t]*(?<marker>(?:[-*+]|\d{1,9}[.)])[ \t]+)(?=\S)", RegexOptions.None, Timeout)]
+    private static partial Regex ListItem();
 
     [GeneratedRegex(@"<!--.*?-->", RegexOptions.Singleline, Timeout)]
     private static partial Regex Comment();

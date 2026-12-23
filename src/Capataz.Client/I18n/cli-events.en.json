@@ -199,6 +199,7 @@
   "cli-events.session.mergeNoIntegration": "the job has no integration branch",
   "cli-events.session.mergeDirty": "the working tree has uncommitted changes",
   "cli-events.session.mergeDetached": "the repository is in detached HEAD (no branch)",
+  "cli-events.session.mergeLocked": "a file to replace is open in another program",
   "cli-events.session.mergeConflict": "conflict; the merge was aborted and the branch was left as it was",
   "cli-events.session.notMerged": "Not merged ({status}): {reason}",
   "cli-events.session.resumed": "Job {id}: resumed ({done} of {total} subtasks kept).",

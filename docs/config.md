@@ -134,7 +134,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Checks:MaxStills` | int | Most stills rendered for checking (default: `40`). |
 | `Capataz:Checks:ContactSheetFrames` | int | Frames put into the contact sheet (default: `9`). |
 | `Capataz:Checks:PromoteWarnings` | string[] | Rules of the HyperFrames `geometry` stage whose warnings block (default: `motion_frozen`, `sweep_static`, `canvas_overflow`, `panel_out_of_canvas`; `[]` = none). |
-| `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a `document` or `general` delivery for facts that no source has and for draft markers (default: `true`). Turn it off for made-up content, such as a template or a fictional example. |
+| `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a `document` or `general` delivery for facts that no source has and for draft markers (default: `true`). Off, neither is checked: a `TODO` left in the text no longer blocks. Turn it off for made-up content, such as a template or a fictional example. |
 | `Capataz:Checks:FactualAudit:Contacts` | string | What an unknown e-mail, site or phone number does: `blocking` (default), `warning` or `off`. |
 | `Capataz:Checks:FactualAudit:DatesAndNumbers` | string | The same for dates, times, amounts of money and other figures (default: `warning`). |
 | `Capataz:Media:FfmpegPath` | string | The ffmpeg program (default: `ffmpeg`, looked up on PATH). |

@@ -277,7 +277,20 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return commit.Trim();
     }
 
-    private sealed record IgnoredOutputs(IReadOnlyList<string> Globs, IReadOnlyList<string> Except);
+    private sealed record IgnoredOutputs(IReadOnlyList<string> Globs, IReadOnlyList<string> Except)
+    {
+        /// <summary>By worktree, what was there before the work began.</summary>
+        public ConcurrentDictionary<string, IReadOnlyDictionary<string, FileMark>> Before { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly record struct FileMark(long Length, DateTime Written)
+    {
+        public static FileMark Of(string worktree, string name)
+        {
+            var file = new FileInfo(Path.Combine(worktree, name));
+            return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : default;
+        }
+    }
 
     private readonly ConcurrentDictionary<string, IgnoredOutputs> _ignoredOutputs = new(StringComparer.Ordinal);
 
@@ -306,22 +319,43 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         public void Dispose() => end();
     }
 
+    /// <summary>
+    /// Called when a worktree is ready and nobody worked in it yet: the ignored outputs that are there already, such as what
+    /// the setup command generated, are not work, and <see cref="CommitAllAsync"/> takes them only once they change.
+    /// </summary>
+    public async Task RecordIgnoredAsync(string worktree, CancellationToken ct = default)
+    {
+        if (await IgnoredOutputsAsync(worktree, ct).ConfigureAwait(false) is not { } found)
+            return;
+        found.Outputs.Before[Path.GetFullPath(worktree)] = found.Files.ToDictionary(f => f, f => FileMark.Of(worktree, f), StringComparer.Ordinal);
+    }
+
     private async Task StageIgnoredAsync(string worktree, CancellationToken ct)
     {
-        if (_ignoredOutputs.IsEmpty)
+        if (await IgnoredOutputsAsync(worktree, ct).ConfigureAwait(false) is not { } found)
             return;
+        var before = found.Outputs.Before.GetValueOrDefault(Path.GetFullPath(worktree));
+        var written = found.Files.Where(f => before is null || !before.TryGetValue(f, out var mark) || mark != FileMark.Of(worktree, f));
+        foreach (var chunk in written.Chunk(100))
+            await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "add", "-f", "--", .. chunk], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The ignored files of the worktree that are outputs of the job its branch belongs to; null when no job asked for them.</summary>
+    private async Task<(IgnoredOutputs Outputs, IReadOnlyList<string> Files)?> IgnoredOutputsAsync(string worktree, CancellationToken ct)
+    {
+        if (_ignoredOutputs.IsEmpty)
+            return null;
         var branch = (await git.RunAsync(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false)).StdOut.Trim();
         if (_ignoredOutputs.FirstOrDefault(o => branch.StartsWith(o.Key, StringComparison.Ordinal)).Value is not { Globs.Count: > 0 } outputs)
-            return;
+            return null;
 
-        // In an output's glob a bracket is only a bracket.
-        var specs = outputs.Globs.Select(g => ":(glob)" + g.Replace("[", "\\["));
+        // In an output's glob a bracket is only a bracket; case does not matter, as in the checks.
+        var specs = outputs.Globs.Select(g => ":(glob,icase)" + g.Replace("[", "\\["));
         var ignored = (await git.RunCheckedAsync(worktree, ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--", .. specs], ct).ConfigureAwait(false))
             .Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Where(f => !f.Split('/').Any(s => s.StartsWith('.') || s == "node_modules")
                 && !outputs.Except.Any(e => f.Equals(e, StringComparison.OrdinalIgnoreCase) || f.StartsWith(e + "/", StringComparison.OrdinalIgnoreCase)));
-        foreach (var chunk in ignored.Chunk(100))
-            await git.RunCheckedAsync(worktree, ["--literal-pathspecs", "add", "-f", "--", .. chunk], ct).ConfigureAwait(false);
+        return (outputs, [.. ignored]);
     }
 
     /// <summary>Stages everything and commits. Returns null when there is nothing to commit.</summary>

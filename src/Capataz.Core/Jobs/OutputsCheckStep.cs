@@ -23,7 +23,7 @@ internal sealed class OutputsCheckStep(IStageRunner runner, ArtifactCollector co
         {
             var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
             var written = new List<AuditedText>();
-            foreach (var path in OutputFiles.Of(changed, kind.Outputs))
+            foreach (var path in OutputFiles.Of(changed, kind.Outputs, kind.ContractFiles))
                 if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is { } content)
                     written.Add(new AuditedText(path, content));
 

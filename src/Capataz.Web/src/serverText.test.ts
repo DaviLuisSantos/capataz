@@ -14,6 +14,11 @@ describe('serverText', () => {
       .toEqual({ text: 'Merge não feito: A branch main tem alterações não commitadas.', next: commit });
   });
 
+  it('names the file another program holds', () => {
+    expect(serverText('Merging capataz/job-1/integration cannot replace: out/a.csv, b.md. Another program has it open: close it and merge again. Nothing was changed.').text)
+      .toContain('substituir out/a.csv, b.md:');
+  });
+
   it('translates why a folder without git is refused', () => {
     expect(serverText("'C:\\data' has more than 20000 files (PlainFolders:MaxFiles).").text)
       .toBe("'C:\\data' tem mais de 20000 arquivos (PlainFolders:MaxFiles).");

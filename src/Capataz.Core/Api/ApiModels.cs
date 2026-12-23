@@ -50,6 +50,8 @@ public static class MergeStatuses
     public const string Dirty = "dirty";
     public const string Detached = "detached";
     public const string Conflict = "conflict";
+    /// <summary>A file the merge has to replace is open in another program; the message names it.</summary>
+    public const string Locked = "locked";
 }
 
 public sealed record WorkerMemoryInfo(string Name, int Pid, long Bytes);

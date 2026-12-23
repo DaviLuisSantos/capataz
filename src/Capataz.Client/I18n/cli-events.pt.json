@@ -199,6 +199,7 @@
   "cli-events.session.mergeNoIntegration": "o job nao tem branch de integracao",
   "cli-events.session.mergeDirty": "a arvore de trabalho tem alteracoes nao commitadas",
   "cli-events.session.mergeDetached": "o repositorio esta em HEAD destacado (sem branch)",
+  "cli-events.session.mergeLocked": "um arquivo a substituir esta aberto em outro programa",
   "cli-events.session.mergeConflict": "conflito; o merge foi abortado e a branch ficou como estava",
   "cli-events.session.notMerged": "Merge nao feito ({status}): {reason}",
   "cli-events.session.resumed": "Job {id}: retomado ({done} de {total} subtarefas mantidas).",

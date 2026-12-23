@@ -17,72 +17,140 @@ public sealed class BranchMerger(GitClient git)
     /// what lands is exactly what was tested and nothing left unmerged by an earlier job goes along.
     /// </param>
     /// <param name="keepIgnored">
-    /// For a branch with files the repository ignores: git writes over an ignored file without a word, so one that is in the
-    /// folder with another content is kept beside the new one.
+    /// For a branch with files the repository ignores: git writes over an ignored file without a word, so one the merge would
+    /// touch is kept beside the new one, and a file that cannot be replaced stops the merge before it starts.
     /// </param>
     public async Task<MergeResponse> MergeAsync(
         string repo, string branch, string jobId, CancellationToken ct, string? testedBase = null, bool keepIgnored = false)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
-        var aside = new List<(string Name, string Kept)>();
-        var merged = false;
         try
         {
-            if (keepIgnored)
-                await SetAsideAsync(repo, branch, aside, ct).ConfigureAwait(false);
-            var result = await MergeCoreAsync(repo, branch, jobId, testedBase, ct).ConfigureAwait(false);
-            merged = result.Status == MergeStatuses.Merged;
-            return merged && aside.Count > 0
-                ? result with { Message = $"{result.Message} What was there was kept as {string.Join(", ", aside.Select(a => a.Kept))}." }
-                : result;
+            if (!keepIgnored)
+                return await MergeCoreAsync(repo, branch, jobId, testedBase, null, ct).ConfigureAwait(false);
+
+            var aside = new List<SetAside>();
+            MergeResponse result;
+            try
+            {
+                result = await MergeCoreAsync(repo, branch, jobId, testedBase, aside, ct).ConfigureAwait(false);
+            }
+            catch (LockedFilesException e)
+            {
+                result = new MergeResponse(MergeStatuses.Locked, branch, null,
+                    $"Merging {branch} cannot replace: {string.Join(", ", e.Files)}. Another program has it open: close it and merge again. Nothing was changed.");
+            }
+            catch (Exception e)
+            {
+                if (PutBack(repo, aside, merged: false) is { Length: > 0 } left)
+                    throw new GitException($"{e.Message}{left}");
+                throw;
+            }
+            var kept = PutBack(repo, aside, merged: result.Status == MergeStatuses.Merged);
+            return kept.Length > 0 ? result with { Message = result.Message + kept } : result;
         }
         finally
         {
-            try
-            {
-                if (!merged)
-                    foreach (var (name, kept) in aside.Where(a => !File.Exists(Path.Combine(repo, a.Name))))
-                        File.Move(Path.Combine(repo, kept), Path.Combine(repo, name));
-            }
-            finally
-            {
-                _gate.Release();
-            }
+            _gate.Release();
         }
     }
 
-    /// <summary>Renames the ignored files of the folder the merge of the branch would write over.</summary>
-    private async Task SetAsideAsync(string repo, string branch, List<(string Name, string Kept)> aside, CancellationToken ct)
-    {
-        var added = await AddedAsync($"HEAD...{branch}").ConfigureAwait(false);
-        var missing = await AddedAsync("HEAD", branch).ConfigureAwait(false);
-        foreach (var name in added.Intersect(missing, StringComparer.Ordinal))
-        {
-            if (!File.Exists(Path.Combine(repo, name))
-                || !(await git.RunAsync(repo, ["check-ignore", "-q", "--", name], ct).ConfigureAwait(false)).Success)
-                continue;
-            var there = await git.RunCheckedAsync(repo, ["hash-object", "--", name], ct).ConfigureAwait(false);
-            var coming = await git.RunCheckedAsync(repo, ["rev-parse", "--verify", $"{branch}:{name}"], ct).ConfigureAwait(false);
-            if (there.Trim() == coming.Trim())
-                continue;
+    /// <param name="Same">The merge brings this very content, so after it there is nothing to keep.</param>
+    private sealed record SetAside(string Name, string Kept, bool Same);
 
+    private sealed class LockedFilesException(IReadOnlyList<string> files) : Exception
+    {
+        public IReadOnlyList<string> Files => files;
+    }
+
+    /// <summary>
+    /// Gives each file set aside its name again where the merge left that name free. Returns what to say of the others,
+    /// starting with a space; empty when there is nothing to say.
+    /// </summary>
+    private static string PutBack(string repo, IReadOnlyList<SetAside> aside, bool merged)
+    {
+        var kept = new List<string>();
+        var failed = new List<string>();
+        foreach (var (name, other, same) in aside)
+            try
+            {
+                if (!Path.Exists(Path.Combine(repo, name)))
+                    File.Move(Path.Combine(repo, other), Path.Combine(repo, name));
+                else if (merged && same)
+                    File.Delete(Path.Combine(repo, other));
+                else
+                    kept.Add(other);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                failed.Add($"{other} ({e.Message.TrimEnd('.')})");
+            }
+        return (kept.Count > 0 ? $" What was there was kept as {string.Join(", ", kept)}." : "")
+            + (failed.Count > 0 ? $" These files could not get their name back: {string.Join(", ", failed)}." : "");
+    }
+
+    /// <summary>
+    /// Renames the ignored files of the folder that writing <paramref name="written"/> would replace. Throws, with nothing
+    /// renamed, when one of those or of <paramref name="changed"/> is held by another program.
+    /// </summary>
+    /// <param name="written">Paths the merge writes and HEAD does not have.</param>
+    /// <param name="changed">Paths of HEAD the merge changes or deletes.</param>
+    private async Task SetAsideAsync(string repo, string tree, IEnumerable<string> written, IEnumerable<string> changed,
+        List<SetAside> aside, CancellationToken ct)
+    {
+        var ignored = new List<string>();
+        foreach (var path in written.SelectMany(WithParents).Distinct(StringComparer.Ordinal))
+            if (File.Exists(Path.Combine(repo, path))
+                && (await git.RunAsync(repo, ["check-ignore", "-q", "--", path], ct).ConfigureAwait(false)).Success)
+                ignored.Add(path);
+
+        var locked = ignored.Concat(changed.Where(p => File.Exists(Path.Combine(repo, p)))).Where(p => !CanMove(p, p)).ToList();
+        if (locked.Count > 0)
+            throw new LockedFilesException(locked);
+
+        foreach (var name in ignored)
+        {
+            var there = await git.RunAsync(repo, ["hash-object", "--", name], ct).ConfigureAwait(false);
+            var coming = await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", $"{tree}:{name}"], ct).ConfigureAwait(false);
             var extension = Path.GetExtension(name);
             var stem = name[..^extension.Length];
             var kept = $"{stem}.anterior{extension}";
-            for (var n = 2; File.Exists(Path.Combine(repo, kept)); n++)
+            for (var n = 2; Path.Exists(Path.Combine(repo, kept)); n++)
                 kept = $"{stem}.anterior-{n}{extension}";
-            File.Move(Path.Combine(repo, name), Path.Combine(repo, kept));
-            aside.Add((name, kept));
+            if (!CanMove(name, kept))
+                throw new LockedFilesException([name]);
+            aside.Add(new SetAside(name, kept, there.Success && coming.Success && there.StdOut.Trim() == coming.StdOut.Trim()));
         }
 
-        async Task<string[]> AddedAsync(params string[] range)
+        // Renaming to its own name changes nothing, and fails for a file another program holds.
+        bool CanMove(string from, string to)
         {
-            var diff = await git.RunAsync(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", .. range, "--"], ct).ConfigureAwait(false);
-            return diff.Success ? diff.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [];
+            try
+            {
+                File.Move(Path.Combine(repo, from), Path.Combine(repo, to));
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        // An ignored file can have the name of a folder the merge creates.
+        static IEnumerable<string> WithParents(string path)
+        {
+            for (var slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1))
+                yield return path[..slash];
+            yield return path;
         }
     }
 
-    private async Task<MergeResponse> MergeCoreAsync(string repo, string branch, string jobId, string? testedBase, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> NamesAsync(string repo, CancellationToken ct, params string[] range) =>
+        (await git.RunCheckedAsync(repo, ["diff", "--name-only", "--no-renames", "-z", .. range, "--"], ct).ConfigureAwait(false))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    private async Task<MergeResponse> MergeCoreAsync(
+        string repo, string branch, string jobId, string? testedBase, List<SetAside>? aside, CancellationToken ct)
     {
         var head = await git.RunAsync(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false);
         if (!head.Success || string.IsNullOrWhiteSpace(head.StdOut))
@@ -96,7 +164,7 @@ public sealed class BranchMerger(GitClient git)
                 $"{branch} was already merged into {current} ({earlier[..Math.Min(10, earlier.Length)]}); nothing was changed.");
 
         if (await SnapshotUnderAsync(repo, branch, ct).ConfigureAwait(false) is { } snapshot)
-            return await LandAsync(repo, current, branch, jobId, snapshot, testedBase is not null, ct).ConfigureAwait(false);
+            return await LandAsync(repo, current, branch, jobId, snapshot, testedBase is not null, aside, ct).ConfigureAwait(false);
 
         // Untracked files do not block a merge of other paths; git itself refuses if one would be overwritten.
         var status = await git.RunCheckedAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct).ConfigureAwait(false);
@@ -106,6 +174,17 @@ public sealed class BranchMerger(GitClient git)
         if (testedBase is not null && !await HasContentOfAsync(repo, testedBase, ct).ConfigureAwait(false))
             return new MergeResponse(MergeStatuses.Skipped, branch, null,
                 $"'{current}' is not where this job started: it has new commits, or earlier work of the thread is not merged.");
+
+        if (aside is not null)
+        {
+            // Not only what the branch added: a file it changed and HEAD stopped tracking is written over by the conflict.
+            var brought = await NamesAsync(repo, ct, "--diff-filter=d", $"HEAD...{branch}").ConfigureAwait(false);
+            var missing = await NamesAsync(repo, ct, "--diff-filter=A", "HEAD", branch).ConfigureAwait(false);
+            var touched = await NamesAsync(repo, ct, $"HEAD...{branch}").ConfigureAwait(false);
+            var different = await NamesAsync(repo, ct, "--diff-filter=a", "HEAD", branch).ConfigureAwait(false);
+            await SetAsideAsync(repo, branch, brought.Intersect(missing, StringComparer.Ordinal),
+                touched.Intersect(different, StringComparer.Ordinal), aside, ct).ConfigureAwait(false);
+        }
 
         var message = $"Merge {branch} {JobKey(jobId)}";
         var merge = await git.RunAsync(repo, [.. (await GitIdentity.ResolveAsync(git, repo, ct).ConfigureAwait(false)).Config,
@@ -147,7 +226,8 @@ public sealed class BranchMerger(GitClient git)
     /// HEAD and the same changes are merged into the files of the folder. The user's changes stay as they were.
     /// </summary>
     private async Task<MergeResponse> LandAsync(
-        string repo, string current, string branch, string jobId, string snapshot, bool automatic, CancellationToken ct)
+        string repo, string current, string branch, string jobId, string snapshot, bool automatic,
+        List<SetAside>? aside, CancellationToken ct)
     {
         var head = (await git.RunCheckedAsync(repo, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         var tip = (await git.RunCheckedAsync(repo, ["rev-parse", "--verify", "--end-of-options", $"{branch}^{{commit}}"], ct).ConfigureAwait(false)).Trim();
@@ -192,6 +272,10 @@ public sealed class BranchMerger(GitClient git)
             return LandingConflict(branch, current, folderConflicts);
 
         var commit = await CommitAsync(committed, $"Merge {branch} {JobKey(jobId)}\n\n{LandedTrailer}: {tip}");
+
+        if (aside is not null)
+            await SetAsideAsync(repo, merged, await NamesAsync(repo, ct, "--diff-filter=A", folder, merged).ConfigureAwait(false),
+                await NamesAsync(repo, ct, "--diff-filter=a", folder, merged).ConfigureAwait(false), aside, ct).ConfigureAwait(false);
 
         // git checks every file before it writes any: a file edited since the tree above was read stops the whole update.
         await index.RunAsync(["read-tree", "-m", "-u", folder, merged], ct).ConfigureAwait(false);

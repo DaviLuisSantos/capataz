@@ -220,6 +220,7 @@ public sealed class TaskOrchestrator(
                 if (!setup.Succeeded)
                     return Failed($"worktree setup failed: {setup.Error}");
             }
+            await worktrees.RecordIgnoredAsync(worktreePath, cancellationToken).ConfigureAwait(false);
         }
 
         var readOnly = WorkerPrompts.IsReadOnly(state.Prompt);

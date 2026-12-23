@@ -398,6 +398,7 @@ public sealed class RepairEngine(
                 if (!setup.Succeeded)
                     reason = $"worktree setup failed: {setup.Error}";
             }
+            await worktrees.RecordIgnoredAsync(worktree, ct).ConfigureAwait(false);
 
             if (reason is null)
             {
@@ -634,6 +635,7 @@ public sealed class RepairEngine(
                     return AttemptResult.Fail($"worktree setup failed: {setup.Error}");
                 }
             }
+            await worktrees.RecordIgnoredAsync(worktree, ct).ConfigureAwait(false);
 
             var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
             var activities = new WorkerActivityParser();

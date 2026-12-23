@@ -1,6 +1,6 @@
 import { clip, dur, stepLimited, workerShort } from './fmt';
 import { t, tn } from './i18n';
-import { serverLine } from './serverText';
+import { serverLine, serverText } from './serverText';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
@@ -205,6 +205,8 @@ export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
       return { ok: false, text: t('session.derive.mergeDetached') };
     case 'conflict':
       return { ok: false, text: t('session.derive.mergeConflict', { branch: br }) };
+    case 'locked':
+      return { ok: false, text: serverText(res.message).text };
     case 'no_integration':
       return { ok: false, text: t('session.derive.mergeNoIntegration') };
     case 'not_finished':

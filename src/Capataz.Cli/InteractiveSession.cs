@@ -389,6 +389,7 @@ public sealed class InteractiveSession(
             MergeStatuses.Dirty => Text("mergeDirty"),
             MergeStatuses.Detached => Text("mergeDetached"),
             MergeStatuses.Conflict => Text("mergeConflict"),
+            MergeStatuses.Locked => Text("mergeLocked"),
             _ => result.Status,
         };
         stderr.WriteLine(Text("notMerged", ("status", result.Status), ("reason", reason))

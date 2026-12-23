@@ -108,6 +108,7 @@ export default {
   'common.serverText.merge.stepLimit': 'um executor atingiu o limite de passos',
   'common.serverText.merge.detached': 'O repositório está com o HEAD solto; faça checkout de uma branch primeiro.',
   'common.serverText.merge.alreadyMerged': '{branch} já tinha entrado em {current} ({commit}); nada foi alterado.',
+  'common.serverText.merge.locked': 'O merge não consegue substituir {files}: outro programa está com o arquivo aberto. Feche e faça o merge de novo. Nada foi alterado.',
   'common.serverText.merge.dirty': 'A branch {current} tem alterações não commitadas.',
   'common.serverText.merge.dirtyNext': 'Faça commit ou stash e clique em Merge de novo.',
   'common.serverText.merge.moved':

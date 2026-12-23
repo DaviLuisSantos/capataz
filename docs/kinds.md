@@ -58,9 +58,9 @@ static picture and content outside the canvas. Warnings about editing in the Hyp
 `outputs` runs no command either, and looks only at the outputs this job added or changed. It blocks when:
 
 - the job wrote no output (`output_missing`), or one is empty (`output_empty`);
-- a `.json` does not parse (`json_invalid`);
+- a `.json` does not parse (`json_invalid`), or it or a table is in UTF-16 (`not_utf8`);
 - a `.csv` or `.tsv` has a blank header (`csv_header`), rows with another number of columns (`csv_columns`) or a quote that never
-  closes (`csv_quote`). The delimiter is the `,`, `;` or tab that fits the header and the rows;
+  closes (`csv_quote`). The delimiter is the `,`, `;`, tab or `|` that fits the header and the rows;
 - a relative link of a `.md` leads to no file of the repository or of the folder (`broken_link`). Addresses, anchors and code are
   not looked at.
 
@@ -81,7 +81,8 @@ Any other extension only has to have content.
   and the finding names it. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
 
 It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
-visual review looks at those. In `general`, that of the text review does. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
+visual review looks at those. In `general`, that of the text review does. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media));
+turning it off also turns off the check of draft markers.
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 
@@ -95,10 +96,13 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 
 - **They are part of the commits**, even when the repository ignores `out/`, and reach your folder with the merge. From then on git
   tracks them, and the next job can read and change them. An output whose glob starts with a wildcard (`**/*.md`) is not taken from
-  an ignored folder, and neither is anything in `node_modules` or in a folder whose name starts with a dot.
+  an ignored folder,
+  and neither is anything in `node_modules` or in a folder whose name starts with a dot, nor what `setupCommand` generated and
+  nobody changed. The contract (`BRIEF.md`) is no output, whatever the globs say.
 - In a folder without git, `out/` stays out of the history except for these files. What you put there by hand is not seen by the
   workers: keep the inputs elsewhere in the folder, or attach them.
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.
+- When a file the merge has to replace is open in another program, nothing is changed and the answer, `locked`, names the file.
 - They are kept as `final` files of the job too, when the `outputs` stage passes.
 
 A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository.

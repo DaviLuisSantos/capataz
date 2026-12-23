@@ -66,6 +66,8 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
     'common.serverText.merge.conflictUncommitted'],
   [/^Merging (?<branch>\S+) into (?<current>\S+) conflicts in: (?<files>.*)\. Nothing was changed\.?$/s,
     'common.serverText.merge.conflict'],
+  [/^Merging (?<branch>\S+) cannot replace: (?<files>.*?)\. Another program has it open: close it and merge again\. Nothing was changed\.?$/s,
+    'common.serverText.merge.locked'],
   [/^This job started from uncommitted changes, so it was tested together with them; merge it yourself\.?$/,
     'common.serverText.merge.startedUncommitted'],
   [/^'(?<current>.*)' has unresolved conflicts; finish or abort that merge first\.?$/, 'common.serverText.merge.unresolved'],
