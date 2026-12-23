@@ -93,7 +93,7 @@ public class UiCapture
                 await Assertions.Expect(timeline.GetByText("Carregando a atividade")).ToHaveCountAsync(0, new() { Timeout = 20_000 });
                 await Shot(timeline, outDir, $"{key}.png");
             }
-            catch (TimeoutException)
+            catch (Exception e) when (e is TimeoutException or PlaywrightException)
             {
                 // The timeline did not render for this case.
             }
@@ -147,7 +147,7 @@ public class UiCapture
                   new Promise(done => v.requestVideoFrameCallback(done)),
                   Promise.resolve(v.currentTime = 1),
                 ]).then(() => {})
-                """);
+                """).WaitAsync(TimeSpan.FromSeconds(30));
             await StillAsync(video);
             foreach (var (name, picture, ready) in new[]
             {
@@ -159,6 +159,9 @@ public class UiCapture
             })
             {
                 var item = page.Locator(".preview-tab .frame-item", new() { Has = page.Locator($"figcaption [title='{name}']") });
+                // With more than one file, the content of a text one shows on a click.
+                if (ready.StartsWith(".file-text"))
+                    await item.Locator("summary").ClickAsync();
                 await item.Locator(ready).First.WaitForAsync();
                 await item.EvaluateAsync("e => e.scrollIntoView({ block: 'start' })");
                 await Shot(page, outDir, $"previa-{picture}-{suffix}.png");
