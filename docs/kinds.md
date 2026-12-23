@@ -79,8 +79,8 @@ Any other extension only has to have content.
 - **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
   only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`. A page of a
   known site is still unknown when only the site was given, and `1234-5678` is a phone only
-  when its sentence, its column title or its JSON key has a word such as "phone"; otherwise it warns, unless it is a range of
-  years or pages.
+  when its sentence, its column title or its JSON key has a word such as "phone", or right after "contato" or "reservas";
+  otherwise it warns, unless it is a range of years or pages.
 - **Draft markers**: `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`). When people mention that marker,
   in the request, its issues or an earlier request, it only warns: it may be the subject ("document the TBD state"). It still
   blocks when they refuse it right there ("no TBD left", "sem TBD"). What a worker answered does not count, nor does the

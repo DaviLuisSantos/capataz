@@ -51,7 +51,7 @@ internal sealed partial class PhoneCues
             before = before[(ends[^1].Index + 1)..];
         var after = _text[end..Math.Min(_text.Length, end + After)];
         after = after[..(AfterEnd().Match(after) is { Success: true } stop ? stop.Index : after.Length)];
-        return IsCue(before) || IsCue(after) || IsCue(ColumnOf(number.Index));
+        return IsCue(before) || IsCue(after) || IsCue(ColumnOf(number.Index)) || (WeakCue().IsMatch(Spaced(before)) && !IsMeasure(number, end));
     }
 
     private (int End, string Name)? KeyOf(int index)
@@ -97,11 +97,26 @@ internal sealed partial class PhoneCues
     private static string Row(string line) => line.TrimStart(' ', '\t', '>') is ['|', .. var rest] ? rest : line;
 
     // "telefone_comercial" and "phoneNumber" are two words each.
-    private static bool IsCue(string text) => Cue().IsMatch(WordStart().Replace(text, " ").Replace('_', ' '));
+    private static string Spaced(string text) => WordStart().Replace(text, " ").Replace('_', ' ');
 
-    [GeneratedRegex(@"\b(?:tel|fones?|telefones?|celular|cel|whats(?:app)?|zap|lig(?:ue|ar)|contatos?|phones?|call|mobile"
-        + @"|sac|disque|atendimento|fale[ \t]+conosco|central|reservas?)\b", RegexOptions.IgnoreCase, Timeout)]
+    private static bool IsCue(string text) => Cue().IsMatch(Spaced(text));
+
+    /// <summary>"1500-2500 toneladas": from less to more, of something.</summary>
+    private bool IsMeasure(Match number, int end) =>
+        number.Length == 9 && string.CompareOrdinal(number.Value, 0, number.Value, 5, 4) < 0
+        && NextWord().IsMatch(_text[end..Math.Min(_text.Length, end + After)]);
+
+    [GeneratedRegex(@"\b(?:tel|fones?|telefones?|celular|cel|whats(?:app)?|zap|lig(?:ue|ar)|phones?|call|mobile|sac|disque"
+        + @"|fale[ \t]+conosco)\b", RegexOptions.IgnoreCase, Timeout)]
     private static partial Regex Cue();
+
+    // Common words of a report too: they say it only right before the number.
+    [GeneratedRegex(@"\b(?:central|atendimento|reservas?|contatos?)(?:[ \t]+de[ \t]+(?:atendimento|reservas?|contatos?))?"
+        + @"(?:[ \t*]*:[ \t*]*|[ \t*]+(?:(?:pelo|no|via)[ \t*]+)?)$", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex WeakCue();
+
+    [GeneratedRegex(@"^[ \t]+\p{L}", RegexOptions.None, Timeout)]
+    private static partial Regex NextWord();
 
     [GeneratedRegex(@"(?<=\p{Ll})(?=\p{Lu})", RegexOptions.None, Timeout)]
     private static partial Regex WordStart();
