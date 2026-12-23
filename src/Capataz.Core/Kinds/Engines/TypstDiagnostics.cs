@@ -27,7 +27,7 @@ public static partial class TypstDiagnostics
     {
         var found = Read(output, files);
         // The same warning often comes once per place.
-        var findings = found.GroupBy(d => (d.Error, d.Message, d.File, Notes: string.Join(". ", d.Notes)))
+        var findings = found.GroupBy(d => (d.Error, d.Message, d.File, Notes: string.Join("; ", d.Notes)))
             .OrderByDescending(g => g.Key.Error)
             .Select(g =>
             {
