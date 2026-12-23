@@ -2,21 +2,32 @@ using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Kinds;
 
-/// <summary>The draft markers a request is about: the TBD flow of a team, a template with fields to fill in.</summary>
+/// <summary>The draft markers people wrote about: the TBD flow of a team, a template with fields to fill in.</summary>
 internal static partial class DraftSubjects
 {
     private const int Timeout = 5000;
 
-    public static IReadOnlySet<string> Of(IReadOnlyList<string> request)
+    /// <summary>
+    /// The kinds of marker the request mentions. True when it only refuses them ("no TBD left"): any other mention may be the
+    /// subject of the delivery.
+    /// </summary>
+    public static IReadOnlyDictionary<string, bool> Of(IReadOnlyList<string> request)
     {
-        var found = new HashSet<string>(StringComparer.Ordinal);
+        var found = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var text in request)
         {
-            // "Leave no TBD" and "replace the lorem ipsum" ask for the opposite.
+            var refused = false;
+            var last = 0;
             foreach (Match match in Marker().Matches(text))
             {
-                if (!Refused().IsMatch(text[Math.Max(0, match.Index - 60)..match.Index]))
-                    found.Add(KindOf(match.Value));
+                var before = text[Math.Max(last, match.Index - 60)..match.Index];
+                var after = text[(match.Index + match.Length)..Math.Min(text.Length, match.Index + match.Length + 20)];
+                // "sem TODO, TBD ou lorem ipsum" refuses the three.
+                refused = Refusal().IsMatch(before) || (NoBefore().IsMatch(before) && LeftAfter().IsMatch(after))
+                    || (refused && AlsoRefused().IsMatch(before));
+                last = match.Index + match.Length;
+                var kind = KindOf(match.Value);
+                found[kind] = refused && found.GetValueOrDefault(kind, true);
             }
         }
         return found;
@@ -29,10 +40,20 @@ internal static partial class DraftSubjects
         : "field";
 
     // "TODO O TIME" is the Portuguese word in capitals.
-    [GeneratedRegex(@"\bTODO\b(?![ \t]+(?:O|A|MUNDO|DIA|ANO|MÊS)\b)|\bTBD\b|\b(?i:lorem)\b|\[[ \t]*(?i:inserir|insira|insert)\b", RegexOptions.None, Timeout)]
+    [GeneratedRegex(@"\bTODOs?\b(?![ \t]+(?:O|A|MUNDO|DIA|ANO|MÊS)\b)|\bTBDs?\b|\b(?i:lorem(?:[ \t]+ipsum)?)\b|\[[ \t]*(?i:inserir|insira|insert)\b", RegexOptions.None, Timeout)]
     private static partial Regex Marker();
 
-    [GeneratedRegex(@"\b(?:sem|não|nao|nunca|nenhum|evite|remov\w+|retir\w+|tir[ea]r?|troque|trocar|substitu\w+|preench[ae]\w*|complete|resolv\w+|elimin\w+"
-        + @"|not|never|without|avoid|don't|replac\w+|fill|delet\w+|fix)\b[^.;:!?\n]*$|\bno[ \t]+$", RegexOptions.IgnoreCase, Timeout)]
-    private static partial Regex Refused();
+    [GeneratedRegex(@"\b(?:sem|without|leave[ \t]+no|(?:não|nao|nunca)[ \t]+(?:deix|us)(?:e|ar)|(?:don't|do[ \t]+not|never)[ \t]+(?:leave|use))"
+        + @"(?:[ \t]+(?:nenhum|qualquer|any|um|o))?[ \t]+[""'`“*]*$", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex Refusal();
+
+    // Alone it is also the Portuguese "in the".
+    [GeneratedRegex(@"\bno[ \t]+[""'`“*]*$", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex NoBefore();
+
+    [GeneratedRegex(@"^[""'`”*]*[ \t]+(?:left|remaining|anywhere)\b", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex LeftAfter();
+
+    [GeneratedRegex(@"^[""'`”*]*[ \t]*(?:,|/|\b(?:ou|nem|e|or|nor|and)\b)(?:[ \t]*\b(?:ou|nem|e|or|nor|and)\b)?[ \t]*[""'`“*]*$", RegexOptions.IgnoreCase, Timeout)]
+    private static partial Regex AlsoRefused();
 }

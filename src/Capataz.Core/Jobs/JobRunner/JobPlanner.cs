@@ -156,7 +156,7 @@ internal sealed class JobPlanner(
                     new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey,
                         EarlySubtasks: kept.Count > 0 ? kept.Select(k => k.Subtask.Id).ToList() : null,
                         FirstSubtaskMs: firstMs,
-                        WebResearch: webResearchTask.Result is null ? null : true)).ConfigureAwait(false);
+                        WebResearch: webResearchTask.Result is null || kind.Name == JobKinds.Code ? null : true)).ConfigureAwait(false);
                 return valid;
             }
             await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);

@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Kinds;
 
-internal enum FactKind { Email, Url, Phone, Date, Time, Number }
+/// <summary><see cref="LocalNumber"/> has the form of a phone with no area code, and nothing around it says that it is one.</summary>
+internal enum FactKind { Email, Url, Phone, LocalNumber, Date, Time, Number }
 
 /// <summary>One verifiable value of a text.</summary>
 /// <param name="Keys">What it may mean, normalized: any one of them being known is enough.</param>
@@ -16,6 +17,7 @@ internal sealed record Fact(FactKind Kind, string Text, int Index, IReadOnlyList
 internal static partial class FactExtractor
 {
     private const int Timeout = 5000;
+    private const int MaxPages = 500;
     private const RegexOptions Loose = RegexOptions.IgnoreCase;
 
     // Names of formats, not places: they are addresses only in form.
@@ -28,9 +30,11 @@ internal static partial class FactExtractor
     };
 
     /// <summary>The facts of a text to audit. What only looks like one (a version, a list number, a year alone) is left out.</summary>
-    public static IReadOnlyList<Fact> Facts(string text)
+    /// <param name="path">The extension says where the name of a value is: in the first line of a table, in a key.</param>
+    public static IReadOnlyList<Fact> Facts(string text, string path = "")
     {
         var facts = new List<Fact>();
+        var cues = new PhoneCues(text, path);
         // Each kind is taken out of the text before the next one looks at it: an address has digits, a phone looks like a figure.
         var rest = text.ToCharArray();
 
@@ -39,7 +43,10 @@ internal static partial class FactExtractor
             foreach (Match match in pattern.Matches(new string(rest)))
             {
                 if (read(match) is { } fact)
-                    facts.Add(fact);
+                {
+                    if (fact != Range)
+                        facts.Add(fact);
+                }
                 else if (pattern != UrlPattern())
                     continue;
                 for (var i = match.Index; i < match.Index + match.Length; i++)
@@ -54,18 +61,19 @@ internal static partial class FactExtractor
         foreach (var pattern in new[] { IsoDate(), NumericDate(), DayMonth(), MonthDay() })
             Take(pattern, m => DateKeys(m) is { Count: > 0 } keys ? new Fact(FactKind.Date, m.Value.Trim(), m.Index, keys) : null);
         Take(ClockTime(), m => TimeKey(m) is { } key ? new Fact(FactKind.Time, m.Value.Trim(), m.Index, [key]) : null);
-        Take(PhonePattern(), m => ReadPhone(m, text));
+        Take(PhonePattern(), m => ReadPhone(m, cues));
         Take(NumberPattern(), m => ReadNumber(m, text));
         return facts;
     }
 
-    public static IEnumerable<(string Text, int Index)> DraftMarkers(string text)
+    /// <summary><c>Button</c>: it may also be the name of a command of a program, such as "[Insert Table]".</summary>
+    public static IEnumerable<(string Text, int Index, bool Button)> DraftMarkers(string text)
     {
         // A board with the columns TODO and DONE names a state of the work, not a gap in the text.
         var board = BoardColumn().IsMatch(text);
         return DraftPattern().Matches(text)
             .Where(m => !board || !m.Groups["alone"].Success)
-            .Select(m => (m.Value.Trim(), m.Index + m.Value.Length - m.Value.TrimStart().Length));
+            .Select(m => (m.Value.Trim(), m.Index + m.Value.Length - m.Value.TrimStart().Length, MenuItem().IsMatch(m.Value)));
     }
 
     /// <summary>Host and path without what does not change the place; null when it is not one a reader can visit.</summary>
@@ -182,28 +190,32 @@ internal static partial class FactExtractor
             : new Fact(FactKind.Url, shown, match.Index, [url]);
     }
 
-    private static Fact? ReadPhone(Match match, string text)
+    // Years or pages: read, and nothing to look for.
+    private static readonly Fact Range = new(FactKind.LocalNumber, "", 0, []);
+
+    private static Fact? ReadPhone(Match match, PhoneCues cues)
     {
         var digits = Digits(match.Value);
         if (digits.Length is < 8 or > 15)
             return null;
         // "2019-2020" is a period, and an ISSN has the form of a local number.
         if (IsYear(digits[^8..^4]) && IsYear(digits[^4..]) && !match.Value.Contains('(') && !match.Value.Contains('+'))
-            return null;
+            return Range;
+        var kind = FactKind.Phone;
         // With no area code it has the form of a range, of an order number, of an ISSN: only what is around it says it is a phone.
-        if (LocalNumber().IsMatch(match.Value) && !HasPhoneCue(text, match))
-            return null;
-        return new Fact(FactKind.Phone, match.Value.Trim(), match.Index, [digits]);
-    }
-
-    private static bool HasPhoneCue(string text, Match match)
-    {
-        const int Before = 40, After = 15;
-        var start = Math.Max(text.LastIndexOf('\n', Math.Max(match.Index - 1, 0)) + 1, match.Index - Before);
-        var end = match.Index + match.Length;
-        var line = text.IndexOf('\n', end);
-        return PhoneCue().IsMatch(text[Math.Min(start, match.Index)..match.Index])
-            || PhoneCue().IsMatch(text[end..Math.Min(line < 0 ? text.Length : line, end + After)]);
+        if (LocalNumber().IsMatch(match.Value))
+        {
+            var (from, to) = match.Length == 9 ? (int.Parse(digits[..4], CultureInfo.InvariantCulture), int.Parse(digits[4..], CultureInfo.InvariantCulture)) : (0, 0);
+            if (from is >= 1000 and < 2100 && to is >= 1000 and < 2100 && from < to)
+                return Range;
+            if (!cues.Has(match))
+            {
+                if (from < to && to - from <= MaxPages)
+                    return Range;
+                kind = FactKind.LocalNumber;
+            }
+        }
+        return new Fact(kind, match.Value.Trim(), match.Index, [digits]);
     }
 
     private static Fact? ReadNumber(Match match, string text)
@@ -293,27 +305,25 @@ internal static partial class FactExtractor
     [GeneratedRegex(@"^(?:wa\.me/|(?:api|web)\.whatsapp\.com/[^?]*\?(?:[^&]*&)*?phone=)(?<number>[+\d][\d ().-]*)", RegexOptions.None, Timeout)]
     private static partial Regex ChatNumber();
 
-    [GeneratedRegex(@"\b(?:tel|fones?|telefones?|celular|cel|whats(?:app)?|zap|lig(?:ue|ar)|contatos?|phones?|call|mobile)\b", Loose, Timeout)]
-    private static partial Regex PhoneCue();
-
     [GeneratedRegex(@"^w3\.org/(?:\d{4}|ns)/", RegexOptions.None, Timeout)]
     private static partial Regex NamespacePath();
 
     [GeneratedRegex(@"^\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?$", RegexOptions.None, Timeout)]
     private static partial Regex Grouped();
 
-    private const string MenuItem = @"(?:[ \t]+(?:Table|Image|Picture|Link|Chart|Row|Column|Comment|Page|Break|Symbol|Shape|File|Video|Tabela|Imagem|Gráfico"
-        + @"|Linha|Coluna|Comentário|Página|Quebra|Símbolo|Forma|Arquivo|Vídeo)(?:[ \t]+\p{Lu}\w*)*)?";
+    [GeneratedRegex(@"^\[[ \t]*(?i:inserir|insira|insert)[ \t]+(?:Table|Image|Picture|Link|Chart|Row|Column|Comment|Page|Break|Symbol|Shape|File|Video|Tabela|Imagem|Gráfico"
+        + @"|Linha|Coluna|Comentário|Página|Quebra|Símbolo|Forma|Arquivo|Vídeo)(?:[ \t]+\p{Lu}\w*)*[ \t]*\]$", RegexOptions.None, Timeout)]
+    private static partial Regex MenuItem();
 
     // "todo" is a Portuguese word, also in capitals: TODO is a marker only alone in its place, before a mark, or before a verb.
-    [GeneratedRegex(@"(?<=^[ \t>*#|_\u0001-]*|\|[ \t]*)(?<alone>\bTODO\b)(?=[ \t*_.…\u0001]*(?:$|\|))"
+    [GeneratedRegex(@"(?<alone>\bTODO\b)(?<=(?:^[ \t>*#|_\u0001-]*|\|[ \t]*)TODO)(?=[ \t*_.…\u0001]*(?:$|\|))"
         + @"|(?<!\p{Lu}[ \t])\bTODO(?:\([^()\n]*\))?[ \t]*:"
-        + @"|\[[ \t]*TODO\b[^\]\n]*\](?!\()"
+        + @"|\[[ \t]*TODO\b[^\]\n]{0,200}\](?!\()"
         + @"|\bTODO[ \t]+(?:add|write|fill|insert|check|review|update|confirm|replace|complete|preencher|inserir|completar|revisar|confirmar|adicionar|escrever|incluir|definir)\b"
         + @"|\bTBD\b"
         + @"|\b[Ll][Oo][Rr][Ee][Mm][ \t]+[Ii][Pp][Ss][Uu][Mm]\b"
-        // "[Inserir]" and "[Insert Table]" are buttons of a program.
-        + @"|\[[ \t]*(?i:inserir|insira|insert)\b(?!" + MenuItem + @"[ \t]*\])[^\]\n]*[^\]\s][^\]\n]*\](?!\()", RegexOptions.Multiline, Timeout)]
+        // "[Inserir]" is a button of a program. The limit keeps a text full of open brackets from being read over and over.
+        + @"|\[[ \t]*(?i:inserir|insira|insert)\b[ \t:]{0,20}[^\]\s:][^\]\n]{0,200}\](?!\()", RegexOptions.Multiline, Timeout)]
     private static partial Regex DraftPattern();
 
     [GeneratedRegex(@"\b(?:DOING|DONE|IN PROGRESS|Doing|Done|In progress)\b", RegexOptions.None, Timeout)]

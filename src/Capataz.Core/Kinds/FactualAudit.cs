@@ -12,7 +12,10 @@ public sealed record AuditedText(string Path, string Content);
 /// </param>
 public sealed record FactCorpus(IReadOnlyList<string> Texts, string? Unread = null)
 {
-    /// <summary>What people asked for, also part of <see cref="Texts"/>: a draft marker that is its subject is not a gap.</summary>
+    /// <summary>
+    /// What people wrote, also part of <see cref="Texts"/>, and nothing a worker answered: a draft marker mentioned here may be the
+    /// subject of the delivery, so it only warns.
+    /// </summary>
     public IReadOnlyList<string> Request { get; init; } = [];
 }
 
@@ -61,14 +64,27 @@ public static class FactualAudit
         {
             var content = DeliveredText.Of(text.Path, text.Content);
             var lines = new LineIndex(content);
-            findings.AddRange(FactExtractor.DraftMarkers(content)
-                .Where(m => !subjects.Contains(DraftSubjects.KindOf(m.Text)) && !known.HasLine(lines.TextAt(m.Index)))
-                .GroupBy(m => m.Text, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new CheckFinding("blocking", DraftRule,
-                    $"{Where(text.Path, lines, g.Select(m => m.Index))}: \"{g.Key}\" is a draft marker. Write the final text, or leave the passage out.",
-                    text.Path)));
+            var given = new Dictionary<int, bool>();
+            bool IsGiven(int index)
+            {
+                var line = lines.LineOf(index);
+                return given.TryGetValue(line, out var found) ? found : given[line] = known.HasLine(lines.TextAt(index));
+            }
 
-            foreach (var group in FactExtractor.Facts(content).Where(f => !known.Has(f)).GroupBy(f => (f.Kind, f.Keys[0])))
+            findings.AddRange(FactExtractor.DraftMarkers(content)
+                .Where(m => subjects.ContainsKey(DraftSubjects.KindOf(m.Text)) || !IsGiven(m.Index))
+                .GroupBy(m => (Text: m.Text.ToUpperInvariant(), m.Button))
+                .Select(g =>
+                {
+                    var marker = g.First().Text;
+                    var mentioned = subjects.TryGetValue(DraftSubjects.KindOf(marker), out var refused) && !refused;
+                    return new CheckFinding(mentioned || (g.Key.Button && !refused) ? "warning" : "blocking", DraftRule,
+                        $"{Where(text.Path, lines, g.Select(m => m.Index))}: \"{marker}\" is a draft marker. "
+                        + (mentioned ? "Keep it only where it is what the request is about." : "Write the final text, or leave the passage out."),
+                        text.Path);
+                }));
+
+            foreach (var group in FactExtractor.Facts(content, text.Path).Where(f => !known.Has(f)).GroupBy(f => (f.Kind, f.Keys[0])))
             {
                 var fact = group.First();
                 var severity = fact.IsContact ? contacts : figures;
@@ -114,6 +130,7 @@ public static class FactualAudit
         FactKind.Email => "the e-mail",
         FactKind.Url => "the address",
         FactKind.Phone => "the phone number",
+        FactKind.LocalNumber => "the number",
         FactKind.Date => "the date",
         FactKind.Time => "the time",
         _ => "the figure",
@@ -143,6 +160,9 @@ internal sealed class LineIndex
         var found = _starts.BinarySearch(index);
         return found >= 0 ? found + 1 : ~found;
     }
+
+    /// <param name="line">Counts from 1.</param>
+    public int StartOf(int line) => _starts[line - 1];
 
     public string TextAt(int index)
     {

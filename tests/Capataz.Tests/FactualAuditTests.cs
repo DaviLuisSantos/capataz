@@ -26,6 +26,11 @@ public class FactualAuditTests
     [InlineData("Fale: 11 91234 5678")]
     [InlineData("Fale: (11) 91234–5678")]
     [InlineData("Telefone: 3456-7890")]
+    [InlineData("SAC 4004-1234")]
+    [InlineData("Central de atendimento 4002-8922")]
+    [InlineData("Fale conosco: 3456-7890")]
+    [InlineData("Ana. Tel. 3456-7890")]
+    [InlineData("| Nome | Telefone |\n| --- | --- |\n| Ana | 98765-4321 |")]
     [InlineData("[fale](https://api.whatsapp.com/send?text=Oi%20tudo&phone=5511912345678)")]
     [InlineData("---\nmarp: true\nfooter: |\n  Fale\n  oi@padaria.com\nstyle: |\n  a { width: 40% }\n---\n# Oi")]
     [InlineData("# Oi\n\n<!-- _header: x -->\n<!-- footer: oi@padaria.com -->")]
@@ -84,6 +89,13 @@ public class FactualAuditTests
     [InlineData("Dia 12 de março de 2026")]
     [InlineData("Dia 12/03/2026")]
     [InlineData("Aberto às 14h30")]
+    [InlineData("Emergência 3456-7890")]
+    [InlineData("ISSN 1234-5678")]
+    [InlineData("De 1500-2500 kcal")]
+    [InlineData("Contato: seg a sex. Pedido 1234-5678")]
+    [InlineData("| Telefone | Pedido |\n|---|---|\n| não tem | 98765-4321 |")]
+    [InlineData("Depois, [Inserir Gráfico]")]
+    [InlineData("Depois, [Insert Image]")]
     public void An_unknown_date_or_figure_only_warns(string text) =>
         Assert.Equal("warning", Assert.Single(Audit(text, "Faça um folheto")).Severity);
 
@@ -93,7 +105,7 @@ public class FactualAuditTests
     [InlineData("[ir](#contato) [parte](partes/a.md) ![w:40% bg right:60%](img/a.png) http://localhost:3000/x")]
     [InlineData("---\nmarp: true\nsize: 16:9\nurl: https://x.com\n---\n<!-- _class: a 40% -->\n<style>a{width:80%;src:url(https://fonts.com/a)}</style>")]
     [InlineData("<div style=\"width: 45%\">Oi</div>\n\n```css\na { width: 45%; background: url(https://x.com/a.png) }\n```")]
-    [InlineData("Machado (1822-1889), páginas 1234-1450, ISSN 1234-5678, Pedido 1234-5678, 1500-2500 kcal")]
+    [InlineData("Machado (1822-1889, 1822–1889), páginas 1234-1450. Contato: seg a sex. Período 1822-1889")]
     [InlineData("O pacote java.com.sun.Test e o app.com.exemplo")]
     [InlineData("Feito com ASP.NET, socket.io e Node.js; pacote @marp-team/marp-cli@4.5.1, git@github.com:a/b.git")]
     public void What_only_looks_like_a_fact_is_left_alone(string text) => Assert.Empty(Audit(text));
@@ -111,6 +123,14 @@ public class FactualAuditTests
         Assert.Contains(unknown, f => f.Message.Contains("\"https://aurora.com\""));
         Assert.Contains(unknown, f => f.Severity == "warning" && f.Message.Contains("\"15000"));
     }
+
+    [Theory]
+    [InlineData("a.csv", "nome,telefone,pedido\nAna,98765-4321,1234-5678")]
+    [InlineData("a.tsv", "nome\ttelefone_1\tpedido\nAna\t98765-4321\t1234-5678")]
+    [InlineData("a.json", "{\"phoneNumbers\": [\n\"98765-4321\"],\n\"pedido\": \"1234-5678\"}")]
+    public void The_name_of_a_value_says_whether_it_is_a_phone(string path, string text) =>
+        Assert.Equal([("blocking", true), ("warning", false)],
+            Audit(text, path: path).Select(f => (f.Severity, f.Message.Contains("98765-4321"))));
 
     [Fact]
     public void Typst_code_is_not_read_and_its_content_is()
@@ -153,22 +173,34 @@ public class FactualAuditTests
     [InlineData("| TODO | DOING | DONE |", "")]
     [InlineData("## TODO: comprar pão", "a seção se chama \"TODO: comprar pão\"")]
     [InlineData("[inserir](https://aurora.com)", "https://aurora.com")]
-    [InlineData("Clique em [Inserir] e depois em [Insert Table]. TBC é tuberculose.", "")]
+    [InlineData("Clique em [Inserir]. TBC é tuberculose.", "")]
     public void A_word_or_a_given_text_is_no_draft_marker(string text, string given) => Assert.Empty(Audit(text, given));
 
     [Theory]
     [InlineData("O estado TBD vem antes", "Documente o fluxo TBD do time", true)]
+    [InlineData("O estado TBD vem antes", "O estado TBD vem antes", true)]
+    [InlineData("O estado TBD vem antes", "Explique o que está no TBD do time", true)]
+    [InlineData("O estado TBD vem antes", "Documente o fluxo TBD e não deixe TBD em outra parte", true)]
     [InlineData("Nome: [inserir nome]", "Um modelo de contrato com campos [inserir ...]", true)]
-    [InlineData("Lorem ipsum dolor", "Explique de onde vem o lorem ipsum", true)]
+    [InlineData("Lorem ipsum dolor", "Substitua o lorem ipsum", true)]
+    [InlineData("O estado TBD vem antes", "Entregue sem TODO, TBD ou lorem ipsum", false)]
+    [InlineData("O estado TBD vem antes", "Finish it, no TBD left", false)]
     [InlineData("O estado TBD vem antes", "Escreva o relatório e não deixe nenhum TBD", false)]
     [InlineData("Lorem ipsum dolor", "Documente o fluxo TBD do time", false)]
     [InlineData("TODO: concluir", "TODO O TIME participa", false)]
-    public void A_marker_the_request_is_about_is_no_gap(string text, string request, bool allowed)
-    {
-        Assert.Equal(allowed, Audit(text, request: request).Count == 0);
-        // The repository having one says nothing about this delivery.
-        Assert.NotEmpty(Audit(text, given: request));
-    }
+    public void A_marker_the_request_mentions_only_warns_unless_it_is_refused(string text, string request, bool mentioned) =>
+        Assert.Equal(mentioned ? "warning" : "blocking", Assert.Single(Audit(text, request: request)).Severity);
+
+    [Fact]
+    public void A_marker_only_the_repository_mentions_still_blocks() =>
+        Assert.Equal("blocking", Assert.Single(Audit("O estado TBD vem antes", given: "Documente o fluxo TBD do time")).Severity);
+
+    /// <summary>Read over and over it takes minutes, and the time limit of the patterns ends the audit with an error.</summary>
+    [Theory]
+    [InlineData("[inserir ", 0)]
+    [InlineData("[inserir x] ", 1)]
+    public void Many_open_fields_in_a_line_are_read_once(string field, int findings) =>
+        Assert.Equal(findings, Audit(string.Concat(Enumerable.Repeat(field, 50_000)), given: "[inserir y]").Count);
 
     [Fact]
     public void Sources_that_were_not_read_and_the_options_decide_what_blocks()

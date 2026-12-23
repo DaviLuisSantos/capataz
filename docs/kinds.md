@@ -78,10 +78,13 @@ Any other extension only has to have content.
   the job wrote is never a source.
 - **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
   only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`. A page of a
-  known site is still unknown when only the site was given, and `1234-5678` is a phone only beside a word such as "phone".
-- **Draft markers**: `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`), except the ones the request or the
-  conversation is about ("document the TBD state", not "leave no TBD"). The repository having one does not count, unless the
-  line is the same.
+  known site is still unknown when only the site was given, and `1234-5678` is a phone only
+  when its sentence, its column title or its JSON key has a word such as "phone"; otherwise it warns, unless it is a range of
+  years or pages.
+- **Draft markers**: `TODO`, `TBD`, `Lorem ipsum` and `[inserir ...]` block (`draft_marker`). When people mention that marker,
+  in the request, its issues or an earlier request, it only warns: it may be the subject ("document the TBD state"). It still
+  blocks when they refuse it right there ("no TBD left", "sem TBD"). What a worker answered does not count, nor does the
+  repository, unless the line is the same. `[Insert Table]`, the name of a command, only warns.
 - **When a source cannot be read**, contacts only warn, and the finding names it: an attachment that is an image, a PDF, an Office
   file, audio or video; a PDF or Office file of the repository (not its images); a file above the limits; a web research the lead
   was given. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.

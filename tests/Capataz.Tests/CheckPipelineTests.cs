@@ -172,6 +172,21 @@ public class CheckPipelineTests : IDisposable
         Assert.Equal(["check.started", "check.finished"], (await store.ReadJobAsync("job", 0, CancellationToken.None)).Select(e => e.Type));
     }
 
+    [Fact]
+    public async Task What_an_earlier_worker_answered_does_not_make_a_marker_the_subject()
+    {
+        var runner = new FakeRunner((_, _) => Exit(0)) { Written = new() { ["main.md"] = "Valor: TBD\n\nLorem ipsum dolor" } };
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(CheckStage.Facts), runner);
+        var scope = new EventScope("before", "s1");
+        await store.AppendAsync("before", JobEventTypes.JobCreated, Job(_data.Path, "document") with { Prompt = "Explique o lorem ipsum" }, scope, CancellationToken.None);
+        await store.AppendAsync("before", EventTypes.WorkerFinished, new WorkerFinished(0, null, 1, false, false, "Ficou um TBD no valor"), scope, CancellationToken.None);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "document") with { ContinuesFrom = "before" }, "integration", "c1", CancellationToken.None);
+
+        Assert.Equal([("blocking", true), ("warning", false)],
+            Assert.Single(run.Stages).Findings.Select(f => (f.Severity, f.Message.Contains("TBD"))));
+    }
+
     [Theory]
     [InlineData("cartao.jpg", 0, false, false)]
     [InlineData("reuniao.m4a", 0, false, false)]

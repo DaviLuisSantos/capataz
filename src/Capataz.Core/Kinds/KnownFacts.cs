@@ -28,7 +28,7 @@ internal sealed partial class KnownFacts
 
     public bool Has(Fact fact) => fact.Keys.Any(key => fact.Kind switch
     {
-        FactKind.Phone => HasPhone(key) || IsKnownRange(fact.Text),
+        FactKind.Phone or FactKind.LocalNumber => HasPhone(key) || IsKnownRange(fact.Text),
         // The year is often left for the reader to complete, in the request and in the document.
         FactKind.Date => key.Length > 5
             ? _known[FactKind.Date].Contains(key) || _known[FactKind.Date].Contains(key[5..])

@@ -748,8 +748,10 @@ public sealed class GeminiIntegrationTests
         public Task<string?> ResearchAsync(string prompt, CancellationToken ct) => Task.FromResult<string?>("notes");
     }
 
-    [Fact]
-    public async Task JobRunner_falls_back_to_codex_when_gemini_lead_is_unavailable()
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("document", true)]
+    public async Task JobRunner_falls_back_to_codex_when_gemini_lead_is_unavailable(string? kind, bool? researchRecorded)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -766,7 +768,7 @@ public sealed class GeminiIntegrationTests
             new LeadResult(new Plan([new Subtask("main", "Edit a", "Do a", ["a.txt"], [], "ok", "fake")]),
                 null, new LeadUsage(null, 0m, 40, "gpt-6-luna", false, null, "codex")));
 
-        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true });
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true, Kind = kind });
         var options = Options.Create(h.Options);
         var runner = Build.JobRunner(
             unavailableGeminiLead, h.Scheduler, h.Store, options, NullLogger<JobRunner>.Instance,
@@ -781,6 +783,6 @@ public sealed class GeminiIntegrationTests
         Assert.Equal(JobStatus.Planned, JobProjection.Fold(events, DateTimeOffset.UtcNow).Status);
         Assert.Single(fallbackCodexLead.Requests);
         // The factual audit has to know that a source was used and not kept.
-        Assert.True(Assert.Single(events, e => e.Type == JobEventTypes.PlanCreated).GetPayload<PlanCreated>().WebResearch);
+        Assert.Equal(researchRecorded, Assert.Single(events, e => e.Type == JobEventTypes.PlanCreated).GetPayload<PlanCreated>().WebResearch);
     }
 }

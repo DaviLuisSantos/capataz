@@ -77,11 +77,14 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
         given.AddRange(events
             .Where(e => e.Type == JobEventTypes.SubtaskSteered)
             .Select(e => e.GetPayload<SubtaskSteered>().Text));
+        var request = given.ToList();
 
         // Whole: what was cut from the context of the worker was still said by somebody.
         if (await ConversationBuilder.BuildAsync(store, job.ContinuesFrom, int.MaxValue, ct).ConfigureAwait(false) is { } conversation)
+        {
             given.Add(conversation.Text);
-        var request = given.ToList();
+            request.AddRange(conversation.Requests);
+        }
 
         // What it found went to the lead and is not kept.
         if (events.Any(e => e.Type == JobEventTypes.PlanCreated && e.GetPayload<PlanCreated>().WebResearch == true))

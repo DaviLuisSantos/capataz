@@ -5,7 +5,11 @@ using Capataz.Core.Persistence;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Text of the earlier jobs of a thread; <paramref name="Cut"/> when something was left out for size.</summary>
-public sealed record Conversation(string Text, bool Cut);
+public sealed record Conversation(string Text, bool Cut)
+{
+    /// <summary>Only what people wrote in those jobs, whole: requests, their issues and what was sent to a running worker.</summary>
+    public IReadOnlyList<string> Requests { get; init; } = [];
+}
 
 public static partial class ConversationBuilder
 {
@@ -23,6 +27,7 @@ public static partial class ConversationBuilder
     public static async Task<Conversation?> BuildAsync(IEventStore store, string? continuesFrom, int maxChars, CancellationToken ct)
     {
         var turns = new List<Turn>(); // newest first
+        var requests = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var id = continuesFrom;
         while (!string.IsNullOrWhiteSpace(id) && turns.Count < 50 && seen.Add(id))
@@ -41,6 +46,8 @@ public static partial class ConversationBuilder
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             turns.Add(new Turn(entry, Sanitize(created.Prompt), created.Question, state.Status == JobStatus.Planned, files));
+            requests.Add(JobPrompts.WithIssues(created).Prompt);
+            requests.AddRange(events.Where(e => e.Type == JobEventTypes.SubtaskSteered).Select(e => e.GetPayload<SubtaskSteered>().Text));
             id = created.ContinuesFrom;
         }
 
@@ -50,13 +57,13 @@ public static partial class ConversationBuilder
         turns.Reverse();
         var text = string.Join(Separator, turns.Select(t => t.Entry));
         if (text.Length <= maxChars)
-            return new Conversation(text, false);
+            return new Conversation(text, false) { Requests = requests };
 
         if (turns.Count >= 3)
         {
             var condensed = Condense(turns);
             if (condensed.Length <= maxChars)
-                return new Conversation(condensed, true);
+                return new Conversation(condensed, true) { Requests = requests };
             text = condensed;
         }
 
@@ -64,7 +71,7 @@ public static partial class ConversationBuilder
         var start = text.Length - Math.Max(0, maxChars - CutMarker.Length - 1);
         if (start < text.Length && char.IsLowSurrogate(text[start]))
             start++;
-        return new Conversation($"{CutMarker}\n{text[start..]}", true);
+        return new Conversation($"{CutMarker}\n{text[start..]}", true) { Requests = requests };
     }
 
     private static string Condense(IReadOnlyList<Turn> turns)

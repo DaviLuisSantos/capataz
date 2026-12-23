@@ -21,6 +21,7 @@ internal static partial class DeliveredText
             ".typ" => new TypstText(text).Read(),
             ".json" => Cells(SchemaKey().Replace(text, Blank), ',', escapes: true),
             ".csv" => Cells(text, Delimiter(text), escapes: false),
+            ".tsv" => Cells(text, '\t', escapes: false),
             _ => text,
         };
         return Plain(text);

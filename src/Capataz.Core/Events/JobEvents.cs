@@ -199,7 +199,7 @@ public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? 
 /// Time from the start of the accepted lead attempt until its first subtask could start: the first early start, or the
 /// moment the plan was accepted. Null for a plan that did not come from the lead.
 /// </param>
-/// <param name="WebResearch">True when the lead was given what a web research found; null when there was none.</param>
+/// <param name="WebResearch">True when the lead was given what a web research found; null when there was none and in a job of code.</param>
 public sealed record PlanCreated(
     int Attempt,
     Plan Plan,
