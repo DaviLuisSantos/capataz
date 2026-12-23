@@ -46,9 +46,13 @@ public static partial class ChangeOrder
     private static partial Regex QuestionMark();
 
     // "Nao altere os arquivos do tema", "do not change the files in data/": only that part is not to change. Up to the end of the clause.
+    // The whole project or folder is no part of it, unless a name follows ("a pasta dados/").
     [GeneratedRegex(@"\b(?:sem|nao|without|do not|don't)\s+(?:alter|mud|modific|mex|chang|modify|touch|edit)\w*\s+(?:em\s+)?"
         + @"(?:(?:nenhum|qualquer|any|the|os?)\s+)?(?:nada|arquivos?|codigo|coisa|anything|files?|code)\s+"
-        + @"(?:(?:d[aeo]s?|em|n[ao]s?|que|existentes?|atua(?:l|is)|in|of|from|under|inside|that)\b|[\w-]*[./]\w)(?:[^.!?,;\n]|[.!?](?=\S))*")]
+        + @"(?!\w+\s+(?:(?:the|this|whole|entire)\s+)*(?:(?:projeto|repositorio|repo|project|repository)\b(?!\s+[\w-]*[./]\w|\s+[\w-]+/)"
+        + @"|(?:pasta|diretorio|folder|directory)\b(?!\s+(?!inteir|tod[ao]\b|atual\b|do (?:projeto|repositorio)\b)[\w./-])"
+        + @"|documento (?:inteiro|todo)\b|document\b(?<=(?:whole|entire) document)|lugar (?:nenhum|algum)\b))"
+        + @"(?:(?<=\bo\s+arquivo\s+)(?!(?:e|mas|por)\b)\w|(?:d[aeo]s?|em|n[ao]s?|que|existentes?|atua(?:l|is)|in|of|from|under|inside|that)\b|[\w-]*[./]\w)(?:[^.!?,;\n]|[.!?](?=\S))*")]
     private static partial Regex LimitedReadOnly();
 
     [GeneratedRegex(@"^\W*(?:(?:por favor|pfv?|please)\W+)?(?:expli(?:que|ca)|descrev[ae]|analis[ae]|list[ae]|mostr[ae]|resum[ae]|verifi(?:que|ca)|"

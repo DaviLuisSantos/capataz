@@ -92,6 +92,7 @@ public sealed class JobKindRequestTests : IAsyncLifetime
     [InlineData("document", ChangeOrderTests.Announcement, null, false)]
     [InlineData("document", "Explique a estrutura do documento, sem alterar nenhum arquivo", null, true)]
     [InlineData("document", "Que fontes o tema usa? Não altere nada.", null, true)]
+    [InlineData("document", "Me diga quais fontes o tema usa. Não altere nada no repositório.", null, true)]
     [InlineData("motion", "Um vídeo curto sobre a feira", null, false)]
     [InlineData("general", "Pode escrever um relatório da feira?", null, false)]
     [InlineData("document", "O comunicado tem sumário?", null, true)]
