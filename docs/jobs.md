@@ -282,8 +282,8 @@ directory of its own, and a folder Capataz cannot write to.
 size, up to `Capataz:PlainFolders:MaxCopiedFileMb` each. A larger one is a hard link (or a copy too, when a link is not
 possible: another volume, for one). A link is the same file: a worker that edits it in place changes the one in your folder.
 Capataz checks the size and the date of those originals after each run; when one changed, the run fails with
-`original file changed during the run: <file>` and is not repaired. It does not undo the change. The clean worktrees that
-only verify always use links.
+`original file changed during the run: <file>` and is not repaired; in a repair, that ends the job. The change may also come
+from another run or from you. Capataz does not undo it. The clean worktrees that only verify always use links.
 
 **Merge and delivery.** A merge you ask for commits the state of the folder first, so what you changed while the job ran
 does not block it (the same lines changed on both sides are a conflict, and nothing is merged). After a merge, the latest

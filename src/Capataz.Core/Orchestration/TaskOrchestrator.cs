@@ -206,7 +206,7 @@ public sealed class TaskOrchestrator(
         {
             // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
             WorktreeAssets.SyncAdoptedForWriting(
-                state.RepoPath, worktreePath, options?.Value.PlainFolders ?? new PlainFolderOptions(), originals);
+                state.RepoPath, worktreePath, options?.Value.PlainFolders ?? new PlainFolderOptions(), originals, cancellationToken);
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
                 workspaces, paths, (await JobOfAsync(state).ConfigureAwait(false))?.WorkspaceId, cancellationToken).ConfigureAwait(false));
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }

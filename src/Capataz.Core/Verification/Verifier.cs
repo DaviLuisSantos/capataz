@@ -347,7 +347,7 @@ public sealed class Verifier(WorktreeManager worktrees)
             cancellationToken);
 
         var installTime = TimeSpan.Zero;
-        WorktreeAssets.SyncAdopted(repo, workdir);
+        WorktreeAssets.SyncAdopted(repo, workdir, cancellationToken);
         RepoConfig? repoConfig = null;
         try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
         if (WorktreeSetup.HasWork(repoConfig, forVerify: true))

@@ -385,7 +385,7 @@ public sealed class RepairEngine(
             created = true;
             before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
-            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals);
+            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals, ct);
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(
@@ -405,8 +405,7 @@ public sealed class RepairEngine(
                 // The exit code says little (a linter exits non-zero for what it could not fix): what counts is the verification.
                 if (ran.TimedOut)
                     reason = "fix command timed out";
-                run.Damage = originals.Damage();
-                reason = run.Damage ?? reason;
+                reason = originals.Damage() ?? reason;
             }
 
             // Whatever the command left is committed or thrown away, so the branch is clean for the next attempt.
@@ -435,7 +434,8 @@ public sealed class RepairEngine(
             cancelled = true;
             commit = null;
         }
-        catch (Exception e) when (e is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception)
         {
             log?.LogWarning(e, "Fix command for {Branch} failed.", request.Branch);
             reason = $"fix command error: {e.Message}";
@@ -444,6 +444,13 @@ public sealed class RepairEngine(
         finally
         {
             try
+            // Whatever it ended as: the setup command also runs in the worktree, and may be the one that fails.
+            if (originals.Damage() is { } damage)
+            {
+                run.Damage = damage;
+                reason = damage;
+                commit = null;
+            }
             {
                 // A fix that did not pass leaves the branch where it was: the model repairs the original work.
                 if (commit is null && moved && before is not null)
@@ -543,7 +550,7 @@ public sealed class RepairEngine(
             started = true;
             var before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
-            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals);
+            WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals, ct);
 
             // Before any merge is started: the reset would drop it.
             var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);
@@ -845,6 +852,12 @@ public sealed class RepairEngine(
         }
         finally
         {
+        // A large file of the folder that could be neither copied nor linked, for one.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.LogWarning(e, "Repair attempt for {Branch} could not read or write its files.", request.Branch);
+            return new AttemptResult(null, tokens, cost, quota, [], $"file error: {e.Message}");
+        }
             try
             {
                 if (started)

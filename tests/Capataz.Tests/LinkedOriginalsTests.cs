@@ -87,4 +87,26 @@ public sealed class LinkedOriginalsTests : IDisposable
         Assert.StartsWith(Reason, outcome.Cause);
         Assert.Equal(1, worker.Runs);
     }
+
+    [Fact]
+    public async Task A_setup_command_that_changes_an_original_and_fails_ends_the_repair_with_the_cause()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder.Path, ".capataz.json"),
+            """{"fixCommand":"echo fixed","setupCommand":"echo overwritten> big.bin && exit 1"}""");
+        var (options, commit) = await AdoptAsync(harness.Paths);
+        await harness.Worktrees.CreateBranchAsync(_folder.Path, "capataz/fix", commit);
+        var worker = new OverwritingWorker();
+        var engine = Build.RepairEngine(
+            new WorkerRegistry([worker]), worker, harness.Worktrees, new Verifier(harness.Worktrees), harness.Store, harness.Paths, options);
+
+        var outcome = await engine.RepairAsync(
+            new RepairRequest("job", null, RepairKind.IntegrationTest, _folder.Path, "capataz/fix", "Fix it", "writer", "exit 1", [], ["failed"], [], null),
+            null, CancellationToken.None);
+
+        Assert.StartsWith(Reason, outcome.Cause);
+        Assert.Equal(0, worker.Runs);
+        var finished = Assert.Single(await harness.Store.ReadJobAsync("job"), e => e.Type == JobEventTypes.RepairFinished);
+        Assert.Equal(0, finished.GetPayload<RepairFinished>().Rung);
+    }
 }

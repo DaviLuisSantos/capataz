@@ -74,7 +74,7 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
         {
             await worktrees.CreateWorktreeOnBranchAsync(job.RepoPath, worktree, branch, ct).ConfigureAwait(false);
             var originals = new LinkedOriginals();
-            WorktreeAssets.SyncAdoptedForWriting(job.RepoPath, worktree, options.Value.PlainFolders, originals);
+            WorktreeAssets.SyncAdoptedForWriting(job.RepoPath, worktree, options.Value.PlainFolders, originals, ct);
 
             foreach (var command in engine.NarrationCommands(voice, language))
             {

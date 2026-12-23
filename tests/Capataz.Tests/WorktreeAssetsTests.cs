@@ -54,6 +54,21 @@ public class WorktreeAssetsTests
     }
 
     [Fact]
+    public void A_file_that_cannot_be_copied_is_linked_and_nothing_partial_is_left_when_that_fails_too()
+    {
+        using var source = new TempDir("capataz-assets-src");
+        using var worktree = new TempDir("capataz-assets-wt");
+        File.WriteAllText(Path.Combine(source.Path, "a.bin"), "a");
+        using var inUse = new FileStream(Path.Combine(source.Path, "a.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var sync = WorktreeAssets.Sync(source.Path, worktree.Path, ["a.bin"], (_, _) => true, copyUpTo: 1024);
+
+        Assert.Equal(["a.bin"], sync.Linked);
+        Assert.Throws<IOException>(() => WorktreeAssets.Sync(source.Path, worktree.Path, ["a.bin"], (_, _) => false, copyUpTo: 1024));
+        Assert.False(File.Exists(Path.Combine(worktree.Path, "a.bin")));
+    }
+
+    [Fact]
     public void A_file_already_in_the_worktree_is_left_alone()
     {
         using var source = new TempDir("capataz-assets-src");

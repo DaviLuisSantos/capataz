@@ -36,8 +36,8 @@ public sealed class LinkedOriginals
             .ToList();
         return changed.Count == 0
             ? null
-            : $"{Prefix} {string.Join(", ", changed)} (too large to copy, so the worktree had a link to your file: check it, "
-                + "and raise PlainFolders:MaxCopiedFileMb to work on a copy)";
+            : $"{Prefix} {string.Join(", ", changed)} (the worktree had a link to your file, not a copy. This run, another one or "
+                + "you may have changed it: check the file. PlainFolders:MaxCopiedFileMb is the largest size that is copied)";
     }
 
     public const string Prefix = "original file changed during the run:";
@@ -51,28 +51,30 @@ public static class WorktreeAssets
     /// repository. For a worktree that only verifies: one where a model or a command writes uses
     /// <see cref="SyncAdoptedForWriting"/>.
     /// </summary>
-    public static void SyncAdopted(string repo, string worktree)
+    public static void SyncAdopted(string repo, string worktree, CancellationToken ct = default)
     {
         if (FolderAdoption.IsAdopted(repo))
-            Sync(repo, worktree, FolderAdoption.LargeFiles(repo));
+            Sync(repo, worktree, FolderAdoption.LargeFiles(repo), ct: ct);
     }
 
     /// <summary>
     /// The same for a worktree where something writes: files up to <see cref="PlainFolderOptions.MaxCopiedFileMb"/> are
     /// copied, and the ones above it are linked and added to <paramref name="originals"/>, to be checked after the run.
     /// </summary>
-    public static void SyncAdoptedForWriting(string repo, string worktree, PlainFolderOptions options, LinkedOriginals originals)
+    public static void SyncAdoptedForWriting(string repo, string worktree, PlainFolderOptions options, LinkedOriginals originals,
+        CancellationToken ct = default)
     {
         if (!FolderAdoption.IsAdopted(repo))
             return;
-        var sync = Sync(repo, worktree, FolderAdoption.LargeFiles(repo), copyUpTo: options.MaxCopiedFileMb * 1024L * 1024L);
+        var sync = Sync(repo, worktree, FolderAdoption.LargeFiles(repo), copyUpTo: options.MaxCopiedFileMb * 1024L * 1024L, ct: ct);
         foreach (var file in sync.Linked)
             originals.Add(file, Path.Combine(repo, file));
     }
 
-    /// <param name="copyUpTo">Files up to this size, in bytes, are copied without trying a link.</param>
+    /// <param name="copyUpTo">Files up to this size, in bytes, are copied, and linked only when the copy fails.</param>
+    /// <exception cref="IOException">A file could be neither linked nor copied.</exception>
     public static AssetSync Sync(string sourceRoot, string worktree, IReadOnlyList<string> files,
-        Func<string, string, bool>? link = null, long copyUpTo = -1)
+        Func<string, string, bool>? link = null, long copyUpTo = -1, CancellationToken ct = default)
     {
         link ??= TryHardLink;
         var linked = new List<string>();
@@ -80,6 +82,7 @@ public static class WorktreeAssets
 
         foreach (var file in files)
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(file) || Path.IsPathRooted(file) || file.Split('/', '\\').Contains(".."))
                 continue;
 
@@ -93,14 +96,35 @@ public static class WorktreeAssets
             {
                 linked.Add(file);
             }
+            else if (CopyOrLink(source, target, link))
+            {
+                copied.Add(file);
+            }
             else
             {
-                File.Copy(source, target);
-                copied.Add(file);
+                linked.Add(file);
             }
         }
 
         return new AssetSync(linked, copied);
+    }
+
+    /// <summary>True when copied; false when the copy failed (disk full, file in use) and a link took its place.</summary>
+    private static bool CopyOrLink(string source, string target, Func<string, string, bool> link)
+    {
+        try
+        {
+            File.Copy(source, target);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A copy cut short would pass for the whole file.
+            File.Delete(target);
+            if (link(source, target))
+                return false;
+            throw;
+        }
     }
 
     public static bool TryHardLink(string existing, string created)
