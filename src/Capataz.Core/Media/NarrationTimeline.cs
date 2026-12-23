@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Core.Media;
 
@@ -179,18 +180,12 @@ public static class NarrationTimeline
     private static string Letters(string text)
     {
         var letters = new StringBuilder(text.Length);
-        foreach (var c in text.Normalize(NormalizationForm.FormD))
+        foreach (var c in AccentFolding.Fold(text))
         {
-            if (char.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark || !char.IsLetterOrDigit(c)) continue;
-            var lower = char.ToLowerInvariant(c);
-            var at = Accented.IndexOf(lower);
-            letters.Append(at < 0 ? lower : Plain[at]);
+            if (char.IsLetterOrDigit(c))
+                letters.Append(char.ToLowerInvariant(c));
         }
 
         return letters.ToString();
     }
-
-    // The binaries run with InvariantGlobalization, where Normalize leaves a precomposed letter as it is.
-    private const string Accented = "\u00E1\u00E0\u00E2\u00E3\u00E4\u00E5\u00E7\u00E9\u00E8\u00EA\u00EB\u00ED\u00EC\u00EE\u00EF\u00F1\u00F3\u00F2\u00F4\u00F5\u00F6\u00FA\u00F9\u00FB\u00FC\u00FD\u00FF";
-    private const string Plain = "aaaaaaceeeeiiiinooooouuuuyy";
 }

@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 using Capataz.Core.Memory;
 
 namespace Capataz.Core.Workspaces;
@@ -151,11 +151,7 @@ public static partial class DocumentSections
     }
 
     // Lower case and without accents, as the full-text indexes compare.
-    private static string Fold(string word)
-    {
-        var decomposed = word.ToLowerInvariant().Normalize(NormalizationForm.FormD);
-        return string.Concat(decomposed.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
-    }
+    private static string Fold(string word) => AccentFolding.Fold(word.ToLowerInvariant());
 
     [GeneratedRegex(@"^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")]
     private static partial Regex HeadingRegex();

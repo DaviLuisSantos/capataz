@@ -28,4 +28,12 @@ public class DocumentSectionsTests
         Assert.Equal("[Guide > Deploy]\nrelease\n\n[Guide > Rollback]\ndeploy deploy previous release", selected);
         Assert.Null(DocumentSections.Select(content, "database migration", repoKey: null, maxChars: 200));
     }
+
+    [Fact]
+    public void Select_finds_an_accented_word_written_without_the_accent()
+    {
+        const string content = "# Guia\n## Migração\nbanco\n## Cores\nazul";
+
+        Assert.Equal("[Guia > Migração]\nbanco", DocumentSections.Select(content, "migracao", repoKey: null, maxChars: 200));
+    }
 }

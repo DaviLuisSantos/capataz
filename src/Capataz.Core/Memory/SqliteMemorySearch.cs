@@ -232,16 +232,13 @@ public sealed partial class SqliteMemorySearch(IDbContextFactory<CapatazDbContex
 
         // "validação" and "validacao" are one token in the index: counting both would pass the threshold with one word.
         var terms = SearchText.Terms(text, repoKey)
-            .DistinctBy(Fold)
+            .DistinctBy(AccentFolding.Fold)
             .OrderByDescending(identifiers.Contains)
             .Take(MaxTerms)
             .ToList();
         identifiers.IntersectWith(terms);
         return (terms, identifiers);
     }
-
-    private static string Fold(string term) => string.Concat(term.Normalize(NormalizationForm.FormD)
-        .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
 
     private static void CiteFiles(MemorySearchRequest request, IEnumerable<Candidate> candidates)
     {
