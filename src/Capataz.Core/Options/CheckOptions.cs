@@ -20,4 +20,9 @@ public sealed class CheckOptions
 
     /// <summary>Frames put into the contact sheet.</summary>
     public int ContactSheetFrames { get; set; } = 9;
+
+    /// <summary>
+    /// Rules of the HyperFrames geometry check whose warnings block, being defects a viewer sees; empty promotes none.
+    /// </summary>
+    public List<string> PromoteWarnings { get; set; } = ["motion_frozen", "sweep_static", "canvas_overflow", "panel_out_of_canvas"];
 }

@@ -50,6 +50,9 @@ Only `geometry` measures the layout. Without it (Remotion and documents) nobody 
 ends with `unverified: true`. A video whose `geometry` stage passed and whose visual review approved it is verified, also without
 a `testCommand`; the automatic merge still asks for a `testCommand`.
 
+In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
+static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
+
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 
 The entry file of a document is in the root: `main.typ`, or the only `*.typ` besides `theme.typ`; `main.md`, or the only

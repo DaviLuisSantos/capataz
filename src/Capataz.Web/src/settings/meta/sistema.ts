@@ -18,6 +18,7 @@ export const META: Record<string, PartialMeta> = {
   'Checks.StillScale': { group: 'Verificação', tier: 'advanced', control: 'number', min: 0.1, max: 1, step: 0.1, label: 'Escala dos quadros', description: 'Tamanho dos quadros de conferência em relação ao vídeo (1 = tamanho real).' },
   'Checks.MaxStills': { group: 'Verificação', tier: 'advanced', control: 'number', min: 1, step: 1, label: 'Máximo de quadros', description: 'Quantos quadros são renderizados para conferência.' },
   'Checks.ContactSheetFrames': { group: 'Verificação', tier: 'advanced', control: 'number', min: 1, step: 1, label: 'Quadros na folha de contato', description: 'Quantos quadros entram na imagem de resumo.' },
+  'Checks.PromoteWarnings': { group: 'Verificação', tier: 'advanced', control: 'ordered-list', label: 'Avisos que bloqueiam em vídeo', description: 'Regras da checagem do HyperFrames cujos avisos reprovam, por serem defeitos que o espectador vê; vazia, nenhum aviso reprova.' },
   'Media.FfmpegPath': { group: 'Mídia', tier: 'advanced', control: 'text', label: 'Caminho do ffmpeg', description: 'Programa ffmpeg; o nome sozinho é procurado no PATH.' },
   'Media.FfprobePath': { group: 'Mídia', tier: 'advanced', control: 'text', label: 'Caminho do ffprobe', description: 'Programa ffprobe; o nome sozinho é procurado no PATH.' },
   'Media.MaxFreezeSeconds': { group: 'Mídia', tier: 'advanced', control: 'duration', durationUnit: 's', min: 0, step: 1, label: 'Imagem parada tolerada', description: 'Maior trecho de imagem congelada aceito no vídeo.' },

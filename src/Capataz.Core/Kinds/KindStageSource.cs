@@ -28,7 +28,7 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         var checks = options.Value.Checks;
         var engine = EngineDetector.Detect(await readFile("package.json", ct), repo) switch
         {
-            HyperFramesEngine.EngineName => new HyperFramesEngine(checks.RenderTimeoutSeconds),
+            HyperFramesEngine.EngineName => new HyperFramesEngine(checks.RenderTimeoutSeconds, checks.PromoteWarnings),
             RemotionEngine.EngineName => (IMotionEngine)new RemotionEngine(checks.RenderTimeoutSeconds),
             _ => null,
         };

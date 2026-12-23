@@ -57,6 +57,21 @@ public sealed class MotionEngineTests
     }
 
     [Fact]
+    public async Task The_hyperframes_geometry_stage_promotes_the_configured_warnings()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["package.json"] = HyperFramesPackage,
+            ["timeline.json"] = """{"fps":30,"width":1920,"height":1080,"scenes":[{"id":"intro","start":0,"duration":2}]}""",
+        };
+
+        var geometry = (await StagesAsync("motion", files)).Single(s => s.Id == "geometry");
+
+        Assert.Equal(new CheckOptions().PromoteWarnings, geometry.PromoteWarnings);
+        Assert.Contains("canvas_overflow", geometry.PromoteWarnings!);
+    }
+
+    [Fact]
     public async Task A_code_kind_has_no_stages() => Assert.Empty(await StagesAsync("code", new()));
 
     [Fact]

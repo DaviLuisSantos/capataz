@@ -107,6 +107,24 @@ public class CheckPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_promoted_warning_blocks_the_stage_and_the_others_stay_warnings()
+    {
+        var runner = new FakeRunner((_, _) => Exit(0, """
+            [{"severity":"warning","rule":"canvas_overflow","message":"title"},{"severity":"warning","rule":"contrast","message":"low"}]
+            """));
+        var (pipeline, store) = await NewPipelineAsync(_data.Path, new FakeSource(
+            new CheckStage("geometry", "geometry", "integration", "findings-json", PromoteWarnings: ["canvas_overflow"])), runner);
+
+        var run = await pipeline.RunAsync("job", Job(_data.Path, "motion"), "integration", "c1", CancellationToken.None);
+
+        Assert.False(run.Passed);
+        var events = await store.ReadJobAsync("job", 0, CancellationToken.None);
+        var check = events.Single(e => e.Type == JobEventTypes.CheckFinished).GetPayload<CheckFinished>();
+        Assert.False(check.Passed);
+        Assert.Equal(["blocking", "warning"], check.Findings.Select(f => f.Severity));
+    }
+
+    [Fact]
     public async Task The_stills_stage_stores_seconds_and_scene_in_the_meta()
     {
         var worktree = Path.Combine(_data.Path, "worktree");

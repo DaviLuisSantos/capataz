@@ -85,6 +85,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Contact sheet frames',
     description: 'How many frames go into the summary image.',
   },
+  'Checks.PromoteWarnings': {
+    group: 'Verification',
+    label: 'Warnings that block in video',
+    description: 'Rules of the HyperFrames check whose warnings fail it, being defects a viewer sees; empty, no warning fails it.',
+  },
   'Media.FfmpegPath': {
     group: 'Media',
     label: 'ffmpeg path',

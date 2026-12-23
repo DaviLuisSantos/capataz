@@ -120,8 +120,14 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
     private static IReadOnlyList<CheckFinding> Findings(CheckStage stage, StageRun run)
     {
         if (stage.Parse == "findings-json")
-            return CheckFindings.Parse(run.StdOut);
+            return Promote(CheckFindings.Parse(run.StdOut), stage.PromoteWarnings);
 
         return run.Passed ? [] : [new CheckFinding("blocking", "exit", string.Join('\n', run.OutputTail))];
     }
+
+    /// <summary>Raises to blocking the warnings of the rules the stage promotes.</summary>
+    private static IReadOnlyList<CheckFinding> Promote(IReadOnlyList<CheckFinding> findings, IReadOnlyList<string>? rules) =>
+        rules is not { Count: > 0 }
+            ? findings
+            : findings.Select(f => f.Severity == "warning" && rules.Contains(f.Rule) ? f with { Severity = "blocking" } : f).ToList();
 }

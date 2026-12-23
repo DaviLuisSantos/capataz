@@ -133,6 +133,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Checks:StillScale` | number | Size of the check stills relative to the video (default: `0.5`). |
 | `Capataz:Checks:MaxStills` | int | Most stills rendered for checking (default: `40`). |
 | `Capataz:Checks:ContactSheetFrames` | int | Frames put into the contact sheet (default: `9`). |
+| `Capataz:Checks:PromoteWarnings` | string[] | Rules of the HyperFrames `geometry` stage whose warnings block (default: `motion_frozen`, `sweep_static`, `canvas_overflow`, `panel_out_of_canvas`; `[]` = none). |
 | `Capataz:Media:FfmpegPath` | string | The ffmpeg program (default: `ffmpeg`, looked up on PATH). |
 | `Capataz:Media:FfprobePath` | string | The ffprobe program (default: `ffprobe`, looked up on PATH). |
 | `Capataz:Media:MaxFreezeSeconds` | number | Longest frozen picture accepted (default: `3`). |
