@@ -135,9 +135,9 @@ stage, and the other two are enough. Without that it ends with `unverified: true
 ([jobs.md](jobs.md#text-critic)).
 
 The text review sends the request with its conversation, `BRIEF.md`, the delivered files, and the instructions, notes, text
-attachments and repository files of the project's context to the provider in `Capataz:TextCritic:Provider` (Gemini by default) or, when that one cannot
-serve, to `FallbackProvider` (Claude); of the other files of the folder it sends only the names. `Capataz:TextCritic:Enabled: false`
-switches it off, and the job then ends with `unverified: true` ([config.md](config.md)).
+attachments and repository files of the project's context to the provider in `Capataz:TextCritic:Provider` (Gemini by default) or,
+when that one cannot serve, to `FallbackProvider` (Claude); of the other files of the folder it sends only the names.
+`Capataz:TextCritic:Enabled: false` switches it off, and the job then ends with `unverified: true` ([config.md](config.md)).
 
 ## What `.capataz.json` may say
 

@@ -456,8 +456,9 @@ An approval of what the critic did not read verifies nothing either: `partial` i
 `BRIEF.md` or a delivered text was cut, or when a delivered file could not be read as text (`unread`). A `.csv`, `.tsv` or `.json`
 cut in the middle keeps the verdict.
 
-After `capataz sync`, a clean merge of the base keeps the verdict unless it changed a delivered file; a repair of conflicts or of the tests drops it. The
-automatic merge of a verified job still asks for a `testCommand`.
+After `capataz sync`, a clean merge of the base keeps the verdict unless it changed a delivered file; a repair of conflicts or of
+the tests drops it. A sync that fails puts the branch back where it was, unless somebody else moved it meanwhile. The automatic
+merge of a verified job still asks for a `testCommand`.
 
 ## Repository memory
 

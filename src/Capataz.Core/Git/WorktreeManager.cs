@@ -527,6 +527,13 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         string repo, string branch, string commit, string expectedTip, CancellationToken ct = default) =>
         (await git.RunAsync(repo, ["update-ref", $"refs/heads/{branch}", commit, expectedTip], ct).ConfigureAwait(false)).Success;
 
+    /// <summary>Whether a branch is checked out in the repository or in one of its worktrees that still exist.</summary>
+    public async Task<bool> IsCheckedOutAsync(string repo, string branch, CancellationToken ct = default)
+    {
+        var r = await git.RunAsync(repo, ["for-each-ref", "--format=%(worktreepath)", $"refs/heads/{branch}"], ct).ConfigureAwait(false);
+        return r.Success && r.StdOut.Trim() is { Length: > 0 } path && Directory.Exists(path);
+    }
+
     /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
     public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
     {
@@ -676,6 +683,12 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         {
             try
             {
+                // The folder itself a link: only the link goes.
+                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    Directory.Delete(path);
+                    return;
+                }
                 // Links (npm workspaces, junctions) are not followed: their targets are not ours to change.
                 var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
                 // Only Windows refuses to delete a read-only file. Its attribute is not cleared: a file with a hard link shares it

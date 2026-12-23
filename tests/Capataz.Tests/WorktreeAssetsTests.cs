@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Git;
+using Capataz.Core.Processes;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -123,6 +124,29 @@ public class WorktreeAssetsTests
         Assert.Empty(Directory.GetDirectories(Path.Combine(dir.Path, WorktreeReaper.TrashFolder)));
         Assert.Equal(own, File.GetAttributes(original) & own);
         Assert.Equal("mine", File.ReadAllText(original));
+        File.SetAttributes(original, FileAttributes.Normal);
+    }
+
+    [Fact]
+    public async Task Deleting_a_junction_leaves_the_folder_it_points_to()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var dir = new TempDir("capataz-assets-junction");
+        var original = Path.Combine(Directory.CreateDirectory(Path.Combine(dir.Path, "target")).FullName, "mine.txt");
+        File.WriteAllText(original, "mine");
+        File.SetAttributes(original, FileAttributes.ReadOnly);
+        var link = Path.Combine(dir.Path, "wt");
+        var mklink = await ProcessRunner.RunAsync(
+            Shell.Command($"mklink /J \"{link}\" \"{Path.GetDirectoryName(original)}\"", dir.Path), null, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.Equal(0, mklink.ExitCode);
+
+        var reaper = Build.Reaper();
+        Assert.True(reaper.TryDiscard(link));
+        await reaper.DrainAsync();
+
+        Assert.Empty(Directory.GetDirectories(Path.Combine(dir.Path, WorktreeReaper.TrashFolder)));
+        Assert.True(File.Exists(original));
         File.SetAttributes(original, FileAttributes.Normal);
     }
 

@@ -244,6 +244,48 @@ public class JobBaseSyncerTests : IAsyncLifetime
         Assert.Equal(unverified, JobProjection.Fold(await _store.ReadJobAsync(jobId), DateTimeOffset.UtcNow).Unverified);
     }
 
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sync_whose_tests_fail_leaves_the_branch_where_it_was(bool repairCommits)
+    {
+        var jobId = await SeedCompletedJobAsync("capataz/integ-back", "report.md", "text\n",
+            testCommand: "git cat-file -e HEAD:never.txt", kind: JobKinds.General);
+        var before = await _worktrees.ResolveCommitAsync(_repo.Path, "capataz/integ-back");
+        await AdvanceHeadAsync();
+        var syncer = CreateSyncer(repairCommits
+            ? new FakeWorker(new FakeWorkerOptions { Name = "dsh", FileName = "try.md", Content = "try\n" }) : null);
+
+        var result = await syncer.SyncAsync(jobId);
+
+        Assert.Equal(SyncStatuses.Failed, result.Status);
+        Assert.Equal(before, await _worktrees.ResolveCommitAsync(_repo.Path, "capataz/integ-back"));
+        // The next one tries again, instead of finding the base already there.
+        Assert.Equal(SyncStatuses.Failed, (await syncer.SyncAsync(jobId)).Status);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_failed_sync_keeps_a_commit_somebody_else_put_on_the_branch_and_drops_the_verdict()
+    {
+        await AdvanceHeadAsync("report.md", "of somebody else\n");
+        var foreign = (await _worktrees.ResolveCommitAsync(_repo.Path, "HEAD"))!;
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["reset", "-q", "--hard", _repo.InitialCommit]);
+        // The test command moves the branch while the sync runs, and then fails.
+        var jobId = await SeedCompletedJobAsync("capataz/integ-foreign", "report.md", "text\n",
+            testCommand: $"git update-ref refs/heads/capataz/integ-foreign {foreign} && git cat-file -e HEAD:never.txt",
+            kind: JobKinds.General);
+        await AdvanceHeadAsync();
+
+        await CreateSyncer().StartAsync(jobId);
+
+        var state = JobProjection.Fold(await WaitForEventAsync(jobId, JobEventTypes.JobSynced), DateTimeOffset.UtcNow);
+        Assert.StartsWith(SyncStatuses.Failed, state.LastSync!.Reason);
+        Assert.Equal(foreign, await _worktrees.ResolveCommitAsync(_repo.Path, "capataz/integ-foreign"));
+        Assert.True(state.Unverified);
+    }
+
     [Fact]
     [Trait("Category", "Slow")]
     public async Task A_file_the_repair_of_a_sync_creates_in_an_ignored_output_folder_is_delivered()

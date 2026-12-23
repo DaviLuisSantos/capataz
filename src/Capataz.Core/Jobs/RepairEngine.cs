@@ -547,6 +547,7 @@ public sealed class RepairEngine(
         IDisposable? lease = null;
         var started = false;
         string? before = null;
+        string? tipBefore = null;
         IReadOnlyList<string> contract = [];
         // What is on the branch passed the contract guard, so it may stay there for the next attempt.
         var guarded = false;
@@ -561,6 +562,7 @@ public sealed class RepairEngine(
             started = true;
             before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
+            tipBefore = before;
             WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals, ct);
 
             // Before any merge is started: the reset would drop it.
@@ -927,6 +929,16 @@ public sealed class RepairEngine(
                 {
                     log?.LogError(e, "Could not take the refused work of a repair off {Branch}.", request.Branch);
                 }
+            }
+            try
+            {
+                // While the worktree has the branch checked out, git lets nobody else commit to it.
+                if (request.Trail is { } trail && tipBefore is not null)
+                    trail.Advance(tipBefore, await worktrees.ResolveCommitAsync(request.RepoPath, $"refs/heads/{request.Branch}", CancellationToken.None).ConfigureAwait(false));
+            }
+            catch (Exception e)
+            {
+                log?.LogWarning(e, "Could not read the tip of {Branch} after a repair.", request.Branch);
             }
             try
             {

@@ -16,6 +16,7 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
 /// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
 /// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>).
+/// <paramref name="Trail"/> follows what the attempts leave on the branch, for a caller that may have to take it back.
 /// </summary>
 public sealed record RepairRequest(
     string JobId,
@@ -37,7 +38,23 @@ public sealed record RepairRequest(
     string? BaseCommit = null,
     CheckFinished? FailedCheck = null,
     IReadOnlyList<string>? PromoteWarnings = null,
-    string? CheckParse = null);
+    string? CheckParse = null,
+    BranchTrail? Trail = null);
+
+/// <summary>
+/// The commit the caller of a repair and its attempts left on the branch, also when the repair throws. An attempt that starts from
+/// another one found the work of somebody else there and does not advance it, so <see cref="Tip"/> never stands for that work.
+/// </summary>
+public sealed class BranchTrail(string tip)
+{
+    public string Tip { get; private set; } = tip;
+
+    public void Advance(string? from, string? to)
+    {
+        if (to is not null && string.Equals(from, Tip, StringComparison.OrdinalIgnoreCase))
+            Tip = to;
+    }
+}
 
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>

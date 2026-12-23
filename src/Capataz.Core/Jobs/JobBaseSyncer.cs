@@ -124,8 +124,32 @@ public sealed class JobBaseSyncer(
         var baseCommit = upToDate ? result.BaseCommit ?? state.BaseCommit : state.BaseCommit;
         var reason = upToDate ? SyncStatuses.AlreadyUpToDate : $"{result.Status}: {result.Reason}";
         await store.AppendAsync(jobId, JobEventTypes.JobSynced,
-            new JobSynced("HEAD", baseCommit, state.IntegrationCommit ?? "", false, false, reason),
+            new JobSynced("HEAD", baseCommit, state.IntegrationCommit ?? "", false, false, reason,
+                await LeftoverChangedDeliveryAsync(state).ConfigureAwait(false)),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// For a sync that did not deliver a commit: true when the branch is not where the job left it (it could not be put back, or
+    /// somebody else moved it) and a delivered file is not the same there, since the merge takes the branch. Null when there is
+    /// nothing to say.
+    /// </summary>
+    private async Task<bool?> LeftoverChangedDeliveryAsync(JobState state)
+    {
+        if (!JobKinds.CommitsOutputs(state.Kind) || state.IntegrationBranch is not { } branch || state.IntegrationCommit is not { Length: > 0 } before)
+            return null;
+        try
+        {
+            var tip = await worktrees.ResolveCommitAsync(state.RepoPath, $"refs/heads/{branch}", CancellationToken.None).ConfigureAwait(false);
+            if (tip is null || string.Equals(tip, before, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return await DeliveryChangedAsync(state, tip, CancellationToken.None).ConfigureAwait(false) ? true : null;
+        }
+        catch (Exception e)
+        {
+            log?.LogWarning(e, "Could not compare branch {Branch} with what its job delivered.", branch);
+            return null;
+        }
     }
 
     public async Task<JobBaseSyncResult> SyncAsync(string jobId, CancellationToken ct = default)
@@ -159,11 +183,13 @@ public sealed class JobBaseSyncer(
         // As while the job ran: a repair may write one of its outputs where git ignores them.
         using var outputs = JobRunner.CommitOutputs(worktrees, kinds, jobId, state.Kind, state.RepoPath);
         IReadOnlyList<string> conflicts;
+        string? start = null;
         string? mergedCommit = null;
         var worktree = paths.TaskWorktree("sync-" + Guid.CreateVersion7().ToString("N"));
         try
         {
             await worktrees.CreateWorktreeOnBranchAsync(state.RepoPath, worktree, branch, ct).ConfigureAwait(false);
+            start = await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false);
             conflicts = await worktrees.StartMergeAsync(worktree, head, ct).ConfigureAwait(false);
             if (conflicts.Count == 0)
             {
@@ -176,13 +202,54 @@ public sealed class JobBaseSyncer(
             await worktrees.RemoveWorktreeAsync(state.RepoPath, worktree, CancellationToken.None).ConfigureAwait(false);
         }
 
+        var trail = new BranchTrail(mergedCommit ?? start ?? "");
+        var delivered = false;
+        try
+        {
+            var result = await DeliverAsync(jobId, state, branch, head, conflicts, mergedCommit, trail, ct).ConfigureAwait(false);
+            delivered = result.Status == SyncStatuses.Ok;
+            return result;
+        }
+        finally
+        {
+            if (!delivered && start is not null)
+                await PutBackAsync(jobId, state.RepoPath, branch, start, trail.Tip).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Takes a failed sync off the branch: otherwise the merge would deliver what did not pass, and the next sync would find the
+    /// base already there. Only while the branch is at <paramref name="written"/>, the last commit this sync left, and nobody
+    /// has it checked out: a commit of anybody else stays.
+    /// </summary>
+    private async Task PutBackAsync(string jobId, string repo, string branch, string start, string written)
+    {
+        if (string.Equals(start, written, StringComparison.OrdinalIgnoreCase))
+            return;
+        try
+        {
+            if (await worktrees.IsCheckedOutAsync(repo, branch, CancellationToken.None).ConfigureAwait(false)
+                || !await worktrees.TryMoveBranchAsync(repo, branch, start, written, CancellationToken.None).ConfigureAwait(false))
+                log?.LogWarning("The failed base sync of job {JobId} stays on {Branch}: it was moved or checked out meanwhile.", jobId, branch);
+        }
+        catch (Exception e)
+        {
+            log?.LogWarning(e, "Could not take the failed base sync of job {JobId} off {Branch}.", jobId, branch);
+        }
+    }
+
+    /// <summary>Repairs the conflicts, or tests the clean merge (<paramref name="mergedCommit"/>) and repairs it, and records the sync.</summary>
+    private async Task<JobBaseSyncResult> DeliverAsync(
+        string jobId, JobState state, string branch, string head, IReadOnlyList<string> conflicts, string? mergedCommit,
+        BranchTrail trail, CancellationToken ct)
+    {
         var scope = new EventScope(jobId, null);
         if (conflicts.Count > 0)
         {
             var repaired = await repair.RepairAsync(
                 new RepairRequest(
                     jobId, null, RepairKind.IntegrationConflict, state.RepoPath, branch, state.Prompt,
-                    WorkerForRepair(state), state.TestCommand ?? "", [], [], conflicts, head),
+                    WorkerForRepair(state), state.TestCommand ?? "", [], [], conflicts, head, Trail: trail),
                 null, ct).ConfigureAwait(false);
 
             if (!repaired.Succeeded || repaired.Commit is null)
@@ -205,7 +272,7 @@ public sealed class JobBaseSyncer(
                 var repaired = await repair.RepairAsync(
                     new RepairRequest(
                         jobId, null, RepairKind.IntegrationTest, state.RepoPath, branch, state.Prompt,
-                        WorkerForRepair(state), state.TestCommand, [], check.OutputTail, [], null),
+                        WorkerForRepair(state), state.TestCommand, [], check.OutputTail, [], null, Trail: trail),
                     null, ct).ConfigureAwait(false);
                 if (!repaired.Succeeded || repaired.Commit is null)
                     return new JobBaseSyncResult(SyncStatuses.Failed, state.BaseCommit, state.IntegrationCommit, false,
