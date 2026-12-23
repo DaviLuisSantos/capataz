@@ -9,6 +9,7 @@ using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Media;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Telemetry;
@@ -64,6 +65,7 @@ public sealed class JobRunner
     private readonly JobFinisher finisher;
     private readonly RaceFinisher raceFinisher;
     private readonly IStageRunner stageRunner;
+    private readonly ICommandRunner commands;
 
     public JobRunner(
         ILead lead,
@@ -107,6 +109,7 @@ public sealed class JobRunner
         IKindRegistry kinds,
         ContactSheet sheet,
         ArtifactExporter exporter,
+        ICommandRunner commands,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null)
     {
@@ -121,6 +124,7 @@ public sealed class JobRunner
         this.behindNotifier = behindNotifier;
         this.codexThreads = codexThreads;
         this.stageRunner = stageRunner;
+        this.commands = commands;
 
         Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(JobCreated job, CancellationToken ct) =>
             WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit, logger);
@@ -383,6 +387,11 @@ public sealed class JobRunner
             if (Processes.ExecutableResolver.Resolve(program) is null)
                 return $"{kind} command cannot run: '{program}' was not found on PATH or in the repository (command: {program})";
         }
+        // A film that already has its voice, in a thread, does not need a new one.
+        if (NarrationRequest.Asked(job.Kind, job.Prompt)
+            && await stageRunner.ReadFileAsync(job.RepoPath, job.BaseCommit, "narration/words.json", ct).ConfigureAwait(false) is null
+            && await NarrationVoice.MissingAsync(commands, job.RepoPath, ct).ConfigureAwait(false) is { } voice)
+            return $"narration cannot be made: this machine has no {voice}. Run: {NarrationVoice.Install} (or point HYPERFRAMES_PYTHON at a venv python that has them)";
         return null;
     }
 

@@ -145,7 +145,7 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
 
         if (stage.Parse == CheckStage.HyperFramesParse)
             return await CheckFindings.ParseHyperFramesAsync(run.StdOut, stage.PromoteWarnings,
-                path => runner.ReadFileAsync(job.RepoPath, commit, path, ct), run.Passed, run.TimedOut).ConfigureAwait(false);
+                path => runner.ReadFileAsync(job.RepoPath, commit, path, ct), run.Passed, run.TimedOut, job.Prompt).ConfigureAwait(false);
 
         if (stage.Parse == CheckStage.TypstParse)
         {

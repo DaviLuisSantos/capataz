@@ -11,14 +11,19 @@ namespace Capataz.Core.Kinds.Engines;
 /// </summary>
 public static partial class HyperFramesFindings
 {
-    public const string CollapsedRule = "scene_container_collapsed", OrderRule = "motion_out_of_order";
+    public const string CollapsedRule = "scene_container_collapsed", OrderRule = "motion_out_of_order", SilentRule = "audio_none";
 
     private static readonly string[] Media = ["img", "video", "canvas", "svg", "iframe", "picture"];
     private static readonly string[] Unseen = ["style", "script", "link", "meta", "audio", "br"];
     private static readonly string[] Paint = ["background", "background-color", "background-image", "border", "box-shadow", "outline"];
 
-    public static IReadOnlyList<CheckFinding> Refine(IReadOnlyList<CheckFinding> found, ScenePages pages) =>
-        [.. found.Select(f => IsTieWithContainer(f, pages) ? f with
+    /// <param name="narrated">Whether the request asks for a voice, so that a film with no sound is not what was asked.</param>
+    public static IReadOnlyList<CheckFinding> Refine(IReadOnlyList<CheckFinding> found, ScenePages pages, bool narrated = false) =>
+        [.. found.Select(f => narrated && f.Rule == SilentRule ? f with
+        {
+            Severity = "blocking",
+            Message = "The request asks for narration and the film has no sound. Play narration/voice.wav in index.html, with an <audio> that has an id, data-start=\"0\" and data-duration; a silent file does not count.",
+        } : IsTieWithContainer(f, pages) ? f with
         {
             Severity = "warning",
             Message = f.Message + " Not blocking: the second one is a container, on screen before what it holds comes in.",

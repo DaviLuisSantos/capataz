@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
+using Capataz.Core.Kinds;
 using Capataz.Core.Media;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
@@ -153,7 +154,7 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
         try
         {
             var timeline = TimelineFile.Parse(json);
-            return new MediaExpectation(timeline.DurationSeconds, timeline.Width, timeline.Height, timeline.Fps, HasNarration: false);
+            return new MediaExpectation(timeline.DurationSeconds, timeline.Width, timeline.Height, timeline.Fps, NarrationRequest.Asked(job.Kind, job.Prompt));
         }
         catch (InvalidDataException)
         {

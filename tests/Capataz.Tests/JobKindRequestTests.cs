@@ -33,11 +33,11 @@ public sealed class JobKindRequestTests : IAsyncLifetime
             Task.FromResult(new RouteDecision(true, "dsh", null, null, false, "reason", "haiku"));
     }
 
-    private JobService Start(bool routed = false)
+    private JobService Start(bool routed = false, bool cheapPlans = true)
     {
         _host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
-            services.Configure<CapatazOptions>(o => o.Router.Enabled = routed);
+            services.Configure<CapatazOptions>(o => (o.Router.Enabled, o.Router.PlanForCheapWorkers) = (routed, cheapPlans));
             if (routed)
                 services.AddSingleton<IRouter>(new QuestionRouter());
             services.AddSingleton<IWorker>(new FakeWorker(new FakeWorkerOptions { Name = "dsh", FileName = "dsh.txt" }));
@@ -107,6 +107,23 @@ public sealed class JobKindRequestTests : IAsyncLifetime
         var job = await service.CreateAsync(new CreateJobRequest(_repo.Path, prompt, null, null, null, null, null, Question: asked));
 
         Assert.Equal((question, question ? JobKinds.Code : kind), (job.Question, job.Kind));
+        await WaitTerminalAsync(service, job.Id);
+    }
+
+    [Theory]
+    [InlineData("motion", "Um vídeo narrado sobre a feira", null, true)]
+    [InlineData("motion", "Um vídeo sobre a feira, sem narração", null, false)]
+    [InlineData("motion", "Um vídeo narrado sobre a feira", true, false)]
+    [InlineData("code", "Add a narrated tour", null, false)]
+    public async Task A_narrated_video_is_planned_unless_the_request_says_otherwise(string kind, string prompt, bool? skipPlan, bool planned)
+    {
+        var service = Start(routed: true, cheapPlans: false);
+
+        var job = await service.CreateAsync(
+            new CreateJobRequest(_repo.Path, prompt, null, null, null, null, null, SkipPlan: skipPlan, Kind: kind, Question: false));
+
+        Assert.Equal(planned, !job.SkipPlan);
+        await service.CancelAsync(job.Id);
         await WaitTerminalAsync(service, job.Id);
     }
 

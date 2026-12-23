@@ -74,14 +74,33 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
         Assert.Contains(events, e => e.Type == JobEventTypes.CheckFinished);
     }
 
-    private async Task<List<TaskEvent>> RunJobAsync(string kind)
+    [Fact]
+    public async Task A_narrated_video_stops_before_the_plan_on_a_machine_that_has_no_voice()
+    {
+        var events = await RunJobAsync("motion", "A narrated video about compost", new NoVoice());
+
+        var failed = Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>();
+        Assert.Contains("Run: pip install kokoro-onnx soundfile", failed.Reason);
+        Assert.Empty(_repair.Calls);
+        Assert.DoesNotContain(events, e => e.Type is JobEventTypes.PlanCreated or JobEventTypes.SubtaskScheduled);
+    }
+
+    private sealed class NoVoice : Capataz.Core.Processes.ICommandRunner
+    {
+        public Task<Capataz.Core.Processes.CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
+            TimeSpan timeout, CancellationToken ct) => Task.FromResult(new Capataz.Core.Processes.CommandResult(3, false, false, TimeSpan.Zero, "", ""));
+    }
+
+    private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
+        var job = new JobCreated(_repo.Path, prompt, null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
         // The programs a motion job needs are not expected on the machine of the tests.
-        var options = Options.Create(new CapatazOptions { ValidateCommands = false });
+        var settings = new CapatazOptions { ValidateCommands = commands is not null };
+        (settings.Media.FfprobePath, settings.Media.FfmpegPath) = ("git", "git");
+        var options = Options.Create(settings);
         var stages = new FailingStages();
         var runner = Build.JobRunner(
             new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", ["a.txt"], [], "done", "fake")])),
@@ -91,7 +110,7 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
             new JobVerifier(new Verifier(_worktrees), _worktrees, _store, options, _paths),
             _repair, _worktrees, _paths, critic: _critic,
             checks: Build.CheckPipeline(_store, _paths, _worktrees, options, source: stages, runner: stages),
-            stageRunner: stages);
+            stageRunner: stages, commands: commands);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
         return [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];

@@ -45,7 +45,7 @@ which runs the tests and publishes them as a pre-release.
 | `stats --advisor [--from --to]` | Agreement of the rule advisor with the choices made (see "Rule advisor") |
 | `stats --timing <jobId> [--json]` | Time each phase of a job took |
 | `stats --trajectory [--from --to]` | How the early-escalation rule would have fired on past runs (see "Trajectory early escalation") |
-| `doctor` | Checks git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
+| `doctor` | Checks what a narrated video needs (Python packages), git, codex, dsh and claude (version, flags, and only whether a login or key exists; for claude, `claude auth status` when the CLI has it: logged in or not, method and plan, never the account) |
 | `stop` | `POST /admin/stop` |
 | `restart [--wait\|--now]` | `POST /config/apply`, so the server reads the edited config; follows `/health` and prints the new pid. `--wait` (default) waits for the running jobs, `--now` does not. Starts the server when none is running |
 | `update [--repo <path>] [--install-dir <path>] [--now] [--wait] [--status]` | Publishes this checkout (Windows), or without one installs the newest release package, and restarts (see "Update and restart"). Without a server it runs the updater directly |

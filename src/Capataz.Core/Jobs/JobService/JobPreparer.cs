@@ -2,6 +2,7 @@ using System.Globalization;
 using Capataz.Core.Approvals;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Projects;
@@ -159,7 +160,15 @@ internal sealed class JobPreparer(
         var executesPlan = !chat && !planOnly && !racing && request.SkipPlan is null && request.Question != true && previous is not null
             && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
             && PlanExecutionRequest.Matches(request.Prompt!, previous.Prompt, previous.Answer);
-        var askedSkipPlan = executesPlan ? false : request.SkipPlan;
+        // A kind other than code asks for a delivery, like a request that says it is a change. When the kind comes from the
+        // folder or the thread, the router still decides on what may be a question.
+        var declaredChange = request.Question == false || (validated.Kind != JobKinds.Code
+            && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.MayBeQuestion(request.Prompt)));
+        // The voice is made between the contract and the scenes: a video run directly has no such step.
+        var narrated = !chat && !racing && request.SkipPlan is null && declaredChange
+            && (given is null || allowed.Any(name => !catalog.Get(name).Direct))
+            && NarrationRequest.NeedsVoiceSteps(validated.Kind, request.Prompt);
+        var askedSkipPlan = executesPlan || narrated ? false : request.SkipPlan;
 
         // When Capataz chooses the worker and quota leaves it nobody, the job ends here, before any call is paid for. A
         // direct worker (`claude`) is never part of a plan, so it does not count when the request asks for one.
@@ -209,10 +218,6 @@ internal sealed class JobPreparer(
 
         // The router only fills what the request left empty; it has nothing to do for a plan-only job.
         RouteDecision? route = null;
-        // A kind other than code asks for a delivery, like a request that says it is a change. When the kind comes from the
-        // folder or the thread, the router still decides on what may be a question.
-        var declaredChange = request.Question == false || (validated.Kind != JobKinds.Code
-            && (!string.IsNullOrWhiteSpace(request.Kind) || !ChangeOrder.MayBeQuestion(request.Prompt)));
         var routerDecides = validated.Kind != JobKinds.Code && !declaredChange;
         if (!chat && router is not null && settings.Router.Enabled && !planOnly && !racing
             && (request.Question is null || askedSkipPlan is null || request.AllowedWorkers is not { Count: > 0 }))

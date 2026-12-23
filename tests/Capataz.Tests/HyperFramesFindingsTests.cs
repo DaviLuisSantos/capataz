@@ -75,6 +75,16 @@ public sealed class HyperFramesFindingsTests
     }
 
     [Theory]
+    [InlineData(true, "blocking")]
+    [InlineData(false, "note")]
+    public async Task A_silent_film_blocks_only_when_a_voice_was_asked_for(bool narrated, string severity)
+    {
+        var silent = new CheckFinding("note", "audio_none", "The film has no sound: no clip in it plays audio.");
+
+        Assert.Equal(severity, Assert.Single(HyperFramesFindings.Refine([silent], await ScenePages.ReadAsync(_ => Task.FromResult<string?>(null)), narrated)).Severity);
+    }
+
+    [Theory]
     [InlineData("#stage { width: 1920px; height: 1080px; }", 1, true)]
     [InlineData("#stage { " + Centered + " }", 0, false)]
     public async Task The_geometry_stage_reads_the_film_and_does_not_fail_for_an_excused_finding(string css, int exit, bool passes)

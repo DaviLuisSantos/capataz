@@ -229,7 +229,8 @@ internal static class Build
         ITextCritic? textCritic = null,
         IKindRegistry? kinds = null,
         ContactSheet? sheet = null,
-        ArtifactExporter? exporter = null) =>
+        ArtifactExporter? exporter = null,
+        ICommandRunner? commands = null) =>
         new(
             lead: lead,
             scheduler: scheduler,
@@ -273,7 +274,8 @@ internal static class Build
             textCritic: textCritic ?? TextCritic(options),
             kinds: kinds ?? new KindRegistry(),
             sheet: sheet ?? ContactSheet(options),
-            exporter: exporter ?? ArtifactExporter(paths, store, options));
+            exporter: exporter ?? ArtifactExporter(paths, store, options),
+            commands: commands ?? new ProcessCommandRunner());
 
     public static RepairEngine RepairEngine(
         WorkerRegistry workers,

@@ -245,7 +245,8 @@ public static partial class ServiceCollectionExtensions
                 textCritic: sp.GetRequiredService<ITextCritic>(),
                 kinds: sp.GetRequiredService<IKindRegistry>(),
                 sheet: sp.GetRequiredService<ContactSheet>(),
-                exporter: sp.GetRequiredService<ArtifactExporter>());
+                exporter: sp.GetRequiredService<ArtifactExporter>(),
+                commands: sp.GetRequiredService<ICommandRunner>());
         });
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();

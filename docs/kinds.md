@@ -38,6 +38,11 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 1. **Contract.** The first subtask writes what the others share (`DESIGN.md`, `timeline.json`, the theme); no other subtask
    may change it. A document needs one only when the plan has more than one subtask.
 2. **Narration** (video, when the contract has a script): the voice is made and measured, and sets the times of the scenes.
+   A request that asks for narration, a voice or a transcription, in Portuguese or English, is always planned, because a video
+   run directly has no such step; `skipPlan` still wins, and "sem narração" or "no voiceover" asks for nothing. Then a film
+   without sound blocks (`audio_none` in `geometry`, `no_audio` after the render). The voice needs Python 3 with `kokoro-onnx`
+   and `soundfile`: `capataz doctor` says whether they are there, and without them the job stops before the plan with the
+   command to install them.
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
 4. **`integration` stages** on the merged commit; blocking findings go to a repair.
 5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as

@@ -132,9 +132,20 @@ public class FinalRenderTests : IDisposable
         Assert.Equal([("c1", null)], setup.RolledBack);
     }
 
+    [Fact]
+    public async Task A_narrated_video_rendered_without_sound_is_not_accepted()
+    {
+        var setup = await SetupAsync(RenderStage, prompt: "A narrated video about compost");
+
+        var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", CancellationToken.None);
+
+        Assert.Null(result.Commit);
+        Assert.Contains(Assert.Single(setup.Repairs).FailureOutputTail, line => line.Contains("no_audio"));
+    }
+
     private static CheckStage RenderStage => new("render", "render", "final", Collect: ["out/**/*.mp4"]);
 
-    private async Task<Setup> SetupAsync(CheckStage stage, bool testsPass = true)
+    private async Task<Setup> SetupAsync(CheckStage stage, bool testsPass = true, string prompt = "prompt")
     {
         var paths = new DataPaths(_data.Path);
         var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
@@ -165,7 +176,7 @@ public class FinalRenderTests : IDisposable
                     rolledBack.Add((to, discarded));
                     return Task.FromResult(true);
                 }), new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, result) => Task.FromResult(result)), options);
-        var job = new JobCreated(_data.Path, "prompt", null, null, [], "HEAD", "base", false, Kind: "motion");
+        var job = new JobCreated(_data.Path, prompt, null, null, [], "HEAD", "base", false, Kind: "motion");
         return new Setup(render, new JobDelivery("job", job, [], "prompt", "fake"), runner, commands, repairs, rolledBack, store);
     }
 

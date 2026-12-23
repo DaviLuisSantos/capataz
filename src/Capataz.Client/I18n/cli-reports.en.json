@@ -90,6 +90,8 @@
   "cli-reports.doctor.noSnapshots": "  (no snapshots yet)",
   "cli-reports.doctor.openCodeMissing": "opencode not found ('{executable}'; optional)",
   "cli-reports.doctor.versionUnknown": "(version unknown)",
+  "cli-reports.doctor.voiceMissing": "motion narration: MISSING {missing} (only narrated videos need it). Run: {command}",
+  "cli-reports.doctor.voiceOk": "motion narration: ok",
   "cli-reports.doctor.mergirafConfiguredMissing": "mergiraf MISSING ('{configured}' not found; optional, merges use plain git)",
   "cli-reports.doctor.mergirafMissing": "mergiraf not found (optional)",
   "cli-reports.doctor.mergirafOk": "mergiraf ok  {version}; {state}",

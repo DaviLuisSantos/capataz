@@ -921,7 +921,7 @@ public sealed class RepairEngine(
             IReadOnlyList<CheckFinding> findings = [];
             if (checkOutput is not null && request.CheckParse == CheckStage.HyperFramesParse)
                 (findings, verified) = await CheckFindings.ParseHyperFramesAsync(checkOutput.ToString(), request.PromoteWarnings,
-                    path => ReadPageAsync(worktree, path, ct), verified, verification.TimedOut).ConfigureAwait(false);
+                    path => ReadPageAsync(worktree, path, ct), verified, verification.TimedOut, request.OriginalPrompt).ConfigureAwait(false);
             else if (checkOutput is not null)
                 findings = request.CheckParse != CheckStage.TypstParse ? CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings)
                     : CheckFindings.ParseTypst(checkOutput.ToString(),

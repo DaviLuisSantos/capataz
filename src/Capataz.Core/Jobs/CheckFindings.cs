@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Kinds;
 using Capataz.Core.Kinds.Engines;
 
 namespace Capataz.Core.Jobs;
@@ -29,10 +31,11 @@ public static class CheckFindings
     /// the command exits with an error for a finding that turned out not to block.
     /// </summary>
     internal static async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> ParseHyperFramesAsync(string stdout,
-        IReadOnlyList<string>? promoteWarnings, Func<string, Task<string?>> readFile, bool passed, bool timedOut)
+        IReadOnlyList<string>? promoteWarnings, Func<string, Task<string?>> readFile, bool passed, bool timedOut, string? prompt)
     {
         var reported = Parse(stdout, promoteWarnings);
-        var findings = HyperFramesFindings.Refine(reported, await ScenePages.ReadAsync(readFile).ConfigureAwait(false));
+        var findings = HyperFramesFindings.Refine(reported, await ScenePages.ReadAsync(readFile).ConfigureAwait(false),
+            NarrationRequest.Asked(JobKinds.Motion, prompt));
         var excused = !timedOut && reported.Any(f => f.Severity == "blocking") && findings.All(f => f.Severity != "blocking");
         return (findings, passed || excused);
     }
