@@ -35,6 +35,15 @@ export const needsTestCommand = (
   chosen: string, continued: string | null | undefined, folder: string | null | undefined,
 ): boolean => (chosen !== 'code' ? chosen : continued || folder || 'code') === 'code';
 
+/**
+ * The kind the next request of a thread takes, as the server decides it: the one of the last job that is not a question of code.
+ * Undefined while that job is not loaded, or without jobs.
+ */
+export function continuedKind(jobs: readonly { question?: boolean; kind?: string }[]): string | undefined {
+  const last = jobs.filter((j) => !(j.question && (j.kind ?? 'code') === 'code')).at(-1);
+  return last ? last.kind : jobs.length ? 'code' : undefined;
+}
+
 export const artifactUrl = (id: string) => '/artifacts/' + encodeURIComponent(id);
 
 export const artifacts: Signal<Record<string, Artifact[] | undefined>> = signal<Record<string, Artifact[] | undefined>>({});

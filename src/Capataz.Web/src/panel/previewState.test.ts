@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { panelTabs } from '../panel';
-import { boxOf, countBySeverity, findingsFor, groupArtifacts, kindBody, needsTestCommand, type Artifact } from './previewState';
+import { boxOf, continuedKind, countBySeverity, findingsFor, groupArtifacts, kindBody, needsTestCommand, type Artifact } from './previewState';
 
 const art = (name: string, role: string, version = 1, seconds?: string): Artifact => ({
   id: `${name}-${version}`, name, role, mime: 'image/png', size: 1, version, meta: seconds ? { seconds } : null,
@@ -60,5 +60,16 @@ describe('preview', () => {
     expect(needsTestCommand('code', 'general', undefined)).toBe(false);
     expect(needsTestCommand('code', 'code', 'general')).toBe(true);
     expect(needsTestCommand('code', undefined, 'general')).toBe(false);
+  });
+
+  it('continues the kind of the last job that is not a question', () => {
+    const question = { question: true, kind: 'code' };
+    expect(continuedKind([{ kind: 'general' }, question, question])).toBe('general');
+    expect(continuedKind([{ kind: 'general' }, { kind: 'code' }])).toBe('code');
+    // Only questions: the server takes them as code, whatever the folder asks for.
+    expect(continuedKind([question])).toBe('code');
+    expect(continuedKind([])).toBeUndefined();
+    // Not loaded yet: not known.
+    expect(continuedKind([{ kind: 'general' }, {}])).toBeUndefined();
   });
 });

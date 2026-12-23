@@ -14,7 +14,7 @@ import { workspaces, threadMetaMap, openWorkspaceHub, uploadWorkspaceFile } from
 import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
-import { KINDS, needsTestCommand, type Kind } from './panel/previewState';
+import { KINDS, continuedKind, needsTestCommand, type Kind } from './panel/previewState';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
 
@@ -245,7 +245,8 @@ export function Composer({
   const turn = toTurnMode(mode, plan);
   // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
   const showTurn = !isChat || turn !== 'auto';
-  const continued = thread && pendingFolderChange(k) === undefined ? jobData.value[thread.last.id]?.j?.kind : null;
+  const continued = thread && pendingFolderChange(k) === undefined 
+    ? continuedKind(thread.jobs.map((s) => ({ question: s.question, kind: jobData.value[s.id]?.j?.kind }))) : null;
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo
     && needsTestCommand(getPaneKind(k), continued, info.kind);
   // The folder without git that still blocks the send; null once accepted, unless the server refuses it.

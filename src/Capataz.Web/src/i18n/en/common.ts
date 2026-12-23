@@ -123,7 +123,7 @@ export default {
     'Merged {branch} into {current}. Your uncommitted changes were left uncommitted.',
   'common.serverText.merge.conflict': 'Merging {branch} into {current} conflicts in: {files}.',
   'common.serverText.merge.conflictUncommitted':
-    'Merging {branch} into {current} conflicts in: {files}. The job changed the same lines as your uncommitted changes: commit them and merge again. Nothing was changed.',
+    'Merging {branch} into {current} conflicts in: {files}. The job changed the same lines as your uncommitted changes: commit them and merge again.',
   'common.serverText.merge.startedUncommitted':
     'This job started from uncommitted changes, so it was tested together with them; merge it yourself.',
   'common.serverText.merge.unresolved': "'{current}' has unresolved conflicts; finish or abort that merge first.",

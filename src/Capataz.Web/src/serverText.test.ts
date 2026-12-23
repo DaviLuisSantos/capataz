@@ -92,6 +92,8 @@ describe('serverText', () => {
     expect(english('Item "x: y": Esperado número.').text).toBe('Item "x: y": Expected a number.');
     expect(english('Merged capataz/j1 into main. What was there was kept as a.anterior.md.').text)
       .toBe('Merged capataz/j1 into main. What was already in the folder was kept as a.anterior.md.');
+    expect(english("Merging capataz/j1 into main conflicts in: a.md. The job changed the same lines as your uncommitted changes: commit them and merge again. Nothing was changed.").text
+      .match(/Nothing was changed/g)).toHaveLength(1);
     expect(english('Not merged: the delivery is partial.').text).toBe('Not merged: the delivery is partial.');
   });
 });
