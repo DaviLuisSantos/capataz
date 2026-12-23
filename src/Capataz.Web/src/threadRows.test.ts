@@ -99,6 +99,13 @@ describe('threadRows: what the cards show', () => {
 
   it('notices', () => {
     expect(row('merged', 'merged')?.title).toBe('Merge feito na sua branch · a1b2c3d4.');
+    const { job, events } = FINALS.merged;
+    const kept = 'Merged b into main. What was there was kept as out/a.anterior.md.';
+    const manual = events.map((e) => (e.type === 'job.merged' ? { ...e, payload: { ...e.payload, message: kept } } : e));
+    expect(threadRows(job, manual).find((r) => r.id === 'merged')?.title).toContain('foi mantido como out/a.anterior.md.');
+    const automatic = { ...job, merged: true, autoMerge: { status: 'merged', branch: 'b', message: kept } };
+    expect(threadRows(automatic, events.filter((e) => e.type !== 'job.merged')).find((r) => r.id === 'merged')?.title)
+      .toContain('foi mantido como out/a.anterior.md.');
     expect(row('partial', 'partial')?.detail).toBe('Falta: a tradução para espanhol.');
     expect(row('unverified', 'unverified')?.detail).toBe('Nada foi testado: este projeto não tem comando de teste.');
     expect(row('cancelled', 'cancelled')?.detail).toBe('cancelado por você');
@@ -114,6 +121,8 @@ describe('threadRows: what the cards show', () => {
     expect(detail({ review: { ...review, approved: true, summary: '' }, unverified: true, commit: 'c1' })).toContain('a revisão o aprovou, mas');
     const verified = { ...job, kind: 'general', unverified: false, textReview: { review, unverified: false, commit: 'c1', cut: ['out/a.md'] } };
     expect(threadRows(verified, events).find((r) => r.id === 'textCut')?.title).toContain('só uma parte, pelo tamanho, de: out/a.md');
+    const visual = threadRows({ ...job, kind: 'document', testCommand: null }, events).find((r) => r.id === 'unverified')?.detail;
+    expect(visual).toContain('O visual não foi verificado');
     expect(detail({ review: { ...review, approved: true }, unverified: true, commit: 'c1', partial: true })).toContain('não leu tudo');
   });
 

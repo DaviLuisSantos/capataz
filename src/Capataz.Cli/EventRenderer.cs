@@ -220,11 +220,12 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobAutoMerge:
                 return Event("autoMerge", ("status", Str(p, "status")))
                     + (Str(p, "branch") is { Length: > 0 } mergeBranch ? $" ({mergeBranch})" : "")
-                    + (Str(p, "message") is { Length: > 0 } mergeMsg ? $" - {mergeMsg.ReplaceLineEndings(" ")}" : "");
+                    + (Str(p, "message") is { Length: > 0 } mergeMsg ? $" - {MergeNotice.Translate(mergeMsg).ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobMerged:
                 return Event("merged")
                     + (Str(p, "commit") is { Length: > 0 } mergedCommit ? $" ({Short(mergedCommit)})" : "")
-                    + (Str(p, "source") is { Length: > 0 } mergedBy ? " " + Event("mergedVia", ("source", mergedBy)) : "");
+                    + (Str(p, "source") is { Length: > 0 } mergedBy ? " " + Event("mergedVia", ("source", mergedBy)) : "")
+                    + (MergeNotice.Of(Str(p, "message")) is { Length: > 0 } renamed ? $" - {renamed}" : "");
             case JobEventTypes.JobDiscarded:
                 return Count(p, "deleted") == 0
                     ? Event("discardedNothing")

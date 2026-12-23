@@ -37,11 +37,12 @@ public sealed class JobMerger(
         if (FolderAdoption.IsAdopted(repo))
             await folders.SnapshotAsync(repo, ct).ConfigureAwait(false);
 
-        var result = await merger.MergeAsync(repo, branch, jobId, ct, keepIgnored: JobKinds.CommitsOutputs(state.Kind)).ConfigureAwait(false);
+        var keepIgnored = JobKinds.CommitsOutputs(state.Kind);
+        var result = await merger.MergeAsync(repo, branch, jobId, ct, keepIgnored: keepIgnored).ConfigureAwait(false);
         if (result.Status != MergeStatuses.Merged)
             return result;
         if (store is not null)
-            await store.AppendAsync(jobId, JobEventTypes.JobMerged, new JobMerged(result.Commit, source),
+            await store.AppendAsync(jobId, JobEventTypes.JobMerged, new JobMerged(result.Commit, source, keepIgnored ? result.Message : null),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         try
         {

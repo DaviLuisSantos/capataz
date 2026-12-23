@@ -110,7 +110,10 @@ export default {
   'common.serverText.merge.stepLimit': 'a worker hit the step limit',
   'common.serverText.merge.detached': 'The repository is on a detached HEAD; check out a branch first.',
   'common.serverText.merge.alreadyMerged': '{branch} was already merged into {current} ({commit}); nothing was changed.',
-  'common.serverText.merge.locked': 'The merge cannot replace {files}: another program has it open. Close it and merge again. Nothing was changed.',
+  'common.serverText.merge.locked': 'The merge cannot replace {files}: another program has it open. Close it and merge again.',
+  'common.serverText.merge.unchanged': 'Nothing was changed.',
+  'common.serverText.merge.kept': 'What was already in the folder was kept as {files}.',
+  'common.serverText.merge.nameNotBack': 'Could not give the original name back to: {files}.',
   'common.serverText.merge.dirty': 'Branch {current} has uncommitted changes.',
   'common.serverText.merge.dirtyNext': 'Commit or stash them and click Merge again.',
   'common.serverText.merge.moved':
@@ -118,7 +121,7 @@ export default {
   'common.serverText.merge.merged': 'Merged {branch} into {current}.',
   'common.serverText.merge.mergedKeepingChanges':
     'Merged {branch} into {current}. Your uncommitted changes were left uncommitted.',
-  'common.serverText.merge.conflict': 'Merging {branch} into {current} conflicts in: {files}. Nothing was changed.',
+  'common.serverText.merge.conflict': 'Merging {branch} into {current} conflicts in: {files}.',
   'common.serverText.merge.conflictUncommitted':
     'Merging {branch} into {current} conflicts in: {files}. The job changed the same lines as your uncommitted changes: commit them and merge again. Nothing was changed.',
   'common.serverText.merge.startedUncommitted':

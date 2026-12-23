@@ -1,6 +1,6 @@
 import { clip, dur, stepLimited, workerShort } from './fmt';
 import { t, tn } from './i18n';
-import { serverLine, serverText } from './serverText';
+import { renamedNotice, serverLine, serverText } from './serverText';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
@@ -112,7 +112,7 @@ export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected
     if (!review.approved || review.findings.some((f) => f.severity === 'blocking')) return 'textRejected';
     return j.textReview?.partial ? 'textPartial' : 'textUnchecked';
   }
-  return j.testCommand ? 'visualUnverified' : 'untested';
+  return j.testCommand || (j.kind && j.kind !== 'code') ? 'visualUnverified' : 'untested';
 }
 
 /** What the review of the text said, or why there was none. */
@@ -203,9 +203,15 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
 
 export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
   const br = res.branch ? ` (${res.branch})` : '';
+  const renamed = renamedNotice(res.message);
+  // The texts below say that the folder is as it was, which is not so when a file kept another name.
+  if (renamed && res.status !== 'merged') return { ok: false, text: serverLine(res.message) };
   switch (res.status) {
     case 'merged':
-      return { ok: true, text: t('session.derive.mergeDone') + (res.commit ? ' · ' + String(res.commit).slice(0, 8) : '') + '.' };
+      return {
+        ok: true,
+        text: t('session.derive.mergeDone') + (res.commit ? ' · ' + String(res.commit).slice(0, 8) : '') + '.' + (renamed && ` ${renamed}`),
+      };
     case 'dirty':
       return { ok: false, text: t('session.derive.mergeDirty') };
     case 'detached':
@@ -221,7 +227,7 @@ export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
     case 'not_found':
       return { ok: false, text: t('session.derive.mergeNotFound') };
     default:
-      return { ok: false, text: res.message || t('session.derive.mergeFailed') };
+      return { ok: false, text: serverLine(res.message) || t('session.derive.mergeFailed') };
   }
 }
 

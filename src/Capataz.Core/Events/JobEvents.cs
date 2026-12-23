@@ -263,13 +263,17 @@ public sealed record JobResumed(IReadOnlyList<string> ReusedSubtasks);
 /// <summary>Written after a job.completed (PlanOnly) when the user approves executing the saved plan.</summary>
 public sealed record PlanApproved(IReadOnlyDictionary<string, string>? Workers = null);
 
+/// <param name="DeliveryChanged">
+/// The merge of the base changed a file the job delivers, so nobody read what it says now. Only said of a job that delivers text.
+/// </param>
 public sealed record JobSynced(
     string BaseRef,
     string BaseCommit,
     string IntegrationCommit,
     bool Repaired,
     bool Verified,
-    string? Reason = null);
+    string? Reason = null,
+    bool? DeliveryChanged = null);
 
 public sealed record IntegrationStarted(string Branch, IReadOnlyList<string> Branches);
 
@@ -425,8 +429,11 @@ public sealed record JobDeferred(string Reason);
 /// <summary>A deferred job was let in; Reason is "idle_quota: worker" or "max_wait".</summary>
 public sealed record JobAdmitted(string Reason, long WaitedSeconds);
 
-/// <summary>Source is "ui", "cli", "mcp" or "auto".</summary>
-public sealed record JobMerged(string? Commit, string Source);
+/// <summary>
+/// Source is "ui", "cli", "mcp" or "auto". <paramref name="Message"/>: what the merge answered, for a kind whose merge may rename
+/// files of the user, so whoever opens the job later still sees it.
+/// </summary>
+public sealed record JobMerged(string? Commit, string Source, string? Message = null);
 
 public sealed record JobDiscarded(IReadOnlyList<string> Deleted);
 

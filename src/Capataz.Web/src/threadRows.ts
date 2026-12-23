@@ -362,9 +362,12 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
 
   const mergedAt = lastIndex(events, (e) => e.type === 'job.merged');
   if (j.merged || mergedAt >= 0) {
-    add(notice('merged', 'ok', mergeText({ status: 'merged', commit: events[mergedAt]?.payload.commit }).text), mergedAt >= 0 ? mergedAt : END);
+    add(notice('merged', 'ok', mergeText({
+      status: 'merged', commit: events[mergedAt]?.payload.commit,
+      message: events[mergedAt]?.payload.message ?? (j.autoMerge?.status === 'merged' ? j.autoMerge.message : null),
+    }).text), mergedAt >= 0 ? mergedAt : END);
   } else if (j.autoMerge) {
-    add(notice('autoMerge', 'warn', t('session.thread.autoMergeSkipped'), j.autoMerge.message), END);
+    add(notice('autoMerge', 'warn', t('session.thread.autoMergeSkipped'), serverLine(j.autoMerge.message)), END);
   }
   const discardedAt = lastIndex(events, (e) => e.type === 'job.discarded');
   if (j.discarded || discardedAt >= 0) {

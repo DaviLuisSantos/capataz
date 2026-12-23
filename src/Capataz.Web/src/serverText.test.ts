@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serverLine, serverText, usageEntry } from './serverText';
 import type { UsageEntry } from './types';
+import { mergeText } from './derive';
 
 const dirty = "The working tree of 'main' has uncommitted changes; commit or stash them first.";
 const commit = 'Faça commit ou stash e clique em Merge de novo.';
@@ -55,6 +56,27 @@ describe('serverText', () => {
       .toBe('O merge de capataz/j1 em main tem conflito em: a.cs, b.cs. Nada foi alterado.');
   });
 
+  it('says what the merge renamed, after any result', () => {
+    const kept = ' What was there was kept as out/a.anterior.md, b.anterior.csv.';
+    const notice = 'O que já estava na pasta foi mantido como out/a.anterior.md, b.anterior.csv.';
+    const failed = ' These could not get their name back: c.anterior.md (in use).';
+    const failedNotice = 'Não foi possível devolver o nome original a: c.anterior.md (in use).';
+    expect(serverText('Merged capataz/j1 into main.' + kept).text).toBe(`Merge de capataz/j1 em main feito. ${notice}`);
+    expect(serverText('Merged capataz/j1 into main.' + failed).text).toBe(`Merge de capataz/j1 em main feito. ${failedNotice}`);
+    // The server takes "Nothing was changed." out of these.
+    expect(serverText('Merging capataz/j1 into main conflicts in: a.cs, b.cs.' + kept + failed).text)
+      .toBe(`O merge de capataz/j1 em main tem conflito em: a.cs, b.cs. ${notice} ${failedNotice}`);
+    expect(serverText('Merging capataz/j1 cannot replace: a.csv. Another program has it open: close it and merge again.' + failed).text)
+      .toBe(`O merge não consegue substituir a.csv: outro programa está com o arquivo aberto. Feche e faça o merge de novo. ${failedNotice}`);
+    expect(serverText('Not merged: git merge failed (1): boom.' + kept).text).toBe(`Merge não feito: git merge failed (1): boom. ${notice}`);
+
+    expect(mergeText({ status: 'merged', commit: 'a1b2c3d4e5', message: 'Merged capataz/j1 into main.' + kept }))
+      .toEqual({ ok: true, text: `Merge feito na sua branch · a1b2c3d4. ${notice}` });
+    expect(mergeText({ status: 'merged', message: 'Merged capataz/j1 into main.' }).text).toBe('Merge feito na sua branch.');
+    expect(mergeText({ status: 'conflict', message: 'Merging capataz/j1 into main conflicts in: a.cs.' + kept }))
+      .toEqual({ ok: false, text: `O merge de capataz/j1 em main tem conflito em: a.cs. ${notice}` });
+  });
+
   it('keeps an unknown text as it came', () => {
     expect(serverText('something else.')).toEqual({ text: 'something else.' });
     expect(serverText(null)).toEqual({ text: '' });
@@ -68,6 +90,8 @@ describe('serverText', () => {
 
     expect(english('Valor inválido; opções: a, b.').text).toBe('Invalid value; options: a, b.');
     expect(english('Item "x: y": Esperado número.').text).toBe('Item "x: y": Expected a number.');
+    expect(english('Merged capataz/j1 into main. What was there was kept as a.anterior.md.').text)
+      .toBe('Merged capataz/j1 into main. What was already in the folder was kept as a.anterior.md.');
     expect(english('Not merged: the delivery is partial.').text).toBe('Not merged: the delivery is partial.');
   });
 });

@@ -377,7 +377,7 @@ public sealed class InteractiveSession(
         {
             var commit = result.Commit is { Length: > 10 } c ? c[..10] : result.Commit;
             stdout.WriteLine(Text("merged", ("branch", result.Branch), ("commit", commit))
-                + (result.Message is { Length: > 0 } m ? $" ({m})" : ""));
+                + (result.Message is { Length: > 0 } m ? $" ({MergeNotice.Translate(m)})" : ""));
             return;
         }
 
@@ -393,7 +393,7 @@ public sealed class InteractiveSession(
             _ => result.Status,
         };
         stderr.WriteLine(Text("notMerged", ("status", result.Status), ("reason", reason))
-            + (result.Message is { Length: > 0 } m2 ? $" - {m2}" : ""));
+            + (result.Message is { Length: > 0 } m2 ? $" - {MergeNotice.Translate(m2)}" : ""));
     }
 
     private async Task ResumeAsync(string id)

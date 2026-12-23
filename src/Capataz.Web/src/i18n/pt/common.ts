@@ -108,7 +108,10 @@ export default {
   'common.serverText.merge.stepLimit': 'um executor atingiu o limite de passos',
   'common.serverText.merge.detached': 'O repositório está com o HEAD solto; faça checkout de uma branch primeiro.',
   'common.serverText.merge.alreadyMerged': '{branch} já tinha entrado em {current} ({commit}); nada foi alterado.',
-  'common.serverText.merge.locked': 'O merge não consegue substituir {files}: outro programa está com o arquivo aberto. Feche e faça o merge de novo. Nada foi alterado.',
+  'common.serverText.merge.locked': 'O merge não consegue substituir {files}: outro programa está com o arquivo aberto. Feche e faça o merge de novo.',
+  'common.serverText.merge.unchanged': 'Nada foi alterado.',
+  'common.serverText.merge.kept': 'O que já estava na pasta foi mantido como {files}.',
+  'common.serverText.merge.nameNotBack': 'Não foi possível devolver o nome original a: {files}.',
   'common.serverText.merge.dirty': 'A branch {current} tem alterações não commitadas.',
   'common.serverText.merge.dirtyNext': 'Faça commit ou stash e clique em Merge de novo.',
   'common.serverText.merge.moved':
@@ -116,9 +119,9 @@ export default {
   'common.serverText.merge.merged': 'Merge de {branch} em {current} feito.',
   'common.serverText.merge.mergedKeepingChanges':
     'Merge de {branch} em {current} feito. Suas alterações não commitadas continuam sem commit.',
-  'common.serverText.merge.conflict': 'O merge de {branch} em {current} tem conflito em: {files}. Nada foi alterado.',
+  'common.serverText.merge.conflict': 'O merge de {branch} em {current} tem conflito em: {files}.',
   'common.serverText.merge.conflictUncommitted':
-    'O merge de {branch} em {current} tem conflito em: {files}. O pedido mudou as mesmas linhas das suas alterações não commitadas: faça commit delas e faça o merge de novo. Nada foi alterado.',
+    'O merge de {branch} em {current} tem conflito em: {files}. O pedido mudou as mesmas linhas das suas alterações não commitadas: faça commit delas e faça o merge de novo.',
   'common.serverText.merge.startedUncommitted':
     'Este pedido partiu de alterações não commitadas e foi testado junto com elas; faça o merge você mesmo.',
   'common.serverText.merge.unresolved': '{current} tem conflitos não resolvidos; termine ou aborte esse merge primeiro.',

@@ -201,6 +201,8 @@
   "cli-events.session.mergeDetached": "the repository is in detached HEAD (no branch)",
   "cli-events.session.mergeLocked": "a file to replace is open in another program",
   "cli-events.session.mergeConflict": "conflict; the merge was aborted and the branch was left as it was",
+  "cli-events.merge.kept": "What was already in the folder was kept as {files}.",
+  "cli-events.merge.failed": "Could not give the original name back to: {files}.",
   "cli-events.session.notMerged": "Not merged ({status}): {reason}",
   "cli-events.session.resumed": "Job {id}: resumed ({done} of {total} subtasks kept).",
   "cli-events.session.executeUsage": "Usage: /executar [id] [subtask=worker ...]",

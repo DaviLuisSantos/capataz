@@ -201,6 +201,8 @@
   "cli-events.session.mergeDetached": "o repositorio esta em HEAD destacado (sem branch)",
   "cli-events.session.mergeLocked": "um arquivo a substituir esta aberto em outro programa",
   "cli-events.session.mergeConflict": "conflito; o merge foi abortado e a branch ficou como estava",
+  "cli-events.merge.kept": "O que ja estava na pasta foi mantido como {files}.",
+  "cli-events.merge.failed": "Nao foi possivel devolver o nome original: {files}.",
   "cli-events.session.notMerged": "Merge nao feito ({status}): {reason}",
   "cli-events.session.resumed": "Job {id}: retomado ({done} de {total} subtarefas mantidas).",
   "cli-events.session.executeUsage": "Uso: /executar [id] [subtarefa=worker ...]",

@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { canContinue, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
 import { dur, stepLimited, unique, usd4 } from '../fmt';
 import { t, tn } from '../i18n';
-import { serverText } from '../serverText';
+import { renamedNotice, serverText } from '../serverText';
 import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
 import type { JobBaseSyncResult, JobState, MergeResponse, Tone } from '../types';
@@ -125,6 +125,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const warn = limited || !!j.unverified || !!j.partial;
     const title = j.partial ? t('job.final.partial') : limited ? t('job.final.withWarning') : j.unverified ? t('job.final.unverified') : t('job.final.delivered');
     const mt = merge?.res ? mergeText(merge.res) : null;
+    const renamed = j.autoMerge?.status === 'merged' ? renamedNotice(j.autoMerge.message) : '';
     const held = !merged && j.autoMerge ? serverText(j.autoMerge.message) : null;
     // With a step-limit warning the diff comes first; otherwise the merge is the decision left.
     const diffFirst = merged || limited;
@@ -186,7 +187,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
           </p>
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
-        {!mt && merged && <p class="msg-res t-ok">{t('job.final.mergeDone')}</p>}
+        {!mt && merged && <p class="msg-res t-ok">{t('job.final.mergeDone')}{renamed && ` ${renamed}`}</p>}
         {discardErr && <p class="msg-res t-bad" role="alert">{discardErr}</p>}
       </Box>
     );

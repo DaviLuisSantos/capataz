@@ -62,11 +62,12 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
   [/^Merged (?<branch>\S+) into (?<current>\S+)\. Your uncommitted changes were left uncommitted\.?$/,
     'common.serverText.merge.mergedKeepingChanges'],
   [/^Merged (?<branch>\S+) into (?<current>\S+?)\.?$/, 'common.serverText.merge.merged'],
-  [/^Merging (?<branch>\S+) into (?<current>\S+) conflicts in: (?<files>.*)\. The job changed the same lines as your uncommitted changes: commit them and merge again\. Nothing was changed\.?$/s,
+  // "Nothing was changed." is left out when a file of the user kept another name.
+  [/^Merging (?<branch>\S+) into (?<current>\S+) conflicts in: (?<files>.*?)\. The job changed the same lines as your uncommitted changes: commit them and merge again\.?(?<unchanged> Nothing was changed\.?)?$/s,
     'common.serverText.merge.conflictUncommitted'],
-  [/^Merging (?<branch>\S+) into (?<current>\S+) conflicts in: (?<files>.*)\. Nothing was changed\.?$/s,
+  [/^Merging (?<branch>\S+) into (?<current>\S+) conflicts in: (?<files>.*?)\.?(?<unchanged> Nothing was changed\.?)?$/s,
     'common.serverText.merge.conflict'],
-  [/^Merging (?<branch>\S+) cannot replace: (?<files>.*?)\. Another program has it open: close it and merge again\. Nothing was changed\.?$/s,
+  [/^Merging (?<branch>\S+) cannot replace: (?<files>.*?)\. Another program has it open: close it and merge again\.?(?<unchanged> Nothing was changed\.?)?$/s,
     'common.serverText.merge.locked'],
   [/^This job started from uncommitted changes, so it was tested together with them; merge it yourself\.?$/,
     'common.serverText.merge.startedUncommitted'],
@@ -140,9 +141,27 @@ export function serverLine(raw: string | null | undefined): string {
   return next ? `${stopped(text)} ${next}` : text;
 }
 
+// How BranchMerger ends the answer of a merge that renamed files or folders of the user.
+const RENAMED = /^(?<said>.*?)(?: What was there was kept as (?<kept>.*?)\.?)?(?: These could not get their name back: (?<failed>.*?)\.?)?$/s;
+
+/** What a merge says of the files of the user it renamed; empty when it renamed none. */
+export function renamedNotice(raw: string | null | undefined): string {
+  const { kept, failed } = RENAMED.exec(raw || '')?.groups ?? {};
+  return [
+    kept && t('common.serverText.merge.kept', { files: kept }),
+    failed && t('common.serverText.merge.nameNotBack', { files: failed }),
+  ].filter(Boolean).join(' ');
+}
+
 /** Known server texts translated; anything else comes back as it was, without `next`. */
 export function serverText(raw: string | null | undefined): ServerText {
   const s = raw || '';
+
+  const notice = renamedNotice(s);
+  if (notice) {
+    const inner = serverText(RENAMED.exec(s)?.groups?.said);
+    return { ...inner, text: inner.text ? `${stopped(inner.text)} ${notice}` : notice };
+  }
 
   const done = /^(.*); completed: \[([^\]]*)\]$/s.exec(s);
   if (done) {
@@ -158,7 +177,7 @@ export function serverText(raw: string | null | undefined): ServerText {
   for (const [pattern, key, next] of PATTERNS) {
     const found = pattern.exec(s);
     if (!found) continue;
-    const text = t(key, found.groups);
+    const text = t(key, found.groups) + (found.groups?.unchanged ? ` ${t('common.serverText.merge.unchanged')}` : '');
     return next ? { text, next: t(next) } : { text };
   }
 
