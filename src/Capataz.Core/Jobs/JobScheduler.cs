@@ -192,6 +192,7 @@ public sealed class JobScheduler(
 
             if (firstFailed is null && !cancelled)
             {
+                Task? previous = null;
                 foreach (var id in priority.Where(pending.Contains).ToList())
                 {
                     var s = byId[id];
@@ -233,7 +234,9 @@ public sealed class JobScheduler(
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
                     
                     await _taskList.UpdateProgressAsync(jobId, id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
-                    running[StartAsync(request, job, () => count, repoMap, staleFiles, ct)] = id;
+                    var turn = new StartTurn(previous);
+                    running[StartAsync(request, job, () => count, repoMap, staleFiles, ct, turn)] = id;
+                    previous = turn.Given;
                 }
             }
 
@@ -447,9 +450,26 @@ public sealed class JobScheduler(
                 || reason.StartsWith("Worker finished without an answer", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Keeps the order in which the scheduler started the ready subtasks until they reach the runner, whose queue serves them as
+    /// they come. They are still prepared at the same time: only the call to the runner waits for the one before.
+    /// </summary>
+    private sealed class StartTurn(Task? previous)
+    {
+        private readonly TaskCompletionSource _given = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Ends when the subtask reached the runner, or will not hold the next one.</summary>
+        public Task Given => _given.Task;
+
+        public Task WaitAsync(CancellationToken ct) => previous?.WaitAsync(ct) ?? Task.CompletedTask;
+
+        public void Give() => _given.TrySetResult();
+    }
+
+    /// <param name="turn">Null when nothing else starts with it.</param>
     private async Task<Attempt> StartAsync(
         SubtaskRunRequest request, JobCreated job, Func<int> subtaskCount, string? repoMap, IReadOnlySet<string> staleFiles,
-        CancellationToken ct)
+        CancellationToken ct, StartTurn? turn = null)
     {
         try
         {
@@ -497,6 +517,8 @@ public sealed class JobScheduler(
             // The handoff is made once: the failover and the repair reuse the one in the request.
             if (!race && !job.Question && job.Scout && _scout is not null && request.Handoff is null)
             {
+                // A scout is a run of its own and may take minutes: the others do not wait for it.
+                turn?.Give();
                 var handoff = await RunScoutAsync(request, job, repoMap, ct).ConfigureAwait(false);
                 if (handoff is not null)
                     request = request with { Handoff = handoff };
@@ -505,10 +527,13 @@ public sealed class JobScheduler(
             // Only the run gets the packet: a repair works on a changed branch, where the copied contents are stale.
             var packet = await BuildContextPacketAsync(request, staleFiles, repoMap, ct).ConfigureAwait(false);
 
+            if (turn is not null)
+                await turn.WaitAsync(ct).ConfigureAwait(false);
+
             SubtaskOutcome outcome;
             while (true)
             {
-                outcome = await RunReservedAsync(WithContextPacket(request, job, packet), ct).ConfigureAwait(false);
+                outcome = await RunReservedAsync(WithContextPacket(request, job, packet), ct, turn).ConfigureAwait(false);
                 if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job) || tried.Count >= MaxFailovers)
                     break;
 
@@ -578,6 +603,10 @@ public sealed class JobScheduler(
         {
             return new Attempt(null, ex.Message);
         }
+        finally
+        {
+            turn?.Give();
+        }
     }
 
     /// <summary>The files of the subtask at the base commit, for its prompt; null for a question or when there is none.</summary>
@@ -623,7 +652,7 @@ public sealed class JobScheduler(
     /// Runs the subtask holding a quota reservation for its estimated cost, so that parallel runs see each other's
     /// headroom; the reservation is always released, whatever the run does.
     /// </summary>
-    private async Task<SubtaskOutcome> RunReservedAsync(SubtaskRunRequest request, CancellationToken ct)
+    private async Task<SubtaskOutcome> RunReservedAsync(SubtaskRunRequest request, CancellationToken ct, StartTurn? turn = null)
     {
         QuotaReservation? held = null;
         try
@@ -666,7 +695,9 @@ public sealed class JobScheduler(
                 }
                 held = reservations.Reserve(QuotaScopes.For(_options, worker), worker, estimate, quota);
             }
-            return await runner.RunAsync(request, ct).ConfigureAwait(false);
+            var run = runner.RunAsync(request, ct);
+            turn?.Give();
+            return await run.ConfigureAwait(false);
         }
         finally
         {

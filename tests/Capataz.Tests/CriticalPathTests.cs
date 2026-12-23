@@ -39,8 +39,8 @@ public class CriticalPathTests
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
         var (jobId, job) = await h.CreateJobAsync(repo);
-        var runner = new RecordingRunner();
-        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, policy: new PassThroughPolicy(), paths: h.Paths);
+        var runner = new RecordingRunner(roots: 3);
+        var scheduler = Build.JobScheduler(runner, h.Store, h.Repair, policy: new SlowForTheFirst(first: "A", last: "E"), paths: h.Paths);
         var plan = new Plan([S("D"), S("E"), S("A"), S("B", "A"), S("C", "B")]);
 
         var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
@@ -51,17 +51,30 @@ public class CriticalPathTests
         Assert.Equal(["A", "B", "C", "D", "E"], result.Completed.Order());
     }
 
-    /// <summary>Answers at once, so the start order is the order the scheduler asked in.</summary>
-    private sealed class PassThroughPolicy : IModelPolicy
+    /// <summary>
+    /// Answers the first subtask only after the last one asked: what is prepared before a run takes longer for one subtask than
+    /// for another, and must not change who goes first.
+    /// </summary>
+    private sealed class SlowForTheFirst(string first, string last) : IModelPolicy
     {
-        public Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct) =>
-            Task.FromResult(new PolicyChoice(true, new RouteResolution(
+        private readonly TaskCompletionSource _lastAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+        {
+            if (request.SubtaskId == last)
+                _lastAsked.TrySetResult();
+            if (request.SubtaskId == first)
+                await _lastAsked.Task.WaitAsync(ct);
+            return new PolicyChoice(true, new RouteResolution(
                 request.Role.ToString().ToLowerInvariant(), request.PlannedWorker, request.PlannedModel, request.PlannedEffort,
-                request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason)));
+                request.PlannedWorker, request.PlannedModel, request.PlannedEffort, request.PlannedReason));
+        }
     }
 
-    private sealed class RecordingRunner : ISubtaskRunner
+    /// <summary>No run ends before all the <paramref name="roots"/> started, so what they unblock cannot come among them.</summary>
+    private sealed class RecordingRunner(int roots) : ISubtaskRunner
     {
+        private readonly TaskCompletionSource _rootsStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<string> _started = [];
 
         public IReadOnlyList<string> Started
@@ -69,11 +82,16 @@ public class CriticalPathTests
             get { lock (_started) return [.. _started]; }
         }
 
-        public Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
         {
             lock (_started)
+            {
                 _started.Add(request.Subtask.Id);
-            return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "", true, null, "commit"));
+                if (_started.Count == roots)
+                    _rootsStarted.TrySetResult();
+            }
+            await _rootsStarted.Task.WaitAsync(ct);
+            return new SubtaskOutcome(request.Subtask.Id, "", true, null, "commit");
         }
     }
 }
