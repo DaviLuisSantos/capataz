@@ -8,6 +8,8 @@ import type { Artifact } from './previewState';
 /** What the browser reads of a file and puts on screen; the rest is a download away. */
 export const MAX_BYTES = 512 * 1024;
 export const MAX_CHARS = 100_000;
+/** Longer Markdown is shown as text: some patterns take the parser a time that grows with the square of the length. */
+export const MAX_MARKDOWN = 20_000;
 export const MAX_ROWS = 500;
 export const MAX_COLUMNS = 50;
 export const MAX_CELL = 1_000;
@@ -64,8 +66,18 @@ const files = new Marked({
   },
 });
 
-/** Markdown as HTML with no tag, image or unsafe link of the file's own. Pass it through safeHtml before showing it. */
-export const markdownPreview = (text: string): string => files.parse(text, { async: false });
+/**
+ * Markdown as HTML with no tag, image or unsafe link of the file's own; null when it is too long, or nested too deep for the
+ * parser. Pass it through safeHtml before showing it.
+ */
+export function markdownPreview(text: string): string | null {
+  if (text.length > MAX_MARKDOWN) return null;
+  try {
+    return files.parse(text, { async: false });
+  } catch {
+    return null;
+  }
+}
 
 export interface Table { header: string[]; rows: string[][]; moreRows: boolean; moreColumns: boolean; cutCells: boolean }
 

@@ -11,9 +11,9 @@ import {
 } from './previewState';
 import { TextFile } from './TextFile';
 
-function Media({ a }: { a: Artifact }) {
+function Media({ a, alone = false }: { a: Artifact; alone?: boolean }) {
   const text = textKind(a.name);
-  if (text) return <TextFile a={a} kind={text} />;
+  if (text) return <TextFile a={a} kind={text} alone={alone} />;
   const src = artifactUrl(a.id);
   const style = { width: '100%', display: 'block' };
   if (a.mime.startsWith('video/')) return <video controls preload="metadata" src={src} style={style} />;
@@ -61,7 +61,7 @@ function Findings({ findings }: { findings: FrameFinding[] }) {
   );
 }
 
-function Item({ group, findingsOf }: { group: ArtifactGroup; findingsOf: (a: Artifact) => FrameFinding[] }) {
+function Item({ group, alone, findingsOf }: { group: ArtifactGroup; alone: boolean; findingsOf: (a: Artifact) => FrameFinding[] }) {
   const [picked, setPicked] = useState('');
   const [open, setOpen] = useState(false);
   const a = group.versions.find((v) => v.id === picked) ?? group.versions[0];
@@ -72,7 +72,7 @@ function Item({ group, findingsOf }: { group: ArtifactGroup; findingsOf: (a: Art
   return (
     <figure class={shown ? 'frame-item open' : 'frame-item'}>
       <div class="frame-view">
-        {shown ? <Marked a={a} findings={findings} /> : <Media a={a} />}
+        {shown ? <Marked a={a} findings={findings} /> : <Media a={a} alone={alone} />}
         {shown && <Findings findings={findings} />}
       </div>
       {findings.length > 0 && (
@@ -107,7 +107,7 @@ export function PreviewTab({ thread, state }: { k: string; thread: Thread | null
   if (!list.length) return <p class="muted">{t('job.previewTab.empty')}</p>;
   const { finals, previews, intermediates } = groupArtifacts(list);
   const findingsOf = (a: Artifact) => (a.mime.startsWith('image/') ? findingsFor(a.meta, job?.checks, job?.visual) : []);
-  const items = (groups: ArtifactGroup[]) => groups.map((g) => <Item key={`${jobId}/${g.name}`} group={g} findingsOf={findingsOf} />);
+  const items = (groups: ArtifactGroup[]) => groups.map((g) => <Item key={`${jobId}/${g.name}`} group={g} alone={groups.length === 1 && groups === finals} findingsOf={findingsOf} />);
   const flagged = previews.filter((g) => findingsOf(g.versions[0]).length > 0);
   return (
     <div class="preview-tab">

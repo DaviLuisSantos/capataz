@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
@@ -59,6 +60,28 @@ public class LeadPlanningTests
 
         Assert.Equal(before, KindKey("code"));
         Assert.Equal(before, KindKey(null));
+    }
+
+    [Fact]
+    public void A_plan_made_from_other_attached_texts_is_not_reused()
+    {
+        using var folder = new TempDir();
+        IReadOnlyList<WorkspaceAttachment> Files(params (string Name, string Text)[] files) => [.. files.Select((f, i) =>
+        {
+            var path = Path.Combine(folder.Path, $"{Guid.NewGuid():N}_{f.Name}");
+            File.WriteAllText(path, f.Text);
+            return new WorkspaceAttachment(f.Name, path);
+        })];
+        string Key(string? kind, params (string, string)[] files) =>
+            PlanCache.Key("p", "abc", ["dsh"], "claude", "opus", kind: kind, texts: WorkspaceAttachments.Fingerprint(Files(files)));
+
+        var key = Key("general", ("a.csv", "1"), ("b.md", "2"));
+        Assert.Equal(key, Key("general", ("b.md", "2"), ("a.csv", "1")));
+        Assert.NotEqual(key, Key("general", ("a.csv", "9"), ("b.md", "2")));
+        Assert.NotEqual(key, Key("general", ("c.csv", "1"), ("b.md", "2")));
+        // Without texts the keys stay as they were; the last one is the key of a code job before this part existed.
+        Assert.Equal(KindKey("general"), Key("general", ("logo.png", "1")));
+        Assert.Equal("plan-b7e79e8dca33e58163aea72a73070965", Key("code"));
     }
 
     [Fact]

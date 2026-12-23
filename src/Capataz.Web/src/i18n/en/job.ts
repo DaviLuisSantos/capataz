@@ -266,6 +266,8 @@ export default {
   'job.previewTab.firstChars': 'Showing the first {n} characters.',
   'job.previewTab.downloadRest': 'Download the file to see the rest.',
   'job.previewTab.invalidJson': 'This JSON is not valid: the text is shown as it is in the file.',
+  'job.previewTab.showContent': 'Show the content',
+  'job.previewTab.plainMarkdown': 'This text is too long or too complex to be formatted: it is shown as it is in the file.',
   'job.previewTab.loading': 'Reading the file…',
   'job.previewTab.loadFailed': 'The file could not be read. Try to download it.',
   'job.previewTab.blank': 'The file is empty.',

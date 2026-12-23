@@ -36,12 +36,22 @@ internal sealed class LeadCheckouts(SharedWorktreePool? sharedWorktrees, Worktre
             if (Directory.Exists(path))
                 await worktrees.RemoveWorktreeAsync(job.RepoPath, path, CancellationToken.None).ConfigureAwait(false);
             await worktrees.CreateDetachedWorktreeAsync(job.RepoPath, path, job.BaseCommit, ct).ConfigureAwait(false);
-            WorkspaceAttachments.CopyInto(path, texts);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Job {JobId}: the lead reads the repository as checked out", jobId);
             return new LeadCheckout(job.RepoPath, null);
+        }
+
+        var copied = false;
+        try
+        {
+            WorkspaceAttachments.CopyInto(path, texts);
+            copied = texts.Count > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Job {JobId}: the lead plans without the attached texts", jobId);
         }
 
         return new LeadCheckout(path, async () =>
@@ -54,13 +64,16 @@ internal sealed class LeadCheckouts(SharedWorktreePool? sharedWorktrees, Worktre
             {
                 logger.LogWarning(ex, "Could not remove the lead worktree {Path}", path);
             }
-        });
+        }, copied);
     }
 }
 
 /// <summary>A folder the lead reads; disposing it gives it back.</summary>
-internal sealed class LeadCheckout(string path, Func<Task>? remove) : IAsyncDisposable
+/// <param name="hasTexts">The texts attached to the project were copied into it.</param>
+internal sealed class LeadCheckout(string path, Func<Task>? remove, bool hasTexts = false) : IAsyncDisposable
 {
+    public bool HasTexts => hasTexts;
+
     public string Directory => path;
 
     public async ValueTask DisposeAsync()

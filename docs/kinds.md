@@ -141,6 +141,7 @@ than one round has a version selector. `capataz artifacts <jobId> --save <folder
 
 The tab shows `.md` as a page, `.csv` and `.tsv` as a table, `.json` with one item per line and `.txt` as it is; `.html` is only
 downloaded. The files come from a model, so tags in a `.md` are shown as text, images are not loaded and only `http(s)` links work.
+A `.md` of more than 20,000 characters, or nested too deep, is shown as text. With more than one file, each opens on a click.
 Of a large file it reads the first 512 KB and shows up to 100,000 characters, or 500 rows and 50 columns, and says so.
 
 ## Adding a kind

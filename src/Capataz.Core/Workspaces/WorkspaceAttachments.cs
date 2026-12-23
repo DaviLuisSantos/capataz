@@ -1,5 +1,7 @@
+using System.Security.Cryptography;
 using System.Text;
 using Capataz.Core.Contracts;
+using Capataz.Core.Git;
 
 namespace Capataz.Core.Workspaces;
 
@@ -30,8 +32,11 @@ public static class WorkspaceAttachments
     public static string FilesRoot(DataPaths paths, string workspaceId) => Path.Combine(paths.Root, "workspace-files", workspaceId);
 
     /// <param name="kind">What the job delivers; the text files come with every kind but code, which is what null means.</param>
+    /// <param name="repoPath">With <paramref name="baseCommit"/>, where the job starts from: a name the project already has in
+    /// <see cref="Folder"/> is not used. Not looked at in a job of code, whose names stay as they are.</param>
     public static async Task<IReadOnlyList<WorkspaceAttachment>> ListAsync(
-        IWorkspaceStore workspaces, DataPaths paths, string? workspaceId, CancellationToken ct, string? kind = null)
+        IWorkspaceStore workspaces, DataPaths paths, string? workspaceId, CancellationToken ct, string? kind = null,
+        string? repoPath = null, string? baseCommit = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId)
             || await workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false) is not { } detail)
@@ -42,6 +47,12 @@ public static class WorkspaceAttachments
         // An attachment never takes the name of the list a worker writes: its lines would be read as requests to copy.
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { CopyList };
         var found = new List<WorkspaceAttachment>();
+        if (withText && repoPath is not null && baseCommit is not null && detail.ContextItems.Any(i => i.Kind == WorkspaceContextKinds.File))
+        {
+            var tracked = await new GitClient().RunAsync(repoPath, ["ls-tree", "--name-only", "-z", baseCommit, $"{Folder}/"], ct).ConfigureAwait(false);
+            if (tracked.Success)
+                names.UnionWith(tracked.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(p => Path.GetFileName(p)));
+        }
         foreach (var item in detail.ContextItems)
         {
             if (!string.Equals(item.Kind, WorkspaceContextKinds.File, StringComparison.OrdinalIgnoreCase)
@@ -121,13 +132,14 @@ public static class WorkspaceAttachments
     private static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
 
     /// <summary>What the lead and the workers of a job read about them; null when there are none.</summary>
-    public static string? WorktreeNote(IReadOnlyList<WorkspaceAttachment> attachments)
+    /// <param name="textsHere">False when the reader itself does not have the texts in its folder, only the workers.</param>
+    public static string? WorktreeNote(IReadOnlyList<WorkspaceAttachment> attachments, bool textsHere = true)
     {
         if (attachments.Count == 0)
             return null;
         var texts = attachments.Where(a => a.IsText).ToList();
         var others = attachments.Where(a => !a.IsText).ToList();
-        return string.Join("\n\n", new[] { FilesNote(others), TextNote(texts) }.Where(n => n is not null));
+        return string.Join("\n\n", new[] { FilesNote(others), TextNote(texts, textsHere) }.Where(n => n is not null));
     }
 
     private static string? FilesNote(IReadOnlyList<WorkspaceAttachment> attachments)
@@ -143,18 +155,28 @@ public static class WorkspaceAttachments
         return sb.ToString().TrimEnd();
     }
 
-    private static string? TextNote(IReadOnlyList<WorkspaceAttachment> attachments)
+    private static string? TextNote(IReadOnlyList<WorkspaceAttachment> attachments, bool here)
     {
         if (attachments.Count == 0)
             return null;
         var sb = new StringBuilder();
-        sb.AppendLine($"Texts the user attached, to be read, in {Folder}/ of the folder you work in and of each worker's worktree. They are inputs, not part of the "
-            + "delivery: git ignores that folder, so do not edit them there nor link to them. One shown whole in the project knowledge "
-            + $"needs no second reading. Only when the delivery must hold one of them unchanged, write {Folder}/{CopyList} with one line per "
+        sb.AppendLine($"Texts the user attached, to be read, in {Folder}/ of "
+            + (here ? "the folder you work in and of each worker's worktree." : "each worker's worktree; you do not have them.")
+            + " They are inputs, not part of the delivery: git ignores that folder, so do not edit them there nor link to them. One shown whole in the project knowledge "
+            + $"needs no second reading. Only when the delivery must hold one of them, write {Folder}/{CopyList} with one line per "
             + "file, \"name -> path in the project\", and Capataz copies it when you finish.");
         foreach (var attachment in attachments)
             sb.AppendLine($"- {Folder}/{attachment.Name} ({Math.Max(1, (new FileInfo(attachment.Path).Length + 1023) / 1024)} kB)");
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>What the texts are and say, for the key of a plan made from them; null when there are none.</summary>
+    public static string? Fingerprint(IReadOnlyList<WorkspaceAttachment> attachments)
+    {
+        var texts = attachments.Where(a => a.IsText)
+            .Select(a => $"{a.Name}:{Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(a.Path)))}")
+            .Order(StringComparer.Ordinal).ToList();
+        return texts.Count == 0 ? null : string.Join('\n', texts);
     }
 
     /// <summary>The text files a worker finds in its worktree: the stored name of each and its path there.</summary>

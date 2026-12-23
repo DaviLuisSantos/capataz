@@ -596,7 +596,8 @@ public sealed class RepairEngine(
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             var (job, subtasks) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
-            var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct, job?.Kind).ConfigureAwait(false);
+            var attachments = await WorkspaceAttachments.ListAsync(workspaces, paths, job?.WorkspaceId, ct, job?.Kind,
+                job?.RepoPath, job?.BaseCommit).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktree, attachments);
             if (WorkspaceAttachments.WorktreeNote(attachments) is { } note)
                 prompt += $"\n\n{note}\n";

@@ -20,7 +20,7 @@ describe('preview of text files', () => {
       '| a |\n|---|\n| <img src=x onerror=y> |',
       '',
       '```"><img src=x>\n</code><script>\n```',
-    ].join('\n'));
+    ].join('\n'))!;
     const tags = new Set([...html.matchAll(/<([a-z][a-z0-9]*)/gi)].map((m) => m[1]));
     expect([...tags].sort()).toEqual(['a', 'code', 'em', 'h1', 'p', 'pre', 'table', 'tbody', 'td', 'th', 'thead', 'tr']);
     expect(html.match(/<a /g)).toHaveLength(1);
@@ -28,6 +28,12 @@ describe('preview of text files', () => {
     expect(html).toContain('<h1>Olá, ação</h1>');
     expect(html).toContain('[imagem: pixel]');
     expect(html).not.toMatch(/<[^>]*\son\w+=/i);
+  });
+
+  it('Markdown that would break or freeze the page is not rendered', () => {
+    expect(markdownPreview(`${'>'.repeat(5_000)}a`)).toBeNull();
+    expect(markdownPreview('_a'.repeat(50_000))).toBeNull();
+    expect(markdownPreview('Um parágrafo comum. '.repeat(900))).toContain('<p>');
   });
 
   it('a CSV with a semicolon or a tab, quotes and a byte order mark', () => {

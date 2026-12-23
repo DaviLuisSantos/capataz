@@ -9,7 +9,7 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Reuse of plans: a plan is stored in its plan.created event with a key made of the request (normalized), the repository, the base
-/// commit, the plan schema version, the allowed workers, the lead and the rules of the kind. A later job with the same key reuses the latest
+/// commit, the plan schema version, the allowed workers, the lead, the rules of the kind and the texts attached to the project. A later job with the same key reuses the latest
 /// such plan instead of calling the lead, unless the job that plan came from failed.
 /// </summary>
 public static partial class PlanCache
@@ -24,7 +24,7 @@ public static partial class PlanCache
     public static string Key(
         string prompt, string baseCommit, IEnumerable<string> allowedWorkers, string lead, string? leadModel,
         string? buildCommand = null, string? priorFailure = null, bool reproTest = false, bool question = false,
-        string? repo = null, bool executesPlan = false, string? kind = null, string? kindRules = null)
+        string? repo = null, bool executesPlan = false, string? kind = null, string? kindRules = null, string? texts = null)
     {
         var workers = allowedWorkers
             .Select(w => w.Trim().ToLowerInvariant())
@@ -49,6 +49,8 @@ public static partial class PlanCache
         if (JobKinds.Normalize(kind) is var name && name != JobKinds.Code) parts = [.. parts, $"kind:{name}"];
         // The rules the lead plans by: a plan made under older rules is not the answer to this request any more.
         if (!string.IsNullOrEmpty(kindRules)) parts = [.. parts, $"rules:{Normalize(kindRules)}"];
+        // The lead read these: figures of the old ones may be in the plan.
+        if (!string.IsNullOrEmpty(texts)) parts = [.. parts, $"texts:{texts}"];
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n\0", parts)));
         return "plan-" + Convert.ToHexStringLower(hash)[..32];
     }

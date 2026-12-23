@@ -4,8 +4,12 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
+using Capataz.Core.Verification;
 using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -221,5 +225,86 @@ public class WorkspaceBinaryFilesTests
         Assert.Contains("read the whole file in .capataz/anexos/vendas.csv", context);
         Assert.DoesNotContain("preço", context);
         Assert.Contains("preço", await ContextAsync(await ListAsync("code")));
+    }
+
+    /// <summary>A repository that tracks <paramref name="tracked"/>, and a general job on it whose project has vendas.csv.</summary>
+    private static async Task<(string JobId, JobCreated Job, IWorkspaceStore Workspaces, string Stored)> GeneralJobAsync(
+        CoreHarness harness, TempGitRepo repo, string tracked)
+    {
+        var file = Path.Combine(repo.Path, tracked);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "do projeto");
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-A", "-f"]);
+        await repo.Git.RunCheckedAsync(repo.Path, ["commit", "-qm", "base"]);
+        var head = (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim();
+        var workspaces = Build.SqliteWorkspaceStore(harness.Db, TimeProvider.System);
+        var workspace = (await workspaces.CreateAsync(new WorkspaceUpsert("Projeto"))).Workspace.Id;
+        var stored = await new WorkspaceFileStore(harness.Paths, Options.Create(new CapatazOptions()))
+            .SaveTextFileAsync(workspace, "vendas.csv", "a;b");
+        await workspaces.AddContextItemAsync(workspace, new WorkspaceContextItemCreate(WorkspaceContextKinds.File, "Vendas", stored, false));
+        var (id, job) = await harness.CreateJobAsync(repo, configure: j => j with
+        {
+            BaseCommit = head, Kind = "general", WorkspaceId = workspace, PlanOnly = true,
+        });
+        return (id, job, workspaces, Path.Combine(WorkspaceAttachments.FilesRoot(harness.Paths, workspace), stored));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task An_attachment_never_replaces_a_file_the_project_tracks_in_the_same_folder()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var (_, job, workspaces, _) = await GeneralJobAsync(harness, repo, ".capataz/anexos/vendas.csv");
+
+        var attachments = await WorkspaceAttachments.ListAsync(
+            workspaces, harness.Paths, job.WorkspaceId, default, job.Kind, job.RepoPath, job.BaseCommit);
+        WorkspaceAttachments.CopyInto(repo.Path, attachments);
+
+        Assert.Equal("vendas-2.csv", Assert.Single(attachments).Name);
+        Assert.Equal("do projeto", await File.ReadAllTextAsync(Path.Combine(repo.Path, WorkspaceAttachments.Folder, "vendas.csv")));
+        Assert.Null(await harness.Worktrees.CommitAllAsync(repo.Path, "nada"));
+    }
+
+    /// <summary>Answers no plan, and keeps what it was given and what it could read.</summary>
+    private sealed class ReadingLead : ILead
+    {
+        public List<(string Directory, string? Note, string? Text)> Seen { get; } = [];
+
+        public string Name => "claude";
+
+        public Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
+        {
+            var file = Path.Combine(request.RepoPath, WorkspaceAttachments.Folder, "vendas.csv");
+            Seen.Add((request.RepoPath, request.ProjectContext, File.Exists(file) ? File.ReadAllText(file) : null));
+            return Task.FromResult(new LeadResult(null, "no plan", new LeadUsage(null, null, 0, null, false)));
+        }
+    }
+
+    [Theory]
+    [InlineData("notas.txt", true)]
+    // A file where the folder should be: the attachments cannot be copied.
+    [InlineData(".capataz/anexos", false)]
+    [Trait("Category", "Slow")]
+    public async Task The_lead_is_told_it_has_the_texts_only_when_they_are_in_its_checkout(string tracked, bool copied)
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var (id, job, workspaces, _) = await GeneralJobAsync(harness, repo, tracked);
+        var options = Options.Create(harness.Options);
+        var lead = new ReadingLead();
+        var runner = Build.JobRunner(lead, harness.Scheduler, harness.Store, options, NullLogger<JobRunner>.Instance,
+            new JobIntegrator(harness.Worktrees, harness.Paths, harness.Store),
+            new JobVerifier(new Verifier(harness.Worktrees), harness.Worktrees, harness.Store, options, harness.Paths),
+            harness.Repair, harness.Worktrees, harness.Paths, harness.Guard, policy: harness.Policy, workspaces: workspaces);
+
+        await runner.RunAsync(id, job, default, default).WaitAsync(TestTimeouts.Flow);
+
+        var (directory, note, text) = lead.Seen[0];
+        Assert.NotEqual(repo.Path, directory);
+        Assert.Equal(copied ? "a;b" : null, text);
+        Assert.Equal(copied, note!.Contains("the folder you work in"));
+        Assert.Contains(".capataz/anexos/vendas.csv", note);
+        Assert.False(Directory.Exists(directory));
     }
 }

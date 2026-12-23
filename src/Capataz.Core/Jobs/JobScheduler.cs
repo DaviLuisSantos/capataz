@@ -337,7 +337,7 @@ public sealed class JobScheduler(
         if (job.WorkspaceId is null || _workspaces is null)
             return null;
         IReadOnlyList<WorkspaceAttachment> attachments = job.Question ? []
-            : await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct, job.Kind).ConfigureAwait(false);
+            : await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit).ConfigureAwait(false);
         var text = (await WorkspaceContextBuilder.BuildWithReportAsync(
             (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
             _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,

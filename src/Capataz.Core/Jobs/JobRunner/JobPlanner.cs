@@ -4,6 +4,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
+using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -12,7 +13,7 @@ namespace Capataz.Core.Jobs;
 internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
     LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IKindRegistry kinds,
-    IOptions<CapatazOptions> options)
+    IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
 {
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
@@ -64,7 +65,8 @@ internal sealed class JobPlanner(
         var cacheKey = PlanCache.Key(
             leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
             job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
-            job.ExecutesPlan, job.Kind, kind.LeadRules);
+            job.ExecutesPlan, job.Kind, kind.LeadRules,
+            WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)));
         if (await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = preparation.RepoMapAsync(job, ct);
@@ -93,7 +95,7 @@ internal sealed class JobPlanner(
         var referencedFiles = await ReferencedFilesAsync(checkout.Directory, leadPrompt, job.RepoPath, likelyFiles, ct).ConfigureAwait(false);
         var inputs = new LeadInputs(
             checkout.Directory, leadPrompt, context, workers, workerSignals, repoMap, memoryTask.Result, webResearchTask.Result,
-            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0);
+            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0, checkout.HasTexts);
 
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
         // A kind with a contract needs the whole plan first: it says which subtask owns the contract.
