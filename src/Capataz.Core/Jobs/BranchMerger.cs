@@ -75,7 +75,7 @@ public sealed class BranchMerger(GitClient git)
             try
             {
                 if (!Path.Exists(Path.Combine(repo, name)))
-                    File.Move(Path.Combine(repo, other), Path.Combine(repo, name));
+                    Move(Path.Combine(repo, other), Path.Combine(repo, name));
                 else if (merged && same)
                     File.Delete(Path.Combine(repo, other));
                 else
@@ -90,16 +90,18 @@ public sealed class BranchMerger(GitClient git)
     }
 
     /// <summary>
-    /// Renames the ignored files of the folder that writing <paramref name="written"/> would replace. Throws, with nothing
-    /// renamed, when one of those or of <paramref name="changed"/> is held by another program.
+    /// Renames the ignored files of the folder that writing <paramref name="written"/> would replace, and the folders with
+    /// ignored files that are where one of them goes: git deletes these with all they have. Throws when one of those or of
+    /// <paramref name="changed"/> is held by another program; what was renamed until then is in <paramref name="aside"/>.
     /// </summary>
     /// <param name="written">Paths the merge writes and HEAD does not have.</param>
     /// <param name="changed">Paths of HEAD the merge changes or deletes.</param>
     private async Task SetAsideAsync(string repo, string tree, IEnumerable<string> written, IEnumerable<string> changed,
         List<SetAside> aside, CancellationToken ct)
     {
+        var paths = written.ToList();
         var ignored = new List<string>();
-        foreach (var path in written.SelectMany(WithParents).Distinct(StringComparer.Ordinal))
+        foreach (var path in paths.SelectMany(WithParents).Distinct(StringComparer.Ordinal))
             if (File.Exists(Path.Combine(repo, path))
                 && (await git.RunAsync(repo, ["check-ignore", "-q", "--", path], ct).ConfigureAwait(false)).Success)
                 ignored.Add(path);
@@ -107,6 +109,12 @@ public sealed class BranchMerger(GitClient git)
         var locked = ignored.Concat(changed.Where(p => File.Exists(Path.Combine(repo, p)))).Where(p => !CanMove(p, p)).ToList();
         if (locked.Count > 0)
             throw new LockedFilesException(locked);
+
+        foreach (var path in paths)
+            if (Directory.Exists(Path.Combine(repo, path))
+                && (await git.RunCheckedAsync(repo, ["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path], ct)
+                    .ConfigureAwait(false)).Length > 0)
+                ignored.Add(path);
 
         foreach (var name in ignored)
         {
@@ -127,7 +135,7 @@ public sealed class BranchMerger(GitClient git)
         {
             try
             {
-                File.Move(Path.Combine(repo, from), Path.Combine(repo, to));
+                Move(Path.Combine(repo, from), Path.Combine(repo, to));
                 return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -143,6 +151,14 @@ public sealed class BranchMerger(GitClient git)
                 yield return path[..slash];
             yield return path;
         }
+    }
+
+    private static void Move(string from, string to)
+    {
+        if (Directory.Exists(from))
+            Directory.Move(from, to);
+        else
+            File.Move(from, to);
     }
 
     private async Task<IReadOnlyList<string>> NamesAsync(string repo, CancellationToken ct, params string[] range) =>

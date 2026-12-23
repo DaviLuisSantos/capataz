@@ -80,6 +80,61 @@ public class BranchMergerIgnoredTests
     }
 
     [Theory]
+    // The folder itself is ignored, or only what is in it.
+    [InlineData("out/novo.md", "out/novo.anterior.md", "mine.txt")]
+    [InlineData("novo.md", "novo.anterior.md", "mine.log")]
+    public async Task An_ignored_folder_with_the_name_of_a_file_of_the_job_is_kept_with_its_content(string file, string kept, string inside)
+    {
+        using var repo = await RepoAsync(file);
+        Write(repo, $"{file}/{inside}", "of the user\n");
+        Write(repo, $"{file}/sub/{inside}", "deeper\n");
+
+        var merge = await MergeAsync(repo);
+
+        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        Assert.Contains(kept, merge.Message);
+        Assert.Equal("of the job\n", Read(repo, file));
+        Assert.Equal("of the user\n", Read(repo, $"{kept}/{inside}"));
+        Assert.Equal("deeper\n", Read(repo, $"{kept}/sub/{inside}"));
+    }
+
+    [Fact]
+    public async Task A_folder_in_the_way_gets_its_name_back_when_the_merge_conflicts()
+    {
+        using var repo = await RepoAsync("out/novo.md");
+        await repo.Git.RunCheckedAsync(repo.Path, ["checkout", "-q", Branch]);
+        Write(repo, "out/a.md", "of the job\n");
+        await CommitAsync(repo, "out/a.md");
+        await repo.Git.RunCheckedAsync(repo.Path, ["checkout", "-q", "main"]);
+        Write(repo, "out/a.md", "of the user\n");
+        await CommitAsync(repo, "out/a.md");
+        Write(repo, "out/novo.md/mine.txt", "of the user\n");
+
+        var merge = await MergeAsync(repo);
+
+        Assert.True(merge.Status == MergeStatuses.Conflict, merge.Message);
+        Assert.Equal("of the user\n", Read(repo, "out/novo.md/mine.txt"));
+        Assert.False(Path.Exists(Path.Combine(repo.Path, "out/novo.anterior.md")));
+    }
+
+    [Fact]
+    public async Task A_folder_in_the_way_with_a_file_open_stops_the_merge_and_stays()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var repo = await RepoAsync("out/novo.md");
+        Write(repo, "out/novo.md/mine.txt", "of the user\n");
+
+        MergeResponse merge;
+        using (new FileStream(Path.Combine(repo.Path, "out/novo.md/mine.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            merge = await MergeAsync(repo);
+
+        Assert.True(merge.Status == MergeStatuses.Locked, merge.Message);
+        Assert.Contains("out/novo.md", merge.Message);
+        Assert.Equal("of the user\n", Read(repo, "out/novo.md/mine.txt"));
+    }
+
+    [Theory]
     [InlineData("out/a.md")]
     [InlineData("out/b.md")]
     public async Task A_file_open_in_another_program_stops_the_merge_and_is_named(string file)
