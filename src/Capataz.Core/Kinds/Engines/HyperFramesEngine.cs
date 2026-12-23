@@ -21,7 +21,7 @@ public sealed class HyperFramesEngine(int? renderTimeoutSeconds = null, IReadOnl
         return
         [
             new("lint", "npx hyperframes lint --json", "subtask"),
-            new("geometry", "npx hyperframes check --json --at-transitions", "integration", "findings-json",
+            new("geometry", "npx hyperframes check --json --at-transitions", "integration", CheckStage.HyperFramesParse,
                 PromoteWarnings: promoteWarnings),
             new("stills", $"npx hyperframes snapshot --at {times} --out out/.capataz/frames", "integration",
                 Collect: ["out/.capataz/frames/**"], Frames: new StageFrames(samples, project.Width, project.Height)),

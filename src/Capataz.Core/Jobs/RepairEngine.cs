@@ -563,6 +563,12 @@ public sealed class RepairEngine(
         }
     }
 
+    private static async Task<string?> ReadPageAsync(string worktree, string path, CancellationToken ct)
+    {
+        var file = Path.Combine(worktree, path);
+        return File.Exists(file) ? await File.ReadAllTextAsync(file, ct).ConfigureAwait(false) : null;
+    }
+
     private async Task<AttemptResult> ExecuteAsync(
         RepairRequest request, RouteResolution route, IWorker? worker, RunState run, LinkedOriginals originals,
         CapatazOptions o, ILogger? log, CancellationToken ct)
@@ -911,12 +917,17 @@ public sealed class RepairEngine(
                 OnVerifyOutput, ct, overlay).ConfigureAwait(false);
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
-            IReadOnlyList<CheckFinding> findings = checkOutput is null ? []
-                : request.CheckParse != CheckStage.TypstParse ? CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings)
-                : CheckFindings.ParseTypst(checkOutput.ToString(),
-                    await worktrees.ListFilesAsync(request.RepoPath, commit, ct).ConfigureAwait(false), verification.Passed, verification.TimedOut) ?? [];
+            var verified = verification.Passed;
+            IReadOnlyList<CheckFinding> findings = [];
+            if (checkOutput is not null && request.CheckParse == CheckStage.HyperFramesParse)
+                (findings, verified) = await CheckFindings.ParseHyperFramesAsync(checkOutput.ToString(), request.PromoteWarnings,
+                    path => ReadPageAsync(worktree, path, ct), verified, verification.TimedOut).ConfigureAwait(false);
+            else if (checkOutput is not null)
+                findings = request.CheckParse != CheckStage.TypstParse ? CheckFindings.Parse(checkOutput.ToString(), request.PromoteWarnings)
+                    : CheckFindings.ParseTypst(checkOutput.ToString(),
+                        await worktrees.ListFilesAsync(request.RepoPath, commit, ct).ConfigureAwait(false), verification.Passed, verification.TimedOut) ?? [];
             // The stage says no with a blocking finding too, whatever the command's exit code.
-            var passed = verification.Passed && (run.Best is null || findings.All(f => f.Severity != "blocking"));
+            var passed = verified && (run.Best is null || findings.All(f => f.Severity != "blocking"));
             ranked = passed;
             IReadOnlyList<string> output = verification.OutputTail.Where(l => run.Best is null || !VerifierStageRunner.IsMarker(l)).TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
             if (checkOutput is not null && !passed)

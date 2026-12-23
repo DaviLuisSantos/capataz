@@ -16,6 +16,12 @@ public sealed record CheckStage(string Id, string Command, string When, string P
     /// <summary>The <c>Parse</c> of a stage that runs <c>typst compile</c>: <see cref="Engines.TypstDiagnostics"/>.</summary>
     public const string TypstParse = "typst";
 
+    /// <summary>The <c>Parse</c> of a stage that runs <c>hyperframes check --json</c>: its findings, and what the source of the film adds.</summary>
+    public const string HyperFramesParse = "hyperframes";
+
+    /// <summary>Whether the command prints a report of findings in JSON.</summary>
+    public bool ReportsJson => Parse is "findings-json" or HyperFramesParse;
+
     /// <summary>The <c>Parse</c> of a stage with no command: <see cref="GeneralValidator"/> on the outputs the job wrote.</summary>
     public const string OutputsParse = "outputs";
 

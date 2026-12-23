@@ -111,7 +111,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         CheckFindings.ForRepair(failed.Findings, failed.OutputTail), ChecksFailed)
                     {
                         // Only a report of findings tells the engine a worse attempt from a better one.
-                        FailedCheck = stage.Parse == "findings-json" ? failed : null,
+                        FailedCheck = stage.ReportsJson ? failed : null,
                         PromoteWarnings = stage.PromoteWarnings,
                         Parse = stage.Parse,
                     };

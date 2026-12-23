@@ -57,8 +57,8 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                 if (run.Cancelled || ct.IsCancellationRequested)
                     return new CheckRun(false, true, finished);
 
-                var findings = await FindingsAsync(job, stage, commit, run, ct).ConfigureAwait(false);
-                var check = new CheckFinished(stage.Id, run.Passed && findings.All(f => f.Severity != "blocking"), run.ExitCode,
+                var (findings, ran) = await FindingsAsync(job, stage, commit, run, ct).ConfigureAwait(false);
+                var check = new CheckFinished(stage.Id, ran && findings.All(f => f.Severity != "blocking"), run.ExitCode,
                     run.TimedOut, (long)run.Duration.TotalMilliseconds, findings, run.OutputTail,
                     artifacts.Count > 0 ? artifacts : null);
                 await store.AppendAsync(jobId, JobEventTypes.CheckFinished, check, scope, CancellationToken.None).ConfigureAwait(false);
@@ -137,19 +137,23 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         };
     }
 
-    private async Task<IReadOnlyList<CheckFinding>> FindingsAsync(JobCreated job, CheckStage stage, string commit, StageRun run,
+    private async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> FindingsAsync(JobCreated job, CheckStage stage, string commit, StageRun run,
         CancellationToken ct)
     {
         if (stage.Parse == "findings-json")
-            return CheckFindings.Parse(run.StdOut, stage.PromoteWarnings);
+            return (CheckFindings.Parse(run.StdOut, stage.PromoteWarnings), run.Passed);
+
+        if (stage.Parse == CheckStage.HyperFramesParse)
+            return await CheckFindings.ParseHyperFramesAsync(run.StdOut, stage.PromoteWarnings,
+                path => runner.ReadFileAsync(job.RepoPath, commit, path, ct), run.Passed, run.TimedOut).ConfigureAwait(false);
 
         if (stage.Parse == CheckStage.TypstParse)
         {
             var files = await runner.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false);
             if (CheckFindings.ParseTypst(run.StdOut, files, run.Passed, run.TimedOut) is { } found)
-                return found;
+                return (found, run.Passed);
         }
 
-        return run.Passed ? [] : [new CheckFinding("blocking", "exit", string.Join('\n', run.OutputTail))];
+        return (run.Passed ? [] : [new CheckFinding("blocking", "exit", string.Join('\n', run.OutputTail))], run.Passed);
     }
 }

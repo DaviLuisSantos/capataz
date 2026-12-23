@@ -64,6 +64,16 @@ a `testCommand`; the automatic merge still asks for a `testCommand`.
 In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
 static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
 
+To what HyperFrames reports, `geometry` adds what the HTML and CSS of the film say, with no browser:
+
+- `scene_container_collapsed` blocks: a container that centers its content in both directions, is alone in its scene and has no
+  height (or, out of the flow, no width) of its own. Its box is as tall as the text, which then stays at the top of the frame.
+  `class="clip"` gives no size. A container with an offset, a margin, a width or a background of its own, one that shares the scene
+  with something else and one that holds something as tall as half the frame are not reported, so text that is off center for
+  another reason is still up to the visual review.
+- `motion_out_of_order` only warns when both elements appear in the same frame and the second is a container with no text or paint
+  of its own: it is there before what it holds comes in.
+
 In a Typst document, `compile` reports each error (`typst_error`) and warning (`typst_warning`) with its file and line. Errors
 block; a warning, such as a font this machine does not have, does not. Typst reports errors in layers, so a repair that solves the
 first ones and uncovers new ones may be undone.

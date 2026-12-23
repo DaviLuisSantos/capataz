@@ -25,6 +25,19 @@ public static class CheckFindings
     }
 
     /// <summary>
+    /// What <c>hyperframes check</c> reported, corrected and completed from the source of the film, and whether the stage passed:
+    /// the command exits with an error for a finding that turned out not to block.
+    /// </summary>
+    internal static async Task<(IReadOnlyList<CheckFinding> Findings, bool Passed)> ParseHyperFramesAsync(string stdout,
+        IReadOnlyList<string>? promoteWarnings, Func<string, Task<string?>> readFile, bool passed, bool timedOut)
+    {
+        var reported = Parse(stdout, promoteWarnings);
+        var findings = HyperFramesFindings.Refine(reported, await ScenePages.ReadAsync(readFile).ConfigureAwait(false));
+        var excused = !timedOut && reported.Any(f => f.Severity == "blocking") && findings.All(f => f.Severity != "blocking");
+        return (findings, passed || excused);
+    }
+
+    /// <summary>
     /// What <c>typst compile</c> reported; null when it ended without an error of Typst (timed out, no program): its output tells then.
     /// </summary>
     internal static IReadOnlyList<CheckFinding>? ParseTypst(string stdout, IReadOnlyList<string> files, bool passed, bool timedOut)
