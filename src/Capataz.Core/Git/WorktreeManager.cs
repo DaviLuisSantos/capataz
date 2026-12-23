@@ -251,6 +251,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     public async Task<string> CommitMergeAsync(string worktree, string message, CancellationToken ct = default)
     {
         await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
+        await StageIgnoredAsync(worktree, ct).ConfigureAwait(false);
         await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
@@ -295,7 +296,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     private readonly ConcurrentDictionary<string, IgnoredOutputs> _ignoredOutputs = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Until disposed, <see cref="CommitAllAsync"/> on a branch that starts with <paramref name="branchPrefix"/> also takes the
+    /// Until disposed, <see cref="CommitAllAsync"/> and <see cref="CommitMergeAsync"/> on a branch that starts with <paramref name="branchPrefix"/> also take the
     /// ignored files that match <paramref name="globs"/>. A glob that starts with a wildcard takes none: it would reach
     /// whatever the repository ignores.
     /// </summary>
@@ -677,8 +678,12 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
             {
                 // Links (npm workspaces, junctions) are not followed: their targets are not ours to change.
                 var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-                foreach (var f in Directory.EnumerateFiles(path, "*", all))
-                    File.SetAttributes(f, FileAttributes.Normal);
+                // Only Windows refuses to delete a read-only file. Its attribute is not cleared: a file with a hard link shares it
+                // with the original of the user. Asked file by file, since the entry in the folder may be out of date for a link.
+                if (OperatingSystem.IsWindows())
+                    foreach (var f in Directory.EnumerateFiles(path, "*", all))
+                        if (File.GetAttributes(f).HasFlag(FileAttributes.ReadOnly))
+                            WorktreeAssets.DeleteReadOnly(f);
                 Directory.Delete(path, recursive: true);
                 return;
             }

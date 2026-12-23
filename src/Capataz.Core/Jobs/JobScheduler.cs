@@ -7,6 +7,7 @@ using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -49,7 +50,8 @@ public sealed class JobScheduler(
     DataPaths paths,
     IWorkerTaskList taskList,
     IKindRegistry kinds,
-    ContractPreparer contract)
+    ContractPreparer contract,
+    ILogger<JobScheduler> logger)
 {
     private readonly IRouteSelector? _selector = selector;
     private readonly IRouteShadowSink? _shadowSink = shadowSink;
@@ -340,7 +342,7 @@ public sealed class JobScheduler(
         if (job.WorkspaceId is null || _workspaces is null)
             return null;
         IReadOnlyList<WorkspaceAttachment> attachments = job.Question ? []
-            : await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit).ConfigureAwait(false);
+            : await WorkspaceAttachments.ListAsync(_workspaces, _paths!, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit, logger).ConfigureAwait(false);
         var text = (await WorkspaceContextBuilder.BuildWithReportAsync(
             (await _workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false))!, job.RepoPath,
             _options.Workspaces.ContextMaxChars, _options.Workspaces.MaxContextFileChars,

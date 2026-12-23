@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
 
 namespace Capataz.Core.Git;
 
@@ -141,8 +143,55 @@ public static class WorktreeAssets
         }
     }
 
+    /// <summary>
+    /// Deletes this name of a read-only file and leaves its attributes, which its other hard links share. Where the disk cannot
+    /// (FAT, an old Windows), clears them, but only for a file with no other name.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal static void DeleteReadOnly(string path)
+    {
+        var full = Path.GetFullPath(path);
+        // Without the prefix the call stops at 260 characters.
+        using var file = WindowsNative.CreateFileW(full.StartsWith(@"\\", StringComparison.Ordinal) ? full : @"\\?\" + full,
+            WindowsNative.Delete | WindowsNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open,
+            WindowsNative.OpenReparsePoint, IntPtr.Zero);
+        if (file.IsInvalid)
+            throw new IOException($"Could not open '{path}' to delete it.", Marshal.GetHRForLastWin32Error());
+        var how = WindowsNative.DispositionDelete | WindowsNative.DispositionPosix | WindowsNative.DispositionIgnoreReadOnly;
+        if (WindowsNative.SetFileInformationByHandle(file, WindowsNative.FileDispositionInfoEx, ref how, sizeof(uint)))
+            return;
+        var error = Marshal.GetHRForLastWin32Error();
+        if (!WindowsNative.GetFileInformationByHandle(file, out var info) || info.NumberOfLinks != 1)
+            throw new IOException($"Could not delete the read-only file '{path}'.", error);
+        File.SetAttributes(path, FileAttributes.Normal);
+    }
+
     private static class WindowsNative
     {
+        public const uint Delete = 0x10000, ReadAttributes = 0x80, OpenReparsePoint = 0x200000;
+        public const uint DispositionDelete = 0x1, DispositionPosix = 0x2, DispositionIgnoreReadOnly = 0x10;
+        public const int FileDispositionInfoEx = 21;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FileInformation
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint VolumeSerialNumber, SizeHigh, SizeLow, NumberOfLinks, IndexHigh, IndexLow;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern SafeFileHandle CreateFileW(string fileName, uint access, FileShare share, IntPtr securityAttributes,
+            FileMode mode, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref uint flags, int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool CreateHardLinkW(string fileName, string existingFileName, IntPtr securityAttributes);

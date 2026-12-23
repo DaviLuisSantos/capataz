@@ -100,6 +100,33 @@ public class WorktreeAssetsTests
     }
 
     [Fact]
+    public async Task Deleting_a_worktree_leaves_the_attributes_of_an_original_it_links_to()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        using var dir = new TempDir("capataz-assets-delete");
+        var worktree = Directory.CreateDirectory(Path.Combine(dir.Path, "wt")).FullName;
+        var original = Path.Combine(dir.Path, "big.bin");
+        File.WriteAllText(original, "mine");
+        Assert.True(WorktreeAssets.TryHardLink(original, Path.Combine(worktree, "big.bin")));
+        // Set after the link: the entry of the other name in its folder may still show the old ones.
+        const FileAttributes own = FileAttributes.ReadOnly | FileAttributes.Hidden;
+        File.SetAttributes(original, own);
+        var copy = Path.Combine(worktree, "copy.bin");
+        File.WriteAllText(copy, "copy");
+        File.SetAttributes(copy, own);
+
+        var reaper = Build.Reaper();
+        Assert.True(reaper.TryDiscard(worktree));
+        await reaper.DrainAsync();
+
+        Assert.Empty(Directory.GetDirectories(Path.Combine(dir.Path, WorktreeReaper.TrashFolder)));
+        Assert.Equal(own, File.GetAttributes(original) & own);
+        Assert.Equal("mine", File.ReadAllText(original));
+        File.SetAttributes(original, FileAttributes.Normal);
+    }
+
+    [Fact]
     public void A_hard_link_on_the_same_volume_shares_the_content()
     {
         using var dir = new TempDir("capataz-assets-link");

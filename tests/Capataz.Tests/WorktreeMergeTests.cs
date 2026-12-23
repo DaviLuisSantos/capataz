@@ -41,6 +41,29 @@ public class WorktreeMergeTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task An_ignored_output_written_during_a_merge_goes_in_its_commit()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-merge");
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
+        await BranchWithFileAsync(wt, repo, data, "capataz/a", ".gitignore", "out/\n");
+        var integ = Path.Combine(data.Path, "integ");
+        await wt.CreateBranchWorktreeAsync(repo.Path, integ, "capataz/job-1/integration", repo.InitialCommit);
+
+        using (wt.CommitIgnored("capataz/job-1/", ["out/**/*.md"], []))
+        {
+            Assert.Empty(await wt.StartMergeAsync(integ, "capataz/a"));
+            Directory.CreateDirectory(Path.Combine(integ, "out"));
+            await File.WriteAllTextAsync(Path.Combine(integ, "out", "new.md"), "new\n");
+            var commit = await wt.CommitMergeAsync(integ, "merge a");
+
+            Assert.Contains("out/new.md", await wt.ListFilesAsync(repo.Path, commit));
+        }
+        await wt.RemoveWorktreeAsync(repo.Path, integ);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Conflict_is_left_in_place_and_can_be_resolved()
     {
         using var repo = await TempGitRepo.CreateAsync();

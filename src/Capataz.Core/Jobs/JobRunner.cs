@@ -183,18 +183,20 @@ public sealed class JobRunner
     {
         // The job span; its outcome tags come from the terminal event written by JobEventLog.
         using var span = CapatazTelemetry.StartJob(jobId, job);
-        using var outputs = CommitOutputs(jobId, job);
+        using var outputs = job.Question || job.Chat ? null : CommitOutputs(worktrees, kinds, jobId, job.Kind, job.RepoPath);
         await RunCoreAsync(jobId, job, ct, shutdown, resume, conversation).ConfigureAwait(false);
     }
 
-    /// <summary>While the job runs, its commits take the outputs git ignores, for a kind whose workers write them; null for any other.</summary>
-    private IDisposable? CommitOutputs(string jobId, JobCreated job)
+    /// <summary>
+    /// Until disposed, the commits of the job take the outputs git ignores, for a kind whose workers write them; null for any other.
+    /// </summary>
+    internal static IDisposable? CommitOutputs(WorktreeManager worktrees, IKindRegistry kinds, string jobId, string? jobKind, string repo)
     {
-        if (job.Question || job.Chat || !JobKinds.CommitsOutputs(job.Kind))
+        if (!JobKinds.CommitsOutputs(jobKind))
             return null;
 
-        var name = JobKinds.Normalize(job.Kind);
-        var config = LoadConfig(job.RepoPath);
+        var name = JobKinds.Normalize(jobKind);
+        var config = LoadConfig(repo);
         KindDefinition kind;
         try
         {
@@ -206,7 +208,7 @@ public sealed class JobRunner
         }
         // What the setup put in the worktree is there to be read, not delivered.
         return worktrees.CommitIgnored(JobIntegrator.BranchPrefix(jobId), [.. kind.Outputs.Select(o => o.Glob)],
-            [.. FolderAdoption.LargeFiles(job.RepoPath), .. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? []]);
+            [.. FolderAdoption.LargeFiles(repo), .. config?.CopyFiles ?? [], .. config?.CopyDirectories ?? []]);
     }
 
     private async Task RunCoreAsync(

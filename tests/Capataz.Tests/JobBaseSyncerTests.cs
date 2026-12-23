@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -48,8 +49,10 @@ public class JobBaseSyncerTests : IAsyncLifetime
     }
 
     private async Task<string> SeedCompletedJobAsync(
-        string branch, string file, string content, string? testCommand = null, bool accepted = false)
+        string branch, string file, string content, string? testCommand = null, bool accepted = false,
+        string kind = JobKinds.Code, string? baseCommit = null)
     {
+        baseCommit ??= _repo.InitialCommit;
         var jobId = Guid.CreateVersion7().ToString("N");
         var scope = new EventScope(jobId, null);
         if (accepted)
@@ -57,23 +60,28 @@ public class JobBaseSyncerTests : IAsyncLifetime
                 new JobAccepted(new CreateJobRequest(_repo.Path, "Add feature", testCommand, null, ["dsh", "claude"], "HEAD", false)),
                 scope);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated,
-            new JobCreated(_repo.Path, "Add feature", testCommand, null, ["dsh", "claude"], "HEAD", _repo.InitialCommit, false),
+            new JobCreated(_repo.Path, "Add feature", testCommand, null, ["dsh", "claude"], "HEAD", baseCommit, false, Kind: kind),
             scope);
+        if (branch.Length == 0)
+            branch = JobScheduler.BranchName(jobId, "integration");
 
         var wt = Path.Combine(_data.Path, "seed-" + jobId[^8..]);
-        await _worktrees.CreateBranchWorktreeAsync(_repo.Path, wt, branch, _repo.InitialCommit);
+        await _worktrees.CreateBranchWorktreeAsync(_repo.Path, wt, branch, baseCommit);
         await File.WriteAllTextAsync(Path.Combine(wt, file), content);
         var commit = (await _worktrees.CommitAllAsync(wt, "feature commit"))!.Commit;
         await _worktrees.RemoveWorktreeAsync(_repo.Path, wt);
 
         await _store.AppendAsync(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit), scope);
+        if (kind == JobKinds.General)
+            await _store.AppendAsync(jobId, JobEventTypes.TextFinished,
+                new TextFinished(new CriticReview(true, "ok", [], "gemini", 1), null, Unverified: false, commit), scope);
         await _store.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [branch], branch, commit), scope);
         return jobId;
     }
 
-    private async Task AdvanceHeadAsync()
+    private async Task AdvanceHeadAsync(string file = "upstream.txt", string content = "new upstream\n")
     {
-        await File.WriteAllTextAsync(Path.Combine(_repo.Path, "upstream.txt"), "new upstream\n");
+        await File.WriteAllTextAsync(Path.Combine(_repo.Path, file), content);
         await _repo.Git.RunCheckedAsync(_repo.Path, ["add", "-A"]);
         await _repo.Git.RunCheckedAsync(_repo.Path,
             ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "upstream commit"]);
@@ -214,6 +222,45 @@ public class JobBaseSyncerTests : IAsyncLifetime
         Assert.Equal(SyncStatuses.Ok, result.Status);
         Assert.True(result.Repaired);
         Assert.NotNull(result.IntegrationCommit);
+    }
+
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData("other.md", false)]
+    [InlineData("report.md", true)]
+    public async Task A_clean_sync_drops_the_verdict_of_a_text_only_when_it_changed_a_delivered_file(string upstream, bool unverified)
+    {
+        const string lines = "title\n1\n2\n3\n4\n5\n6\n7\n";
+        await AdvanceHeadAsync("report.md", lines + "end\n");
+        var start = (await _worktrees.ResolveCommitAsync(_repo.Path, "HEAD"))!;
+        var jobId = await SeedCompletedJobAsync("capataz/integ-text", "report.md", lines + "written by the job\n",
+            kind: JobKinds.General, baseCommit: start);
+        Assert.False(JobProjection.Fold(await _store.ReadJobAsync(jobId), DateTimeOffset.UtcNow).Unverified);
+        await AdvanceHeadAsync(upstream, (lines + "end\n").Replace("title", "another title"));
+
+        var result = await CreateSyncer().SyncAsync(jobId);
+
+        Assert.Equal((SyncStatuses.Ok, false), (result.Status, result.Repaired));
+        Assert.Equal(unverified, JobProjection.Fold(await _store.ReadJobAsync(jobId), DateTimeOffset.UtcNow).Unverified);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_file_the_repair_of_a_sync_creates_in_an_ignored_output_folder_is_delivered()
+    {
+        await AdvanceHeadAsync(".gitignore", "out/*\n!out/keep.md\n");
+        Directory.CreateDirectory(Path.Combine(_repo.Path, "out"));
+        await AdvanceHeadAsync("out/keep.md", "kept\n");
+        var start = (await _worktrees.ResolveCommitAsync(_repo.Path, "HEAD"))!;
+        var jobId = await SeedCompletedJobAsync("", "report.md", "text\n",
+            testCommand: "git cat-file -e HEAD:out/new.md", kind: JobKinds.General, baseCommit: start);
+        await AdvanceHeadAsync();
+
+        var worker = new FakeWorker(new FakeWorkerOptions { Name = "dsh", FileName = "out/new.md", Content = "new\n" });
+        var result = await CreateSyncer(worker).SyncAsync(jobId);
+
+        Assert.True(result.Status == SyncStatuses.Ok, result.Reason);
+        Assert.Contains("out/new.md", await _worktrees.ListFilesAsync(_repo.Path, result.IntegrationCommit!));
     }
 
     [Fact]

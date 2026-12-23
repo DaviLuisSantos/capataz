@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
@@ -47,6 +49,7 @@ public sealed class JobBaseSyncer(
     IOptions<CapatazOptions> options,
     Verifier rawVerifier,
     TaskEventHub hub,
+    IKindRegistry kinds,
     TimeProvider time,
     ILogger<JobBaseSyncer> log)
 {
@@ -153,6 +156,8 @@ public sealed class JobBaseSyncer(
                 "Integration branch is already up to date with HEAD.");
         }
 
+        // As while the job ran: a repair may write one of its outputs where git ignores them.
+        using var outputs = JobRunner.CommitOutputs(worktrees, kinds, jobId, state.Kind, state.RepoPath);
         IReadOnlyList<string> conflicts;
         string? mergedCommit = null;
         var worktree = paths.TaskWorktree("sync-" + Guid.CreateVersion7().ToString("N"));
@@ -210,12 +215,25 @@ public sealed class JobBaseSyncer(
             }
         }
 
+        bool? deliveryChanged = JobKinds.CommitsOutputs(state.Kind) && !wasRepaired
+            ? await DeliveryChangedAsync(state, finalCommit, ct).ConfigureAwait(false)
+            : null;
         await store.AppendAsync(jobId, JobEventTypes.JobSynced,
             new JobSynced("HEAD", head, finalCommit, wasRepaired, !string.IsNullOrWhiteSpace(state.TestCommand),
-                wasRepaired ? "test_repaired" : "clean"),
+                wasRepaired ? "test_repaired" : "clean", deliveryChanged),
             scope, CancellationToken.None).ConfigureAwait(false);
         return new JobBaseSyncResult(SyncStatuses.Ok, head, finalCommit, wasRepaired,
             wasRepaired ? "Synced with base after repairing tests." : "Synced cleanly with base.");
+    }
+
+    /// <summary>Whether a file the job added, changed or deleted is not the same in <paramref name="synced"/>.</summary>
+    private async Task<bool> DeliveryChangedAsync(JobState state, string synced, CancellationToken ct)
+    {
+        if (state.IntegrationCommit is not { Length: > 0 } before)
+            return true;
+        var delivered = await worktrees.ChangedFilesAsync(state.RepoPath, state.BaseCommit, before, ct).ConfigureAwait(false);
+        var changed = await worktrees.ChangedFilesAsync(state.RepoPath, before, synced, ct).ConfigureAwait(false);
+        return delivered.Intersect(changed, StringComparer.Ordinal).Any();
     }
 
     /// <summary>

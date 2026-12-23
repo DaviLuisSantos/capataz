@@ -181,7 +181,8 @@ internal static class Build
             paths: paths!,
             taskList: taskList ?? new JobTaskList(paths!, store),
             kinds: kinds ?? new KindRegistry(),
-            contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!));
+            contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!),
+            logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
 
     public static JobRunner JobRunner(
         ILead lead,
@@ -574,7 +575,8 @@ internal static class Build
         Verifier? rawVerifier = null,
         TaskEventHub? hub = null,
         TimeProvider? time = null,
-        ILogger<JobBaseSyncer>? log = null) =>
+        ILogger<JobBaseSyncer>? log = null,
+        IKindRegistry? kinds = null) =>
         new(
             store: store,
             worktrees: worktrees,
@@ -584,6 +586,7 @@ internal static class Build
             options: options,
             rawVerifier: rawVerifier!,
             hub: hub!,
+            kinds: kinds ?? new KindRegistry(),
             time: time!,
             log: log!);
 
