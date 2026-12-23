@@ -398,7 +398,7 @@ order: test command, `integration` stages, visual critic or [text critic](#text-
 visual step and writes no `visual.*` event.
 
 The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
-most, a frame per scene first; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
+most, a frame per scene first, the middle one or another that is not its entrance; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
 there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of at most 5 MB each) as reference, to a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
@@ -441,7 +441,9 @@ It gets:
 - the `BRIEF.md` of the commit, when there is one;
 - the `final` outputs the job added or changed;
 - the project's instructions and its text attachments, as sources;
-- the text files of the folder that the request names, by path or by a name only one of them has, as they were before the job.
+- the text files of the folder that the request names, as they were before the job: by path, by a name only one of them has, or by
+  a folder with a slash at the end ("atas/", from the root), which stands for the text files in it. At most 40, and never one whose
+  path looks like a password file.
 
 The other files of the folder, attachments that are not text and web research are only named, and the critic is told that not
 finding a fact is no proof that it was invented: one that may come from them is at most a warning. A specific fact that nothing can

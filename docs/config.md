@@ -111,7 +111,8 @@ Files jobs keep, under `artifacts/` in the data directory.
 
 ## Plain folders (`PlainFolders`)
 
-Jobs on folders that are not git repositories. The history of an adopted folder lives under `folders/` in the data
+Jobs on folders that are not git repositories, of any kind; the request also has to accept the folder
+([jobs.md](jobs.md#folders-without-git)). The history of an adopted folder lives under `folders/` in the data
 directory.
 
 | Key | Type | Meaning |
@@ -127,7 +128,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `Capataz:Checks:MaxRepairRounds` | int | Times the findings of a check go back to the worker (default: `3`). |
+| `Capataz:Checks:MaxRepairRounds` | int | Times the findings of a check go back to the worker (default: `3`; `0` = none). A repair worse than the best commit so far is always taken off the branch ([jobs.md](jobs.md#check-stages)). |
 | `Capataz:Checks:StageTimeoutSeconds` | int | Longest a verification stage may run (default: `300`). |
 | `Capataz:Checks:RenderTimeoutSeconds` | int | Longest the final render may run (default: `1800`). |
 | `Capataz:Checks:StillScale` | number | Size of the check stills relative to the video (default: `0.5`). |
@@ -143,8 +144,12 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Media:MaxBlackSeconds` | number | Longest black picture accepted (default: `1`). |
 | `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
 
+`FactualAudit` compares, it does not judge: what counts as a source and what it cannot see are in
+[kinds.md](kinds.md#stages-of-each-engine). In the measured jobs its warnings on dates and numbers found no real error
+([report](M-generalista/relatorio.md)), so think twice before setting `DatesAndNumbers` to `blocking`.
+
 The narration of a repository goes in its `.capataz.json`: `"narration": { "voice": "...", "language": "..." }`, both
-optional. The language defaults to `pt-br`; the voice, to `pf_dora` for Portuguese and `af_heart` otherwise.
+optional. They choose the voice, not whether there is one: the plan decides that ([kinds.md](kinds.md#the-flow)). The language defaults to `pt-br`; the voice, to `pf_dora` for Portuguese and `af_heart` otherwise.
 
 ## Visual critic
 
@@ -164,7 +169,8 @@ The review of what a delivery looks like, on jobs that render something: a model
 ## Text critic
 
 The review of what a delivery says, on `general` jobs: a model reads the files against the request
-([jobs.md](jobs.md#text-critic)). Without it these jobs end with `unverified: true`.
+([jobs.md](jobs.md#text-critic)). Where those files go, and what happens to one left elsewhere, has no key here: it
+follows `outputs` in `.capataz.json` and the request ([kinds.md](kinds.md#where-a-general-job-delivers)). Without the review these jobs end with `unverified: true`.
 
 | Key | Type | Meaning |
 | --- | --- | --- |

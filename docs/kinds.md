@@ -43,11 +43,15 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
    the plan puts `narration/script.md` in the contract, which it does not do when a person records the voice, a file is given or
    silence is asked for. When the request speaks of a voice and none was made, the finished job says so in a warning. A film with a voice made here and no sound blocks (`audio_none` in `geometry`, `no_audio` after the
    render); in any other, silence is a note. The voice needs Python 3 with `kokoro-onnx` and `soundfile`: `capataz doctor` says
-   whether they are there, and without them a plan with a script stops before any worker, with the command to install them.
+   whether they are there, and without them a plan with a script stops before any worker (`narration_voice_missing`), with the
+   command to install them.
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
-4. **`integration` stages** on the merged commit; blocking findings go to a repair.
-5. **Visual critic**: a model that takes images looks at the stills (each with its edge outlined) or pages, with up to 3 images attached to the project as
-   reference. What it blocks goes to a repair, and it looks again at the result (at most two repairs). In `general`, the
+4. **`integration` stages** on the merged commit; blocking findings go to a repair. A repair that leaves the delivery worse is
+   taken off the branch: more blocking findings or more warnings than the best commit so far, or an earlier stage that fails. It
+   sees only what the stages report ([jobs.md](jobs.md#check-stages)).
+5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as
+   reference. Each still has its edge outlined and a label with its time and what it is ("4.2s, entrance, 0.2 s after the cut"). An
+   entrance may be incomplete, and the critic is told not to reject a scene for that alone: its settled frames count. What it blocks goes to a repair, and it looks again at the result (at most two repairs). In `general`, the
    **text critic** reads the files instead, against the request.
 6. **`final` stages**: the render, kept as the `final` file of the job.
 
@@ -178,8 +182,29 @@ stage, and the other two are enough. Without that it ends with `unverified: true
 
 The text review sends the request with its conversation, `BRIEF.md`, the delivered files, and the instructions, notes, text
 attachments and repository files of the project's context to the provider in `Capataz:TextCritic:Provider` (Gemini by default) or,
-when that one cannot serve, to `FallbackProvider` (Claude); of the files of the folder it sends the text ones the request names, and only the names of the others.
+when that one cannot serve, to `FallbackProvider` (Claude); of the files of the folder it sends the text ones the request names, by themselves or by their folder
+with a slash at the end ("the minutes in atas/"), and only the names of the others.
 `Capataz:TextCritic:Enabled: false` switches it off, and the job then ends with `unverified: true` ([config.md](config.md)).
+
+## What was measured
+
+Two rounds of real jobs on 23 December 2026, each request run once (only the two-scene video was repeated). The full
+report, in Portuguese, is [M-generalista/relatorio.md](M-generalista/relatorio.md).
+
+| | First round | After the fixes |
+|---|---|---|
+| Requests delivered | 13 of 15 | 8 of 8 |
+| Verified | 9, 2 of them with an error in the content | 6, with no error seen in the content |
+| Same two-scene video | 5 of 5 verified, 4 good to the eye | 3 of 3 verified, 3 good to the eye |
+| `facts` | 39 warnings, all false; nothing blocked | 2 warnings, on values that were right |
+
+- **"Verified" is no proof of the content.** `facts` has not pointed out a real error in a job yet; the text critic missed a wrong
+  "largest sale" in the first round.
+- **The guard against a worse repair** did not act in the first round. Two repairs there made the result worse to the eye, and
+  no stage has a finding for that.
+- **`output_misplaced` and `scene_container_collapsed`** have not acted in a real job, and no narrated video was finished: the machine had no voice.
+- **False alarms of the visual critic** in the second round: 2 of the 3 videos were rejected for the entrance frame. The labels came
+  after it, and so did sending the files of a named folder: neither was measured.
 
 ## What `.capataz.json` may say
 

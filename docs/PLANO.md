@@ -1,6 +1,6 @@
 # Capataz: plano e estado
 
-> Atualizado em 08/12/2026. Cópia do plano mantido no vault Obsidian
+> Atualizado em 23/12/2026 (agente generalista: seções 3, 4, 5 e 7G). Cópia do plano mantido no vault Obsidian
 > (`03 - Carreira & Tech/Projetos/Roteador de IAs.md`). Em caso de divergência, vale o vault.
 > Marcadores: ✅ medido ou decidido · 💭 hipótese ou proposta · ❓ não definido ou sem prova.
 
@@ -62,6 +62,9 @@ escrevem o código; quem decide se está certo são os testes.
    dsh 1.000.000, codex 272.000, claude 1.000.000); reprodução de bug (`--repro`/`--no-repro`, `Capataz:Repro`,
    `testFilePatterns` no `.capataz.json`), que segura o auto-merge se os testes novos passam sem a correção.
 
+8. Nem todo job entrega código (`kind`): `motion` (vídeo), `document` (PDF) e `general` (texto e dados). Neles quem julga não é o
+   comando de teste, e sim as checagens do tipo e um crítico, visual ou de texto. Detalhes: `docs/kinds.md`.
+
 Detalhes de API e eventos: `README.md`.
 
 ## 4. Marcos
@@ -77,6 +80,7 @@ Detalhes de API e eventos: `README.md`.
 | M5 Só DSH como worker, velocidade e custo do lead | ✅ 25–26/11 | `docs/M5-dsh/` |
 | Decisão do downgrade Max → Pro | ✅ 19/12/2026: fica no Max (saiu e voltou); a semana de uso não foi medida | Seção 6 |
 | M6 Decisor autônomo (camadas da arquitetura de 23/11) | ✅ itens 1, 2, 4 e 5 (26/11) · 🔄 item 3 em sombra | Seção 7F |
+| M7 Agente generalista: vídeo, documento, texto e pasta sem git | ✅ medido em 23/12, em duas rodadas · ❓ vídeo narrado sem prova | Seção 7G, `docs/M-generalista/relatorio.md` |
 
 **Entregue depois de 26/11** (pelos commits): lead DeepSeek via DSH, telemetria completada e tela Estatísticas,
 pull e push pelo servidor, worker Antigravity, grid de sessões e inbox na Web UI, failover entre workers, revisor
@@ -96,6 +100,8 @@ automático por projeto. Detalhes no README.
 | Custo do lead por plano, projeto real | US$ 0,33 a 0,49 | M4 |
 | Custo dos workers DSH por job | US$ 0,002 a 0,05 | M2a a M4 |
 | Worker Claude de escalonamento | US$ 0,017 (repo de teste); US$ 0,12 por chamada (projeto real) | M2b, M4 |
+| Agente generalista, 1ª rodada | 13 de 15 pedidos entregues, 9 verificados (2 com erro no conteúdo), US$ 3,55 | `docs/M-generalista/relatorio.md`, 23/12 |
+| Agente generalista, depois das correções | 8 de 8 entregues, 6 verificados, nenhum com erro de conteúdo visto; US$ 2,33 com três jobs extras | idem |
 | Binário publicado (win-x64) | ~107 MiB, mais 8 arquivos na pasta | M3 |
 
 Os custos do Claude são o equivalente de API que o `claude` informa; na assinatura eles saem da cota.
@@ -330,6 +336,28 @@ Fora por agora:
   para rodar o Claude Code com DeepSeek como worker alternativo ao DSH, só se o DSH voltar a falhar; nunca para
   o lead nem para o login de assinatura.
 - ❌ **Supervisor genérico:** os testes cobrem código; entra só junto com tarefas sem teste (item 2).
+  ✅ 23/12: as tarefas sem teste vieram com checagens e críticos por tipo de entrega (7G), sem um supervisor genérico.
+
+### G. Agente generalista (M7, dezembro de 2026)
+
+O job entrega também vídeo, PDF, texto e dados, inclusive em pasta sem git. Como funciona: `docs/kinds.md`; chaves:
+`docs/config.md`; medição: `docs/M-generalista/relatorio.md`.
+
+- [x] **Tipo `general`.** Os workers escrevem os arquivos em `out/`, e o crítico de texto lê a entrega contra o pedido.
+  ✅ 23/12: 3 de 3 entregues e verificados na 1ª rodada, um com dado errado; 3 de 3 depois das correções.
+- [x] **`FactualAudit`** (estágio `facts`): contato que nenhuma fonte tem bloqueia; data e número só avisam.
+  ✅ 23/12: 39 avisos, todos falsos, na 1ª rodada; 2 depois. ❓ Ainda não apontou nenhum erro real em job.
+- [x] **Guarda contra regressão no reparo.** Reparo que piora as checagens sai da branch. ❓ Não agiu na 1ª rodada; duas
+  pioras vistas a olho não geram achado de checagem.
+- [x] **Arquivo fora do lugar.** Só bloqueia quando a entrega falta e o pedido não fala do arquivo; no resto, avisa e deixa o
+  job sem verificação. ❓ Não agiu em job real.
+- [x] **Narração.** Quem decide se há voz é o plano, e não as palavras do pedido; sem o pacote de voz o job para antes dos
+  workers. ❓ Nenhum vídeo narrado saiu até o fim: falta o pacote de voz na máquina.
+- [x] **Ajustes depois da 2ª rodada:** o crítico visual sabe qual quadro é entrada de cena (reprovou 2 de 3 vídeos bons por
+  um deles), e o de texto recebe os arquivos da pasta citada com barra. ❓ Sem job real depois disso.
+- [ ] `opencode` fora do ar segura cerca de 9 minutos por chamada.
+- [ ] Contato que ninguém deu vira "procure na reunião ou no grupo", e nenhum crítico barra.
+- [ ] `BRIEF.md` e `parts/` ficam na pasta do usuário depois do merge de um texto em partes.
 
 ## 8. Custos e provedores
 
