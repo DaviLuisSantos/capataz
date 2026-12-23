@@ -53,9 +53,10 @@ public static class FactualAudit
         && !ProjectFiles.Contains(path)
         && !contractFiles.Contains(path, StringComparer.OrdinalIgnoreCase);
 
-    public static IReadOnlyList<CheckFinding> Run(IReadOnlyList<AuditedText> texts, FactCorpus corpus, FactualAuditOptions options)
+    public static IReadOnlyList<CheckFinding> Run(IReadOnlyList<AuditedText> texts, FactCorpus corpus, FactualAuditOptions options,
+        CancellationToken ct = default)
     {
-        var known = new KnownFacts(corpus.Texts);
+        var known = new KnownFacts(corpus.Texts, ct);
         var contacts = Severity(options.Contacts, "blocking");
         var figures = Severity(options.DatesAndNumbers, "warning");
         if (corpus.Unread is not null && contacts == "blocking")
@@ -63,11 +64,12 @@ public static class FactualAudit
 
         var subjects = DraftSubjects.Of(corpus.Request);
         var findings = new List<CheckFinding>();
-        var derived = new Lazy<DerivedFigures>(() => new DerivedFigures(corpus.Texts, known));
+        var derived = new Lazy<DerivedFigures>(() => new DerivedFigures(corpus.Texts, known, ct));
         var unknownFigures = new List<(string Path, string Text)>();
         var unread = corpus.Unread is null ? "" : $" Not read: {corpus.Unread}.";
         foreach (var text in texts)
         {
+            ct.ThrowIfCancellationRequested();
             var content = DeliveredText.Of(text.Path, text.Content);
             var lines = new LineIndex(content);
             var given = new Dictionary<int, bool>();
@@ -94,7 +96,11 @@ public static class FactualAudit
             if (figures is not null)
             {
                 unknownFigures.AddRange(unknown[true]
-                    .Where(f => !derived.Value.Confirms(f, lines.TextAt(f.Index), f.Index - lines.StartOf(lines.LineOf(f.Index))))
+                    .Where(f =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        return !derived.Value.Confirms(f, lines.TextAt(f.Index), f.Index - lines.StartOf(lines.LineOf(f.Index)));
+                    })
                     .GroupBy(f => f.Keys[0])
                     // The path once: the list is for a person too.
                     .Select((g, i) => (text.Path, $"{Where(text.Path, lines, g.Select(f => f.Index))[(i == 0 ? 0 : text.Path.Length + 1)..]} \"{g.First().Text}\"")));

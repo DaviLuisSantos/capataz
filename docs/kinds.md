@@ -105,9 +105,12 @@ Any other extension only has to have content.
   the job wrote is never a source.
 - **Findings**: an e-mail, a site or a phone number that no source has blocks (`ungrounded_entity`); a date, a time or a figure
   only warns, since it may be the result of a sum. Values are compared, not spellings: `R$ 1.234,56` is `1,234.56`, and `05-09-26` is
-  `5 de setembro de 2026`. A figure is also known when a simple sum over the tables of the sources (CSV, TSV or Markdown) gives it: the
+  `5 de setembro de 2026`. It is also `9 de maio de 2026`: a date that can be read both ways confirms both, so an exchange of day and
+  month there is not found. A figure is also known when a simple sum over the tables of the sources (CSV, TSV or Markdown) gives it: the
   total, the average or the row count of a table; those of a group named in the same line, or its share; and the share one given
-  number of the sentence is of another. The other figures come in one warning, "calculated or not found in the sources, check",
+  number of the sentence is of another. With more than one group in the line, each figure is of the group beside it. Nothing is
+  confirmed when the line leaves something out ("sem canceladas", "excluding refunds"), nor the total of a table whose rows have more
+  than one status (paid, canceled). The other figures come in one warning, "calculated or not found in the sources, check",
   with the place of each: the product of two columns, or a total after rows were dropped, is there even when it is right. A page of a
   known site is still unknown when only the site was given, and `1234-5678` is a phone only
   when its sentence, its column title or its JSON key has a word such as "phone", or right after "contato" or "reservas";

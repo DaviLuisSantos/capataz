@@ -5,24 +5,30 @@ namespace Capataz.Core.Kinds;
 
 /// <summary>
 /// The figures that a simple sum over the sources gives, though none of them has it written: the total, the average and the row
-/// count of a table, those of a group named beside the figure, and the share one given number is of another. What it cannot
-/// confirm may still be right: a person has to look.
+/// count of a table, those of a group named beside the figure, and the share one given number is of another. Not when the line
+/// leaves something out, nor the total of rows of more than one status. What it cannot confirm may still be right: a person has to look.
 /// </summary>
 internal sealed partial class DerivedFigures
 {
     private const int Timeout = 5000;
     private const int MinRows = 3, MaxColumns = 60, MaxGroups = 20, NearNumbers = 4;
 
+    // Each adds up rows of a table for a combination of groups no line had before.
+    private const int MaxUnions = 200;
+
     private static readonly HashSet<string> YesNo = new(StringComparer.Ordinal) { "sim", "nao", "yes", "not", "true", "false" };
 
     private readonly KnownFacts _known;
     private readonly List<Table> _tables = [];
+    private int _unions;
+    private (string Text, NormalLine Line)? _last;
 
-    public DerivedFigures(IEnumerable<string> sources, KnownFacts known)
+    public DerivedFigures(IEnumerable<string> sources, KnownFacts known, CancellationToken ct = default)
     {
         _known = known;
         foreach (var source in sources)
         {
+            ct.ThrowIfCancellationRequested();
             var lines = source.TrimStart('\uFEFF').Split('\n');
             foreach (var delimiter in new[] { ';', '\t', '|', ',' })
                 AddTables(lines, delimiter);
@@ -49,43 +55,89 @@ internal sealed partial class DerivedFigures
         if (_tables.Count == 0)
             return false;
 
-        var (inLine, inSentence) = ($" {Words(line)} ", $" {Words(sentence)} ");
-        return _tables.Any(table =>
-            (!percent && (Is(table.Rows) || table.Numbers.Any(n => Is(n.Total) || Is(n.Total / n.Count))))
-            || table.Groups.Any(group => Named(group, inLine, inSentence).Any(rows => Sums(table, rows, percent).Any(Is))));
+        // The figures of one line are asked for one after the other.
+        if (_last is not { } last || last.Text != line)
+            _last = last = (line, new NormalLine(line));
+        var inSentence = $" {Words(sentence)} ";
+        return _tables.Any(table => !LeavesOut(last.Line.Text, table)
+            && ((!percent && !table.Mixed && (Is(table.Rows) || table.Numbers.Any(n => Is(n.Total) || Is(n.Total / n.Count))))
+                || table.Groups.Any(group => Named(table, group, last.Line, inSentence, start).Any(sums => (percent ? sums.Shares : sums.Values).Any(Is)))));
     }
 
-    /// <summary>The rows of each group the line names and, together, of those the sentence names.</summary>
-    private static IEnumerable<IReadOnlyList<int>> Named(IReadOnlyDictionary<string, List<int>> group, string line, string sentence)
+    /// <summary>"Sem canceladas": a sum of all the rows is then the wrong one. "Sem sinal" may be the name of a group.</summary>
+    private static bool LeavesOut(string line, Table table)
     {
-        foreach (var (name, rows) in group)
+        if (!Exclusion().IsMatch(line))
+            return false;
+        foreach (var name in table.Groups.SelectMany(g => g.Keys).Where(n => Exclusion().IsMatch($" {n} ")))
+            line = line.Replace($" {name} ", " ", StringComparison.Ordinal);
+        return Exclusion().IsMatch(line);
+    }
+
+    /// <summary>What the rows of the group the figure is of add up to and, together, those of the groups the sentence names.</summary>
+    private IEnumerable<Sums> Named(Table table, IReadOnlyDictionary<string, List<int>> group, NormalLine line, string sentence, int start)
+    {
+        var named = group.Keys.SelectMany(name => line.Find(name).Select(at => (Name: name, At: at))).OrderBy(n => n.At).ToList();
+        if (named.Count == 0)
+            yield break;
+        yield return table.SumsOf(Owner(named, line, start), group, out _)!;
+
+        var together = group.Keys.Where(g => sentence.Contains($" {g} ", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
+        if (together.Count > 1 && together.Count < group.Count
+            && table.SumsOf(string.Join('|', together), group, out var added, _unions < MaxUnions) is { } sums)
         {
-            if (line.Contains($" {name} ", StringComparison.Ordinal))
-                yield return rows;
+            _unions += added ? 1 : 0;
+            yield return sums;
         }
-        var together = group.Where(g => sentence.Contains($" {g.Key} ", StringComparison.Ordinal)).ToList();
-        if (together.Count > 1 && together.Count < group.Count)
-            yield return [.. together.SelectMany(g => g.Value)];
     }
 
-    private static IEnumerable<decimal> Sums(Table table, IReadOnlyList<int> rows, bool percent)
+    /// <summary>
+    /// "Norte: 10 e Sul: 20" gives each figure to the group before it, and "10 no Norte e 20 no Sul" to the one after it.
+    /// </summary>
+    private static string Owner(List<(string Name, int At)> named, NormalLine line, int start)
     {
-        yield return percent ? 100m * rows.Count / table.Rows : rows.Count;
-        foreach (var column in table.Numbers)
+        var before = named.LastOrDefault(n => n.At < start).Name;
+        var after = named.FirstOrDefault(n => n.At > start).Name;
+        var figureFirst = line.FirstFigure < named[0].At && line.LastFigure < named[^1].At;
+        return (figureFirst ? after ?? before : before ?? after)!;
+    }
+
+    /// <summary>A line in lower case, with no accent and one space between the words, and where each letter was.</summary>
+    private sealed class NormalLine
+    {
+        private readonly List<int> _from = [0];
+
+        public NormalLine(string line)
         {
-            var values = rows.Select(r => column.Values[r]).OfType<decimal>().ToList();
-            if (values.Count == 0)
-                continue;
-            var sum = values.Sum();
-            if (!percent)
+            var text = new System.Text.StringBuilder(" ");
+            for (var i = 0; i < line.Length; i++)
             {
-                yield return sum;
-                yield return sum / values.Count;
+                var letters = Words(line[i].ToString());
+                if (letters.Length == 0 && (char.GetUnicodeCategory(line[i]) == System.Globalization.UnicodeCategory.NonSpacingMark || text[^1] == ' '))
+                    continue;
+                foreach (var c in letters.Length == 0 ? " " : letters)
+                {
+                    text.Append(c);
+                    _from.Add(i);
+                }
             }
-            else if (column.Total != 0)
-            {
-                yield return 100 * sum / column.Total;
-            }
+            Text = text.Append(' ').ToString();
+            // A year or the number of an item says nothing of the order.
+            var figures = FactExtractor.NumberPattern().Matches(line)
+                .Where(m => !YearOrItem().IsMatch(line.AsSpan(m.Index, Math.Min(6, line.Length - m.Index)))).Select(m => m.Index).ToList();
+            (FirstFigure, LastFigure) = figures.Count == 0 ? (int.MaxValue, int.MaxValue) : (figures[0], figures[^1]);
+        }
+
+        public string Text { get; }
+
+        public int FirstFigure { get; }
+
+        public int LastFigure { get; }
+
+        public IEnumerable<int> Find(string name)
+        {
+            for (var i = Text.IndexOf($" {name} ", StringComparison.Ordinal); i >= 0; i = Text.IndexOf($" {name} ", i + 1, StringComparison.Ordinal))
+                yield return _from[i + 1];
         }
     }
 
@@ -168,13 +220,43 @@ internal sealed partial class DerivedFigures
 
     private sealed record Column(IReadOnlyList<decimal?> Values, decimal Total, int Count);
 
-    private sealed record Table(int Rows, IReadOnlyList<Column> Numbers, IReadOnlyList<IReadOnlyDictionary<string, List<int>>> Groups)
+    /// <summary>What the rows of a group add up to: their count, and the sum and the average of each column.</summary>
+    private sealed record Sums(IReadOnlyList<decimal> Values, IReadOnlyList<decimal> Shares);
+
+    /// <param name="Mixed">Whether the rows have more than one status, such as paid and canceled: few totals are of all of them.</param>
+    private sealed record Table(int Rows, IReadOnlyList<Column> Numbers, IReadOnlyList<IReadOnlyDictionary<string, List<int>>> Groups, bool Mixed)
     {
+        private readonly Dictionary<(object Group, string Names), Sums> _sums = [];
+
+        /// <summary>The sums of the groups with these names, joined by a bar; null when they are not known yet and may not be added up.</summary>
+        public Sums? SumsOf(string names, IReadOnlyDictionary<string, List<int>> group, out bool added, bool add = true)
+        {
+            added = false;
+            if (_sums.TryGetValue((group, names), out var sums) || !add)
+                return sums;
+            added = true;
+            IReadOnlyList<int> rows = [.. names.Split('|').SelectMany(name => group[name])];
+            var values = new List<decimal> { rows.Count };
+            var shares = new List<decimal> { 100m * rows.Count / Rows };
+            foreach (var column in Numbers)
+            {
+                var given = rows.Select(r => column.Values[r]).OfType<decimal>().ToList();
+                if (given.Count == 0)
+                    continue;
+                var sum = given.Sum();
+                values.AddRange([sum, sum / given.Count]);
+                if (column.Total != 0)
+                    shares.Add(100 * sum / column.Total);
+            }
+            return _sums[(group, names)] = new Sums(values, shares);
+        }
+
         /// <summary>Null when it has nothing to add up. The first row is the header.</summary>
         public static Table? Read(IReadOnlyList<string[]> rows)
         {
             var numbers = new List<Column>();
             var groups = new List<IReadOnlyDictionary<string, List<int>>>();
+            var mixed = false;
             for (var c = 0; c < rows[0].Length; c++)
             {
                 var cells = rows.Skip(1).Select(r => r[c]).ToList();
@@ -182,8 +264,15 @@ internal sealed partial class DerivedFigures
                     numbers.Add(column);
                 else if (ReadGroup(cells) is { } group)
                     groups.Add(group);
+                mixed |= IsStatus(Words(rows[0][c]), cells);
             }
-            return numbers.Count + groups.Count == 0 ? null : new Table(rows.Count - 1, numbers, groups);
+            return numbers.Count + groups.Count == 0 ? null : new Table(rows.Count - 1, numbers, groups, mixed);
+        }
+
+        private static bool IsStatus(string header, IReadOnlyList<string> cells)
+        {
+            var values = cells.Select(Words).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).Take(MaxGroups + 1).ToList();
+            return values.Count is > 1 and <= MaxGroups && (StatusHeader().IsMatch(header) || values.Any(v => StatusValue().IsMatch(v)));
         }
 
         private static Column? ReadNumbers(IReadOnlyList<string> cells)
@@ -235,6 +324,20 @@ internal sealed partial class DerivedFigures
 
     [GeneratedRegex(@"(?<=[\p{L}\d)%""”*])[.!?;][*_""”)]*\s+", RegexOptions.None, Timeout)]
     private static partial Regex SentenceEnd();
+
+    // Read in normalized text, with a space at each end.
+    [GeneratedRegex(@" (?:sem|exceto|fora|salvo|exclu(?:i|indo|idos?|idas?)|tirando|descontad[ao]s?|descontando|desconsiderando|nao (?:inclui|conta|considera)\w*|without|exclud(?:es?|ed|ing)|except|net of|not (?:including|counting)|apart from) ",
+        RegexOptions.None, Timeout)]
+    private static partial Regex Exclusion();
+
+    [GeneratedRegex(@"\b(?:status|situac(?:ao|oes)|situation|fase|etapa|stage)\b", RegexOptions.None, Timeout)]
+    private static partial Regex StatusHeader();
+
+    [GeneratedRegex(@"\A(?:cancel|devolv|estorn|reembols|pendent|recusad|inativ|refund|pending|void|reject|declin)", RegexOptions.None, Timeout)]
+    private static partial Regex StatusValue();
+
+    [GeneratedRegex(@"\A(?:(?:19|20)\d\d(?![\d.,])|\d{1,2}[.)]\s)", RegexOptions.None, Timeout)]
+    private static partial Regex YearOrItem();
 
     [GeneratedRegex(@"[^\p{L}\p{Nd}]+", RegexOptions.None, Timeout)]
     private static partial Regex NotWord();

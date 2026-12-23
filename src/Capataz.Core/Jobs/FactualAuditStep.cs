@@ -71,7 +71,7 @@ public sealed class FactualAuditStep(IStageRunner runner, IEventStore store, IWo
             return [.. notes, new CheckFinding("note", "nothing_audited", "This job changed no text that could be checked for facts.")];
 
         var corpus = await CorpusAsync(jobId, job, ct).ConfigureAwait(false);
-        return [.. FactualAudit.Run(texts, corpus, options.Value.Checks.FactualAudit), .. notes];
+        return [.. FactualAudit.Run(texts, corpus, options.Value.Checks.FactualAudit, ct), .. notes];
     }
 
     private async Task<FactCorpus> CorpusAsync(string jobId, JobCreated job, CancellationToken ct)

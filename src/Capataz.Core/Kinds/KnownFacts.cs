@@ -20,10 +20,10 @@ internal sealed partial class KnownFacts
     private readonly HashSet<string> _lines = new(StringComparer.Ordinal);
     private readonly List<string> _words = [];
 
-    public KnownFacts(IReadOnlyList<string> texts)
+    public KnownFacts(IReadOnlyList<string> texts, CancellationToken ct = default)
     {
         foreach (var text in texts)
-            Read(DeliveredText.Plain(text));
+            Read(DeliveredText.Plain(text), ct);
     }
 
     public bool Has(Fact fact) => fact.Keys.Any(key => fact.Kind switch
@@ -104,8 +104,9 @@ internal sealed partial class KnownFacts
         }
     }
 
-    private void Read(string text)
+    private void Read(string text, CancellationToken ct)
     {
+        // Each pass over a few megabytes takes a second or so.
         foreach (var line in text.Split('\n'))
         {
             if (!DraftWord().IsMatch(line))
@@ -115,6 +116,7 @@ internal sealed partial class KnownFacts
             _words.Add($" {words} ");
         }
 
+        ct.ThrowIfCancellationRequested();
         foreach (Match match in FactExtractor.EmailPattern().Matches(text))
             _known[FactKind.Email].Add(match.Value.ToLowerInvariant());
         foreach (Match match in FactExtractor.UrlPattern().Matches(text))
@@ -125,6 +127,7 @@ internal sealed partial class KnownFacts
         foreach (var pattern in new[]
             { FactExtractor.IsoDate(), FactExtractor.NumericDate(), FactExtractor.DayMonth(), FactExtractor.MonthDay(), ShortDate(), ShortYearDate(), YearFirstDate() })
         {
+            ct.ThrowIfCancellationRequested();
             foreach (Match match in pattern.Matches(text))
             {
                 foreach (var key in FactExtractor.DateKeys(match))
@@ -145,7 +148,9 @@ internal sealed partial class KnownFacts
                 _known[FactKind.Time].Add($"{hour + 12}{key[2..]}");
         }
 
+        ct.ThrowIfCancellationRequested();
         AddPhones(text);
+        ct.ThrowIfCancellationRequested();
         foreach (Match match in FactExtractor.PhonePattern().Matches(text))
         {
             if (FactExtractor.Digits(match.Value) is { Length: >= MinPhone and <= MaxDigits } digits)
@@ -154,6 +159,7 @@ internal sealed partial class KnownFacts
 
         foreach (Match match in AnyNumber().Matches(text))
         {
+            ct.ThrowIfCancellationRequested();
             // The columns of a table may be separated by what separates the digits elsewhere.
             foreach (var part in match.Groups["num"].Value.Split('.', ','))
                 _known[FactKind.Number].UnionWith(FactExtractor.Values(part).Select(FactExtractor.Key));

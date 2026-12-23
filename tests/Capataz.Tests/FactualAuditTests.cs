@@ -256,6 +256,7 @@ public class FactualAuditTests
     [Theory]
     [InlineData("2026-09-05", "alta;05-09-26")]
     [InlineData("5 de setembro de 2026", "05.09.26")]
+    [InlineData("9 de maio de 2026", "05-09-26")]
     [InlineData("September 5, 2026", "2026/09/05")]
     [InlineData("05/09/2026", "Sep 5, 2026")]
     public void A_date_in_another_format_or_language_is_the_same(string text, string given) => Assert.Empty(Audit(text, given));
@@ -280,6 +281,34 @@ public class FactualAuditTests
     [InlineData("Aprovado por 58 dos 71 moradores (81,7%)")]
     public void A_figure_that_a_simple_sum_over_the_sources_gives_is_known(string text) =>
         Assert.Empty(Audit(text, $"58 a favor, de 71\n{Calls}"));
+
+    private const string Sales = """
+        venda;loja;total;situacao
+        1;Norte;1000,50;ok
+        2;Sul;2000,25;cancelada
+        3;Sul;3000,10;ok
+        4;Norte;4000,40;ok
+        """;
+
+    [Theory]
+    [InlineData("Faturamento sem canceladas: R$ 10.001,25", false)]
+    [InlineData("Faturamento total: R$ 10.001,25", false)]
+    [InlineData("Norte vendeu R$ 5.000,35 e Sul R$ 5.000,90", false)]
+    [InlineData("Norte vendeu R$ 5.000,90 e Sul R$ 5.000,35", true)]
+    [InlineData("Em 2026 foram R$ 5.000,90 no Norte e R$ 5.000,35 no Sul", true)]
+    [InlineData("Em 2026 foram R$ 5.000,35 no Norte e R$ 5.000,90 no Sul", false)]
+    public void A_sum_of_the_wrong_rows_or_of_the_other_group_is_not_confirmed(string text, bool confirmed) =>
+        Assert.Equal(confirmed, !Audit(text, $"2026\n{Sales}").Any(f => f.Message.StartsWith("Calculated", StringComparison.Ordinal)));
+
+    [Fact]
+    public void The_audit_stops_when_the_job_is_cancelled()
+    {
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            FactualAudit.Run([new AuditedText("a.md", "R$ 7,13")], new FactCorpus([Sales]), new FactualAuditOptions(), stop.Token));
+    }
 
     [Fact]
     public void The_other_figures_come_in_one_warning_with_their_places()
