@@ -190,7 +190,7 @@ public class VisualStepTests : IDisposable
 
         public (string Provider, string? Model)? Choose() => Available ? ("fake", null) : null;
 
-        public Task<VisualVerdict> ReviewAsync(VisualRequest request, CancellationToken ct)
+        public Task<CriticVerdict> ReviewAsync(VisualRequest request, CancellationToken ct)
         {
             Reviews++;
             Request = request;
@@ -199,7 +199,7 @@ public class VisualStepTests : IDisposable
             var findings = Reviews <= BlockingLooks ? Findings : [];
             var approved = findings.All(f => f.Severity != "blocking");
             var review = new CriticReview(approved, "seen", findings, "fake", 1, null, null);
-            return Task.FromResult(new VisualVerdict(review, "fake", null, null));
+            return Task.FromResult(new CriticVerdict(review, "fake", null, null));
         }
     }
 

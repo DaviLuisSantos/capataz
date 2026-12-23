@@ -249,6 +249,7 @@ public sealed class CapatazFactory : WebApplicationFactory<Program>
         builder.UseSetting("Capataz:OpenCode:Enabled", "false");
         builder.UseSetting("Capataz:OpenRouter:Enabled", "false");
         builder.UseSetting("Capataz:Critic:Enabled", "false");
+        builder.UseSetting("Capataz:TextCritic:Enabled", "false");
         foreach (var (key, value) in Settings)
             builder.UseSetting(key, value);
         builder.ConfigureServices(services =>

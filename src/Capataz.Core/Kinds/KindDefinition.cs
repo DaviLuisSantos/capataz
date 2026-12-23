@@ -25,7 +25,7 @@ public sealed record CheckStage(string Id, string Command, string When, string P
 
 public sealed record KindDefinition(string Name, string? LeadRules, string? WorkerRules,
     IReadOnlyList<string> ContractFiles, IReadOnlyList<OutputSpec> Outputs, IReadOnlyList<CheckStage> Checks,
-    string? VisualRubric, bool RequiresContract = false, bool ContractWhenSplit = false)
+    string? VisualRubric, bool RequiresContract = false, bool ContractWhenSplit = false, string? TextRubric = null)
 {
     /// <summary>The contract files of a plan with that many subtasks; null when it needs no contract.</summary>
     public IReadOnlyList<string>? ContractOf(int subtasks) =>

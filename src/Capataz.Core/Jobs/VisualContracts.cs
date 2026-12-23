@@ -11,14 +11,11 @@ public sealed record VisualFrame(string Path, FrameSample Sample);
 public sealed record VisualRequest(string Prompt, string? Contract, string Rubric, string SheetPath, IReadOnlyList<FrameSample> Frames,
     IReadOnlyList<string>? References = null);
 
-/// <summary>A null <paramref name="Review"/> means there was no review, and <paramref name="Skipped"/> says why.</summary>
-public sealed record VisualVerdict(CriticReview? Review, string? Provider, string? Model, string? Skipped);
-
 /// <summary>Reviews what a delivery looks like, on a provider that accepts images.</summary>
 public interface IVisualCritic
 {
     /// <summary>Null when no available provider accepts images.</summary>
     (string Provider, string? Model)? Choose();
 
-    Task<VisualVerdict> ReviewAsync(VisualRequest request, CancellationToken ct);
+    Task<CriticVerdict> ReviewAsync(VisualRequest request, CancellationToken ct);
 }

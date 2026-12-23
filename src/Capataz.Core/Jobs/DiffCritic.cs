@@ -377,18 +377,8 @@ public sealed class DiffCritic(
             return completions.Find(provider) is { IsAvailable: true };
         if (budget is null)
             return true;
-        try
-        {
-            var decision = provider == "claude"
-                ? await budget.CheckClaudeCallAsync(null, false, ct).ConfigureAwait(false)
-                : await budget.CheckWorkerAsync(provider, [provider], null, null, false, ct).ConfigureAwait(false);
-            return decision.Action != BudgetAction.Refuse;
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            logger?.LogWarning(ex, "DiffCritic could not read the budget for {Provider}", provider);
-            return true;
-        }
+        return await CriticProviders.BudgetAsync(budget, provider, "critic", logger, ct).ConfigureAwait(false)
+            is not { Action: BudgetAction.Refuse };
     }
 
     /// <summary>
@@ -689,33 +679,8 @@ public sealed class DiffCritic(
         var approved = root.TryGetProperty("approved", out var app) && app.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? app.GetBoolean()
             : true;
-        var summary = root.TryGetProperty("summary", out var sum) && sum.ValueKind == JsonValueKind.String
-            ? sum.GetString()?.Trim() ?? ""
-            : "";
-
-        var findings = new List<CriticFinding>();
-        if (root.TryGetProperty("findings", out var arr) && arr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in arr.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object)
-                    continue;
-                var severity = item.TryGetProperty("severity", out var s) && s.ValueKind == JsonValueKind.String
-                    ? s.GetString()?.Trim().ToLowerInvariant() ?? "note"
-                    : "note";
-                if (severity is not ("blocking" or "warning" or "note"))
-                    severity = "note";
-                var file = item.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String
-                    ? f.GetString()?.Trim() ?? ""
-                    : "";
-                var msg = item.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
-                    ? m.GetString()?.Trim() ?? ""
-                    : "";
-                if (msg.Length > 0)
-                    findings.Add(new CriticFinding(severity, file, msg));
-            }
-        }
-
-        return new CriticReview(approved, summary, findings, provider, durationMs);
+        return new CriticReview(approved, CriticAnswer.Text(root, "summary"),
+            CriticAnswer.Findings(root, (item, severity, message) => new CriticFinding(severity, CriticAnswer.Text(item, "file"), message)),
+            provider, durationMs);
     }
 }

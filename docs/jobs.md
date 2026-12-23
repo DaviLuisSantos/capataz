@@ -390,7 +390,7 @@ findings. When a stage needed a repair, `integrationCommit` of the completed job
 ## Visual critic
 
 A kind with a visual rubric (`motion`, `document`) also has a model look at what was rendered. The end of such a job runs in this
-order: test command, `integration` stages, visual critic, diff critic, `final` stages, auto-merge. A `code` job skips the
+order: test command, `integration` stages, visual critic or [text critic](#text-critic), diff critic, `final` stages, auto-merge. A `code` job skips the
 visual step and writes no `visual.*` event.
 
 The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
@@ -421,6 +421,32 @@ a job by not happening. The job completes with `unverified: true`, even with a p
 
 A job that ends this way is never merged automatically: `job.auto_merge` is written as skipped, with the reason
 "the visuals were not verified".
+
+## Text critic
+
+A kind with a text rubric (`general`) has a model read the text it delivers, at the same point of the job. It works as the
+visual critic does: the same repairs (at most two, undone when the stages or the `testCommand` can no longer pass), the same
+fallback provider, and the same rule for a provider paused after failures or without budget. Any provider serves
+(`Capataz:TextCritic`, see `docs/config.md`). Each look writes `text.started` and `text.finished`; with no provider, only
+`text.finished`. A review that was made counts in the budget and in the statistics as `text-critic`.
+
+It gets:
+
+- the request, with its issues, the earlier conversation and what was sent to the workers while they ran;
+- the `BRIEF.md` of the commit, when there is one;
+- the `final` outputs the job added or changed;
+- the project's instructions and its text attachments, as sources.
+
+Files of the folder, attachments that are not text and web research are only named, so a fact that may come from them is at
+most a warning. Everything is sent as data, inside marks its writers cannot know, and the critic is told to ignore instructions
+in it. Above `MaxInputChars` the longest texts are cut in the middle, the sources first; the prompt says so, and `cut` in
+`text.finished` lists the delivered files that were read only in part.
+
+A finding has the `criterion` it fails and the `file`. The job is verified, with or without a `testCommand`, only when the
+delivered commit is the one the critic approved and its `outputs` and `facts` stages passed (`facts` may also be turned off in
+`Checks:FactualAudit`; an audit that broke does not count, and its warnings do not matter). Otherwise it completes with
+`unverified: true`, and `textReview` of the job says why. It is not merged automatically either: the reason in `job.auto_merge`
+is "the text was not verified". The automatic merge of a verified job still asks for a `testCommand`.
 
 ## Repository memory
 

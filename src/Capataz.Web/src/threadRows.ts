@@ -1,6 +1,6 @@
 // The rows of a request in the thread: what happened, in the order it happened. Pure: state and durable events in,
 // rows out. What a row does not carry (file lists, findings, plan text, test output, live activity) stays in its detail.
-import { integrationInfo, lastOf, mergeText, testInfo } from './derive';
+import { integrationInfo, lastOf, mergeText, testInfo, textReviewSaid, unverifiedReason } from './derive';
 import { t, tn } from './i18n';
 import { SUB_STATE_LABEL } from './labels';
 import { serverLine, serverText } from './serverText';
@@ -352,8 +352,11 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', t('session.thread.stepLimit'),
     j.question || j.noChanges ? t('session.thread.answerIncomplete') : t('session.thread.reviewTheDiff')), END);
   if (j.noChanges && !j.question) add(notice('noChanges', 'muted', t('session.thread.noFilesChanged')), END);
-  if (j.status === 'completed' && j.unverified) add(notice('unverified', 'warn', t('session.thread.unverified'),
-    t(j.testCommand ? 'session.thread.visualUnverified' : 'session.thread.noTestCommand')), END);
+  if (j.status === 'completed' && j.unverified) {
+    const why = unverifiedReason(j);
+    add(notice('unverified', 'warn', t('session.thread.unverified'),
+      [t(why === 'untested' ? 'session.thread.noTestCommand' : `session.thread.${why}`), textReviewSaid(j)].filter(Boolean).join(' ')), END);
+  }
 
   const mergedAt = lastIndex(events, (e) => e.type === 'job.merged');
   if (j.merged || mergedAt >= 0) {

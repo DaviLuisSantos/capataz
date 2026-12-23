@@ -62,7 +62,7 @@
   "cli-run.job.continues": "Job {id} criado (continua {from}).",
   "cli-run.job.deferred": "Adiável: roda quando não houver outro job e alguma assinatura estiver com cota ociosa.",
   "cli-run.job.lostStream": "O fluxo de eventos caiu; confira com 'capataz status {id}'.",
-  "cli-run.job.unverified": "Aviso: concluído SEM verificação: não havia comando de teste, ou ninguém conferiu o visual ou o texto da entrega.",
+  "cli-run.job.unverified": "Aviso: concluído SEM verificação: não havia comando de teste, ou ninguém conferiu o visual da entrega.",
   "cli-run.job.reason": "  motivo: {reason}{kind}",
   "cli-run.job.lastTestOutput": "  última saída do teste:",
   "cli-run.job.escalated": "Escalado para o job planejado {id}",

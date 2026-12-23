@@ -1,6 +1,7 @@
 using Capataz.Core.Contracts;
 using System.Text;
 using Capataz.Core.Api;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
@@ -22,8 +23,8 @@ public static class McpJobView
     public const string VisualUnverifiedNotice =
         "NOT VERIFIED: the visual result could not be checked (no review, no geometry check, or the review still blocks it). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
 
-    public const string TextUnverifiedNotice =
-        "NOT VERIFIED: only the structure of the files and their facts were checked; nobody read the text. Read the diff (capataz_diff_job) before relying on it.";
+    /// <summary>For a job that delivers text, after what its review said.</summary>
+    private const string ReadText = " Read the diff (capataz_diff_job) before relying on it.";
 
     public static object Job(JobState job) => new
     {
@@ -58,6 +59,8 @@ public static class McpJobView
         job.Behind,
         Review = job.ReviewResult is { } review ? new { review.Approved, review.Summary, review.Findings } : null,
         job.ReviewSkipped,
+        TextReview = job.TextReview is { } text
+            ? new { text.Review?.Approved, text.Review?.Summary, text.Review?.Findings, text.Skipped, text.Unverified, text.Cut } : null,
         // The plan is the product of a planOnly job; afterwards the subtasks below say the same.
         Plan = job.Status == JobStatus.Planned ? job.Plan : null,
         Subtasks = job.Status == JobStatus.Planned || job.Subtasks.Count == 0 ? null : job.Subtasks.Select(s => new
@@ -145,8 +148,15 @@ public static class McpJobView
     }
 
     private static string Notice(JobState job) =>
-        job.Kind == JobKinds.General ? TextUnverifiedNotice
+        job.Kind == JobKinds.General ? TextNotice(job.TextReview)
         : string.IsNullOrWhiteSpace(job.TestCommand) ? UnverifiedNotice : VisualUnverifiedNotice;
+
+    private static string TextNotice(TextFinished? text) => "NOT VERIFIED: " + (text?.Review is not { } review
+        ? $"nobody reviewed the text ({text?.Skipped ?? "there was no review"})."
+        : Reports.Rejects(review)
+            ? "the review of the text did not approve it; its findings are in textReview."
+            : "the review approved the text, but the checks of structure and facts did not all pass, or the files changed afterwards.")
+        + ReadText;
 
     private static bool? True(bool value) => value ? true : null;
 

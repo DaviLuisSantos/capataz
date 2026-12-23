@@ -208,6 +208,16 @@ export interface VisualFinished {
   sheet?: string | null;
 }
 
+/** The review of the text of a delivery; `review` is null when it did not happen. */
+export interface TextFinished {
+  review?: CriticReview | null;
+  skipped?: string | null;
+  unverified: boolean;
+  commit: string;
+  /** Files the critic read only in part, for their size. */
+  cut?: string[] | null;
+}
+
 export interface CriticReview {
   approved: boolean;
   summary: string;
@@ -278,6 +288,10 @@ export interface JobState extends JobSummary {
   /** The last run of each check stage. */
   checks?: CheckFinished[];
   visual?: VisualFinished | null;
+  /** Only in a job that delivers text. */
+  textReview?: TextFinished | null;
+  /** What the job delivers: code, motion, document or general. */
+  kind?: string;
   /** A base sync started and has not finished. */
   syncing?: boolean;
   lastSync?: JobSynced | null;

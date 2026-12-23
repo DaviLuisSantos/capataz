@@ -18,8 +18,9 @@ internal sealed class JobAutoMerger(
     /// anything else is left for the user, with the reason recorded. A failed merge never fails the job. Only the
     /// <paramref name="completed"/> subtasks count (a race's losers are not part of the delivery).
     /// </summary>
+    /// <param name="commit">The commit being delivered, the tip of <paramref name="branch"/>.</param>
     internal async Task AutoMergeAsync(
-        string jobId, JobCreated job, string branch, IReadOnlyList<string> completed, string? held, CancellationToken ct)
+        string jobId, JobCreated job, string branch, string commit, IReadOnlyList<string> completed, string? held, CancellationToken ct)
     {
         // A run of a paired set is a measurement: its branch is never merged on its own.
         if (merger is null || projects is null || job.Paired is not null)
@@ -39,7 +40,7 @@ internal sealed class JobAutoMerger(
             held = string.IsNullOrWhiteSpace(job.TestCommand) ? "nothing was tested"
                 // An approval by the visual critic alone, or no visual review at all, is not a verification.
                 : state.Visual?.Unverified == true ? "the visuals were not verified"
-                : state.Kind == JobKinds.General ? "no review read the text"
+                : state.Kind == JobKinds.General && state.TextReview?.Verifies(commit) != true ? "the text was not verified"
                 : subtasks.Any(s => s.Partial is not null) ? "the delivery is partial"
                 : subtasks.Any(s => s.Warning == WorkerFailures.StepLimitWarning) ? "a worker hit the step limit"
                 : held;

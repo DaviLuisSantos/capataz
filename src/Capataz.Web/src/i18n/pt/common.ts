@@ -103,6 +103,7 @@ export default {
   'common.serverText.folder.standard': "'{folder}' é uma pasta padrão do seu usuário: escolha uma pasta dentro dela.",
   'common.serverText.folder.tooManyFiles': "'{folder}' tem mais de {max} arquivos (PlainFolders:MaxFiles).",
   'common.serverText.merge.nothingTested': 'nada foi testado',
+  'common.serverText.merge.textUnverified': 'o texto não foi verificado',
   'common.serverText.merge.partialDelivery': 'a entrega é parcial',
   'common.serverText.merge.stepLimit': 'um executor atingiu o limite de passos',
   'common.serverText.merge.detached': 'O repositório está com o HEAD solto; faça checkout de uma branch primeiro.',

@@ -31,7 +31,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
         JobEventTypes.RepairFinished, JobEventTypes.RepairUndone, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
-        JobEventTypes.VisualFinished, JobEventTypes.ContractPrepared,
+        JobEventTypes.VisualFinished, JobEventTypes.TextFinished, JobEventTypes.ContractPrepared,
         JobEventTypes.FolderAdopted, JobEventTypes.ArtifactsExported,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.ContractGuarded,
         EventTypes.TrajectoryEscalated,
@@ -50,6 +50,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,
         JobEventTypes.RepairStarted, JobEventTypes.CriticStarted, EventTypes.WarmRepairStarted, JobEventTypes.CheckStarted, JobEventTypes.VisualStarted,
+        JobEventTypes.TextStarted,
         JobEventTypes.JobRemoteBehind, // the delivery warnings show it at the end
         JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskFailed,
         // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.
@@ -260,9 +261,13 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.VisualStarted:
                 _status = Text("visualReviewing");
                 break;
+            case JobEventTypes.TextStarted:
+                _status = Text("textReviewing");
+                break;
             case JobEventTypes.VisualFinished:
-                if (p.TryGetProperty("review", out var visual))
-                    _cost += Dec(visual, "costUsd");
+            case JobEventTypes.TextFinished:
+                if (p.TryGetProperty("review", out var delivery))
+                    _cost += Dec(delivery, "costUsd");
                 break;
         }
     }

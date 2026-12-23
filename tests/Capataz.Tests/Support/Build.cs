@@ -103,6 +103,15 @@ internal static class Build
         new(completions ?? new TextCompletionRegistry([]), options ?? Options.Create(new CapatazOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<VisualCritic>.Instance, health!, budget!);
 
+    /// <summary>Without <paramref name="completions"/> there is no provider to ask, so no model is ever called.</summary>
+    public static TextCritic TextCritic(
+        IOptions<CapatazOptions>? options = null,
+        TextCompletionRegistry? completions = null,
+        IWorkerHealth? health = null,
+        IBudgetGuard? budget = null) =>
+        new(completions ?? new TextCompletionRegistry([]), options ?? Options.Create(new CapatazOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<TextCritic>.Instance, health!, budget!);
+
     public static VisualStep VisualStep(
         IEventStore store,
         DataPaths paths,
@@ -216,6 +225,7 @@ internal static class Build
         ArtifactStore? artifacts = null,
         IStageRunner? stageRunner = null,
         IVisualCritic? visualCritic = null,
+        ITextCritic? textCritic = null,
         IKindRegistry? kinds = null,
         ContactSheet? sheet = null,
         ArtifactExporter? exporter = null) =>
@@ -259,6 +269,7 @@ internal static class Build
             artifacts: artifacts ?? ArtifactStore(paths, store, options),
             stageRunner: stageRunner ?? StageRunner(worktrees, paths),
             visualCritic: visualCritic ?? VisualCritic(options),
+            textCritic: textCritic ?? TextCritic(options),
             kinds: kinds ?? new KindRegistry(),
             sheet: sheet ?? ContactSheet(options),
             exporter: exporter ?? ArtifactExporter(paths, store, options));

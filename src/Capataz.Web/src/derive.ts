@@ -104,6 +104,19 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
   }
 }
 
+/** Why a completed job counts as not verified: the end of the key of its text. */
+export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+  if (j.kind === 'general') {
+    const review = j.textReview?.review;
+    if (!review) return 'textNotReviewed';
+    return !review.approved || review.findings.some((f) => f.severity === 'blocking') ? 'textRejected' : 'textUnchecked';
+  }
+  return j.testCommand ? 'visualUnverified' : 'untested';
+}
+
+/** What the review of the text said, or why there was none. */
+export const textReviewSaid = (j: JobState): string => j.textReview?.review?.summary || j.textReview?.skipped || '';
+
 export const lastOf = (events: JobEvent[], types: string[]) => {
   for (let i = events.length - 1; i >= 0; i--) if (types.includes(events[i].type)) return events[i];
   return null;

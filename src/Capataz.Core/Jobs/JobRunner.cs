@@ -103,6 +103,7 @@ public sealed class JobRunner
         IStageRunner stageRunner,
         IWorkspaceStore workspaces,
         IVisualCritic visualCritic,
+        ITextCritic textCritic,
         IKindRegistry kinds,
         ContactSheet sheet,
         ArtifactExporter exporter,
@@ -161,6 +162,7 @@ public sealed class JobRunner
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
             new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, options, AttachmentsAsync),
+            new TextReviewStep(textCritic, checkStep, kinds, stageRunner, store, workspaces, paths, options),
             new FinalRender(checks, probe, artifacts, stageRunner, store, branchRepairs, undo, options),
             ender);
         raceFinisher = new RaceFinisher(

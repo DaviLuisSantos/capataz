@@ -162,6 +162,9 @@ public sealed class CapatazOptions
     /// <summary>The review of what a delivery looks like (see <see cref="VisualCriticOptions"/>).</summary>
     public VisualCriticOptions VisualCritic { get; set; } = new();
 
+    /// <summary>The review of the text a delivery is made of (see <see cref="TextCriticOptions"/>).</summary>
+    public TextCriticOptions TextCritic { get; set; } = new();
+
     /// <summary>The files jobs keep (see <see cref="ArtifactOptions"/>).</summary>
     public ArtifactOptions Artifacts { get; set; } = new();
 

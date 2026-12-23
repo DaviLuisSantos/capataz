@@ -468,7 +468,7 @@ public sealed class CliRunner(
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
-            stderr.WriteLine(Texts.T("cli-run.job.unverified"));
+            stderr.WriteLine(Reports.TextUnverified(final) ?? Texts.T("cli-run.job.unverified"));
         if (final.Warning is not null)
             stderr.WriteLine(Texts.T("cli-run.warning", ("message", final.Warning)));
         foreach (var warning in Reports.DeliveryWarnings(final))

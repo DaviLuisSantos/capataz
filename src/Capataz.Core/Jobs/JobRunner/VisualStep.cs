@@ -1,7 +1,5 @@
 using System.Globalization;
 using Capataz.Core.Artifacts;
-using Capataz.Core.Config;
-using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Media;
@@ -11,18 +9,12 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>
-/// Looks at the stills of the accepted round, sending what the review blocks to a repair and looking again at what it left.
-/// A delivery that could not be looked at, or that is still blocked after the last repair, is accepted as unverified; so is the
-/// accepted commit when the stages or the test command no longer pass after a repair. Kinds without a visual rubric are left alone.
-/// </summary>
+/// <summary>Has the stills of the accepted round looked at, for the kinds with a visual rubric.</summary>
 public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegistry kinds, ContactSheet sheet, ArtifactStore artifacts,
     IStageRunner runner, IEventStore store, IOptions<CapatazOptions> options,
     Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments)
+    : ReviewStep<VisualStarted, VisualFinished>(checks, kinds, store, options)
 {
-    /// <summary>A model's taste can keep moving: past this, a person decides.</summary>
-    private const int MaxRepairs = 2;
-
     private const int MaxReferences = 3;
     private const long MaxReferenceBytes = 5 * 1024 * 1024;
 
@@ -34,94 +26,37 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     private const string ContractFile = "DESIGN.md";
     private const string SheetFile = "contact-sheet.png";
 
-    public async Task<CheckStepResult> RunAsync(JobDelivery delivery, string branch, CheckStepResult accepted, CancellationToken ct)
-    {
-        if (accepted.Commit is not { } commit || Rubric(delivery.Job) is not { } rubric)
-            return accepted;
+    protected override RepairKind Repair => RepairKind.VisualFeedback;
 
-        try
-        {
-            for (var repairs = 0; ; repairs++)
-            {
-                var blocking = await LookAsync(delivery, commit, rubric, accepted.Stages ?? [], ct).ConfigureAwait(false);
-                if (blocking.Count == 0 || (repairs > 0 && repairs >= Math.Min(MaxRepairs, options.Value.Checks.MaxRepairRounds)))
-                    return accepted;
-                accepted = await checks.RepairAsync(delivery, branch, accepted, RepairKind.VisualFeedback, blocking,
-                    "visual review findings could not be repaired", ct).ConfigureAwait(false);
-                // The same commit: the repair was undone, and the last look, which blocks it, already says it is unverified.
-                if (accepted.Commit is not { } repaired || string.Equals(repaired, commit, StringComparison.OrdinalIgnoreCase))
-                    return accepted;
-                commit = repaired;
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return new CheckStepResult(null, true, null, []);
-        }
-    }
+    protected override string FailureDetail => "visual review findings could not be repaired";
 
-    private string? Rubric(JobCreated job)
-    {
-        var name = JobKinds.Normalize(job.Kind);
-        if (name == JobKinds.Code)
-            return null;
+    protected override string ReviewName => "visual review";
 
-        KindDefinition kind;
-        try
-        {
-            kind = kinds.Resolve(name, RepoConfig.Load(job.RepoPath));
-        }
-        catch (InvalidDataException)
-        {
-            kind = kinds.Resolve(name, null);
-        }
+    protected override (string Started, string Finished) EventNames => (JobEventTypes.VisualStarted, JobEventTypes.VisualFinished);
 
-        return string.IsNullOrWhiteSpace(kind.VisualRubric) ? null : kind.VisualRubric;
-    }
+    protected override string NobodyReason => options.Value.VisualCritic.Enabled
+        ? "no available provider takes images"
+        : "the visual critic is disabled";
 
-    /// <summary>Reviews once, writing the <c>visual.*</c> events; returns the blocking findings.</summary>
-    private async Task<IReadOnlyList<string>> LookAsync(JobDelivery delivery, string commit, string rubric,
-        IReadOnlyList<CheckFinished> stages, CancellationToken ct)
-    {
-        var jobId = delivery.JobId;
-        if (critic.Choose() is not { } chosen)
-        {
-            await FinishAsync(jobId, Skipped(options.Value.VisualCritic.Enabled
-                ? "no available provider takes images"
-                : "the visual critic is disabled")).ConfigureAwait(false);
-            return [];
-        }
+    protected override string? RubricOf(KindDefinition kind) => kind.VisualRubric;
 
-        await store.AppendAsync(jobId, JobEventTypes.VisualStarted, new VisualStarted(chosen.Provider, chosen.Model, commit),
-            new EventScope(jobId, null), ct).ConfigureAwait(false);
+    protected override (string Provider, string? Model)? Choose() => critic.Choose();
 
-        VisualFinished finished;
-        try
-        {
-            finished = await ReviewAsync(delivery, commit, rubric, stages, ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-        }
-        catch (Exception) when (ct.IsCancellationRequested)
-        {
-            await FinishAsync(jobId, new VisualFinished(null, "cancelled")).ConfigureAwait(false);
-            throw new OperationCanceledException(ct);
-        }
-        catch (Exception e)
-        {
-            finished = Skipped($"the visual review failed: {e.Message}");
-        }
+    protected override VisualStarted Started(string provider, string? model, string commit) => new(provider, model, commit);
 
-        await FinishAsync(jobId, finished).ConfigureAwait(false);
-        return finished.Review?.Findings.Where(f => f.Severity == "blocking").Select(Format).ToList() ?? [];
-    }
+    protected override VisualFinished Skipped(string commit, string reason) => NotSeen(reason);
 
-    private async Task<VisualFinished> ReviewAsync(JobDelivery delivery, string commit, string rubric,
+    protected override VisualFinished Cancelled(string commit) => new(null, "cancelled");
+
+    protected override CriticReview? ReviewOf(VisualFinished finished) => finished.Review;
+
+    protected override async Task<VisualFinished> ReviewAsync(JobDelivery delivery, string commit, KindDefinition kind,
         IReadOnlyList<CheckFinished> stages, CancellationToken ct)
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         var stills = await StillsAsync(jobId, stages, ct).ConfigureAwait(false);
         if (stills.Count == 0)
-            return Skipped("no stills to review");
+            return NotSeen("no stills to review");
 
         var frames = Pick(stills, Math.Max(1, options.Value.Checks.ContactSheetFrames));
         var folder = Path.Combine(Path.GetTempPath(), "capataz-visual-" + Guid.NewGuid().ToString("N"));
@@ -132,7 +67,7 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var columns = (int)Math.Ceiling(Math.Sqrt(frames.Count));
             var built = await sheet.BuildAsync(images, output, columns, options.Value.VisualCritic.MaxImagePx, ct).ConfigureAwait(false);
             if (!built || !File.Exists(output))
-                return Skipped("the contact sheet could not be built");
+                return NotSeen("the contact sheet could not be built");
 
             var stored = await artifacts.StoreAsync(jobId, output, $"{VisualStage}/{SheetFile}", ArtifactRoles.Preview, null,
                 VisualStage, null, ct).ConfigureAwait(false);
@@ -140,12 +75,12 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             var references = (await attachments(job, ct).ConfigureAwait(false))
                 .Where(a => a.IsImage && new FileInfo(a.Path).Length <= MaxReferenceBytes).Take(MaxReferences).Select(a => a.Path).ToList();
             var verdict = await critic.ReviewAsync(
-                new VisualRequest(delivery.OriginalPrompt, contract, rubric, output, frames.Select(f => f.Sample).ToList(),
+                new VisualRequest(delivery.OriginalPrompt, contract, kind.VisualRubric!, output, frames.Select(f => f.Sample).ToList(),
                     references.Count > 0 ? references : null), ct)
                 .ConfigureAwait(false);
 
             if (verdict.Review is not { } review)
-                return Skipped(verdict.Skipped ?? "the visual critic gave no review", stored?.Id);
+                return NotSeen(verdict.Skipped ?? "the visual critic gave no review", stored?.Id);
 
             // The approval of a model alone verifies nothing: the geometry has to have been checked too.
             var measured = stages.Any(s => s.Stage == GeometryStage && s.Passed);
@@ -218,12 +153,9 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             ? string.Create(CultureInfo.InvariantCulture, $"{sample.SceneId} · {sample.Seconds:0.###}s")
             : $"#{index + 1}";
 
-    private Task FinishAsync(string jobId, VisualFinished finished) =>
-        store.AppendAsync(jobId, JobEventTypes.VisualFinished, finished, new EventScope(jobId, null), CancellationToken.None);
+    private static VisualFinished NotSeen(string reason, string? sheetId = null) => new(null, reason, true, sheetId);
 
-    private static VisualFinished Skipped(string reason, string? sheetId = null) => new(null, reason, true, sheetId);
-
-    private static string Format(CriticFinding finding)
+    protected override string Format(CriticFinding finding)
     {
         var where = finding.Scene ?? "";
         if (finding.TimeSeconds is { } time)

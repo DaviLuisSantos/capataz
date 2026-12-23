@@ -278,7 +278,11 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.VisualStarted:
                 return Event("visualStarted", ("provider", Str(p, "provider"))) + (Str(p, "model") is { Length: > 0 } vm ? $" ({vm})" : "");
             case JobEventTypes.VisualFinished:
-                return DescribeVisual(p);
+                return DescribeReview(p, "visual");
+            case JobEventTypes.TextStarted:
+                return Event("textStarted", ("provider", Str(p, "provider"))) + (Str(p, "model") is { Length: > 0 } tm ? $" ({tm})" : "");
+            case JobEventTypes.TextFinished:
+                return DescribeReview(p, "text") + (Count(p, "cut") is > 0 and var cut ? Event("textCut", ("n", cut)) : "");
             case JobEventTypes.JobCompleted:
                 return Event(Bool(p, "planOnly") ? "planReady" : "jobCompleted");
             case JobEventTypes.JobFailed:
@@ -346,13 +350,14 @@ public sealed class EventRenderer(TextWriter output)
         return line;
     }
 
-    private static string DescribeVisual(JsonElement p)
+    /// <param name="name">The start of the keys: visual or text.</param>
+    private static string DescribeReview(JsonElement p, string name)
     {
         if (Str(p, "skipped") is { Length: > 0 } skipped)
-            return Event("visualSkipped", ("reason", skipped.ReplaceLineEndings(" ")));
+            return Event(name + "Skipped", ("reason", skipped.ReplaceLineEndings(" ")));
         if (!p.TryGetProperty("review", out var review) || review.ValueKind != JsonValueKind.Object)
-            return Event("visualFinished");
-        return Event(Bool(review, "approved") ? "visualApproved" : "visualRejected",
+            return Event(name + "Finished");
+        return Event(Bool(review, "approved") ? name + "Approved" : name + "Rejected",
             ("blocking", Items(review, "findings").Count(f => Str(f, "severity") == "blocking")));
     }
 

@@ -239,10 +239,10 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
             return ("fake", null);
         }
 
-        public Task<VisualVerdict> ReviewAsync(VisualRequest request, CancellationToken ct) =>
+        public Task<CriticVerdict> ReviewAsync(VisualRequest request, CancellationToken ct) =>
             Task.FromResult(Findings.Count == 0
-                ? new VisualVerdict(null, null, null, "not asked in this test")
-                : new VisualVerdict(new CriticReview(false, "seen", Findings, "fake", 1, null, null), "fake", null, null));
+                ? new CriticVerdict(null, null, null, "not asked in this test")
+                : new CriticVerdict(new CriticReview(false, "seen", Findings, "fake", 1, null, null), "fake", null, null));
     }
 
     /// <summary>Writes the sheet ffmpeg would: its path is the last argument.</summary>

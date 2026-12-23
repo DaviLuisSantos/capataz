@@ -3,6 +3,7 @@ using Capataz.Client.I18n;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
 using Capataz.Core.Git;
+using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
 
@@ -83,6 +84,20 @@ public static class Reports
             w.WriteLine($"{j.Id,-32} {(j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{OneLine(j.Prompt)}");
     }
 
+    /// <summary>Why the text a job delivers is not verified; null for a job of another kind.</summary>
+    public static string? TextUnverified(JobState job)
+    {
+        if (job.Kind != JobKinds.General)
+            return null;
+        if (job.TextReview?.Review is not { } review)
+            return Texts.T("cli-reports.text.notReviewed", ("reason", OneLine(job.TextReview?.Skipped ?? Texts.T("cli-reports.text.noReview"))));
+        return Rejects(review)
+            ? Texts.T("cli-reports.text.rejected", ("summary", OneLine(review.Summary)))
+            : Texts.T("cli-reports.text.unchecked");
+    }
+
+    internal static bool Rejects(CriticReview review) => !review.Approved || review.Findings.Any(f => f.Severity == "blocking");
+
     private static string OneLine(string text) =>
         string.Join(" ", text.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)).Trim();
 
@@ -90,7 +105,9 @@ public static class Reports
     {
         w.WriteLine(Texts.T("cli-reports.reports.job", ("id", s.Id), ("status", StatusLabel(s))));
         if (s.Unverified)
-            w.WriteLine(Texts.T("cli-reports.reports.untested"));
+            w.WriteLine(TextUnverified(s) is { } text
+                ? Texts.T("cli-reports.reports.textUnverified", ("reason", text))
+                : Texts.T("cli-reports.reports.untested"));
         if (s.Warning is not null)
             w.WriteLine(Texts.T("cli-reports.reports.warning", ("warning", s.Warning)));
         foreach (var warning in DeliveryWarnings(s))

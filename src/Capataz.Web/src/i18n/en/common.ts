@@ -105,6 +105,7 @@ export default {
   'common.serverText.folder.standard': "'{folder}' is a standard folder of your user: choose a folder inside it.",
   'common.serverText.folder.tooManyFiles': "'{folder}' has more than {max} files (PlainFolders:MaxFiles).",
   'common.serverText.merge.nothingTested': 'nothing was tested',
+  'common.serverText.merge.textUnverified': 'the text was not verified',
   'common.serverText.merge.partialDelivery': 'the delivery is partial',
   'common.serverText.merge.stepLimit': 'a worker hit the step limit',
   'common.serverText.merge.detached': 'The repository is on a detached HEAD; check out a branch first.',

@@ -51,6 +51,7 @@ public static class ConfigSchema
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
     // The providers that can be given images; the OpenAI-compatible ones are added by name.
     private static readonly string[] VisualCriticProviderChoices = ["gemini", "openrouter", "codex", "claude"];
+    private static readonly string[] TextCriticProviderChoices = ["gemini", "openrouter", "codex", "claude", "ollama", "dsh"];
     private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     private static readonly string[] GeminiEffortChoices = ["low", "medium", "high"];
     private static readonly string[] ProfileChoices = [Profiles.Auto, Profiles.Multi, Profiles.ClaudeOnly];
@@ -559,6 +560,9 @@ public static class ConfigSchema
             return result;
         }
 
+        private string[] WithOpenAiCompatible(string[] providers) =>
+            [.. providers.Concat(DictionaryKeys(["OpenAiCompatible"], new CapatazOptions().OpenAiCompatible)).Distinct(StringComparer.OrdinalIgnoreCase)];
+
         private string[]? ChoicesFor(string path, IReadOnlyList<string> segments, Type type)
         {
             if (ProviderListPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
@@ -584,9 +588,10 @@ public static class ConfigSchema
                 return MergeWithAcpChoices(CriticProviderChoices);
             if (string.Equals(path, "VisualCritic.Provider", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "VisualCritic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
-                return [.. VisualCriticProviderChoices
-                    .Concat(DictionaryKeys(["OpenAiCompatible"], new CapatazOptions().OpenAiCompatible))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)];
+                return WithOpenAiCompatible(VisualCriticProviderChoices);
+            if (string.Equals(path, "TextCritic.Provider", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, "TextCritic.FallbackProvider", StringComparison.OrdinalIgnoreCase))
+                return WithOpenAiCompatible(TextCriticProviderChoices);
             if (string.Equals(path, "Checks.FactualAudit.Contacts", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(path, "Checks.FactualAudit.DatesAndNumbers", StringComparison.OrdinalIgnoreCase))
                 return [.. AuditSeverityChoices];

@@ -1,0 +1,132 @@
+using Capataz.Core.Artifacts;
+using Capataz.Core.Events;
+using Capataz.Core.Kinds;
+using Capataz.Core.Persistence;
+using Capataz.Core.Workspaces;
+using Microsoft.Extensions.Options;
+
+namespace Capataz.Core.Jobs;
+
+/// <summary>Has the text a job delivers read against the request, for the kinds with a text rubric.</summary>
+public sealed class TextReviewStep(ITextCritic critic, CheckStep checks, IKindRegistry kinds, IStageRunner runner, IEventStore store,
+    IWorkspaceStore workspaces, DataPaths paths, IOptions<CapatazOptions> options)
+    : ReviewStep<TextStarted, TextFinished>(checks, kinds, store, options)
+{
+    private const string ContractFile = "BRIEF.md";
+    private const int MaxSourceChars = 1_000_000;
+
+    private const int MaxNames = 40;
+
+    // A repair of what a reviewer found in the diff: its prompt says nothing of code.
+    protected override RepairKind Repair => RepairKind.CriticFeedback;
+
+    protected override string FailureDetail => "text review findings could not be repaired";
+
+    protected override string ReviewName => "text review";
+
+    protected override (string Started, string Finished) EventNames => (JobEventTypes.TextStarted, JobEventTypes.TextFinished);
+
+    protected override string NobodyReason => options.Value.TextCritic.Enabled ? TextCritic.NoProvider : "the text critic is disabled";
+
+    protected override string? RubricOf(KindDefinition kind) => kind.TextRubric;
+
+    protected override (string Provider, string? Model)? Choose() => critic.Choose();
+
+    protected override TextStarted Started(string provider, string? model, string commit) => new(provider, model, commit);
+
+    protected override TextFinished Skipped(string commit, string reason) => new(null, reason, true, commit);
+
+    protected override TextFinished Cancelled(string commit) => Skipped(commit, "cancelled");
+
+    protected override CriticReview? ReviewOf(TextFinished finished) => finished.Review;
+
+    protected override string Format(CriticFinding finding) =>
+        $"[{finding.Criterion}] {(finding.File.Length > 0 ? finding.File + ": " : "")}{finding.Message}";
+
+    protected override async Task<TextFinished> ReviewAsync(JobDelivery delivery, string commit, KindDefinition kind,
+        IReadOnlyList<CheckFinished> stages, CancellationToken ct)
+    {
+        var job = delivery.Job;
+        var changed = await runner.ChangedFilesAsync(job.RepoPath, job.BaseCommit, commit, ct).ConfigureAwait(false);
+        var files = new List<ReviewedText>();
+        var unseen = new List<string>();
+        foreach (var path in OutputFiles.Of(changed, [.. kind.Outputs.Where(o => o.Role == ArtifactRoles.Final)]))
+        {
+            if (await runner.ReadFileAsync(job.RepoPath, commit, path, ct).ConfigureAwait(false) is not { } content)
+                continue;
+            if (content.Contains('\0'))
+                unseen.Add($"{path} (delivered, not text)");
+            else
+                files.Add(new ReviewedText(path, content));
+        }
+        if (files.Count == 0)
+            return Skipped(commit, "no text to review");
+
+        var brief = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
+        var contract = string.IsNullOrWhiteSpace(brief) ? null : new ReviewedText(
+            changed.Contains(ContractFile) ? ContractFile : $"{ContractFile} (from an earlier job: it may be about something else)", brief);
+        var sent = (await store.ReadJobAsync(delivery.JobId, 0, ct).ConfigureAwait(false))
+            .Where(e => e.Type == JobEventTypes.SubtaskSteered)
+            .Select(e => e.GetPayload<SubtaskSteered>().Text)
+            .ToList();
+        var prompt = sent.Count == 0 ? delivery.OriginalPrompt
+            : $"{delivery.OriginalPrompt}\n\n## Sent later, while the work was being done\n{string.Join("\n\n", sent)}";
+        var sources = await SourcesAsync(job, unseen, ct).ConfigureAwait(false);
+
+        var verdict = await critic.ReviewAsync(new TextRequest(prompt, contract, kind.TextRubric!, files, sources, unseen), ct).ConfigureAwait(false);
+        if (verdict.Review is not { } review)
+            return Skipped(commit, verdict.Skipped ?? "the text critic gave no review");
+
+        // The approval of a model alone verifies nothing: the structure and the facts have to have been checked too.
+        var approved = review.Approved && review.Findings.All(f => f.Severity != "blocking");
+        return new TextFinished(review, null, !approved || !Checked(stages), commit, verdict.Cut);
+    }
+
+    /// <summary>The checks of the text passed; the one of the facts may also have been turned off.</summary>
+    private bool Checked(IReadOnlyList<CheckFinished> stages)
+    {
+        var facts = stages.FirstOrDefault(s => s.Stage == CheckStage.Facts.Id);
+        return stages.Any(s => s.Stage == CheckStage.Outputs.Id && s.Passed)
+            && (facts?.Passed ?? !options.Value.Checks.FactualAudit.Enabled);
+    }
+
+    /// <summary>What the workers were given besides the request; what cannot be shown is added to <paramref name="unseen"/>.</summary>
+    private async Task<IReadOnlyList<ReviewedText>> SourcesAsync(JobCreated job, List<string> unseen, CancellationToken ct)
+    {
+        var sources = new List<ReviewedText>();
+        if (options.Value.Lead.WebResearch && GeminiWebResearcher.NeedsExternalResearch(job.Prompt))
+            unseen.Add("the web research made before the plan");
+
+        if (!string.IsNullOrWhiteSpace(job.WorkspaceId)
+            && await workspaces.GetAsync(job.WorkspaceId, ct).ConfigureAwait(false) is { } workspace)
+        {
+            if (!string.IsNullOrWhiteSpace(workspace.Workspace.Instructions))
+                sources.Add(new ReviewedText("project instructions", workspace.Workspace.Instructions));
+            // One at a time: each is cut on its own.
+            var bare = workspace.Workspace with { Instructions = null };
+            foreach (var item in workspace.ContextItems)
+            {
+                if (item.Kind == WorkspaceContextKinds.File && WorkspaceFileStore.IsBinaryName(item.Value))
+                {
+                    unseen.Add($"the attachment {item.Label}");
+                    continue;
+                }
+                var built = await WorkspaceContextBuilder.BuildWithReportAsync(new WorkspaceDetail(bare, [item]), job.RepoPath,
+                    MaxSourceChars + 1000, MaxSourceChars, WorkspaceAttachments.FilesRoot(paths, job.WorkspaceId), ct).ConfigureAwait(false);
+                if (built.Text is { } text && built.Items.All(i => !i.Missing && !i.Overflow))
+                    sources.Add(new ReviewedText(item.Label, text));
+                else
+                    unseen.Add($"the attachment {item.Label}");
+            }
+        }
+
+        // Named, not sent: they may be anything the user keeps in the folder, and most have nothing to do with the request.
+        var folder = (await runner.ListFilesAsync(job.RepoPath, job.BaseCommit, ct).ConfigureAwait(false))
+            .Where(f => !f.StartsWith('.') && !f.Contains("/."))
+            .ToList();
+        if (folder.Count > 0)
+            unseen.Add($"the files of the folder: {string.Join(", ", folder.Take(MaxNames))}"
+                + (folder.Count > MaxNames ? $" and {folder.Count - MaxNames} more" : ""));
+        return sources;
+    }
+}

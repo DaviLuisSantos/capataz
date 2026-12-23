@@ -32,7 +32,8 @@ them. To install them yourself: `npx hyperframes skills update`, or `npx remotio
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
 4. **`integration` stages** on the merged commit; blocking findings go to a repair.
 5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as
-   reference. What it blocks goes to a repair, and it looks again at the result (at most two repairs).
+   reference. What it blocks goes to a repair, and it looks again at the result (at most two repairs). In `general`, the
+   **text critic** reads the files instead, against the request.
 6. **`final` stages**: the render, kept as the `final` file of the job.
 
 `testCommand` is optional in `motion`, `document` and `general`: the stages do the checking. The details of each step are in
@@ -80,7 +81,7 @@ Any other extension only has to have content.
   and the finding names it. With nothing to audit, or when the audit breaks, a finding says so and the job goes on.
 
 It cannot tell a true fact from a false one, nor see names, quotes or numbers written in words; the `grounding` criterion of the
-visual review looks at those. In `general` nobody looks at those yet. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
+visual review looks at those. In `general`, that of the text review does. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media)).
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 
@@ -100,8 +101,11 @@ Its workers write the outputs themselves, in `out/` or where `outputs` in `.capa
 - When the merge brings an ignored file that is in your folder with another content, yours is renamed to `<name>.anterior.<ext>`.
 - They are kept as `final` files of the job too, when the `outputs` stage passes.
 
-A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository. The job always ends
-with `unverified: true` and is never merged automatically: the stages check structure and facts, not whether the text is good.
+A long task has a `BRIEF.md` in the root, as its contract, and its parts in `parts/`. Both stay in the repository.
+
+The job is verified when the `outputs` and `facts` stages passed and the text critic approved the delivered commit; it reads for
+`completeness`, `grounding`, `structure`, `tone` and `no_placeholders`. Without that it ends with `unverified: true`
+([jobs.md](jobs.md#text-critic)).
 
 ## What `.capataz.json` may say
 
@@ -132,6 +136,7 @@ than one round has a version selector. `capataz artifacts <jobId> --save <folder
    - When the workers write the outputs, add the kind to `JobKinds.CommitsOutputs` and `CheckStage.Outputs` to its stages.
    - A kind that delivers text adds `CheckStage.Facts` to its stages; `FactualAudit.Audits` says which files it reads.
    - `VisualRubric`: binary criteria for the visual critic; null = no visual review.
+   - `TextRubric`: the same for the text critic, which reads the `final` outputs; null = no text review.
 3. Tools: options in `Options/KindOptions.cs`, `ConfigSchema` and the web labels.
 4. `Kinds` must not depend on `Jobs`, `Workers` or `Budget` (`ArchitectureTests`).
 

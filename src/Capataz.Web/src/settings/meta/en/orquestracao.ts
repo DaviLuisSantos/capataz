@@ -9,6 +9,7 @@ const REPRO = 'Reproduction test';
 const RACE = 'Race';
 const COSTS = 'Costs and limits';
 const VISUAL = 'Visual critic';
+const TEXT = 'Text critic';
 const KINDS = 'Tools by kind of delivery';
 
 export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
@@ -72,6 +73,14 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'VisualCritic.Model': { group: VISUAL, label: 'Visual critic model', description: "Model used for the visual review; empty uses the provider's default." },
   'VisualCritic.MaxImagePx': { group: VISUAL, label: 'Maximum image size', description: 'Longest side, in pixels, of the image sent to the model.' },
   'VisualCritic.TimeoutSeconds': { group: VISUAL, label: 'Maximum visual critic time', description: 'How long one visual review can take.' },
+
+  // Text critic
+  'TextCritic.Enabled': { group: TEXT, label: 'Review the text of the delivery', description: 'On jobs that deliver text or data, a model reads the files and checks them against the request. Without it, the delivery stays unverified.' },
+  'TextCritic.Provider': { group: TEXT, label: 'Who reads the text', description: 'Provider used by the text critic.' },
+  'TextCritic.FallbackProvider': { group: TEXT, label: 'Backup text reviewer', description: 'Alternative provider for the text critic, for when the main one cannot serve.' },
+  'TextCritic.Model': { group: TEXT, label: 'Text critic model', description: "Model used for the text review; empty uses the provider's default." },
+  'TextCritic.MaxInputChars': { group: TEXT, label: 'Maximum reading size', description: 'Characters of the request, the files and the attachments sent to the model; above it, the longest are cut.' },
+  'TextCritic.TimeoutSeconds': { group: TEXT, label: 'Maximum text critic time', description: 'How long one text review can take.' },
 
   // Tools by kind of delivery
   'Kinds.Motion.CommandPolicy': { group: KINDS, label: 'Worker commands in video jobs', description: 'Whether the worker runs only the listed commands or any command.' },

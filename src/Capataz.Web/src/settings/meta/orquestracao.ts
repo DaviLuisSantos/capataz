@@ -10,6 +10,7 @@ const REPRO = 'Teste de reprodução';
 const RACE = 'Corrida';
 const COSTS = 'Custos e limites';
 const VISUAL = 'Crítico visual';
+const TEXT = 'Crítico de texto';
 const KINDS = 'Ferramentas por tipo de entrega';
 
 const primer = { path: 'Lead.Primer' };
@@ -21,6 +22,7 @@ const advisor = { path: 'Advisor.Enabled' };
 const scout = { path: 'Scout.Enabled' };
 const wave = { path: 'WaveReview.Enabled' };
 const visual = { path: 'VisualCritic.Enabled' };
+const text = { path: 'TextCritic.Enabled' };
 
 const EFFORT_LABELS = {
   none: 'Nenhum', minimal: 'Mínimo', low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
@@ -87,6 +89,14 @@ export const META: Record<string, PartialMeta> = {
   'VisualCritic.Model': { group: VISUAL, tier: 'advanced', control: 'text', label: 'Modelo do Crítico visual', description: 'Modelo usado na revisão visual; vazio, vale o padrão do provedor.', dependsOn: visual },
   'VisualCritic.MaxImagePx': { group: VISUAL, tier: 'expert', control: 'number', label: 'Tamanho máximo da imagem', description: 'Maior lado, em pixels, da imagem enviada ao modelo.', min: 256, step: 64, unit: 'px', dependsOn: visual },
   'VisualCritic.TimeoutSeconds': { group: VISUAL, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo máximo do Crítico visual', description: 'Quanto tempo uma revisão visual pode levar.', min: 15, step: 15, dependsOn: visual },
+
+  // Crítico de texto
+  'TextCritic.Enabled': { group: TEXT, tier: 'essential', control: 'switch', label: 'Revisar o texto da entrega', description: 'Em trabalhos que entregam texto ou dados, um modelo lê os arquivos e confere se atendem ao pedido. Sem isso, a entrega fica sem verificação.' },
+  'TextCritic.Provider': { group: TEXT, tier: 'essential', control: 'select', label: 'Quem lê o texto', description: 'Provedor usado pelo Crítico de texto.', dependsOn: text },
+  'TextCritic.FallbackProvider': { group: TEXT, tier: 'essential', control: 'select', label: 'Revisor de texto reserva', description: 'Provedor alternativo do Crítico de texto, para quando o principal não atende.', dependsOn: text },
+  'TextCritic.Model': { group: TEXT, tier: 'advanced', control: 'text', label: 'Modelo do Crítico de texto', description: 'Modelo usado na revisão do texto; vazio, vale o padrão do provedor.', dependsOn: text },
+  'TextCritic.MaxInputChars': { group: TEXT, tier: 'expert', control: 'number', label: 'Tamanho máximo da leitura', description: 'Caracteres do pedido, dos arquivos e dos anexos enviados ao modelo; acima disso, os maiores são cortados.', min: 5000, step: 5000, unit: 'caracteres', dependsOn: text },
+  'TextCritic.TimeoutSeconds': { group: TEXT, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo máximo do Crítico de texto', description: 'Quanto tempo uma revisão de texto pode levar.', min: 15, step: 15, dependsOn: text },
 
   // Ferramentas por tipo de entrega
   'Kinds.Motion.CommandPolicy': { group: KINDS, tier: 'advanced', control: 'segmented', label: 'Comandos do worker em vídeo', description: 'Se o worker roda só os comandos da lista ou qualquer um.', choiceLabels: { allowlist: 'Só os da lista', open: 'Qualquer um' } },

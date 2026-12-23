@@ -74,6 +74,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<FactualAuditStep>();
         services.AddSingleton<CheckPipeline>();
         services.AddSingleton<IVisualCritic, VisualCritic>();
+        services.AddSingleton<ITextCritic, TextCritic>();
         services.AddSingleton<ISubtaskRunner, QueuedSubtaskRunner>();
         services.AddSingleton<IRepairEngine>(sp => new RepairEngine(
             workers: sp.GetRequiredService<WorkerRegistry>(),
@@ -240,6 +241,7 @@ public static partial class ServiceCollectionExtensions
                 stageRunner: sp.GetRequiredService<IStageRunner>(),
                 workspaces: sp.GetRequiredService<IWorkspaceStore>(),
                 visualCritic: sp.GetRequiredService<IVisualCritic>(),
+                textCritic: sp.GetRequiredService<ITextCritic>(),
                 kinds: sp.GetRequiredService<IKindRegistry>(),
                 sheet: sp.GetRequiredService<ContactSheet>(),
                 exporter: sp.GetRequiredService<ArtifactExporter>());

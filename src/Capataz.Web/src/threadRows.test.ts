@@ -104,6 +104,16 @@ describe('threadRows: what the cards show', () => {
     expect(row('cancelled', 'cancelled')?.detail).toBe('cancelado por você');
   });
 
+  it('text that was not verified says what the review said', () => {
+    const { job, events } = FINALS.unverified;
+    const detail = (textReview: JobState['textReview']) =>
+      threadRows({ ...job, kind: 'general', testCommand: 'npm test', textReview }, events).find((r) => r.id === 'unverified')?.detail;
+    const review = { approved: false, summary: 'Falta a tabela.', findings: [], provider: 'gemini', durationMs: 1 };
+    expect(detail(null)).toBe('O texto não foi verificado: ninguém o revisou.');
+    expect(detail({ review, unverified: true, commit: 'c1' })).toBe('O texto não foi verificado: a revisão achou problemas nele. Falta a tabela.');
+    expect(detail({ review: { ...review, approved: true, summary: '' }, unverified: true, commit: 'c1' })).toContain('a revisão o aprovou, mas');
+  });
+
   it('behind, cut context and auto merge that did not happen', () => {
     const { job, events } = FINALS.approved;
     const rows = threadRows({

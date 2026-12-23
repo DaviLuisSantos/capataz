@@ -482,7 +482,7 @@ const TYPES = [
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'memory.injected', 'memory.feedback', 'memory.consolidated',
   'job.remote_behind', 'task.warm_repair',
-  'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished',
+  'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 

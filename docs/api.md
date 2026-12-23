@@ -87,8 +87,8 @@ curl.exe -N "http://127.0.0.1:5317/tasks/$($task.id)/events"
 ### Job timing
 
 `GET /jobs/{id}/timing` returns `{ totalMs, phases: [{ phase, ms, count }] }` (`404` for an unknown job), measured
-from the job's events: `prepare`, `plan`, `worktree`, `workers`, `merge`, `verify`, `repair`, `critic`, `repro` and
-`tail`. `worktree` adds up, per task, the time from its schedule to its worktree ready (the wait for a free worker included).
+from the job's events: `prepare`, `plan`, `worktree`, `workers`, `merge`, `verify`, `repair`, `critic`, `visual`,
+`text`, `repro` and `tail`. `worktree` adds up, per task, the time from its schedule to its worktree ready (the wait for a free worker included).
 A phase that did not happen is left out; phases may overlap, so they do not add up to `totalMs`.
 The CLI shows it with `capataz stats --timing <jobId>` (`--json` for the raw report).
 
@@ -255,6 +255,8 @@ becomes `task.failed` with reason `interrupted`.
 | Event | Payload |
 |---|---|
 | `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
+| `text.started` | `provider, model?, commit`: a review of the text of a `general` job started ([jobs.md](jobs.md#text-critic)) |
+| `text.finished` | `review?, skipped?, unverified, commit, cut?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists the files read only in part. The last one is `textReview` of the job |
 
 ### Memory events
 

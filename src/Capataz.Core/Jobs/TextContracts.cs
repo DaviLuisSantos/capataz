@@ -1,0 +1,21 @@
+namespace Capataz.Core.Jobs;
+
+/// <summary>A text the critic reads, with the name a finding gives it.</summary>
+public sealed record ReviewedText(string Name, string Content);
+
+/// <param name="Prompt">The request, with its issues, the earlier conversation and what was sent to the workers while they ran.</param>
+/// <param name="Contract">The BRIEF.md of the delivery, when it has one.</param>
+/// <param name="Files">The text files being delivered.</param>
+/// <param name="Sources">What the writer was given besides the request.</param>
+/// <param name="Unseen">What the writer was given, or delivers, that the critic cannot be shown.</param>
+public sealed record TextRequest(string Prompt, ReviewedText? Contract, string Rubric, IReadOnlyList<ReviewedText> Files,
+    IReadOnlyList<ReviewedText> Sources, IReadOnlyList<string> Unseen);
+
+/// <summary>Reads what a delivery says, against the request.</summary>
+public interface ITextCritic
+{
+    /// <summary>Null when the critic is off or no provider is available.</summary>
+    (string Provider, string? Model)? Choose();
+
+    Task<CriticVerdict> ReviewAsync(TextRequest request, CancellationToken ct);
+}

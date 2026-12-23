@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Stats;
 
-internal enum UsageRole { Lead, Worker, Escalation, Advisor, Visual }
+internal enum UsageRole { Lead, Worker, Escalation, Advisor, Visual, Text }
 
 /// <summary>One paid-or-subscription call extracted from the event log.</summary>
 internal sealed record UsageRecord(
@@ -37,12 +37,14 @@ internal static class UsageCollector
         JobEventTypes.RepairFinished,
         JobEventTypes.AdvisorAnswered,
         JobEventTypes.VisualFinished,
+        JobEventTypes.TextFinished,
     ];
 
     public const string LeadName = "lead";
     public const string RouterName = "router";
     public const string AdvisorName = "advisor";
     public const string VisualCriticName = "visual-critic";
+    public const string TextCriticName = "text-critic";
     private const string ClaudeWorkerName = "claude";
 
     public static string NormalizeProvider(string? name)
@@ -134,15 +136,11 @@ internal static class UsageCollector
                     break;
                 }
                 case JobEventTypes.VisualFinished:
-                {
-                    // Skipped: nobody answered, so there is nothing to count.
-                    if (e.GetPayload<VisualFinished>().Review is not { } r)
-                        break;
-                    var claude = string.Equals(r.Provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
-                    records.Add(Make(UsageRole.Visual, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, e.OccurredAt, claude, options)
-                        with { Worker = VisualCriticName });
+                    Reviewed(e, e.GetPayload<VisualFinished>().Review, UsageRole.Visual, VisualCriticName);
                     break;
-                }
+                case JobEventTypes.TextFinished:
+                    Reviewed(e, e.GetPayload<TextFinished>().Review, UsageRole.Text, TextCriticName);
+                    break;
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
@@ -154,6 +152,15 @@ internal static class UsageCollector
             }
         }
         return records;
+
+        // Without a review nobody answered, so there is nothing to count.
+        void Reviewed(TaskEvent e, CriticReview? r, UsageRole role, string critic)
+        {
+            if (r is null)
+                return;
+            var claude = string.Equals(r.Provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
+            records.Add(Make(role, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, e.OccurredAt, claude, options) with { Worker = critic });
+        }
     }
 
     public const string CodexLeadName = "codex-lead";

@@ -49,13 +49,23 @@ public sealed record JobState
 
     /// <summary>
     /// "Completed without verification": the job finished but had no test command, so nothing was tested, or its visual
-    /// review could not verify it, or it delivers text (<see cref="JobKinds.General"/>), which no reviewer read. An approved visual review that counts (the layout was measured too) stands for the test. Distinct from an approved job; there is no automatic repair in this case.
+    /// review could not verify it. An approved visual review that counts (the layout was measured too) stands for the test. In a job
+    /// that delivers text (<see cref="JobKinds.General"/>) only the review of the text counts (<see cref="TextReview"/>), with or without
+    /// a test command. Distinct from an approved job; there is no automatic repair in this case.
     /// </summary>
     public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed
-        && (Visual?.Unverified == true || Kind == JobKinds.General || (string.IsNullOrWhiteSpace(TestCommand) && Visual?.Review?.Approved != true));
+        && (Visual?.Unverified == true || (Kind == JobKinds.General
+            ? TextReview is not { Unverified: false }
+            : string.IsNullOrWhiteSpace(TestCommand) && Visual?.Review?.Approved != true));
 
     /// <summary>The last visual review of the delivery; null when the job ran none.</summary>
     public VisualFinished? Visual { get; init; }
+
+    /// <summary>
+    /// The last review of the text of the delivery; null when the job ran none. Once the job completed, it is unverified also when
+    /// the delivered commit is not the one that was read.
+    /// </summary>
+    public TextFinished? TextReview { get; init; }
 
     /// <summary>A read-only job: it answers a question and changes nothing.</summary>
     public bool Question { get; init; }
@@ -260,6 +270,7 @@ public static class JobProjection
         var artifacts = new List<ArtifactStored>();
         var checks = new List<CheckFinished>();
         VisualFinished? visual = null;
+        TextFinished? textReview = null;
 
         // Events written before routes were recorded carry none.
         void AddRoute(string target, RouteResolution? route)
@@ -352,6 +363,12 @@ public static class JobProjection
             if (e.Type == JobEventTypes.VisualFinished)
             {
                 visual = e.GetPayload<VisualFinished>();
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.TextFinished)
+            {
+                textReview = e.GetPayload<TextFinished>();
                 continue;
             }
 
@@ -560,6 +577,7 @@ public static class JobProjection
                     terminalCompleted = jc.CompletedSubtasks;
                     if (jc.IntegrationBranch is not null) integrationBranch = jc.IntegrationBranch;
                     if (jc.IntegrationCommit is not null) integrationCommit = jc.IntegrationCommit;
+                    if (textReview is not null) textReview = textReview with { Unverified = !textReview.Verifies(jc.IntegrationCommit) };
                     answer = jc.Answer ?? answer;
                     Terminal(e);
                     break;
@@ -640,6 +658,7 @@ public static class JobProjection
             Artifacts = artifacts,
             Checks = checks,
             Visual = visual,
+            TextReview = textReview,
             McpServers = created.McpServers,
             PendingApprovals = terminal ? [] : approvals,
             GitSync = created.GitSync,

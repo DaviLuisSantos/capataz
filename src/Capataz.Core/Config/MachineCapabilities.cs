@@ -213,6 +213,7 @@ public static class DetectedLayer
         SwitchRoleProvider(["Lead", "Provider"], LeadProviders);
         SwitchRoleProvider(["Critic", "Provider"], CriticProviders);
         SwitchRoleProvider(["VisualCritic", "Provider"], VisualCriticProviders);
+        SwitchRoleProvider(["TextCritic", "Provider"], CriticProviders);
         // A router with its own list keeps it (the lists above were already trimmed); only the single provider is swapped.
         if (Find(withCode, [CapatazOptions.Section, "Router", "Providers"]) is not JsonArray { Count: > 0 })
             SwitchRoleProvider(["Router", "Provider"], RouterProviders);

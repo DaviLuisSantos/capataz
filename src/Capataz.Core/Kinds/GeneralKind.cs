@@ -18,7 +18,7 @@ internal static class GeneralKind
             new("out/**/*.json", ArtifactRoles.Final),
             new("out/**/*.html", ArtifactRoles.Final),
         ],
-        [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true);
+        [CheckStage.Outputs, CheckStage.Facts], null, ContractWhenSplit: true, TextRubric: Rubric);
 
     private const string LeadRules = """
         This is a task whose result is text or data, not code: a report, a summary, a table, a converted file. Where these rules differ from the general ones above, these win.
@@ -38,5 +38,14 @@ internal static class GeneralKind
         - A .json file is strict JSON, with no comments. A .csv file has a header and the same number of columns in every row; quote a value that holds the delimiter, a quote or a line break.
         - A relative link points to a file that exists, from the folder of the file that has the link.
         - You cannot run commands: do the work by reading and writing files. The checks run afterwards and come back to you as findings.
+        """;
+
+    private const string Rubric = """
+        Each criterion passes or fails as a whole.
+        1. completeness: the files hold everything the request asks for, in the formats and the quantities it asks for. What the text says is not available, because nobody gave it, counts as covered.
+        2. grounding: every name, contact, date, figure, quote and source comes from the request or from what the writer was given, or follows from them (a sum, a conversion). One that contradicts them, or that is specific and plainly made up, fails. One you cannot find is only a warning when part of what the writer was given is not shown to you. Common knowledge needs no source, nor does content the request asks to be invented.
+        3. structure: the order makes sense, titles say what is under them, nothing is repeated or stops halfway, and tables and data are consistent with the text and with each other. A file of data alone needs only fields and columns that make sense.
+        4. tone: the language and the register are those the request asks for or, when it does not say, fit its reader. A slip in one sentence is a warning.
+        5. no_placeholders: nothing was left to be filled in, no draft marker, and nothing addressed to whoever asked for the work instead of to its reader ("here is the report you asked for"). A blank the request wants, as in a form or a template, is not one.
         """;
 }

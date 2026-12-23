@@ -564,7 +564,7 @@ public sealed class InteractiveSession(
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
-            stderr.WriteLine(Text("unverified"));
+            stderr.WriteLine(Reports.TextUnverified(final) ?? Text("unverified"));
         if (final.Warning is not null)
             stderr.WriteLine(Text("warning", ("message", final.Warning)));
         if (final.Partial is { } left)

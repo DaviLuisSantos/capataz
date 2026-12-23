@@ -47,7 +47,7 @@ Provider choices, Antigravity profiles, worker switches and call allowances are 
 
 ## Provider detection
 
-When the provider of the lead, the critic, the visual critic or the router is not available on the machine, and the machine file does not
+When the provider of the lead, the critic, the visual critic, the text critic or the router is not available on the machine, and the machine file does not
 set that key, the role takes the first available one in this order: `claude`, `codex`, `gemini`, `openrouter`, `ollama`.
 `claude` and `codex` count as available when their executable is found, `gemini` and `openrouter` when their API key
 variable is set, and `ollama` when it answers. The lead and the visual critic cannot use `ollama`. Detection does not check the login of a CLI.
@@ -160,6 +160,20 @@ The review of what a delivery looks like, on jobs that render something: a model
 | `Capataz:VisualCritic:TimeoutSeconds` | int | Longest a visual review may take (default: `120`). |
 | `Capataz:OpenRouter:VisionModels` | string[] | OpenRouter models that accept images; empty = no images on OpenRouter. |
 | `Capataz:OpenAiCompatible:<name>:VisionModels` | string[] | Models of that provider that accept images; empty = no images on it. |
+
+## Text critic
+
+The review of what a delivery says, on `general` jobs: a model reads the files against the request
+([jobs.md](jobs.md#text-critic)). Without it these jobs end with `unverified: true`.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:TextCritic:Enabled` | bool | Turns the text review on (default: `true`). |
+| `Capataz:TextCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude`, `ollama`, `dsh` or an OpenAI-compatible provider (default: `gemini`). |
+| `Capataz:TextCritic:FallbackProvider` | string | Used when the provider cannot serve (default: `claude`). |
+| `Capataz:TextCritic:Model` | string | Model of the review; empty = the provider's default. |
+| `Capataz:TextCritic:MaxInputChars` | int | Most characters of the request, the files and the sources sent to the model; above it, the longest are cut (default: `80000`). |
+| `Capataz:TextCritic:TimeoutSeconds` | int | Longest a text review may take (default: `120`). |
 
 ## Tools by kind of delivery (`Kinds`)
 

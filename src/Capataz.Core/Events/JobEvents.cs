@@ -102,6 +102,11 @@ public static class JobEventTypes
     /// <summary>The visual review ended or was skipped: see <see cref="Events.VisualFinished"/>.</summary>
     public const string VisualFinished = "visual.finished";
 
+    /// <summary>The review of the text of a delivery started: see <see cref="Events.TextStarted"/>.</summary>
+    public const string TextStarted = "text.started";
+    /// <summary>The review of the text ended or was skipped: see <see cref="Events.TextFinished"/>.</summary>
+    public const string TextFinished = "text.finished";
+
     /// <summary>The contract of a delivery was prepared before the other subtasks: see <see cref="Events.ContractPrepared"/>.</summary>
     public const string ContractPrepared = "contract.prepared";
 
@@ -320,8 +325,12 @@ public sealed record BudgetWarning(string Kind, decimal Used, decimal Limit, dou
 /// <summary>Action is swapped or refused; Reason is "budget_exceeded".</summary>
 public sealed record BudgetBlocked(string Kind, decimal Used, decimal Limit, string Action, string? FromWorker, string? ToWorker, string Reason);
 
-/// <summary><paramref name="TimeSeconds"/> and <paramref name="Scene"/> place a finding of the visual review.</summary>
-public sealed record CriticFinding(string Severity, string File, string Message, double? TimeSeconds = null, string? Scene = null);
+/// <summary>
+/// <paramref name="TimeSeconds"/> and <paramref name="Scene"/> place a finding of the visual review, whose criterion is in
+/// <paramref name="File"/>; <paramref name="Criterion"/> is the one a finding of the text review fails.
+/// </summary>
+public sealed record CriticFinding(string Severity, string File, string Message, double? TimeSeconds = null, string? Scene = null,
+    string? Criterion = null);
 
 public sealed record CriticReview(
     bool Approved,
@@ -345,6 +354,20 @@ public sealed record VisualStarted(string Provider, string? Model, string Commit
 /// artifact id of the contact sheet that was reviewed.
 /// </summary>
 public sealed record VisualFinished(CriticReview? Review, string? Skipped = null, bool Unverified = false, string? Sheet = null);
+
+public sealed record TextStarted(string Provider, string? Model, string Commit);
+
+/// <summary>
+/// The review of the text of <paramref name="Commit"/>. A null <paramref name="Review"/> means there was no review, and
+/// <paramref name="Skipped"/> says why. <paramref name="Unverified"/>: false only when the review approved it and the structure and
+/// the facts passed their checks. <paramref name="Cut"/>: the files the critic read only in part, for their size.
+/// </summary>
+public sealed record TextFinished(CriticReview? Review, string? Skipped, bool Unverified, string Commit,
+    IReadOnlyList<string>? Cut = null)
+{
+    /// <summary>Whether the review verifies a delivery: a later repair makes a commit nobody read.</summary>
+    public bool Verifies(string? delivered) => !Unverified && string.Equals(Commit, delivered, StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed record ContractPrepared(double DurationSeconds, int Scenes, string Commit);
 

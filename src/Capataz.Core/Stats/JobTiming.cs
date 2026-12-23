@@ -36,6 +36,7 @@ public static class JobTiming
         Paired("critic", JobEventTypes.CriticStarted, JobEventTypes.CriticFinished);
         Paired("check", JobEventTypes.CheckStarted, JobEventTypes.CheckFinished);
         Paired("visual", JobEventTypes.VisualStarted, JobEventTypes.VisualFinished);
+        Paired("text", JobEventTypes.TextStarted, JobEventTypes.TextFinished);
 
         var repro = events.Where(e => e.Type == JobEventTypes.JobRepro)
             .Select(e => e.GetPayload<ReproChecked>().ElapsedMs)

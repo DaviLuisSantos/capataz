@@ -5,12 +5,12 @@ namespace Capataz.Core.Jobs;
 /// <summary>Turns the completed subtasks of a job into its integrated, verified, checked and reviewed branch.</summary>
 internal sealed class JobFinisher(
     JobEventLog eventLog, IntegrationMerger merger, IntegrationVerifier verifier, IntegrationReviewer reviewer, JobAutoMerger autoMerger,
-    CheckStep checks, VisualStep visual, FinalRender finalRender, JobEnder ender)
+    CheckStep checks, VisualStep visual, TextReviewStep text, FinalRender finalRender, JobEnder ender)
 {
     /// <summary>
     /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
     /// once), runs the stages of the job's kind (before the review, and the final ones after it), looks at what those
-    /// before the review rendered and writes the terminal event. Branches are never deleted.
+    /// before the review rendered or reads the text they checked, and writes the terminal event. Branches are never deleted.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
     /// <param name="priorVerification">
@@ -38,8 +38,9 @@ internal sealed class JobFinisher(
                     .ConfigureAwait(false) is not { } commit)
                 return;
             var checkedCommit = await checks.RunAsync(delivery, branch, commit, ct).ConfigureAwait(false);
-            // A rejected or cancelled result passes through untouched, so both steps end the job the same way.
+            // A rejected or cancelled result passes through untouched, so all of them end the job the same way.
             var seen = await visual.RunAsync(delivery, branch, checkedCommit, ct).ConfigureAwait(false);
+            seen = await text.RunAsync(delivery, branch, seen, ct).ConfigureAwait(false);
             if (seen.Commit is not { } accepted)
             {
                 if (speculative is not null)
@@ -65,7 +66,7 @@ internal sealed class JobFinisher(
             return;
         }
 
-        await autoMerger.AutoMergeAsync(jobId, job, branch, result.Completed, reviewed.Held, ct).ConfigureAwait(false);
+        await autoMerger.AutoMergeAsync(jobId, job, branch, delivered, result.Completed, reviewed.Held, ct).ConfigureAwait(false);
 
         await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted,
             new JobCompleted(false, result.Completed, result.Branches, branch, delivered)).ConfigureAwait(false);
