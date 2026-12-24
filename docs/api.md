@@ -130,6 +130,11 @@ go in the task's stream, and the subtask of `GET /jobs/{id}` has `silentSince` m
 A job that ended `completed` with blocking findings of the critic that nobody fixed has `unresolvedBlocking` above `0` in
 `GET /jobs/{id}`: continue the job to fix them before merging.
 
+`swarm`: whether the plan was split, and why; `null` when nobody had to decide. `amendments`: the changes of the plan
+while the job ran, in order. Each subtask of `GET /jobs/{id}` also carries `addedBy` (why the plan gained it while the job
+ran; `null` for one of the first plan), `addedFor` (the subtask whose end asked for it), `integrated` (its work was merged
+with the others' while the job ran) and `blocked` (why the last thing it asked for was refused).
+
 ### Job timing
 
 `GET /jobs/{id}/timing` returns `{ totalMs, phases: [{ phase, ms, count }] }` (`404` for an unknown job), measured
