@@ -1514,7 +1514,7 @@ public sealed class CliRunner(
                         task.Repo, task.Prompt, task.TestCommand, task.BuildCommand, [arm.Worker], task.BaseRef, null,
                         SkipPlan: arm.SkipPlan, EscalateOnFailure: false, Question: false, Model: arm.Model, Effort: arm.Effort,
                         Deferrable: args.Has("now") ? null : true, Paired: new PairedRun(set.Name, task.Id, arm.Name),
-                        Origin: new JobOrigin("cli", null, null)), ct)
+                        Origin: new JobOrigin("cli", null, null), Swarm: arm.Swarm), ct)
                         .ConfigureAwait(false);
                     started++;
                     stdout.WriteLine($"{task.Id} / {arm.Name}: job {job.Id}");
