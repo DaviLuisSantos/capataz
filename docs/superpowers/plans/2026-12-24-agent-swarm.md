@@ -24,6 +24,9 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 **O que já se sabe e não aparece no código**
 
 - Primeiro job real dividido (24/12/2026, 4 partes independentes, workers opencode): `split: true`, 4 ao mesmo tempo, todas prontas, 913 s de trabalho em 340 s (2,7x de 4x possível), 11 minutos do pedido ao fim. Planejado pelo agy, porque a cota diária do Gemini tinha acabado. Um explorador lento segurou o plano até os 240 s; agora, quando a maioria já respondeu, os outros têm só mais metade daquele tempo (mínimo de 30 s).
+- Segundo job real (4 partes, uma dependente, já com a Fase 4): as 4 partes integradas durante o job, a dependente só começou depois do merge da que esperava e partiu dele, sem conflito nem emenda. 593 s de trabalho em 480 s (1,2x de 2x possível): uma parte pequena levou 416 s num worker gratuito.
+- A exploração é o maior custo fixo: 242 s dos 787 s desse job. Dos três exploradores, um deu 503, outro estourou os 240 s e o terceiro terminou aos 237 s. O corte por maioria (`GraceAfter`) não ajuda quando quase nenhum responde.
+- O campo `swarm` dos braços pareados, de que a 6.3 precisa, já existe (`docs/orchestration-additions.md`).
 - Com chave gratuita, a busca do Google no lead Gemini dá 429 mesmo com cota: agora ele tenta de novo sem a busca (`0bb7ae4`). Em 8 jobs só de plano em 24/12/2026 nenhum plano do Gemini chegou (503 ou primeiro token fora do tempo): o prompt sem ferramentas continua sem confirmação.
 - O planejamento gratuito é o maior gargalo: de 58 jobs com lead gratuito até 23/12/2026, 27 acabaram sem plano (19 com plano recusado ou erro do modelo, 7 sem cota, 1 por tempo). Quando o Gemini respondeu, 17 de 25 planos foram recusados.
 - Linha de base (`swarm` em `/stats`, de outubro a 24/12/2026, num só computador): 21 jobs divididos, aceleração de 1,69x para 1,72x possível, 19 de 65 subtarefas prontas perdidas, 43 de 164 arquivos fora do escopo.
