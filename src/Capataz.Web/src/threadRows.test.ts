@@ -171,8 +171,21 @@ describe('threadRows: swaps and repairs', () => {
     ]);
     expect(rows.slice(0, 5).map((r) => r.id)).toEqual(['decision', 'plan', 'subtask:T1', 'swap:subtask:T2', 'subtask:T2']);
     expect(rows[0].detail).toBe('Pipeline · troca/failover');
-    expect(rows[3].detail).toBe('failover de executor · sonnet');
-    expect(rows[4].detail).toBe('sonnet · failover de executor · Planejado: DeepSeek · chat');
+    expect(rows[3].detail).toBe('o anterior falhou · sonnet');
+    expect(rows[4].detail).toBe('sonnet · troca de executor após falha · Planejado: DeepSeek · chat');
+  });
+
+  it('the line of a change says who ran out, who goes on and the error', () => {
+    const rows = threadRows(job, [
+      ev(1, 'plan.created'),
+      ev(2, 'worker.started', { worker: 'codex' }, 'T2'),
+      ev(3, 'task.failed', { reason: 'usage limit reached', category: 'quota' }, 'T2'),
+      ev(4, 'subtask.scheduled', { subtaskId: 'T2', worker: 'claude', continuesFrom: 'codex' }),
+      ev(5, 'worker.started', { worker: 'claude' }, 'T2'),
+    ]);
+    expect(rows.find((r) => r.id === 'swap:5')).toMatchObject({
+      title: 'Codex sem cota: Claude continua o trabalho', detail: 'usage limit reached',
+    });
   });
 
   it('repair and escalation appear at their events and feed the subtask note', () => {

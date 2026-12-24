@@ -35,7 +35,12 @@ public sealed class StuckDetectionOptions
     public bool Enabled { get; set; } = true;
     public int RepeatToolThreshold { get; set; } = 4;
     public int RepeatOutputThreshold { get; set; } = 3;
-    public int MaxIdleSeconds { get; set; } = 0;
+
+    /// <summary>
+    /// Seconds without any output, outside a running tool, after which a run is stopped and another worker goes on from
+    /// what it left; 0 = never.
+    /// </summary>
+    public int MaxIdleSeconds { get; set; } = 600;
 
     /// <summary>0 = off.</summary>
     public int PingPongWindow { get; set; } = 6;

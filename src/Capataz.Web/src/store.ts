@@ -274,6 +274,7 @@ export function markRead(rootId: string) {
 }
 
 const notifiedApprovals = new Set<string>();
+const notifiedQuestions = new Set<string>();
 
 /** Announces each new approval request (once per approvalId) of a job that is stopped waiting for the user. */
 function noteApprovals(j: JobState) {
@@ -281,23 +282,39 @@ function noteApprovals(j: JobState) {
   const fresh = (j.pendingApprovals ?? []).filter((a) => !notifiedApprovals.has(a.approvalId));
   if (!fresh.length) return;
   fresh.forEach((a) => notifiedApprovals.add(a.approvalId));
-  const rootId = threadOfJob.value.get(j.id)?.rootId ?? j.id;
+  const a = fresh[0];
+  noteWaiting(j.id, tr('shell.store.notification.approval'),
+    `${a.tool} · ${a.server}` + (fresh.length > 1 ? ` (+${fresh.length - 1})` : ''));
+}
+
+/** Announces each new question of a worker (once per question) of a job that is stopped waiting for the answer. */
+function noteQuestions(j: JobState) {
+  if (j.isTerminal) return;
+  const fresh = (j.pendingQuestions ?? []).filter((q) => !notifiedQuestions.has(`${j.id}:${q.questionId}`));
+  if (!fresh.length) return;
+  fresh.forEach((q) => notifiedQuestions.add(`${j.id}:${q.questionId}`));
+  noteWaiting(j.id, tr('common.store.notification.question'),
+    clip(fresh[0].question, 90) + (fresh.length > 1 ? ` (+${fresh.length - 1})` : ''));
+}
+
+/** Marks the thread unread and, with the window hidden, shows a system notification. */
+function noteWaiting(jobId: string, title: string, body: string) {
+  const rootId = threadOfJob.value.get(jobId)?.rootId ?? jobId;
   const hidden = typeof document !== 'undefined' && document.hidden;
   const visibleFocus = !hidden && !statsOpen.value && !boardOpen.value && !projectsOpen.value && focused.value === rootId;
   if (!visibleFocus && unread.value[rootId] !== 'bad') unread.value = { ...unread.value, [rootId]: 'warn' };
   if (hidden && notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    const a = fresh[0];
-    const body = `${a.tool} · ${a.server}` + (fresh.length > 1 ? ` (+${fresh.length - 1})` : '');
     try {
-      const n = new Notification(tr('shell.store.notification.approval'), { body });
+      const n = new Notification(title, { body });
       n.onclick = () => { window.focus(); openSession(rootId); n.close(); };
     } catch { /* ignore */ }
   }
 }
 
 function noteTransition(j: JobSummary) {
-  // The list only says that the job waits; the requests (tool and server) come with the detail.
-  if (j.waitingApproval && !j.isTerminal && !jobData.value[j.id]?.j?.waitingApproval) refreshJob(j.id);
+  // The list only says that the job waits; the requests and the questions come with the detail.
+  const known = jobData.value[j.id]?.j;
+  if (!j.isTerminal && ((j.waitingApproval && !known?.waitingApproval) || (j.waitingInput && !known?.waitingInput))) refreshJob(j.id);
   const was = prevTerminal.get(j.id);
   // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
   if (was === false && j.isTerminal && !jobData.value[j.id]?.j?.isTerminal) { refreshJob(j.id); return; }
@@ -470,6 +487,7 @@ export async function loadExtra(id: string): Promise<void> {
 // ---------------------------------------------------------------- per-job live data (state + SSE)
 const TYPES = [
   'job.created', 'job.resumed', 'plan.requested', 'plan.created', 'plan.rejected', 'plan.waiting', 'subtask.scheduled', 'subtask.skipped', 'subtask.waiting',
+  'subtask.retry.requested', 'worker.silent', 'worker.resumed',
   'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.automerge', 'job.verify.started', 'job.verify.finished',
   'critic.started', 'critic.finished',
   'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
@@ -604,6 +622,7 @@ export async function refreshJob(id: string) {
     patchJob(id, (d) => ({ ...d, j, draft: j.isTerminal ? '' : d.draft }));
     noteTransition(summaryOf(j));
     noteApprovals(j);
+    noteQuestions(j);
     if (was && !was.isTerminal && j.isTerminal) {
       refreshJobs();
       refreshHeader();
@@ -1719,6 +1738,25 @@ export async function decideApproval(jobId: string, approvalId: string, allow: b
   }
 }
 
+/** Answers one question of a running worker. */
+export async function replyQuestion(jobId: string, questionId: string, answer: string): Promise<void> {
+  try {
+    await postJson('/jobs/' + encodeURIComponent(jobId) + '/questions/' + encodeURIComponent(questionId) + '/reply', { answer });
+  } finally {
+    // Also after an error: the question may have been answered in another window, or have expired.
+    await refreshJob(jobId);
+    refreshJobs();
+  }
+}
+
+/** Stops the running attempt of a subtask and runs it again, with another worker, model or effort if given. */
+export async function retrySubtask(
+  jobId: string, subtaskId: string, opts: { worker?: string; model?: string; effort?: string; fromScratch?: boolean },
+): Promise<void> {
+  await postJson('/jobs/' + encodeURIComponent(jobId) + '/subtasks/' + encodeURIComponent(subtaskId) + '/retry', opts);
+  refreshJob(jobId).catch(() => { /* the event stream catches up */ });
+}
+
 export async function cancelJob(id: string) {
   await api('/jobs/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
   await refreshJob(id);
@@ -1841,12 +1879,14 @@ export async function start() {
   await refreshJobs();
   if (!activeProject.value && folders.value.last) activeProject.value = folders.value.last;
   await restoreLayout();
-  // Nothing is polled while the tab is hidden; coming back reads everything once.
-  setInterval(() => { if (!document.hidden) refreshHeader(); }, 15000);
+  // Nothing is polled while the tab is hidden; coming back reads everything once. The list is read again even with
+  // nothing running here: a job created elsewhere (CLI, MCP, another window) is only known by asking.
+  setInterval(() => { if (!document.hidden) { refreshHeader(); refreshJobs(); } }, 15000);
   setInterval(() => {
     if (document.hidden) return;
     refreshHealth();
-    if (jobs.value.some((j) => !j.isTerminal)) refreshJobs();
+    const h = health.value;
+    if (jobs.value.some((j) => !j.isTerminal) || (h && h !== 'down' && (h.runningJobs ?? 0) > 0)) refreshJobs();
     panes.value.forEach((k) => threadOfKey(k)?.jobs.forEach((s) => {
       const d = jobData.value[s.id]?.j;
       if (d && !d.isTerminal) refreshJob(s.id);

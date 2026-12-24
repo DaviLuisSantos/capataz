@@ -1,7 +1,7 @@
 // Who works on a request, one row per agent in the order of the flow: the lead, the subtasks, the tests and the critic.
 import { callText } from './activity';
 import { testInfo } from './derive';
-import { modelEffortLabel, routeFor, routeReasonLabel, whenAhead, workerShort } from './fmt';
+import { clip, dur, modelEffortLabel, routeFor, routeReasonLabel, whenAhead, workerShort } from './fmt';
 import { t } from './i18n';
 import { serverLine } from './serverText';
 import { layout, teamItems, type TeamItem } from './panel/teamGraph';
@@ -21,7 +21,45 @@ export interface AgentSwap {
   reason: string;
   /** The new worker goes on with the partial work of the one before. */
   continues?: boolean;
+  /** Why the one before stopped, when its attempt says so. */
+  cause?: string;
 }
+
+export interface StopCause {
+  text: string;
+  /** The error as the provider wrote it, when the text does not already say it all. */
+  detail?: string;
+}
+
+const CAUSE_BY_CATEGORY: Record<string, string> = {
+  quota: t('shell.swapCause.quota'),
+  credits: t('shell.swapCause.credits'),
+  timeout: t('shell.swapCause.timeout'),
+  loop: t('shell.swapCause.loop'),
+  auth: t('shell.swapCause.auth'),
+};
+
+/** Why the attempt of a subtask between two of its starts (indexes of `events`) stopped, or null when nothing says. */
+export function stopCause(events: JobEvent[], subtaskId: string, after: number, before: number): StopCause | null {
+  for (let i = before - 1; i > after; i--) {
+    const e = events[i];
+    if (e.subtaskId !== subtaskId || (e.type !== 'task.failed' && e.type !== 'task.cancelled')) continue;
+    const reason = String(e.payload.reason ?? '');
+    // The texts of StuckDetector.SilentPrefix and SubtaskRetryRegistry.Reason.
+    if (reason.startsWith('no worker output')) return { text: t('shell.swapCause.silent') };
+    if (reason === 'retry requested') return { text: t('shell.swapCause.requested') };
+    if (e.type === 'task.cancelled') return null;
+    return {
+      text: CAUSE_BY_CATEGORY[String(e.payload.category)] ?? t('shell.swapCause.failed'),
+      detail: reason ? clip(serverLine(reason), 160) : undefined,
+    };
+  }
+  return null;
+}
+
+/** The reason code of a change of worker, in words; "failover" says nothing to who reads it. */
+export const swapReasonLabel = (reason?: string | null): string =>
+  reason === 'worker_fallback' ? t('shell.swapCause.previousFailed') : routeReasonLabel(reason);
 
 export interface AgentRow {
   /** The subtask id, or the role for the agents that are not subtasks. */
@@ -203,12 +241,18 @@ function workerRow(
   const wait = !job.isTerminal && !repair && state !== 'done' && state !== 'failed' && state !== 'skipped'
     ? subtask?.waiting ?? null : null;
   const change = !wait && routes.length > 0 ? swapOf(routes, starts[0]?.payload.worker ?? null) : null;
-  const swap: AgentSwap | null = change && subtask?.continuesFrom ? { ...change, continues: true } : change;
+  const previous = starts[starts.length - 2];
+  const cause = change && previous && same(previous.payload.worker, change.from.provider)
+    ? stopCause(events, item.id, events.indexOf(previous), events.indexOf(last!))?.text : undefined;
+  const swap: AgentSwap | null = change && {
+    ...change, ...(subtask?.continuesFrom ? { continues: true } : {}), ...(cause ? { cause } : {}),
+  };
   const provider = wait?.worker ?? route?.worker ?? repair?.payload.worker ?? last?.payload.worker ?? (item.worker || null);
   const model = modelEffortLabel(route ? route.model : last?.payload.model, route ? route.effort : last?.payload.effort) || null;
   const startedAt = repair?.at ?? last?.at ?? null;
   const live = !wait && (state === 'running' || state === 'verifying');
   const needsYou = !job.isTerminal && !!job.pendingQuestions?.some((q) => q.subtaskId === item.id);
+  const silentSince = state === 'running' && !job.isTerminal ? subtask?.silentSince : null;
   return {
     id: item.id,
     role: 'worker',
@@ -220,6 +264,7 @@ function workerRow(
     active: !wait && state === 'running',
     needsYou,
     action: needsYou ? t('shell.agentMap.reply') : wait ? quotaText(wait.worker, wait.until)
+      : silentSince ? t('shell.agentMap.silent', { time: dur(between(silentSince, now) ?? 0) })
       : state === 'running' ? currentAction(calls[item.id]) : '',
     startedAt,
     durationMs: live ? between(startedAt, now)
@@ -381,5 +426,5 @@ export function swapText(s: AgentSwap): string {
   const model = same(s.from.provider, s.to.provider);
   const name = (w: AgentWho) => (model && w.model ? w.model : workerShort(w.provider));
   return t(s.continues ? 'shell.agentMap.swapContinues' : 'shell.agentMap.swap',
-    { from: name(s.from), to: name(s.to), reason: routeReasonLabel(s.reason) });
+    { from: name(s.from), to: name(s.to), reason: s.cause ?? swapReasonLabel(s.reason) });
 }

@@ -95,12 +95,13 @@ public sealed class JobMcp(
     private async Task<ResolvedMcpServer?> CapatazServerAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
     {
         var asking = options.Value.WorkerQuestions;
-        if (!asking.Enabled || !asking.InjectCapatazMcp || capatazMcp.Exe.Length == 0
+        // Without a catalog nothing is known of what the worker accepts.
+        if (!asking.Enabled || !asking.InjectCapatazMcp || capatazMcp.Exe.Length == 0 || catalog is null
             || string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
             return null;
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
         if (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is not { Question: false, Chat: false } job
-            || job.Origin?.Channel != JobOrigin.Mcp
+            || !WorkerQuestionBroker.CanBeAnswered(events)
             || JobKinds.Normalize(job.Kind) != JobKinds.Code
             || !McpAccess.CanUse(catalog.Get(worker).Mcp, trusted: true))
             return null;

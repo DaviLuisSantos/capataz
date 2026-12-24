@@ -7,7 +7,7 @@ import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4
 import { t, tn } from './i18n';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
-  threadOfJob,
+  sendPrompt, threadOfJob,
 } from './store';
 import { zen } from './shell';
 import { lastDelivered } from './panel/DiffTab';
@@ -19,9 +19,10 @@ import { Timeline } from './Timeline';
 import { ActivityPanel } from './job/Activity';
 import { Answer, FileRefContext } from './job/Answer';
 import { Approvals } from './job/Approvals';
-import { FinalCard } from './job/Final';
+import { FinalCard, fixPrompt } from './job/Final';
 import { InlineDiff } from './job/InlineDiff';
 import { MessageActions } from './job/MessageActions';
+import { Questions } from './job/Questions';
 import { Thread, threadVisible } from './job/Thread';
 
 /** The agent whose activity someone asked to see from outside the thread. Each request is a new object. */
@@ -54,6 +55,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
   const [merge, setMerge] = useState<{ busy?: boolean; res?: MergeResponse } | null>(null);
   const [sync, setSync] = useState<{ busy?: boolean; res?: JobBaseSyncResult } | null>(null);
   const [executing, setExecuting] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const [discardErr, setDiscardErr] = useState('');
   const replanned = !!escalatedFrom.value[sum.id];
 
@@ -97,6 +99,19 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
       fail(e);
     } finally {
       setExecuting(false);
+    }
+  };
+
+  // The same path as a message typed in the composer: a new request that continues this one. The draft stays.
+  const doFix = async (job: JobState) => {
+    setFixing(true);
+    try {
+      const key = threadOfJob.value.get(sum.id)?.rootId ?? sum.id;
+      await sendPrompt(key, fixPrompt(job), 'change', 'auto', undefined, job.review, undefined, true);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setFixing(false);
     }
   };
 
@@ -265,6 +280,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
           </div>
         )}
         <Approvals jobId={job.id} pending={job.pendingApprovals} />
+        <Questions jobId={job.id} pending={done ? undefined : job.pendingQuestions} subtasks={job.subtasks} />
         {text ? (
           <Answer text={text} live={!done} footerExtra={<>{actions(job)}{detailsButton}</>} />
         ) : (
@@ -319,9 +335,13 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
                     onResume={() => resumeJob(j.id).catch(fail)}
                     onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
                     onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}
+                    onFix={isLast ? () => doFix(j) : undefined}
+                    fixing={fixing}
                   />
                 ),
               })}
+              <Approvals jobId={j.id} pending={j.isTerminal ? undefined : j.pendingApprovals} />
+              <Questions jobId={j.id} pending={j.isTerminal ? undefined : j.pendingQuestions} subtasks={j.subtasks} />
               <MemoryLine job={j} events={events} />
               {j.isTerminal && (
                 // A failed or cancelled question shows its partial answer with a copy button already.

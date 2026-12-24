@@ -28,6 +28,8 @@
   "cli-reports.text.unchecked": "Texto não verificado: a revisão o aprovou, mas nem todas as checagens de estrutura e fatos passaram, ou os arquivos mudaram depois.",
   "cli-reports.visual.unchecked": "Não verificado: o visual não pôde ser conferido, ou a revisão não o aprovou.",
   "cli-reports.reports.voiceNotMade": "o pedido fala em narração, mas nenhuma voz foi gerada neste vídeo; se você esperava uma, peça de novo dizendo que o Capataz deve gerá-la",
+  "cli-reports.reports.unresolvedBlocking.one": "Aviso: {n} achado bloqueante do crítico ficou sem correção. Para corrigir antes do merge: capataz run --continue {id} \"corrija os achados do crítico\" (no chat, basta pedir a correção).",
+  "cli-reports.reports.unresolvedBlocking.other": "Aviso: {n} achados bloqueantes do crítico ficaram sem correção. Para corrigir antes do merge: capataz run --continue {id} \"corrija os achados do crítico\" (no chat, basta pedir a correção).",
   "cli-reports.reports.warning": "  AVISO:     {warning}",
   "cli-reports.reports.repo": "  repo:      {value}",
   "cli-reports.reports.prompt": "  pedido:    {value}",

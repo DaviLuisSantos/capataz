@@ -20,7 +20,8 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     {
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.WaveVerified,
         JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded, JobEventTypes.PlanWaiting,
-        JobEventTypes.SubtaskWaiting,
+        JobEventTypes.SubtaskWaiting, JobEventTypes.SubtaskRetryRequested,
+        EventTypes.WorkerSilent, EventTypes.WorkerResumed,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
@@ -68,6 +69,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private int _shown;
     private bool _answerShown;
     private bool _answerOpen;
+    private readonly HashSet<string> _questions = new(StringComparer.Ordinal);
 
     /// <summary>True when a status line is being rewritten (a real console).</summary>
     public bool Live => live;
@@ -197,6 +199,12 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         var sub = SubtaskPrefix(frame);
         switch (frame.Event)
         {
+            case JobEventTypes.WorkerQuestionAsked:
+                _questions.Add(Str(p, "questionId"));
+                break;
+            case JobEventTypes.WorkerQuestionAnswered:
+                _questions.Remove(Str(p, "questionId"));
+                break;
             case JobEventTypes.PlanRequested:
                 _status = Text("leadPlanning");
                 break;
@@ -321,7 +329,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     {
         // No status line while the answer is being written: it would overwrite the open line.
         if (!live || _answerOpen) return;
-        var text = $"{Spinner[_frame % Spinner.Length]} {_status} | {EventRenderer.Duration(_clock.ElapsedMilliseconds)} | {EventRenderer.Usd(_cost)}";
+        // A pending question outranks the activity of the other workers: the job waits for an answer.
+        var status = _questions.Count > 0 ? Text("waitingUser") : _status;
+        var text = $"{Spinner[_frame % Spinner.Length]} {status} | {EventRenderer.Duration(_clock.ElapsedMilliseconds)} | {EventRenderer.Usd(_cost)}";
         var pad = Math.Max(0, _shown - text.Length);
         output.Write("\r" + text + new string(' ', pad));
         output.Flush();

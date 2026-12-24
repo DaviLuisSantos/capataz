@@ -20,6 +20,17 @@ branch própria, pronta para revisar e fazer merge.
 4. **Você decide.** Volta uma resposta, ou uma branch de integração com o diff, na interface web, na CLI, no app desktop para
    Windows ou na API HTTP.
 
+Enquanto o job roda, o controle continua com você:
+
+- **Worker mudo.** Depois de 90 segundos sem saída a tela avisa; no limite (10 minutos por padrão) o trabalho parcial é
+  guardado e outro worker segue.
+- **Pergunta do worker.** O worker pode perguntar algo, em qualquer tela: cartão na interface web, `capataz reply <jobId>
+  "<resposta>"` ou `/reply` no chat.
+- **Refazer com outro.** `capataz retry <jobId> <subtaskId> [--worker] [--model] [--effort] [--from-scratch]`, `/retry` no
+  chat, ou "Refazer com…" no mapa de agentes (`POST /jobs/{id}/subtasks/{subtaskId}/retry`).
+- **Achado sem correção.** Se a entrega termina com achado bloqueante da revisão que ninguém corrigiu, o cartão final avisa
+  e oferece "Corrigir" antes do merge.
+
 ![Um pedido entregue na interface web: plano, subtarefas, junção das branches, testes e a branch pronta para merge](docs/ui/sessao-pt.png)
 
 **Windows:** baixe e rode o `setup.exe` da [página de releases](https://github.com/DaviLuisSantos/capataz/releases) (Linux: ver Instalação). Depois:

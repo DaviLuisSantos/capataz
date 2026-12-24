@@ -188,6 +188,7 @@ public static class McpJobView
             JobStatus.Completed when job.Question =>
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
             JobStatus.Completed when job.NoChanges => "The worker changed no file: there is nothing to merge.",
+            JobStatus.Completed when job.UnresolvedBlocking > 0 => BlockingNotice(job),
             JobStatus.Completed when job.Unverified => Notice(job),
             JobStatus.Completed => "Review it with capataz_diff_job, then capataz_merge_job or capataz_discard_job.",
             _ => null,
@@ -219,6 +220,11 @@ public static class McpJobView
         : job is { FailureKind: "needs_human", IntegrationCommit: not null, Discarded: false }
             ? $" To correct this work, create a job with continuesFrom: \"{job.Id}\": it starts from what is on {branch}, and its diff shows only what it adds."
         : $" A job with continuesFrom starts over without this work; to build on it, pass baseRef: \"{branch}\".";
+
+    private static string BlockingNotice(JobState job) =>
+        $"Do not merge: the review has {job.UnresolvedBlocking} blocking finding(s) that nobody fixed (review.findings of capataz_get_job). "
+            + $"Create a job with continuesFrom: \"{job.Id}\" whose prompt asks to fix them."
+            + (job.Unverified ? " " + Notice(job) : "");
 
     private static string Notice(JobState job) =>
         job.Kind == JobKinds.General ? TextNotice(job.TextReview)

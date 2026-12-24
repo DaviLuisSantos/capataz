@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
@@ -12,7 +11,8 @@ public enum WorkerQuestionStatus { Ok, TimedOut, NoCaller, Disabled, Empty, JobN
 public sealed record WorkerQuestionResult(WorkerQuestionStatus Status, string? Answer = null, string? Detail = null);
 
 /// <summary>
-/// Holds the questions that running workers ask whoever created their job, one per subtask at a time. A question is
+/// Holds the questions that running workers ask whoever created their job (from the UI, the CLI, the API or an AI
+/// client), one per subtask at a time. A question is
 /// recorded when it is asked and again when it ends: answered, out of time, or given up by the worker.
 /// </summary>
 public sealed class WorkerQuestionBroker(IEventStore store, IOptions<CapatazOptions> settings, TimeProvider time)
@@ -28,6 +28,14 @@ public sealed class WorkerQuestionBroker(IEventStore store, IOptions<CapatazOpti
 
     /// <summary>True while a question of the subtask waits for its answer.</summary>
     public bool IsWaiting(string jobId, string subtaskId) => _waiting.ContainsKey((jobId, subtaskId));
+
+    /// <summary>
+    /// Whether someone may answer the job of these events, whatever created it. Nobody waits for a deferrable job, which
+    /// runs when the machine is idle, or for a run of a paired set, which no screen follows.
+    /// </summary>
+    public static bool CanBeAnswered(IReadOnlyList<TaskEvent> events) =>
+        !events.Any(e => e.Type == JobEventTypes.JobAccepted && e.GetPayload<JobAccepted>().Request.Deferrable == true)
+        && events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is { Paired: null };
 
     /// <summary>Records the question, waits for the answer and returns it.</summary>
     public async Task<WorkerQuestionResult> AskAsync(
@@ -55,8 +63,7 @@ public sealed class WorkerQuestionBroker(IEventStore store, IOptions<CapatazOpti
                 return new WorkerQuestionResult(WorkerQuestionStatus.JobFinished, Detail: $"Job '{jobId}' has finished.");
             if (!state.Subtasks.Any(s => s.Id == subtaskId))
                 return new WorkerQuestionResult(WorkerQuestionStatus.SubtaskNotFound, Detail: $"Job '{jobId}' has no subtask '{subtaskId}'.");
-            // Only an AI client that created the job reads its questions.
-            if (state.Origin?.Channel != JobOrigin.Mcp)
+            if (!CanBeAnswered(events))
                 return new WorkerQuestionResult(WorkerQuestionStatus.NoCaller,
                     Detail: "Nobody would answer this job. Go on with the most reasonable assumption and state it in your final message.");
 

@@ -50,6 +50,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<SharedWorktreePool>();
         services.AddSingleton<TaskOrchestrator>();
         services.AddSingleton<WorkerSteeringRegistry>();
+        services.AddSingleton<SubtaskRetryRegistry>();
         services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<McpApprovalBroker>();
         services.AddSingleton<WorkerQuestionBroker>();
@@ -136,6 +137,7 @@ public static partial class ServiceCollectionExtensions
             taskList: sp.GetRequiredService<IWorkerTaskList>(),
             kinds: sp.GetRequiredService<IKindRegistry>(),
             contract: sp.GetRequiredService<ContractPreparer>(),
+            retries: sp.GetRequiredService<SubtaskRetryRegistry>(),
             time: sp.GetRequiredService<TimeProvider>(),
             logger: sp.GetRequiredService<ILogger<JobScheduler>>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.

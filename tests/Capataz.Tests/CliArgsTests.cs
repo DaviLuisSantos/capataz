@@ -323,6 +323,48 @@ public class CliArgsTests
     }
 
     [Fact]
+    public async Task Reply_answers_the_only_pending_question()
+    {
+        var parsed = CliArgs.Parse(["reply", "job-1", "use B", "--question", "q9"]);
+        Assert.Null(parsed.Error);
+        Assert.Equal("q9", parsed.Get("question"));
+
+        var server = new FakeCapatazHandler();
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", Capataz.Core.Jobs.JobStatus.Running, terminal: false) with
+            {
+                PendingQuestions = [new Capataz.Core.Events.WorkerQuestionAsked("q1", "s1", "A or B?")],
+            });
+        server.Routes["POST jobs/job-1/questions/q1/reply"] = _ => FakeCapatazHandler.Json(new { ok = true });
+        var runner = new CliRunner(new StringWriter(), new StringWriter(), server);
+
+        Assert.Equal(0, await runner.RunAsync(["reply", "job-1", "use", "B"], CancellationToken.None));
+
+        using var body = System.Text.Json.JsonDocument.Parse(server.BodyOf("POST", "jobs/job-1/questions/q1/reply")!);
+        Assert.Equal("use B", body.RootElement.GetProperty("answer").GetString());
+    }
+
+    [Fact]
+    public async Task Retry_sends_the_other_worker_and_from_scratch()
+    {
+        string[] args = ["retry", "job-1", "s1", "--worker", "codex", "--from-scratch"];
+        var parsed = CliArgs.Parse(args);
+        Assert.Null(parsed.Error);
+        Assert.Equal("codex", parsed.Get("worker"));
+        Assert.True(parsed.Has("from-scratch"));
+
+        var server = new FakeCapatazHandler();
+        server.Routes["POST jobs/job-1/subtasks/s1/retry"] = _ => FakeCapatazHandler.Json(new { ok = true });
+        var runner = new CliRunner(new StringWriter(), new StringWriter(), server);
+
+        Assert.Equal(0, await runner.RunAsync(args, CancellationToken.None));
+
+        using var body = System.Text.Json.JsonDocument.Parse(server.BodyOf("POST", "jobs/job-1/subtasks/s1/retry")!);
+        Assert.Equal("codex", body.RootElement.GetProperty("worker").GetString());
+        Assert.True(body.RootElement.GetProperty("fromScratch").GetBoolean());
+    }
+
+    [Fact]
     public void Uninstall_accepts_keep_data_and_yes_and_rejects_update_options()
     {
         var a = CliArgs.Parse(["uninstall", "--keep-data", "--yes"]);

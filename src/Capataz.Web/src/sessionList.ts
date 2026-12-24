@@ -29,7 +29,7 @@ const GROUPS: readonly { id: SessionGroupId; title: string }[] = [
 
 /** One word on why the session is where it is; empty when there is nothing to say. */
 export function sessionReason(last: JobSummary, att: AttentionKind | undefined): string {
-  if (!last.isTerminal) return last.waitingApproval ? 'aprovar' : last.deferred ? 'espera' : '';
+  if (!last.isTerminal) return last.waitingApproval ? 'aprovar' : last.waitingInput ? 'responder' : last.deferred ? 'espera' : '';
   if (last.status === 'planned') return 'plano';
   if (last.status === 'failed' && !last.escalatedTo) return /^interrupted/.test(last.reason || '') ? 'parou' : 'falhou';
   if (last.partial) return 'parcial';

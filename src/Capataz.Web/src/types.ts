@@ -168,6 +168,8 @@ export interface SubtaskState {
   warning?: string | null;
   partial?: string | null;
   waiting?: { worker: string; reason: string; until?: string | null } | null;
+  /** The running worker has written nothing since this instant; absent while it writes. */
+  silentSince?: string | null;
   continuesFrom?: string | null;
 }
 
@@ -324,6 +326,8 @@ export interface JobState extends JobSummary {
   advice?: AdvisorSuggestion | null;
   pendingApprovals?: ApprovalRequested[];
   pendingQuestions?: WorkerQuestionAsked[];
+  /** Blocking findings of the review that nobody fixed in a job that completed. */
+  unresolvedBlocking?: number;
   integrationWarning?: string | null;
   /** What the failure said beyond its reason. */
   failureDetail?: string | null;
@@ -514,6 +518,8 @@ export interface HealthInfo {
   systemTotalBytes?: number | null;
   systemAvailableBytes?: number | null;
   workers?: WorkerMemoryInfo[] | null;
+  /** Jobs the server is running now, whoever created them. */
+  runningJobs?: number;
 }
 
 export interface AutoMergeResult {

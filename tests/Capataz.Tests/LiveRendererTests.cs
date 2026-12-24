@@ -165,6 +165,24 @@ public class LiveRendererTests
         Assert.False(renderer.AnswerShown);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_pending_question_says_how_to_reply_and_that_the_job_waits_for_the_user(bool live)
+    {
+        // A durable event: its content is in "payload" (Frame builds the transient ones, with "data").
+        using var doc = JsonDocument.Parse("""{"jobId":"j1","subtaskId":"s1","type":"worker.question.asked","payload":{"questionId":"q1","subtaskId":"s1","question":"A or B?","options":["A","B"]}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live).Render(new SseFrame("1", JobEventTypes.WorkerQuestionAsked, doc.RootElement.Clone()));
+
+        var text = output.ToString();
+        Assert.Contains("s1 asked [q1]: A or B? (options: A | B)", text);
+        Assert.Contains("capataz reply j1 \"<answer>\" --question q1", text);
+        // The status line only exists on a real console.
+        Assert.Equal(live, text.Contains("waiting for you |"));
+    }
+
     [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));

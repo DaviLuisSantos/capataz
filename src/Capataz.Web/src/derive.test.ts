@@ -3,7 +3,7 @@ import { canContinue } from './derive';
 import { describe, expect, it } from 'vitest';
 import { attentionOf, describeEvent, pipeline, reasonShort, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
-import { whenAhead } from './fmt';
+import { dur, whenAhead } from './fmt';
 import { FINALS } from './test/fixtures';
 import type { AttentionKind } from './types';
 
@@ -127,6 +127,23 @@ describe('an MCP action that waits for the user', () => {
     const waiting = { ...summaryOf(FINALS.running.job), waitingApproval: true };
     expect(attentionOf(waiting, () => false, () => false)).toBe('needs_attention');
     expect(summaryOf({ ...FINALS.running.job, waitingApproval: true }).waitingApproval).toBe(true);
+  });
+});
+
+describe('a question of a worker', () => {
+  it('is the turn of the user while the job runs', () => {
+    const summary = summaryOf({ ...FINALS.running.job, waitingInput: true });
+    expect(attentionOf(summary, () => false, () => false)).toBe('needs_attention');
+  });
+});
+
+describe('describeEvent: silent worker', () => {
+  it('says for how long, and when the worker comes back', () => {
+    const line = (type: string, payload: Record<string, unknown>) =>
+      describeEvent({ id: 1, type, at: '2026-12-20T12:01:30Z', subtaskId: 'T1', payload });
+    expect(line('worker.silent', { since: '2026-12-20T12:00:00Z' }))
+      .toMatchObject({ tone: 'warn', text: `T1 executor sem saída há ${dur(90_000)}` });
+    expect(line('worker.resumed', {})?.text).toBe('T1 o executor voltou a responder');
   });
 });
 

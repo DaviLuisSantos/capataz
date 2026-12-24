@@ -35,6 +35,12 @@ describe('sessionReason', () => {
     });
   }
 
+  it('puts a job with a pending question in the turn of the user', () => {
+    const threads = [thread('running', { waitingInput: true })];
+    const [group] = groupSessions(threads, {}, attention(threads));
+    expect(group).toMatchObject({ id: 'turn', items: [{ reason: 'responder' }] });
+  });
+
   it('says when a job waits for idle quota', () => {
     expect(sessionReason({ ...summary('running'), deferred: true }, 'running')).toBe('espera');
   });

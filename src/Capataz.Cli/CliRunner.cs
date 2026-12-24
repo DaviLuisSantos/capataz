@@ -122,6 +122,8 @@ public sealed class CliRunner(
                 "artifacts" => await ArtifactsAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
+                "reply" => await ReplyAsync(parsed, client, ct).ConfigureAwait(false),
+                "retry" => await RetryAsync(parsed, client, ct).ConfigureAwait(false),
                 "resume" => await ResumeAsync(parsed, client, ct).ConfigureAwait(false),
                 "review" => await ReviewAsync(parsed, client, ct).ConfigureAwait(false),
                 "sync" => await SyncAsync(parsed, client, ct).ConfigureAwait(false),
@@ -461,17 +463,27 @@ public sealed class CliRunner(
 
     private async Task<int> FollowJobAsync(CapatazClient client, string jobId, CancellationToken ct, long afterEventId = 0)
     {
-        var finished = await FollowAsync(
-            client, $"jobs/{jobId}/events",
-            async () => (await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).IsTerminal,
-            ct, afterEventId).ConfigureAwait(false);
-        if (!finished)
+        JobState final;
+        try
         {
-            stderr.WriteLine(Texts.T("cli-run.job.lostStream", ("id", jobId)));
+            var finished = await FollowAsync(
+                client, $"jobs/{jobId}/events",
+                async () => (await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).IsTerminal,
+                ct, afterEventId).ConfigureAwait(false);
+            if (!finished)
+            {
+                stderr.WriteLine(Texts.T("cli-run.job.lostStream", ("id", jobId)));
+                return 1;
+            }
+
+            final = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            // The job exists and was being followed: a server that no longer answers stopped, and picks it up again.
+            stderr.WriteLine(Texts.T("cli-run.job.serverStopped", ("id", jobId)));
             return 1;
         }
-
-        var final = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
         stdout.WriteLine();
         stdout.WriteLine($"Job {final.Id}: {Reports.StatusLabel(final)}");
         if (final.Unverified)
@@ -489,6 +501,10 @@ public sealed class CliRunner(
                 stdout.WriteLine($"    {l}");
         }
         Reports.WriteJobFooter(stdout, final);
+        if (final.Status == JobStatus.Failed && final.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) == true)
+            stderr.WriteLine(Texts.T("cli-run.job.serverStopped", ("id", final.Id)));
+        if (final.UnresolvedBlocking > 0)
+            stderr.WriteLine(Texts.Plural("cli-reports.reports.unresolvedBlocking", final.UnresolvedBlocking, ("id", final.Id)));
         if (final.EscalatedTo is { Length: > 0 } next)
         {
             stdout.WriteLine();
@@ -1153,6 +1169,44 @@ public sealed class CliRunner(
             var other => other ?? Texts.T("cli-run.steer.other"),
         };
         return Texts.T("cli-run.steer.sent", ("subtask", Str(result, "subtaskId")), ("how", how));
+    }
+
+    /// <summary>
+    /// <c>capataz reply &lt;jobId> "&lt;answer>" [--question &lt;id>]</c>: answers a worker's question; without
+    /// <c>--question</c>, the only pending one.
+    /// </summary>
+    private async Task<int> ReplyAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2) return Usage(Texts.T("cli-run.reply.needs"));
+        var jobId = args.Positionals[0];
+        var answer = string.Join(' ', args.Positionals.Skip(1));
+        var questionId = args.Get("question");
+        if (questionId is null)
+        {
+            var pending = (await client.GetJobAsync(jobId, ct).ConfigureAwait(false)).PendingQuestions;
+            if (pending.Count == 0)
+            {
+                stderr.WriteLine(Texts.T("cli-run.reply.none", ("id", jobId)));
+                return 1;
+            }
+            if (pending.Count > 1)
+                return Usage(Texts.T("cli-run.reply.ambiguous", ("id", jobId), ("ids", string.Join(", ", pending.Select(q => q.QuestionId)))));
+            questionId = pending[0].QuestionId;
+        }
+        await client.ReplyQuestionAsync(jobId, questionId, answer, ct).ConfigureAwait(false);
+        stdout.WriteLine(Texts.T("cli-run.reply.sent", ("id", jobId), ("question", questionId)));
+        return 0;
+    }
+
+    /// <summary><c>capataz retry &lt;jobId> &lt;subtaskId></c>: runs a running subtask again, with another worker when asked.</summary>
+    private async Task<int> RetryAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 2) return Usage(Texts.T("cli-run.retry.needs"));
+        var (jobId, subtaskId) = (args.Positionals[0], args.Positionals[1]);
+        await client.RetrySubtaskAsync(jobId, subtaskId, args.Get("worker"), args.Get("model"), args.Get("effort"),
+            args.Has("from-scratch"), ct).ConfigureAwait(false);
+        stdout.WriteLine(Texts.T("cli-run.retry.sent", ("id", jobId), ("subtask", subtaskId)));
+        return 0;
     }
 
     private async Task<int> ReviewAsync(CliArgs args, CapatazClient client, CancellationToken ct)

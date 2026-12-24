@@ -59,7 +59,7 @@
   "desktop.item.running": "Running",
   "desktop.item.needsYou": "Needs you",
   "desktop.note.planReady": "Plan ready: needs you",
-  "desktop.note.approval": "Approval pending: needs you",
+  "desktop.note.approval": "Waiting for you: a question or an approval is pending",
   "desktop.note.failed": "Job failed",
   "desktop.note.partial": "Partially delivered",
   "desktop.note.warning": "Delivered with a warning",

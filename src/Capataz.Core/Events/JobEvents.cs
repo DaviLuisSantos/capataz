@@ -22,6 +22,8 @@ public static class JobEventTypes
     public const string SubtaskSkipped = "subtask.skipped";
     /// <summary>A subtask waits for the quota of its worker to come back: see <see cref="Events.SubtaskWaiting"/>.</summary>
     public const string SubtaskWaiting = "subtask.waiting";
+    /// <summary>A person asked to run a running subtask again: see <see cref="Events.SubtaskRetryRequested"/>.</summary>
+    public const string SubtaskRetryRequested = "subtask.retry.requested";
     public const string JobCompleted = "job.completed";
     public const string JobFailed = "job.failed";
     public const string JobCancelled = "job.cancelled";
@@ -276,6 +278,13 @@ public sealed record SubtaskSkipped(string SubtaskId, string Reason);
 /// and <paramref name="Until"/> when the quota comes back (null when unknown).
 /// </summary>
 public sealed record SubtaskWaiting(string SubtaskId, string Worker, string Reason, DateTimeOffset? Until);
+
+/// <summary>
+/// The running attempt of <paramref name="SubtaskId"/> is stopped and the subtask runs again. A null <paramref name="Worker"/>,
+/// <paramref name="Model"/> or <paramref name="Effort"/> leaves the choice as it was; <paramref name="FromScratch"/> drops the
+/// partial work.
+/// </summary>
+public sealed record SubtaskRetryRequested(string SubtaskId, string? Worker, string? Model, string? Effort, bool FromScratch);
 
 public sealed record JobCompleted(
     bool PlanOnly,

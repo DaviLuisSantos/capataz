@@ -31,8 +31,8 @@ namespace Capataz.Core.Jobs;
 /// With <see cref="RepairRequest.FailedCheck"/> the branch only moves forward to an attempt the check finds no worse: any other goes
 /// back to the best commit so far, and the next prompt says what it broke. One it finds strictly better is kept across families too.
 /// An attempt sets the worktree up (<c>.capataz.json</c>) before the worker runs, streams the worker's output and activity
-/// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck,
-/// and runs inside a <paramref name="slots"/> slot when one is given.
+/// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck
+/// or mute, and runs inside a <paramref name="slots"/> slot when one is given.
 /// </summary>
 public sealed class RepairEngine(
     WorkerRegistry workers,
@@ -729,16 +729,18 @@ public sealed class RepairEngine(
             var trajectory = new TrajectoryTracker(o.Trajectory, readOnly: false, _clock);
             using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var commands = await jobMcp.CommandsAsync(request.JobId, ct).ConfigureAwait(false);
-            using var idleTimer = detector is not null && o.StuckDetection.MaxIdleSeconds > 0
-                ? new Timer(_ =>
-                {
-                    if (detector.CheckIdle() is not null)
-                        try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
-                }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
-                : null;
+            var silent = false;
+            Task TellAsync(DateTimeOffset? since)
+            {
+                silent = since is not null;
+                return TellSilenceAsync(request, since, log);
+            }
             WorkerResult work;
             await using (var workerLog = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
             using (var calls = recorder?.Begin(request.JobId, taskId, request.SubtaskId, ToolCallSource.Repair, workerName))
+            await using (var watch = detector is null
+                ? null
+                : new SilenceWatch(detector, _clock, () => calls?.IsToolRunning == true, TellAsync, stuckCts))
             {
                 try
                 {
@@ -746,6 +748,7 @@ public sealed class RepairEngine(
                         worktree, prompt, timeout,
                         async line =>
                         {
+                            detector?.Touch();
                             await workerLog.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
                             if (line.Stream == OutputStream.StdOut)
@@ -798,9 +801,17 @@ public sealed class RepairEngine(
             var left = said is null || said.Message == work.FinalMessage ? null : said.Partial ?? "";
             quota = work.Quota;
             ct.ThrowIfCancellationRequested();
-            // A worker that loops is stopped; the attempt fails and the ladder goes on.
+            // No end of a task follows a repair, so the mark of the one that was stopped is taken off here.
+            if (silent)
+                await TellAsync(null).ConfigureAwait(false);
+            // A worker that loops or goes mute is stopped; the attempt fails and the ladder goes on.
             if ((detector?.TriggeredReason ?? trajectory.TriggeredReason) is { } stuckReason)
             {
+                if (StuckDetector.IsSilence(stuckReason))
+                {
+                    health?.RecordFailure(workerName, stuckReason, route.Model);
+                    return new AttemptResult(null, tokens, cost, quota, [], stuckReason);
+                }
                 health?.RecordFailure(workerName, WorkerFailures.Stuck, route.Model);
                 return new AttemptResult(null, tokens, cost, quota, [], $"{WorkerFailures.Stuck}: {stuckReason}");
             }
@@ -1161,6 +1172,22 @@ public sealed class RepairEngine(
     {
         CapatazTelemetry.Record(type, payload);
         return AppendCoreAsync(request, type, payload);
+    }
+
+    /// <param name="since">The last sign of life of a worker that went silent; null when it is not silent any more.</param>
+    private async Task TellSilenceAsync(RepairRequest request, DateTimeOffset? since, ILogger? log)
+    {
+        try
+        {
+            await (since is { } last
+                ? AppendAsync(request, EventTypes.WorkerSilent, new WorkerSilent(last))
+                : AppendAsync(request, EventTypes.WorkerResumed, new WorkerResumed())).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // Only a notice: the attempt and its idle limit go on.
+            log?.LogWarning(e, "Could not record the silence of the repair worker of {Branch}.", request.Branch);
+        }
     }
 
     private Task AppendCoreAsync<T>(RepairRequest request, string type, T payload) =>

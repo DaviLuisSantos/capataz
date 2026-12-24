@@ -44,7 +44,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'StuckDetection.Enabled': { group: STUCK, label: 'Detect stuck workers', description: 'Identifies a worker that keeps repeating the same actions or outputs without moving forward.' },
   'StuckDetection.RepeatToolThreshold': { group: STUCK, label: 'Repeats of the same tool', description: 'How many times in a row the same tool can repeat before the worker is considered stuck.' },
   'StuckDetection.RepeatOutputThreshold': { group: STUCK, label: 'Repeats of the same output', description: 'How many identical outputs in a row make the worker be considered stuck.' },
-  'StuckDetection.MaxIdleSeconds': { group: STUCK, label: 'Maximum time without output', description: 'Time without any output until the worker is considered stuck; 0 turns it off.' },
+  'StuckDetection.MaxIdleSeconds': { group: STUCK, label: 'Maximum time without output', description: 'Time without any output, outside a running tool, until the worker is stopped and another one goes on from what it left; 0 turns it off.' },
   'StuckDetection.PingPongWindow': { group: STUCK, label: 'Window to detect back and forth', description: 'How many recent actions are looked at to detect a worker alternating between the same actions; 0 turns it off.' },
 
   'Trajectory.EarlyEscalate': { group: IDLE, label: 'Interrupt runs without progress', description: 'Cancels the run that is not advancing and passes the task on; when off, the rule only records what it would do.' },

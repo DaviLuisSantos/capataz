@@ -32,6 +32,7 @@ public sealed class FailureClassifierTests
     [InlineData("connect ECONNREFUSED 127.0.0.1", FailureClass.TransientInfra)]
     [InlineData("worker timed out after 900s", FailureClass.TransientInfra)]
     [InlineData("worker error: process exited", FailureClass.TransientInfra)]
+    [InlineData("no worker output for 300s", FailureClass.TransientInfra)]
     [InlineData("gemini timed out after 300s", FailureClass.TransientInfra)]
     [InlineData("gemini failed: connection reset", FailureClass.TransientInfra)]
     [InlineData("openrouter timed out after 300s", FailureClass.TransientInfra)]

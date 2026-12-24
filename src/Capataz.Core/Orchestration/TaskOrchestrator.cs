@@ -23,7 +23,9 @@ namespace Capataz.Core.Orchestration;
 /// Runs one task end to end: worktree → worker (edits only) → commit → verify in a clean worktree → cleanup.
 /// A read-only task stops after the worker: its answer is the result, and it runs in the repository's shared worktree
 /// when that one is free. A change that fails its check may go back to the same worker, in the same worktree, before the
-/// task ends (<see cref="RepairOptions.WarmAttempts"/>). Every step is recorded as a durable event.
+/// task ends (<see cref="RepairOptions.WarmAttempts"/>). A worker that goes mute is stopped as one whose provider refused to
+/// go on: what it did is committed for the next one (<see cref="StuckDetectionOptions.MaxIdleSeconds"/>). So is one stopped
+/// because a person asked to run the subtask again (<see cref="SubtaskRetryRegistry"/>). Every step is recorded as a durable event.
 /// </summary>
 public sealed class TaskOrchestrator(
     IEventStore store,
@@ -43,7 +45,8 @@ public sealed class TaskOrchestrator(
     JobMcp jobMcp,
     McpApprovalBroker approvals,
     IWorkspaceStore workspaces,
-    WorkerQuestionBroker questions)
+    WorkerQuestionBroker questions,
+    SubtaskRetryRegistry retries)
 {
     /// <summary>
     /// Shortest time limit a run restarted by a correction gets, even when the task's limit is almost used up; with less
@@ -60,16 +63,29 @@ public sealed class TaskOrchestrator(
         using var span = CapatazTelemetry.StartTask(state);
         var worktreePath = paths.TaskWorktree(taskId);
         var originals = new LinkedOriginals();
+        var progress = new Progress();
         Terminal terminal;
         try
         {
-            terminal = await ExecuteAsync(state, worktreePath, originals, cancellationToken).ConfigureAwait(false);
+            terminal = await ExecuteAsync(state, worktreePath, originals, progress, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            terminal = shutdownToken.IsCancellationRequested
-                ? Failed("interrupted (server shutting down)")
-                : new Terminal(EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request."));
+            if (shutdownToken.IsCancellationRequested)
+            {
+                terminal = Failed("interrupted (server shutting down)");
+            }
+            else if (state is { JobId: { } job, SubtaskId: { } subtask } && retries.Peek(job, subtask) is { } retry)
+            {
+                // Not a cancel: the subtask goes on with the next attempt, from what this one leaves on the branch.
+                if (!retry.FromScratch)
+                    await KeepForRetryAsync(state, worktreePath, progress).ConfigureAwait(false);
+                terminal = Failed(SubtaskRetryRegistry.Reason);
+            }
+            else
+            {
+                terminal = new Terminal(EventTypes.TaskCancelled, new TaskCancelled("Cancelled by request."));
+            }
         }
         catch (Exception ex)
         {
@@ -125,7 +141,14 @@ public sealed class TaskOrchestrator(
 
     private sealed record Terminal(string Type, object Payload);
 
-    /// <summary>One run of the worker; <paramref name="StuckReason"/> is why the stuck or trajectory rule stopped it.</summary>
+    /// <summary>How far a run got, for the one that ends it from outside.</summary>
+    private sealed class Progress
+    {
+        /// <summary>Commit the worker started from; null while there is no work of it to keep.</summary>
+        public string? GuardBase { get; set; }
+    }
+
+    /// <summary>One run of the worker; <paramref name="StuckReason"/> is why the stuck, silence or trajectory rule stopped it.</summary>
     private sealed record WorkerRun(WorkerResult Result, string? StuckReason);
 
     /// <summary>A command that ran and rejected the commit, with the end of its output.</summary>
@@ -172,7 +195,7 @@ public sealed class TaskOrchestrator(
     }
 
     private async Task<Terminal> ExecuteAsync(
-        TaskState state, string worktreePath, LinkedOriginals originals, CancellationToken cancellationToken)
+        TaskState state, string worktreePath, LinkedOriginals originals, Progress progress, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         var branch = state.Branch;
@@ -192,8 +215,8 @@ public sealed class TaskOrchestrator(
         else
             await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
 
-        // The work of the worker that stopped is set aside while the dependencies are merged, so that the guards and the files of
-        // the task are counted from what that worker started from.
+        // With the work of a worker that stopped on the branch, the dependencies are merged aside, so that the guards and the
+        // files of the task are counted from what that worker started from.
         var inheritedHead = state.ContinuesBranch
             ? await worktrees.ResolveCommitAsync(worktreePath, "HEAD", cancellationToken).ConfigureAwait(false)
             : null;
@@ -201,16 +224,13 @@ public sealed class TaskOrchestrator(
         IReadOnlyList<string>? mergedBranches = null;
         if (state.MergeBranches.Count > 0)
         {
-            if (inheritedHead is not null)
-                await worktrees.ResetHardAsync(worktreePath, state.BaseCommit, cancellationToken).ConfigureAwait(false);
-            var merge = await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false);
+            var merge = inheritedHead is null
+                ? await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false)
+                : await MergeAsideAsync(state, cancellationToken).ConfigureAwait(false);
             if (!merge.Succeeded)
                 return Failed($"merge conflict with {merge.ConflictBranch}: {string.Join(", ", merge.ConflictFiles)}");
             headCommit = merge.HeadCommit;
             mergedBranches = state.MergeBranches;
-            // It was committed on top of the same merge.
-            if (inheritedHead is not null)
-                await worktrees.ResetHardAsync(worktreePath, inheritedHead, cancellationToken).ConfigureAwait(false);
         }
         await AppendAsync(taskId, EventTypes.WorktreeCreated,
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
@@ -275,8 +295,9 @@ public sealed class TaskOrchestrator(
 
         // A worker that may ask its caller waits for the answer: that time does not come out of its own limit.
         var workerTimeout = timeout;
-        if (!readOnly && options?.Value.WorkerQuestions is { Enabled: true } asking
-            && (await JobOfAsync(state).ConfigureAwait(false))?.Origin?.Channel == JobOrigin.Mcp)
+        // It may ask only when it got the server it asks through, which a run nobody would answer does not get.
+        if (options?.Value.WorkerQuestions is { Enabled: true } asking
+            && tools.Mcp.Servers.Any(s => s.Name == McpAccess.CapatazServer))
             workerTimeout += TimeSpan.FromSeconds(asking.TimeoutSeconds);
 
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
@@ -285,6 +306,8 @@ public sealed class TaskOrchestrator(
             ? null
             : new CommitInfo(inheritedHead, await worktrees.ChangedFilesAsync(
                 state.RepoPath, guardBase, inheritedHead, cancellationToken).ConfigureAwait(false));
+        if (!readOnly)
+            progress.GuardBase = guardBase;
         var corrections = new List<string>();
         // Time the worker used, over every round; the checks have their own limit.
         var workerClock = new System.Diagnostics.Stopwatch();
@@ -348,6 +371,31 @@ public sealed class TaskOrchestrator(
         return delivery.Terminal;
     }
 
+    /// <summary>
+    /// The merge the inherited work was committed on, made again in a worktree of its own: the branch of the task never leaves
+    /// that work, so a crash in the middle does not lose it.
+    /// </summary>
+    private async Task<MergeResult> MergeAsideAsync(TaskState state, CancellationToken cancellationToken)
+    {
+        var aside = paths.VerifyWorktree(state.Id);
+        try
+        {
+            await worktrees.CreateDetachedWorktreeAsync(state.RepoPath, aside, state.BaseCommit, cancellationToken).ConfigureAwait(false);
+            return await worktrees.MergeAsync(aside, state.MergeBranches, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await worktrees.RemoveWorktreeAsync(state.RepoPath, aside, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not remove worktree {Path}", aside);
+            }
+        }
+    }
+
     private async Task ReportSkippedAsync(string? jobId, string worker, JobTools tools)
     {
         foreach (var (servers, reason) in new[]
@@ -389,16 +437,10 @@ public sealed class TaskOrchestrator(
         var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
         var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time);
         using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using var idleTimer = detector is not null && stuckOptions.MaxIdleSeconds > 0
-            ? new Timer(_ =>
-            {
-                // Waiting for the answer to a question is silence, not a stuck run.
-                if (state.JobId is { } job && state.SubtaskId is { } subtask && questions.IsWaiting(job, subtask))
-                    detector.Touch();
-                else if (detector.CheckIdle() is not null)
-                    try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
-            }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1))
-            : null;
+        ToolCallRun? current = null;
+        // Waiting for a tool or for the answer to a question is silence, not a stuck run.
+        bool IsBusy() => Volatile.Read(ref current)?.IsToolRunning == true
+            || (state.JobId is { } job && state.SubtaskId is { } subtask && questions.IsWaiting(job, subtask));
         // A correction (/corrigir) goes to the worker's running session when the worker accepts it; otherwise the run is
         // cancelled and starts again in the same worktree, keeping its changes, with the corrections added to the prompt.
         var steering = steeringRegistry?.Open(taskId);
@@ -406,6 +448,9 @@ public sealed class TaskOrchestrator(
             settings = (settings ?? new WorkerSettings()) with { Steering = steering };
         var runClock = System.Diagnostics.Stopwatch.StartNew();
         WorkerResult? earlier = null;
+        var watch = detector is null
+            ? null
+            : new SilenceWatch(detector, time, IsBusy, since => TellSilenceAsync(taskId, since), stuckCts);
         try
         {
             await using var log = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId));
@@ -416,6 +461,8 @@ public sealed class TaskOrchestrator(
                 var prompt = steering is null ? basePrompt : WorkerSteering.WithCorrections(basePrompt, steering.BeginRun(runCts));
                 // One recorded run per execution of the worker, restarts included; Dispose closes what stayed running.
                 using var calls = recorder?.Begin(state.JobId, taskId, state.SubtaskId, ToolCallSource.Worker, worker.Name);
+                Volatile.Write(ref current, calls);
+                detector?.Touch();
                 try
                 {
                     result = await worker.RunAsync(
@@ -424,6 +471,7 @@ public sealed class TaskOrchestrator(
                         limit,
                         async line =>
                         {
+                            detector?.Touch();
                             await log.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(state, EventTypes.WorkerOutput, line);
                             // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
@@ -481,6 +529,9 @@ public sealed class TaskOrchestrator(
         }
         finally
         {
+            // Before the result is read and recorded: nothing about the silence of a run comes after its end.
+            if (watch is not null)
+                await watch.DisposeAsync().ConfigureAwait(false);
             if (steering is not null)
             {
                 steeringRegistry!.Close(taskId, steering);
@@ -493,7 +544,7 @@ public sealed class TaskOrchestrator(
         var stuckReason = !cancellationToken.IsCancellationRequested ? detector?.TriggeredReason ?? trajectory.TriggeredReason : null;
         var trajectorySummary = trajectory.Summary();
         if (stuckReason is not null)
-            health?.RecordFailure(worker.Name, WorkerFailures.Stuck, state.Model);
+            health?.RecordFailure(worker.Name, StuckDetector.IsSilence(stuckReason) ? stuckReason : WorkerFailures.Stuck, state.Model);
         else if (result.TimedOut)
             health?.RecordFailure(worker.Name, "worker timed out", state.Model);
         else if (result.FailureReason is not null)
@@ -527,6 +578,22 @@ public sealed class TaskOrchestrator(
         return new WorkerRun(result, stuckReason);
     }
 
+    /// <param name="since">The last sign of life of a worker that went silent; null when it is back.</param>
+    private async Task TellSilenceAsync(string taskId, DateTimeOffset? since)
+    {
+        try
+        {
+            await (since is { } last
+                ? AppendAsync(taskId, EventTypes.WorkerSilent, new WorkerSilent(last))
+                : AppendAsync(taskId, EventTypes.WorkerResumed, new WorkerResumed())).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Only a notice: the run and its idle limit go on.
+            logger.LogWarning(ex, "Task {TaskId}: could not record the silence of the worker", taskId);
+        }
+    }
+
     /// <summary>
     /// Turns a finished run into what the task delivers: commit, contract guard, dependency sync, test guard and check.
     /// </summary>
@@ -540,6 +607,28 @@ public sealed class TaskOrchestrator(
     {
         var taskId = state.Id;
         var result = round.Result;
+
+        // The provider or the CLI stopped it halfway: what it did is kept for the worker that takes over.
+        async Task<Delivery> StoppedHalfwayAsync(string reason)
+        {
+            CommitInfo? left = null;
+            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && JobScheduler.IsProviderFailure(reason))
+            {
+                try
+                {
+                    left = await CommitPartialAsync(state, worktreePath, guardBase, inherited, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A hook of the repository may refuse unfinished work: the failure is still the provider's.
+                    logger.LogWarning(ex, "Task {TaskId}: could not commit the partial work of {Worker}", taskId, state.Worker);
+                }
+            }
+            return new Delivery(Failed(reason), left);
+        }
+
+        if (StuckDetector.IsSilence(round.StuckReason))
+            return await StoppedHalfwayAsync(round.StuckReason).ConfigureAwait(false);
         if (round.StuckReason is not null)
             return new Delivery(Failed($"{WorkerFailures.Stuck}: {round.StuckReason}"));
         if (result.TimedOut)
@@ -560,23 +649,7 @@ public sealed class TaskOrchestrator(
         if (result.FailureReason is not null && WorkerFailures.IsPermissionDenial(result.FailureReason))
             return new Delivery(Failed($"{WorkerFailures.Denied}: {result.FailureReason}"));
         if ((result.FailureReason ?? ProviderRefusal(state, result)) is { } failureReason)
-        {
-            // The provider stopped it halfway: what it did is kept for the worker that takes over.
-            CommitInfo? left = null;
-            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && JobScheduler.IsProviderFailure(failureReason))
-            {
-                try
-                {
-                    left = await CommitPartialAsync(state, worktreePath, guardBase, inherited, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // A hook of the repository may refuse unfinished work: the failure is still the provider's.
-                    logger.LogWarning(ex, "Task {TaskId}: could not commit the partial work of {Worker}", taskId, state.Worker);
-                }
-            }
-            return new Delivery(Failed(failureReason), left);
-        }
+            return await StoppedHalfwayAsync(failureReason).ConfigureAwait(false);
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
             return new Delivery(ReadOnlyOutcome(result));
@@ -739,13 +812,16 @@ public sealed class TaskOrchestrator(
     /// Commits and records what an interrupted run left, on top of <paramref name="inherited"/>. Null when it left nothing.
     /// </summary>
     private async Task<CommitInfo?> CommitPartialAsync(
-        TaskState state, string worktreePath, string guardBase, CommitInfo? inherited, CancellationToken cancellationToken)
+        TaskState state, string worktreePath, string guardBase, CommitInfo? inherited, CancellationToken cancellationToken,
+        bool keepInherited = false)
     {
         WorkspaceAttachments.CopyRequested(worktreePath);
         var partial = await worktrees.CommitAllAsync(
             worktreePath, CommitMessage(state.Id, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
         if (partial is not null && inherited is not null)
             partial = partial with { Files = Union(inherited.Files, partial.Files)! };
+        if (partial is null && keepInherited)
+            partial = inherited;
         // Later work continues from it, so what it did to the contract is undone, deletions included.
         if (partial is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
         {
@@ -761,6 +837,30 @@ public sealed class TaskOrchestrator(
         if (partial is not null)
             await AppendAsync(state.Id, EventTypes.ChangesCommitted, new ChangesCommitted(partial.Commit, partial.Files)).ConfigureAwait(false);
         return partial;
+    }
+
+    /// <summary>
+    /// Commits what the worker did until a person asked to run the subtask again, with what is already on the branch: the
+    /// request may have come after a commit, during the check or a warm round.
+    /// </summary>
+    private async Task KeepForRetryAsync(TaskState state, string worktreePath, Progress progress)
+    {
+        if (progress.GuardBase is not { } guardBase)
+            return;
+        try
+        {
+            var head = await worktrees.ResolveCommitAsync(worktreePath, "HEAD", CancellationToken.None).ConfigureAwait(false);
+            var committed = head is null || head == guardBase
+                ? null
+                : new CommitInfo(head, await worktrees.ChangedFilesAsync(
+                    state.RepoPath, guardBase, head, CancellationToken.None).ConfigureAwait(false));
+            await CommitPartialAsync(state, worktreePath, guardBase, committed, CancellationToken.None, keepInherited: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // A hook of the repository may refuse unfinished work: the next attempt goes on without it.
+            logger.LogWarning(ex, "Task {TaskId}: could not commit the partial work of {Worker}", state.Id, state.Worker);
+        }
     }
 
     private Task<ContractGuardReport> InspectContractAsync(TaskState state, string guardBase, string commit, CancellationToken cancellationToken) =>

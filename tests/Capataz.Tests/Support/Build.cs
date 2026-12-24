@@ -160,7 +160,8 @@ internal static class Build
         IWorkerTaskList? taskList = null,
         IKindRegistry? kinds = null,
         ContractPreparer? contract = null,
-        TimeProvider? time = null) =>
+        TimeProvider? time = null,
+        SubtaskRetryRegistry? retries = null) =>
         new(
             runner: runner,
             store: store,
@@ -183,6 +184,7 @@ internal static class Build
             taskList: taskList ?? new JobTaskList(paths!, store),
             kinds: kinds ?? new KindRegistry(),
             contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!),
+            retries: retries ?? new SubtaskRetryRegistry(),
             time: time ?? TimeProvider.System,
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
 
@@ -766,7 +768,8 @@ internal static class Build
         ToolCallRecorder? recorder = null,
         JobMcp? jobMcp = null,
         IWorkspaceStore? workspaces = null,
-        WorkerQuestionBroker? questions = null) =>
+        WorkerQuestionBroker? questions = null,
+        SubtaskRetryRegistry? retries = null) =>
         new(
             store: store,
             hub: hub,
@@ -785,7 +788,8 @@ internal static class Build
             jobMcp: jobMcp ?? JobMcp(store, options),
             approvals: new McpApprovalBroker(store, time),
             workspaces: workspaces!,
-            questions: questions ?? new WorkerQuestionBroker(store, options ?? Options.Create(new CapatazOptions()), time));
+            questions: questions ?? new WorkerQuestionBroker(store, options ?? Options.Create(new CapatazOptions()), time),
+            retries: retries ?? new SubtaskRetryRegistry());
 
     /// <summary>The tools of a job: without a workspace store and a catalog, enough for jobs whose kind lists no server.</summary>
     public static JobMcp JobMcp(

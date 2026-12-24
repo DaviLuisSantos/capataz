@@ -50,7 +50,7 @@ public class JobMcpTests
     [InlineData(true, JobOrigin.Mcp)]
     [InlineData(false, JobOrigin.Mcp)]
     [InlineData(true, "cli")]
-    public async Task A_code_subtask_gets_the_capataz_server_only_when_turned_on_and_the_caller_is_an_ai_client(bool inject, string channel)
+    public async Task A_code_subtask_gets_the_capataz_server_when_turned_on_whoever_created_the_job(bool inject, string channel)
     {
         var options = new CapatazOptions();
         options.WorkerQuestions.InjectCapatazMcp = inject;
@@ -60,7 +60,7 @@ public class JobMcpTests
             .ToolsAsync("job", "w", "s1", CancellationToken.None);
 
         Assert.Null(tools.Commands);
-        if (!inject || channel != JobOrigin.Mcp)
+        if (!inject)
         {
             Assert.Empty(tools.Mcp.Servers);
             return;

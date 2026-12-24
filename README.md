@@ -20,6 +20,17 @@ use, and gives you back a change on a branch of its own, ready to review and mer
 4. **You decide.** You get an answer, or an integration branch and its diff, in the Web UI, the CLI, the Windows desktop app
    or the HTTP API.
 
+While a job runs, you stay in charge:
+
+- **Silent worker.** After 90 seconds without output the screen says so; at the limit (10 minutes by default) the partial
+  work is kept and another worker goes on.
+- **Worker questions.** A worker may ask you something, on any screen: a card in the Web UI, `capataz reply <jobId>
+  "<answer>"` or `/reply` in the chat.
+- **Redo with another.** `capataz retry <jobId> <subtaskId> [--worker] [--model] [--effort] [--from-scratch]`, `/retry` in
+  the chat, or "Redo with…" on the agent map (`POST /jobs/{id}/subtasks/{subtaskId}/retry`).
+- **Unfixed findings.** If a delivery ends with blocking review findings nobody fixed, the final card warns and offers
+  "Fix" before merging.
+
 ![A delivered request in the Web UI: plan, subtasks, merge of the branches, tests and the branch ready to merge](docs/ui/sessao-en.png)
 
 **Windows:** download and run the `setup.exe` from the [releases page](https://github.com/DaviLuisSantos/capataz/releases) (Linux: see Install). Then:

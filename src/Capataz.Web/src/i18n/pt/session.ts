@@ -412,6 +412,8 @@ export default {
   'session.thread.theAnswer': 'a resposta',
   'session.thread.modelSwap': 'Troca de modelo em {what}',
   'session.thread.handOver': '{from} passou {what} para {to}',
+  'session.thread.swapContinues': '{from} {cause}: {to} continua o trabalho',
+  'session.thread.swapTakes': '{from} {cause}: {to} assume {what}',
   'session.thread.repaired': 'reparado',
   'session.thread.notFixed': 'não resolveu',
   'session.thread.repairStopped': 'interrompido',

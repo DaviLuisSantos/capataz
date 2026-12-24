@@ -73,6 +73,13 @@
 .agents-note { margin: 0; padding: 0 8px; color: var(--i2); font-size: calc(var(--k, 1) * 11.5px); overflow-wrap: anywhere; }
 .agents-note.is-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-note b { color: var(--ink); font-weight: 600; }
+.agents-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.agents-retry > .btn { margin-left: auto; }
+.agents-retry.is-open { padding-top: 6px; padding-bottom: 2px; border-top: 1px solid var(--ln); }
+.agents-scratch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.agents-scratch input { width: 14px; height: 14px; margin: 0; accent-color: var(--run); flex: none; }
+.agents-retry-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+.agents-retry > .warn-band { flex-basis: 100%; }
 
 /* ---------- narrow pane ---------- */
 @container pane (max-width: 520px) {
@@ -81,4 +88,5 @@
 }
 @media (pointer: coarse), (max-width: 640px) {
   .agent, .agents-toggle { min-width: 44px; min-height: 44px; justify-content: center; }
+  .agents-retry select, .agents-scratch { min-height: 44px; }
 }

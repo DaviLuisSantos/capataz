@@ -134,6 +134,30 @@ public class FailoverContinuationTests
         Assert.Contains("rest.txt", files);
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_worker_that_went_mute_hands_the_partial_work_over()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var mute = new FakeWorkerOptions
+        {
+            Name = "mute", FileName = "half.txt", Content = "half\n", ExitCode = 1, FailureReason = StuckDetector.SilentReason(600),
+        };
+        var next = new TakeOverWorker("rest.txt");
+        await using var h = await CoreHarness.CreateAsync(2, [next], mute);
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["mute", "takeover"] });
+        var plan = new Plan([new Subtask("A", "Title A", "Do A", ["half.txt", "rest.txt"], [], "done", "mute")]);
+
+        var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal("half", next.Found);
+        Assert.Empty(h.Repair.Calls);
+        var files = await FilesAsync(repo, Assert.Single(result.Branches));
+        Assert.Contains("half.txt", files);
+        Assert.Contains("rest.txt", files);
+    }
+
     /// <summary>The dependency is merged under the partial work: its files are not counted as the subtask's.</summary>
     [Fact]
     [Trait("Category", "Slow")]

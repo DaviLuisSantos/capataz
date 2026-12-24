@@ -1,5 +1,6 @@
 // The rows of a request in the thread: what happened, in the order it happened. Pure: state and durable events in,
 // rows out. What a row does not carry (file lists, findings, plan text, test output, live activity) stays in its detail.
+import { stopCause, swapReasonLabel, type StopCause } from './agents';
 import { integrationInfo, lastOf, mergeText, testInfo, textCutSaid, textReviewSaid, unverifiedReason } from './derive';
 import { t, tn } from './i18n';
 import { SUB_STATE_LABEL } from './labels';
@@ -171,13 +172,18 @@ function raceRows(j: JobState, events: JobEvent[], fallbackPos: number): Placed[
   return out;
 }
 
-function swapRow(id: string, target: string, from: string, to: string, detail?: string, subtaskId?: string): ThreadRow {
+function swapRow(
+  id: string, target: string, from: string, to: string, detail?: string, subtaskId?: string, cause?: StopCause | null, continues?: boolean,
+): ThreadRow {
   const what = subtaskId ?? (target === 'answer' ? t('session.thread.theAnswer') : target);
   return {
     id, kind: 'swap', tone: 'warn', open: false, subtaskId, worker: to, detail,
     title: from.toLowerCase() === to.toLowerCase()
       ? t('session.thread.modelSwap', { what })
-      : t('session.thread.handOver', { from: workerShort(from), what, to: workerShort(to) }),
+      : cause
+        ? t(continues ? 'session.thread.swapContinues' : 'session.thread.swapTakes',
+          { from: workerShort(from), cause: cause.text, to: workerShort(to), what })
+        : t('session.thread.handOver', { from: workerShort(from), what, to: workerShort(to) }),
   };
 }
 
@@ -186,6 +192,7 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
   const out: Placed[] = [];
   const explained = new Set<string>();
   const current = new Map<string, string>();
+  const startedAt = new Map<string, number>();
   events.forEach((e, i) => {
     if (e.type === 'repair.started') {
       const id = targetId(e);
@@ -217,10 +224,17 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
     } else if (e.type === 'worker.started' && e.subtaskId && e.payload.worker && !racers.has(e.subtaskId)) {
       const id = e.subtaskId, to = String(e.payload.worker), from = current.get(id);
       current.set(id, to);
+      const previous = startedAt.get(id) ?? -1;
+      startedAt.set(id, i);
       // A repair or an escalation already says why another worker came in.
       if (from && from.toLowerCase() !== to.toLowerCase() && !explained.has(id)) {
         const route = routeFor(j.routes, `subtask:${id}`);
-        out.push({ pos: i, row: swapRow(`swap:${e.id}`, `subtask:${id}`, from, to, routeReasonLabel(route?.reason) || undefined, id) });
+        const cause = stopCause(events, id, previous, i)
+          ?? (route?.reason === 'quota_swap' ? { text: t('shell.swapCause.quota') } : null);
+        const continues = events.slice(previous + 1, i)
+          .some((x) => x.type === 'subtask.scheduled' && x.payload.subtaskId === id && !!x.payload.continuesFrom);
+        const detail = cause ? cause.detail : swapReasonLabel(route?.reason) || undefined;
+        out.push({ pos: i, row: swapRow(`swap:${e.id}`, `subtask:${id}`, from, to, detail, id, cause, continues) });
         explained.add(id);
       }
     }
@@ -236,8 +250,11 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
     const at = subPos.get(id);
     out.push({
       pos: at == null ? -0.5 : at - 0.0005,
-      row: swapRow(`swap:${target}`, target, r.plannedWorker || r.worker, r.worker,
-        join(routeReasonLabel(r.reason), modelEffortLabel(r.model, r.effort)), at == null ? undefined : id),
+      row: r.reason === 'quota_swap'
+        ? swapRow(`swap:${target}`, target, r.plannedWorker || r.worker, r.worker,
+          modelEffortLabel(r.model, r.effort) || undefined, at == null ? undefined : id, { text: t('shell.swapCause.quota') })
+        : swapRow(`swap:${target}`, target, r.plannedWorker || r.worker, r.worker,
+          join(swapReasonLabel(r.reason), modelEffortLabel(r.model, r.effort)), at == null ? undefined : id),
     });
   }
   return out;

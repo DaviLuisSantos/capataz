@@ -32,6 +32,8 @@ public sealed record SubtaskState
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
     public SubtaskWait? Waiting { get; init; }
+    /// <summary>Since when the running worker has given no output; null while it does.</summary>
+    public DateTimeOffset? SilentSince { get; init; }
     /// <summary>The worker whose partial work this run continues.</summary>
     public string? ContinuesFrom { get; init; }
 }
@@ -204,6 +206,8 @@ public sealed record JobState
     /// <summary>The request turned the critic off for this job.</summary>
     public bool ReviewOff { get; init; }
     public CriticReview? ReviewResult { get; init; }
+    /// <summary>Blocking findings of the critic that nobody repaired in a job that ended as completed; else 0.</summary>
+    public int UnresolvedBlocking { get; init; }
     /// <summary>The result of the race between workers, when the job ran one.</summary>
     public RaceFinished? Race { get; init; }
     /// <summary>How many contestants the race had.</summary>
@@ -289,6 +293,9 @@ public static class JobProjection
         // Where the workers ran, when it was not the repository itself.
         var worktrees = new List<string>();
         CriticReview? reviewResult = null;
+        var unresolvedBlocking = 0;
+        // The last repair of the integration was of what the critic blocked.
+        var repairingCritic = false;
         var routes = new List<JobRoute>();
         // A direct answer has no plan, so its run is not one of the subtasks.
         var directTokens = ZeroTokens;
@@ -341,6 +348,8 @@ public static class JobProjection
             {
                 var started = e.GetPayload<RepairStarted>();
                 AddRoute($"repair:{started.Target}", started.Route);
+                if (started.Target == "integration")
+                    repairingCritic = started.Trigger == "critic_feedback";
             }
 
             if (e.Type == JobEventTypes.RepairFinished)
@@ -355,6 +364,9 @@ public static class JobProjection
                 }
                 else if (rf.Succeeded)
                 {
+                    // A review made after the repair counts its own findings again.
+                    if (repairingCritic)
+                        unresolvedBlocking = 0;
                     leftBefore.Push((subtasks.ToDictionary(s => s.Id, s => s.Partial), directPartial));
                     if (rf.Partial is { } left)
                     {
@@ -518,10 +530,11 @@ public static class JobProjection
                 failureDetail = null;
                 integrationBranch = null;
                 integrationCommit = null;
+                unresolvedBlocking = 0;
                 status = createdEvent is null ? JobStatus.Preparing : plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null, Waiting = null, ContinuesFrom = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null, Waiting = null, ContinuesFrom = null, SilentSince = null }).ToList();
                 continue;
             }
 
@@ -629,6 +642,7 @@ public static class JobProjection
                 var cf = e.GetPayload<CriticFinished>();
                 reviewResult = cf.Review;
                 reviewSkipped = cf.Skipped;
+                unresolvedBlocking = cf.Review?.Findings?.Count(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase)) ?? 0;
                 continue;
             }
 
@@ -677,7 +691,7 @@ public static class JobProjection
                     Update(sc.SubtaskId, s => s with
                     {
                         Worker = sc.Worker, Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch, Reason = null,
-                        Waiting = null, ContinuesFrom = sc.ContinuesFrom,
+                        Waiting = null, ContinuesFrom = sc.ContinuesFrom, SilentSince = null,
                     });
                     break;
 
@@ -686,7 +700,7 @@ public static class JobProjection
                     // The attempt before the wait failed: the subtask is not over, it goes back to waiting its turn.
                     Update(sw.SubtaskId, s => s with
                     {
-                        Status = SubtaskStatus.Pending, Reason = null, FailureCategory = null,
+                        Status = SubtaskStatus.Pending, Reason = null, FailureCategory = null, SilentSince = null,
                         Waiting = new SubtaskWait(sw.Worker, sw.Reason, sw.Until),
                     });
                     break;
@@ -812,6 +826,7 @@ public static class JobProjection
             Review = created.Review,
             ReviewOff = created.ReviewOff,
             ReviewResult = reviewResult,
+            UnresolvedBlocking = status == JobStatus.Completed ? unresolvedBlocking : 0,
             Race = race,
             RaceSize = raceSize,
             Repro = repro,
@@ -916,21 +931,30 @@ public static class JobProjection
                 update(subtaskId, s => s with { Status = SubtaskStatus.Verifying });
                 break;
 
+            case EventTypes.WorkerSilent:
+                var since = e.GetPayload<WorkerSilent>().Since;
+                update(subtaskId, s => s with { SilentSince = since });
+                break;
+
+            case EventTypes.WorkerResumed:
+                update(subtaskId, s => s with { SilentSince = null });
+                break;
+
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial, Waiting = null }
-                    : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected", Waiting = null });
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial, Waiting = null, SilentSince = null }
+                    : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected", Waiting = null, SilentSince = null });
                 break;
 
             case EventTypes.TaskFailed:
                 var tf = e.GetPayload<TaskFailed>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category, Waiting = null });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category, Waiting = null, SilentSince = null });
                 break;
 
             case EventTypes.TaskCancelled:
                 var tx = e.GetPayload<TaskCancelled>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Cancelled, Reason = tx.Reason, Waiting = null });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Cancelled, Reason = tx.Reason, Waiting = null, SilentSince = null });
                 break;
         }
     }

@@ -31,6 +31,9 @@ public sealed record ScheduleResult(
 /// its branch, so the ones that depend on it start from what it committed.
 /// A subtask whose workers are all out of quota waits for the first one back, up to
 /// <see cref="AdmissionOptions.MaxWaitHours"/>, while the others go on; once one of them fails, nobody waits any more.
+/// A worker that went mute is swapped as one its provider refused; when nobody else can take over, it gets one more try.
+/// An attempt a person asked to run again (<see cref="SubtaskRetryRegistry"/>) hands its partial work over in the same way, but
+/// counts neither as a failure nor as a swap; a contestant of a race cannot be run again.
 /// Does not write the job's terminal events.
 /// </summary>
 public sealed class JobScheduler(
@@ -55,6 +58,7 @@ public sealed class JobScheduler(
     IWorkerTaskList taskList,
     IKindRegistry kinds,
     ContractPreparer contract,
+    SubtaskRetryRegistry retries,
     TimeProvider time,
     ILogger<JobScheduler> logger)
 {
@@ -622,45 +626,10 @@ public sealed class JobScheduler(
             var packet = await BuildContextPacketAsync(request, staleFiles, repoMap, ct).ConfigureAwait(false);
 
             SubtaskOutcome outcome;
-            while (true)
+            var retriedSilent = false;
+
+            async Task HandOverAsync(PolicyChoice next)
             {
-                outcome = await RunReservedAsync(WithContextPacket(request, job, packet), ct, turn).ConfigureAwait(false);
-                // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
-                leftBranch = !outcome.Succeeded && outcome.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) != true;
-                partial = outcome.PartialCommit ?? partial;
-                if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job))
-                    break;
-                // Without another swap left, a worker out of quota is still worth waiting for.
-                var outOfQuota = FailureClassifier.ComesBack(outcome.Reason);
-                var maySwap = tried.Count < MaxFailovers;
-                if (!maySwap && !outOfQuota)
-                    break;
-
-                // After a context overflow only a worker with a larger window is worth trying.
-                var largerThan = FailureClassifier.Classify(outcome.Reason).Class == FailureClass.ContextOverflow
-                    ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
-                    : null;
-                tried.Add(request.Subtask.Worker);
-                var fallback = maySwap
-                    ? await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false)
-                    : null;
-                if (fallback is null && !outOfQuota)
-                    break;
-                if (fallback is null)
-                {
-                    var pause = PauseAfter(refusals, request.Subtask.Worker, outcome.Reason!);
-                    var (back, error, told) = await WaitAsync(outcome.Reason!, outcome.Reason, pause).ConfigureAwait(false);
-                    if (back is null)
-                    {
-                        var reason = NoWorkerWithQuota + error;
-                        // The wait put the subtask back among the pending ones: this ends it.
-                        if (told)
-                            await SkippedAsync(request, reason).ConfigureAwait(false);
-                        return new Attempt(outcome with { Reason = reason }, null, null, error, reason);
-                    }
-                    fallback = back;
-                }
-
                 if (outcome.PartialCommit is not null)
                 {
                     // The next worker starts from this commit, on the same branch.
@@ -682,7 +651,72 @@ public sealed class JobScheduler(
                     await worktrees.DeleteBranchAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
                 }
 
-                request = WithRoute(request, fallback);
+                request = WithRoute(request, next);
+            }
+
+            while (true)
+            {
+                (outcome, var retry) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn).ConfigureAwait(false);
+                // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
+                leftBranch = !outcome.Succeeded && outcome.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) != true;
+                partial = outcome.PartialCommit ?? partial;
+                // A run that ended well before the request reached it keeps its result.
+                if (retry is not null && !outcome.Succeeded && !ct.IsCancellationRequested)
+                {
+                    var again = await ChooseRetryAsync(request, job, retry, tried, tokens, ct).ConfigureAwait(false);
+                    if (retry.FromScratch)
+                    {
+                        partial = null;
+                        outcome = outcome with { PartialCommit = null };
+                        if (request.Continues is not null)
+                        {
+                            request = request with { Continues = null };
+                            packet = await BuildContextPacketAsync(request, staleFiles, repoMap, ct).ConfigureAwait(false);
+                        }
+                    }
+                    await HandOverAsync(again).ConfigureAwait(false);
+                    continue;
+                }
+                if (outcome.Succeeded || race || ct.IsCancellationRequested || !ShouldFailover(outcome, job))
+                    break;
+                // Without another swap left, a worker out of quota is still worth waiting for.
+                var outOfQuota = FailureClassifier.ComesBack(outcome.Reason);
+                var maySwap = tried.Count < MaxFailovers;
+                if (!maySwap && !outOfQuota)
+                    break;
+
+                // After a context overflow only a worker with a larger window is worth trying.
+                var largerThan = FailureClassifier.Classify(outcome.Reason).Class == FailureClass.ContextOverflow
+                    ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
+                    : null;
+                tried.Add(request.Subtask.Worker);
+                var fallback = maySwap
+                    ? await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false)
+                    : null;
+                if (fallback is null && maySwap && !retriedSilent && StuckDetector.IsSilence(outcome.Reason)
+                    && !IsCircuitOpen(request.Subtask.Worker, request.Model))
+                {
+                    retriedSilent = true;
+                    fallback = new PolicyChoice(true, request.Route!);
+                }
+                if (fallback is null && !outOfQuota)
+                    break;
+                if (fallback is null)
+                {
+                    var pause = PauseAfter(refusals, request.Subtask.Worker, outcome.Reason!);
+                    var (back, error, told) = await WaitAsync(outcome.Reason!, outcome.Reason, pause).ConfigureAwait(false);
+                    if (back is null)
+                    {
+                        var reason = NoWorkerWithQuota + error;
+                        // The wait put the subtask back among the pending ones: this ends it.
+                        if (told)
+                            await SkippedAsync(request, reason).ConfigureAwait(false);
+                        return new Attempt(outcome with { Reason = reason }, null, null, error, reason);
+                    }
+                    fallback = back;
+                }
+
+                await HandOverAsync(fallback).ConfigureAwait(false);
             }
 
             // No other worker took over an empty account: a repair would only reach Claude for a subtask that never ran.
@@ -751,6 +785,78 @@ public sealed class JobScheduler(
                     await KeepPartialAsync(request, partial).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>
+    /// One attempt, which a person may stop to have the subtask run again: the request comes with the outcome. A contestant
+    /// of a race cannot be stopped that way.
+    /// </summary>
+    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry)> RunAttemptAsync(
+        SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn)
+    {
+        if (race)
+            return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null);
+
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        void Stop()
+        {
+            try { attempt.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        SubtaskOutcome outcome;
+        using (retries.Track(request.JobId, request.Subtask.Id, Stop))
+        {
+            try
+            {
+                outcome = await RunReservedAsync(request, attempt.Token, turn).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (attempt.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                // Stopped before it was queued.
+                outcome = new SubtaskOutcome(request.Subtask.Id, "", false, SubtaskRetryRegistry.Reason, null);
+            }
+        }
+        return (outcome, retries.Take(request.JobId, request.Subtask.Id));
+    }
+
+    /// <summary>
+    /// Who runs a subtask a person asked to run again: the worker asked, else the next one of the policy. The worker it had
+    /// goes on when that one may not run or there is nobody else: the request never fails the job.
+    /// </summary>
+    private async Task<PolicyChoice> ChooseRetryAsync(
+        SubtaskRunRequest request, JobCreated job, SubtaskRetry retry, HashSet<string> tried, int tokens, CancellationToken ct)
+    {
+        // A model belongs to a worker: asked alone, it is for the one the subtask has.
+        var worker = retry.Worker ?? (retry.Model is null ? null : request.Subtask.Worker);
+        var same = string.Equals(worker, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase);
+        var choice = worker is null
+            ? await TryPickFallbackAsync(request, job, tried, null, tokens, ct).ConfigureAwait(false)
+            : await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, tried.Count + 1, 0,
+                    worker, retry.Model ?? (same ? request.Model : null), retry.Effort ?? (same ? request.Effort : null), [worker],
+                    job.ForceClaude, RouteReasons.Request, Complexity: job.Decision?.Complexity),
+                ct).ConfigureAwait(false);
+        if (choice is not { Proceed: true })
+        {
+            if (worker is not null)
+                logger?.LogWarning("Subtask {SubtaskId} of job {JobId} runs again on {Current}: {Worker} may not run ({Reason})",
+                    request.Subtask.Id, request.JobId, request.Subtask.Worker, worker, choice?.StopReason);
+            return new PolicyChoice(true, request.Route!);
+        }
+
+        // What was asked for goes over what the policy prefers for that worker, but not to another one it put in its place.
+        var route = choice.Route;
+        if (worker is null)
+            return choice with { Route = route with { Effort = retry.Effort ?? route.Effort } };
+        return string.Equals(route.Worker, worker, StringComparison.OrdinalIgnoreCase)
+            ? choice with
+            {
+                Route = route with
+                {
+                    Model = retry.Model ?? (same ? request.Model : route.Model),
+                    Effort = retry.Effort ?? (same ? request.Effort : route.Effort),
+                },
+            }
+            : choice;
     }
 
     private static SubtaskRunRequest WithRoute(SubtaskRunRequest request, PolicyChoice choice) => request with

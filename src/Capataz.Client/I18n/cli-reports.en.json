@@ -28,6 +28,8 @@
   "cli-reports.text.unchecked": "Text not verified: the review approved it, but the checks of structure and facts did not all pass, or the files changed afterwards.",
   "cli-reports.visual.unchecked": "Not verified: the visual result could not be checked, or the review did not approve it.",
   "cli-reports.reports.voiceNotMade": "the request speaks of narration, but no voice was generated for this video; if you expected one, ask again and say that Capataz should generate it",
+  "cli-reports.reports.unresolvedBlocking.one": "Warning: {n} blocking finding of the critic was left unfixed. To fix it before merging: capataz run --continue {id} \"fix the critic's findings\" (in the chat, just ask for the fix).",
+  "cli-reports.reports.unresolvedBlocking.other": "Warning: {n} blocking findings of the critic were left unfixed. To fix them before merging: capataz run --continue {id} \"fix the critic's findings\" (in the chat, just ask for the fix).",
   "cli-reports.reports.warning": "  WARNING:   {warning}",
   "cli-reports.reports.repo": "  repo:      {value}",
   "cli-reports.reports.prompt": "  prompt:    {value}",

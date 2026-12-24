@@ -59,6 +59,30 @@ subtask again in the same worktree, keeping what it already changed, with the or
 Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`); CLI: `capataz steer <jobId>
 [--subtask <sid>] "<text>"`; MCP: `capataz_steer_job`.
 
+**Silent worker.** A worker with no output for 90 seconds is shown as silent (`worker.silent`, then `worker.resumed`;
+`silentSince` on the subtask). At `Capataz:StuckDetection:MaxIdleSeconds` (default `600`) it is stopped, the partial
+work is committed and another worker goes on from there; when there is no other, the same one gets one more try.
+
+**Worker questions.** A running worker may ask whoever created the job, from any origin (except a deferrable job and a
+round of a paired set). Answer on the question card of the Web UI, with `capataz reply <jobId> "<answer>"
+[--question <id>]`, with `/reply [@id] <answer>` in `capataz chat`, over MCP (`capataz_reply_question`) or with
+`POST /jobs/{id}/questions/{questionId}/reply`. Without `--question` the only pending one is answered.
+
+**Running a subtask again.** `capataz retry <jobId> <subtaskId> [--worker <name>] [--model <m>] [--effort <e>]
+[--from-scratch]`, `/retry <subtask> ...` in `capataz chat`, "Redo with…" on the agent map of the Web UI, MCP
+`capataz_retry_subtask` or `POST /jobs/{id}/subtasks/{subtaskId}/retry`. It stops the running attempt and runs the subtask
+again, keeping the partial work unless `--from-scratch`. Only a running subtask of an unfinished job that is not a race,
+and not one in repair (`409`). A requested worker that is unknown or cannot run (disabled, no executable, no balance) is
+refused with `400` and nothing is written. `--model` without `--worker` keeps the current worker (a model belongs to a
+worker); only `--effort`, or no option, goes to the next worker of the policy. If the policy refuses the requested worker
+(budget), the current one runs it again; with a quota used up in a job of automatic workers, the policy may put another.
+The stopped attempt is logged as `task.failed` with reason `retry requested` before the new `subtask.scheduled`; if it
+succeeds at the moment of the request, its result stands and nothing is run again.
+
+**Unfixed blocking findings.** A job may end `completed` with blocking findings of the critic that nobody fixed
+(`unresolvedBlocking`). The final card of the Web UI warns and its main button is "Fix", which continues the job with the
+findings; the CLI and MCP (`nextStep`) say the same (`capataz run --continue <jobId> "fix the critic's findings"`).
+
 The job state has `status` (`planning`, `planned`, `running`, `completed`, `failed`, `cancelled`), `plan`,
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
 `succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,

@@ -18,7 +18,7 @@ export default {
   'common.fmt.reason.advisor': 'advisor',
   'common.fmt.reason.rules': 'rules',
   'common.fmt.reason.request': 'manual choice',
-  'common.fmt.reason.workerFallback': 'worker failover',
+  'common.fmt.reason.workerFallback': 'worker swapped after a failure',
   'common.fmt.reason.budgetSwap': 'budget swap',
   'common.fmt.reason.quota': 'quota',
   'common.fmt.reason.quotaSwap': 'quota swap',
@@ -60,6 +60,7 @@ export default {
   'common.labels.attention.idle': 'Done',
 
   'common.labels.reason.approve': 'Approve action',
+  'common.labels.reason.answer': 'Answer a question',
   'common.labels.reason.waiting': 'Waiting for quota',
   'common.labels.reason.plan': 'Plan ready to approve',
   'common.labels.reason.stopped': 'Interrupted',
@@ -80,6 +81,11 @@ export default {
   'common.labels.role.lead': 'Planning',
   'common.labels.role.workers': 'Execution',
   'common.labels.role.escalation': 'Escalation',
+
+  'common.derive.workerSilent': '{sub} no output from the worker for {time}',
+  'common.derive.workerResumed': '{sub} the worker is responding again',
+
+  'common.store.notification.question': 'Capataz · question from a worker',
 
   'common.labels.yourTurn.one': '{n} session waiting for you',
   'common.labels.yourTurn.other': '{n} sessions waiting for you',

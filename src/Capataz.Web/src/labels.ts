@@ -19,6 +19,7 @@ export const REASON_LABEL: Record<string, string> = {
   parcial: t('common.labels.reason.partial'),
   aviso: t('common.labels.reason.warning'),
   merge: t('common.labels.reason.merge'),
+  responder: t('common.labels.reason.answer'),
 };
 
 export const SUB_STATE_LABEL: Record<string, string> = {

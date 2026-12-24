@@ -198,6 +198,17 @@ public static class McpTools
                 ["subtaskId"] = Text("Optional: the running subtask to correct, e.g. T1."),
                 ["text"] = Text("The correction."),
             }),
+        Tool("capataz_retry_subtask",
+            "Stop the running attempt of a subtask and run it again, without failing the job: on another worker, model or effort, from the partial work it left. Only a running subtask of an unfinished job that is not a race.",
+            Effect.Write, ["jobId", "subtaskId"], new()
+            {
+                ["jobId"] = JobId,
+                ["subtaskId"] = Text("The running subtask, e.g. T1."),
+                ["worker"] = Text("Worker to run it. Without worker and model, the next one of the policy."),
+                ["model"] = Text("Model of that worker; without worker, of the current one."),
+                ["effort"] = Text("Reasoning effort: low, medium or high."),
+                ["fromScratch"] = Flag("Drop the partial work and start from the base commit (default false)."),
+            }),
         Tool("capataz_resume_job",
             "Resume a job the server interrupted, keeping its finished subtasks.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),

@@ -134,11 +134,30 @@ Questions a running worker asks whoever created its job.
 | `Capataz:WorkerQuestions:TimeoutSeconds` | int | Seconds a question waits for an answer before the worker goes on without it (default: `300`). |
 | `Capataz:WorkerQuestions:InjectCapatazMcp` | bool | Gives the worker the Capataz MCP server, through which it asks (default: `true`). |
 
-Only a job created over MCP has someone to answer. `InjectCapatazMcp` only gives the server to a code subtask (not a
-question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP servers (`claude` and the ACP
-workers). There it shows two tools, the question to the caller and the advisor. For `claude`, those runs go without
+A job of any origin (Web UI, CLI, API or MCP) may receive a question, except a deferrable job and a round of a paired
+set. The answer comes from the question card of the Web UI, from `capataz reply <jobId> "<answer>" [--question <id>]`,
+from `/reply [@id] <answer>` in `capataz chat`, or over MCP (`capataz_reply_question`). `InjectCapatazMcp` only gives the
+server to a code subtask (not a question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP
+servers (`claude` and the ACP workers). There it shows two tools, the question to the caller and the advisor. For `claude`, those runs go without
 `--safe-mode`, which would also switch off the servers of `--mcp-config`; with `Lean` they get an empty
 `--setting-sources` instead, so no settings, hooks or plugins of the user or of the repository load.
+
+## Stuck workers (`StuckDetection`)
+
+When a running worker is stopped before its time limit. They apply to subtasks and to repairs.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:StuckDetection:Enabled` | bool | Watches the runs of the workers (default: `true`). Off, none of the keys below apply. |
+| `Capataz:StuckDetection:RepeatToolThreshold` | int | Times in a row the same tool call may be made (default: `4`). |
+| `Capataz:StuckDetection:RepeatOutputThreshold` | int | Times in a row the same line may be printed (default: `3`). |
+| `Capataz:StuckDetection:PingPongWindow` | int | Last tool calls looked at for two that only alternate; 0 = off (default: `6`). |
+| `Capataz:StuckDetection:MaxIdleSeconds` | int | Seconds without any output before the worker is stopped; 0 = never (default: `600`). |
+
+Any line of the worker counts as output. The time a tool runs, or a question waits for its answer, does not count as
+silence. After 90 seconds the worker is shown as silent (`worker.silent`, then `worker.resumed` when it is back). At
+`MaxIdleSeconds` the subtask commits what was done and another worker goes on from there; when there is no other, the same
+one gets one more try. A worker stopped for a loop goes to the repair instead.
 
 ## Linked directories (`linkDirectories`)
 

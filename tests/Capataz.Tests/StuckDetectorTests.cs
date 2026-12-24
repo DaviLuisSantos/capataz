@@ -124,6 +124,25 @@ public class StuckDetectorTests
     }
 
     [Fact]
+    public void The_silence_is_noticed_before_it_reaches_the_default_limit()
+    {
+        var time = new MovingTime();
+        var start = time.Now;
+        var limit = new StuckDetectionOptions().MaxIdleSeconds;
+        var detector = new StuckDetector(new StuckDetectionOptions(), time);
+
+        time.Now = start.AddSeconds(StuckDetector.SilentNoticeSeconds - 1);
+        Assert.Null(detector.SilentSince);
+        time.Now = start.AddSeconds(limit - 1);
+        Assert.Equal(start, detector.SilentSince);
+        Assert.Null(detector.CheckIdle());
+
+        time.Now = start.AddSeconds(limit);
+        Assert.Equal(StuckDetector.SilentReason(limit), detector.CheckIdle());
+        Assert.True(StuckDetector.IsSilence(detector.TriggeredReason));
+    }
+
+    [Fact]
     public void Disabled_detector_never_triggers()
     {
         var detector = new StuckDetector(new StuckDetectionOptions { Enabled = false, RepeatToolThreshold = 2, RepeatOutputThreshold = 2 });

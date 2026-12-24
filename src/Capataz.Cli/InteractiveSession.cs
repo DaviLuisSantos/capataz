@@ -286,6 +286,12 @@ public sealed class InteractiveSession(
             case "corrigir" or "steer":
                 await SteerAsync(arg).ConfigureAwait(false);
                 break;
+            case "reply" or "responder":
+                await ReplyAsync(arg).ConfigureAwait(false);
+                break;
+            case "retry" or "refazer":
+                await RetryAsync(arg).ConfigureAwait(false);
+                break;
             case "jobs":
                 Reports.WriteJobList(stdout, await client.ListJobsAsync(20, CancellationToken.None).ConfigureAwait(false));
                 break;
@@ -355,6 +361,63 @@ public sealed class InteractiveSession(
             return (null, arg);
         var parts = arg[1..].Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return (parts.Length > 0 ? parts[0] : null, parts.Length > 1 ? parts[1] : null);
+    }
+
+    /// <summary>/reply [@question] answer: answers a worker's question of the session's last job.</summary>
+    private async Task ReplyAsync(string? arg)
+    {
+        var (questionId, answer) = ParseSteer(arg); // same "@target text" form as /corrigir
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            stderr.WriteLine(Text("replyUsage"));
+            return;
+        }
+        if (_lastJobId is not { } jobId)
+        {
+            stderr.WriteLine(Text("replyNeedsJob"));
+            return;
+        }
+        if (questionId is null)
+        {
+            var pending = (await client.GetJobAsync(jobId, CancellationToken.None).ConfigureAwait(false)).PendingQuestions;
+            if (pending.Count != 1)
+            {
+                stderr.WriteLine(pending.Count == 0
+                    ? Text("replyNone", ("id", jobId))
+                    : Text("replyAmbiguous", ("ids", string.Join(", ", pending.Select(q => q.QuestionId)))));
+                return;
+            }
+            questionId = pending[0].QuestionId;
+        }
+        await client.ReplyQuestionAsync(jobId, questionId, answer, CancellationToken.None).ConfigureAwait(false);
+        stdout.WriteLine(Text("replySent", ("question", questionId)));
+    }
+
+    /// <summary>/retry subtask [options]: runs a subtask of the session's last job again; same options as <c>capataz retry</c>.</summary>
+    private async Task RetryAsync(string? arg)
+    {
+        var words = (arg ?? "").Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        var parsed = CliArgs.Parse(["retry", .. words]);
+        if (parsed.Error is { } error)
+        {
+            stderr.WriteLine(error);
+            return;
+        }
+        if (parsed.Positionals.Count != 1)
+        {
+            stderr.WriteLine(Texts.T("cli-run.retry.sessionUsage"));
+            return;
+        }
+        if (_lastJobId is not { } jobId)
+        {
+            stderr.WriteLine(Texts.T("cli-run.retry.sessionNeedsJob"));
+            return;
+        }
+
+        var subtaskId = parsed.Positionals[0].TrimStart('@');
+        await client.RetrySubtaskAsync(jobId, subtaskId, parsed.Get("worker"), parsed.Get("model"), parsed.Get("effort"),
+            parsed.Has("from-scratch"), CancellationToken.None).ConfigureAwait(false);
+        stdout.WriteLine(Texts.T("cli-run.retry.sent", ("id", jobId), ("subtask", subtaskId)));
     }
 
     private async Task StatusAsync(string? arg)
@@ -536,14 +599,23 @@ public sealed class InteractiveSession(
         while (true)
         {
             var renderer = new LiveRenderer(stdout, settings.Live);
-            var finished = await FollowAsync(current, renderer, ct).ConfigureAwait(false);
-            if (!finished)
+            JobState final;
+            try
             {
-                stderr.WriteLine(Text("lostStream", ("id", current)));
+                var finished = await FollowAsync(current, renderer, ct).ConfigureAwait(false);
+                if (!finished)
+                {
+                    stderr.WriteLine(Text("lostStream", ("id", current)));
+                    return;
+                }
+
+                final = await client.GetJobAsync(current, ct).ConfigureAwait(false);
+            }
+            catch (HttpRequestException)
+            {
+                stderr.WriteLine(Texts.T("cli-run.job.serverStopped", ("id", current)));
                 return;
             }
-
-            var final = await client.GetJobAsync(current, ct).ConfigureAwait(false);
             WriteOutcome(final, renderer.CostUsd, renderer.AnswerShown);
             _lastJobId = final.Id;
             // Only a delivered job (completed with an integration branch), an answered question or a job that changed
@@ -585,6 +657,10 @@ public sealed class InteractiveSession(
                 stdout.WriteLine($"    {l}");
         }
         Reports.WriteJobFooter(stdout, final, answerShown: answerShown);
+        if (final.Status == JobStatus.Failed && final.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) == true)
+            stderr.WriteLine(Texts.T("cli-run.job.serverStopped", ("id", final.Id)));
+        if (final.UnresolvedBlocking > 0)
+            stderr.WriteLine(Texts.Plural("cli-reports.reports.unresolvedBlocking", final.UnresolvedBlocking, ("id", final.Id)));
         if (final.Status == JobStatus.Completed && final.IntegrationBranch is not null)
             stdout.WriteLine("  " + Text("hintDelivered"));
         else if (final.Status == JobStatus.Completed && (final.Question || final.NoChanges))

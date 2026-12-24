@@ -105,10 +105,28 @@ Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays
 | `GET` | `/jobs/{id}/activity` | The tool calls of the job's workers |
 | `POST` | `/jobs/{id}/subtasks/{subtaskId}/question` | Body `{ question, options? }`; waits and answers `200 { status: "answered" \| "timedOut" \| "noCaller", answer?, detail? }`; `400` empty or over 8000 characters, `404` unknown job or subtask, `409` finished or questions off |
 | `POST` | `/jobs/{id}/questions/{questionId}/reply` | Body `{ answer }`; `200`, `400` empty or over 8000 characters, `409` no longer pending |
+| `POST` | `/jobs/{id}/subtasks/{subtaskId}/retry` | Body `{ worker?, model?, effort?, fromScratch? }`: stops the running attempt and runs the subtask again; `202 { ok: true }`, `400` requested worker unknown or unable to run (disabled, no executable, no balance; nothing is written), `404` unknown job or subtask, `409` subtask not running or in repair, job finished or a race job |
 
-The job state has `pendingQuestions` and `waitingInput`; the job list has `waitingInput`. Job events:
+The job state has `pendingQuestions` and `waitingInput`; the job list has `waitingInput`. A job of any origin may receive
+a question, except a deferrable job and a round of a paired set. Job events:
 `worker.question.asked` (`questionId, subtaskId, question, options?, expiresAt?`), `worker.question.answered`
-(`questionId, subtaskId, answer?, timedOut`) and `tests.updated` (`commit, files, warning`).
+(`questionId, subtaskId, answer?, timedOut`), `subtask.retry.requested` (`subtaskId, worker?, model?, effort?,
+fromScratch`) and `tests.updated` (`commit, files, warning`).
+
+A retry commits the partial work first (unless `fromScratch`); the change of worker does not count against the job's
+tries and the job does not fail. The stopped attempt is logged as `task.failed` with reason `retry requested`, before the
+new `subtask.scheduled`; if it succeeds at the moment of the request, its result stands and nothing is run again.
+
+`model` without `worker` keeps the current worker (a model belongs to a worker); only `effort`, or an empty body, goes to
+the next worker of the policy. If the policy refuses the requested worker (budget), the subtask runs again on the current
+one; with a quota used up in a job of automatic workers, the policy may put another.
+
+A running worker that prints nothing for 90 seconds is marked silent: `worker.silent` (`since`) and then `worker.resumed`
+go in the task's stream, and the subtask of `GET /jobs/{id}` has `silentSince` meanwhile. At
+`Capataz:StuckDetection:MaxIdleSeconds` it is stopped ([config.md](config.md#stuck-workers-stuckdetection)).
+
+A job that ended `completed` with blocking findings of the critic that nobody fixed has `unresolvedBlocking` above `0` in
+`GET /jobs/{id}`: continue the job to fix them before merging.
 
 ### Job timing
 
@@ -177,6 +195,7 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_job_activity` | `jobId`, `subtaskId?`, `sinceSeq?`, `limit?` (default 30, at most 200) | The latest tool calls, oldest first, and `lastSeq` for the next call |
 | `capataz_job_artifacts` | `jobId`, `artifactId?`, `saveTo?` | The files of the job; a text of up to 32 KB; or the file written to the absolute path `saveTo`, never over an existing one |
 | `capataz_reply_question` | `jobId`, `questionId`, `answer` | Answers a worker's question; only for a client outside the worker |
+| `capataz_retry_subtask` | `jobId`, `subtaskId`, `worker?`, `model?`, `effort?`, `fromScratch?` | Runs a running subtask again, with another worker, model or effort; same rules and errors as the retry route above |
 | `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
 
 `capataz_create_job` takes the fields of `POST /jobs` above. A call may be cancelled with `notifications/cancelled` (it

@@ -57,6 +57,7 @@ const REASON_WORD: Record<string, string> = {
   parcial: tr('shell.sessionRow.reason.partial'),
   aviso: tr('shell.sessionRow.reason.warning'),
   merge: tr('shell.sessionRow.reason.merge'),
+  responder: tr('shell.sessionRow.reason.answer'),
 };
 
 function Spinner() {

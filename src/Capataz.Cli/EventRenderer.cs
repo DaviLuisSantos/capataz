@@ -45,6 +45,10 @@ public sealed class EventRenderer(TextWriter output)
         var line = Describe(frame.Event, p);
         // An empty line is an event with nothing to add to the ones around it.
         if (string.IsNullOrEmpty(line)) return;
+        // How to answer needs the job id, which is on the frame and not in the payload.
+        if (frame.Event == JobEventTypes.WorkerQuestionAsked)
+            line += "\n" + Event("questionReply",
+                ("job", Str(root, "jobId") is { Length: > 0 } job ? job : "<jobId>"), ("questionId", Str(p, "questionId")));
         foreach (var l in line.Split('\n'))
             output.WriteLine($"{prefix}{l}");
     }
@@ -122,6 +126,14 @@ public sealed class EventRenderer(TextWriter output)
                     : Event("subtaskWaitingUnknown", ("worker", Str(p, "worker")));
             case EventTypes.WorkerStarted:
                 return Event("workerStarted", ("worker", Str(p, "worker")));
+            case EventTypes.WorkerSilent:
+                return Event("workerSilent");
+            case EventTypes.WorkerResumed:
+                return Event("workerResumed");
+            case JobEventTypes.SubtaskRetryRequested:
+                return Event("retryRequested", ("id", Str(p, "subtaskId")),
+                    ("worker", Str(p, "worker") is { Length: > 0 } retryWorker ? Event("retryWorker", ("worker", retryWorker)) : ""),
+                    ("scratch", Bool(p, "fromScratch") ? Event("retryFromScratch") : ""));
             case EventTypes.WorkerFinished:
                 return Event("workerFinished", ("code", Int(p, "exitCode")), ("cost", Cost(p, "estimatedCostUsd")),
                     ("duration", Duration(Long(p, "durationMs"))),
@@ -254,7 +266,10 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.ApprovalDecided:
                 return Event(Bool(p, "allowed") ? "approved" : "refused", ("server", Str(p, "server")), ("tool", Str(p, "tool")));
             case JobEventTypes.WorkerQuestionAsked:
-                return Event("questionAsked", ("id", Str(p, "subtaskId")), ("question", Clip(Str(p, "question").ReplaceLineEndings(" "))));
+                return Event("questionAsked", ("id", Str(p, "subtaskId")), ("questionId", Str(p, "questionId")),
+                        ("question", Clip(Str(p, "question").ReplaceLineEndings(" "))))
+                    + (Strings(p, "options") is { Count: > 0 } choices
+                        ? " " + Event("questionOptions", ("options", string.Join(" | ", choices).ReplaceLineEndings(" "))) : "");
             case JobEventTypes.WorkerQuestionAnswered:
                 return Bool(p, "timedOut")
                     ? Event("questionTimedOut", ("id", Str(p, "subtaskId")))

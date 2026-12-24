@@ -316,6 +316,9 @@ public sealed class McpServer(
             "capataz_wait_all" => await ToolWaitAllAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_steer_job" => (await client.SteerAsync(RequiredString(args, "jobId"), OptionalString(args, "subtaskId"), RequiredString(args, "text"), ct).ConfigureAwait(false)).GetRawText(),
+            "capataz_retry_subtask" => (await client.RetrySubtaskAsync(
+                RequiredString(args, "jobId"), RequiredString(args, "subtaskId"), OptionalString(args, "worker"), OptionalString(args, "model"),
+                OptionalString(args, "effort"), OptionalBool(args, "fromScratch") ?? false, ct).ConfigureAwait(false)).GetRawText(),
             "capataz_resume_job" => JobText(await client.ResumeJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
             "capataz_discard_job" => JsonSerializer.Serialize(
                 new { deleted = await client.DiscardAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false) }, CapatazJson.Options),

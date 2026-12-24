@@ -1,6 +1,7 @@
 using Capataz.Core.Events;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
@@ -9,11 +10,16 @@ public enum SteerStatus { Ok, EmptyText, JobNotFound, SubtaskNotFound, NotRunnin
 /// <param name="Method">How the correction reaches the worker (<see cref="Workers.SteerMethods"/>); null unless Ok.</param>
 public sealed record SteerResult(SteerStatus Status, string? SubtaskId = null, string? TaskId = null, string? Method = null, string? Detail = null);
 
+public enum RetryStatus { Ok, UnknownWorker, JobNotFound, SubtaskNotFound, NotRunning }
+
+public sealed record RetryResult(RetryStatus Status, string? Detail = null);
+
 /// <summary>
 /// Sends a person's correction (<c>/corrigir</c>) to the worker of a running subtask without cancelling the job, and
-/// records it (<c>subtask.steered</c>).
+/// records it (<c>subtask.steered</c>); or stops that worker to have the subtask run again (<c>subtask.retry.requested</c>).
 /// </summary>
-public sealed class SubtaskSteerer(IEventStore store, WorkerSteeringRegistry registry, TimeProvider time)
+public sealed class SubtaskSteerer(
+    IEventStore store, WorkerSteeringRegistry registry, SubtaskRetryRegistry retries, IWorkerCatalog catalog, TimeProvider time)
 {
     /// <summary>Longest correction kept; the rest is cut.</summary>
     public const int MaxTextChars = 4000;
@@ -60,6 +66,44 @@ public sealed class SubtaskSteerer(IEventStore store, WorkerSteeringRegistry reg
         await store.AppendAsync(jobId, JobEventTypes.SubtaskSteered, new SubtaskSteered(subtask.Id, taskId, correction, method),
             new EventScope(jobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         return new SteerResult(SteerStatus.Ok, subtask.Id, taskId, method);
+    }
+
+    /// <summary>
+    /// Stops the running attempt of <paramref name="subtaskId"/> and has the scheduler run it again as <paramref name="retry"/>
+    /// says. Only a subtask that is running, in a job that is not a race; nothing is recorded when it is refused.
+    /// </summary>
+    public async Task<RetryResult> RetryAsync(string jobId, string subtaskId, SubtaskRetry retry, CancellationToken ct = default)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        if (events.Count == 0)
+            return new RetryResult(RetryStatus.JobNotFound, $"Job '{jobId}' not found.");
+        var job = JobProjection.Fold(events, time.GetUtcNow());
+        var subtask = job.Subtasks.FirstOrDefault(s => s.Id == subtaskId.Trim());
+        if (subtask is null)
+            return new RetryResult(RetryStatus.SubtaskNotFound, $"Job '{jobId}' has no subtask '{subtaskId}'.");
+        if (job.RaceSize is > 1)
+            return new RetryResult(RetryStatus.NotRunning, $"Job '{jobId}' is a race: its subtasks run once each.");
+        // A repair of the subtask also shows as running, but only an attempt of the scheduler can be stopped.
+        if (job.IsTerminal || subtask.Status is not (SubtaskStatus.Running or SubtaskStatus.Verifying) || !retries.IsRunning(jobId, subtask.Id))
+            return new RetryResult(RetryStatus.NotRunning,
+                $"Subtask '{subtask.Id}' has no attempt running ({subtask.Status.ToString().ToLowerInvariant()}).");
+
+        var asked = new SubtaskRetry(
+            WorkerValues.Clean(retry.Worker), WorkerValues.Clean(retry.Model), WorkerValues.Clean(retry.Effort), retry.FromScratch);
+        if (asked.Worker is { } name)
+        {
+            var (_, excluded) = await catalog.EligibleAsync([name], forceClaude: false, ct).ConfigureAwait(false);
+            if (excluded.FirstOrDefault(x => WorkerExclusions.CannotRun(x.Reason)) is { } refused)
+                return new RetryResult(RetryStatus.UnknownWorker, $"Worker '{name}' cannot run ({refused.Reason}).");
+            asked = asked with { Worker = catalog.All.FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name };
+        }
+
+        await store.AppendAsync(jobId, JobEventTypes.SubtaskRetryRequested,
+            new SubtaskRetryRequested(subtask.Id, asked.Worker, asked.Model, asked.Effort, asked.FromScratch),
+            new EventScope(jobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
+        return retries.Request(jobId, subtask.Id, asked)
+            ? new RetryResult(RetryStatus.Ok)
+            : new RetryResult(RetryStatus.NotRunning, $"The attempt of subtask '{subtask.Id}' has just ended.");
     }
 
     /// <summary>The running subtask scheduled last; null when none runs.</summary>

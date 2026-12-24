@@ -35,6 +35,7 @@ public static class JobEndpoints
         jobs.MapPost("/{id}/subtasks/{subtaskId}/advice", AdviceAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/steer", SteerAsync);
         jobs.MapPost("/{id}/steer", SteerLatestAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/retry", RetryAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/question", QuestionAsync);
         jobs.MapPost("/{id}/questions/{questionId}/reply", Reply);
         app.MapPost("/chat/warmup", Warmup);
@@ -81,6 +82,29 @@ public static class JobEndpoints
             SteerStatus.EmptyText => Results.ValidationProblem(new Dictionary<string, string[]> { ["text"] = ["A correction text is required."] }),
             SteerStatus.JobNotFound => JobNotFound(id),
             SteerStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
+            _ => Results.Problem(statusCode: 409, title: "Subtask not running.", detail: r.Detail),
+        };
+    }
+
+    /// <summary>The body of <c>POST /jobs/{id}/subtasks/{subtaskId}/retry</c>; without a worker, the policy picks the next one.</summary>
+    public sealed record RetryRequest(string? Worker = null, string? Model = null, string? Effort = null, bool? FromScratch = null);
+
+    /// <summary>
+    /// Stops the running attempt of a subtask and runs it again, from its partial work unless <c>fromScratch</c>: 202; 400 for
+    /// an unknown or disabled worker; 404 for an unknown job or subtask; 409 when no attempt of the subtask is running, the job
+    /// has finished or is a race.
+    /// </summary>
+    private static async Task<IResult> RetryAsync(
+        string id, string subtaskId, [FromBody] RetryRequest? body, SubtaskSteerer steerer, CancellationToken ct)
+    {
+        var r = await steerer.RetryAsync(
+            id, subtaskId, new SubtaskRetry(body?.Worker, body?.Model, body?.Effort, body?.FromScratch ?? false), ct);
+        return r.Status switch
+        {
+            RetryStatus.Ok => Results.Accepted(value: new { ok = true }),
+            RetryStatus.UnknownWorker => Results.ValidationProblem(new Dictionary<string, string[]> { ["worker"] = [r.Detail!] }),
+            RetryStatus.JobNotFound => JobNotFound(id),
+            RetryStatus.SubtaskNotFound => Results.Problem(statusCode: 404, title: "Subtask not found.", detail: r.Detail),
             _ => Results.Problem(statusCode: 409, title: "Subtask not running.", detail: r.Detail),
         };
     }

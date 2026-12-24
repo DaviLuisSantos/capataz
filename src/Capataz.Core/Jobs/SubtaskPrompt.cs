@@ -116,14 +116,20 @@ public static class SubtaskPrompt
 
     private const int MaxContinuedFiles = 50;
 
-    /// <summary>What the worker before left in the working copy when its provider stopped it.</summary>
+    /// <summary>Why the attempt before stopped, as the next worker is told: the provider, the silence or a person.</summary>
+    private static string WhyItStopped(PriorAttempt prior) =>
+        prior.Reason == SubtaskRetryRegistry.Reason ? "because the person following the job asked for the subtask to be redone"
+        : StuckDetector.IsSilence(prior.Reason) ? "because it went silent for too long"
+        : "because its provider refused to go on";
+
+    /// <summary>What the attempt before left in the working copy when it was stopped halfway.</summary>
     private static void AppendContinuation(StringBuilder sb, PriorAttempt? prior)
     {
         if (prior is null)
             return;
         sb.AppendLine();
         sb.AppendLine("## Work already started");
-        sb.AppendLine($"Another worker ({prior.Worker}) began this subtask and stopped halfway because its provider refused to go on, "
+        sb.AppendLine($"Another worker ({prior.Worker}) began this subtask and stopped halfway {WhyItStopped(prior)}, "
                       + "not because of the work. What it did is already in your working copy, in these files:");
         foreach (var file in prior.Files.Take(MaxContinuedFiles))
             sb.AppendLine($"- {file}");

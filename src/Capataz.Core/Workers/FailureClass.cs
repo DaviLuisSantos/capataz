@@ -219,6 +219,9 @@ public static partial class FailureClassifier
         }
         if (Starts(reason, WorkerFailures.Stuck) || Starts(reason, WorkerFailures.MaxSteps))
             return FailureClass.StuckOrMaxSteps;
+        // A worker that went mute is the provider or the CLI hanging, not a loop of the work.
+        if (Starts(reason, StuckDetector.SilentPrefix))
+            return FailureClass.TransientInfra;
         if (Starts(reason, WorkerFailures.Denied))
         {
             // "worker_denied: <error>" also wraps a provider error the worker surfaced as a refusal: classify what follows.

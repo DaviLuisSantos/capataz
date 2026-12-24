@@ -31,6 +31,10 @@ public static class EventTypes
     public const string WorktreeSetup = "worktree.setup";
     public const string WorkerStarted = "worker.started";
     public const string WorkerFinished = "worker.finished";
+    /// <summary>A running worker stopped giving output: see <see cref="Events.WorkerSilent"/>.</summary>
+    public const string WorkerSilent = "worker.silent";
+    /// <summary>A silent worker gave output again: see <see cref="Events.WorkerResumed"/>.</summary>
+    public const string WorkerResumed = "worker.resumed";
     public const string ChangesCommitted = "changes.committed";
     /// <summary>The backend regenerated a lockfile after the worker changed a manifest (one event per folder).</summary>
     public const string DependenciesSynced = "dependencies.synced";
@@ -128,6 +132,11 @@ public sealed record WorkerFinished(
             DurationMs = earlier.DurationMs + later.DurationMs,
         };
 }
+
+/// <summary>The worker has given no output since <paramref name="Since"/>.</summary>
+public sealed record WorkerSilent(DateTimeOffset Since);
+
+public sealed record WorkerResumed();
 
 public sealed record TrajectoryEscalated(string Reason, TrajectorySummary Trajectory);
 

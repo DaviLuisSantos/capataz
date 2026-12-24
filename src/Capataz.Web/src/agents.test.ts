@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentRows, fitLayout, graphItems, speaks, swapText } from './agents';
-import { whenAhead } from './fmt';
+import { dur, whenAhead } from './fmt';
 import type { JobEvent, JobRoute, JobState, SubtaskState, ToolCall } from './types';
 
 const iso = (sec: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, sec)).toISOString();
@@ -117,7 +117,14 @@ describe('agentRows', () => {
     });
     const row = agentRows(job, [ev('worker.started', 3, { worker: 'gemini' }, 'T1')], {}, at(4)).find((r) => r.id === 'T1')!;
 
-    expect(swapText(row.swap!)).toBe('Codex trocado por Gemini, que continua o trabalho do anterior: failover de executor');
+    expect(swapText(row.swap!)).toBe('Codex trocado por Gemini, que continua o trabalho do anterior: o anterior falhou');
+  });
+
+  it('says for how long a running subtask has written nothing', () => {
+    const job = baseJob({ subtasks: [{ ...sub('T1', 'codex', 'running'), silentSince: iso(10) }] });
+    const row = agentRows(job, [ev('worker.started', 2, { worker: 'codex' }, 'T1')], {}, at(130)).find((r) => r.id === 'T1')!;
+
+    expect(row).toMatchObject({ state: 'running', action: `sem saída há ${dur(120_000)}` });
   });
 
   it('shows only the author of a question while it runs, and nothing once it has ended', () => {

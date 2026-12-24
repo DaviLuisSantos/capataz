@@ -49,6 +49,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
   discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,
+  waitingInput: j.waitingInput,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -69,7 +70,7 @@ export function attentionOf(
   isMergedFn: (id: string) => boolean,
   isDiscardedFn: (id: string) => boolean,
 ): AttentionKind {
-  if (!last.isTerminal) return last.waitingApproval ? 'needs_attention' : 'running';
+  if (!last.isTerminal) return last.waitingApproval || last.waitingInput ? 'needs_attention' : 'running';
   if (last.status === 'planned' || (last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
     return 'needs_attention';
   }
@@ -345,6 +346,9 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'subtask.waiting': return mk(t('session.tag.queue'), 'warn', t(p.until ? 'session.event.subtaskWaitingUntil' : 'session.event.subtaskWaiting', {
       sub: p.subtaskId ?? e.subtaskId, worker: workerShort(p.worker), when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
     }));
+    case 'worker.silent': return mk(t('session.tag.worker'), 'warn',
+      t('common.derive.workerSilent', { sub, time: dur(Date.parse(e.at) - Date.parse(p.since)) }).trim());
+    case 'worker.resumed': return mk(t('session.tag.worker'), 'run', t('common.derive.workerResumed', { sub }).trim());
     case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());
     case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
     case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',

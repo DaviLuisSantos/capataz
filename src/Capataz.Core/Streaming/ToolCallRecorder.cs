@@ -198,7 +198,8 @@ public sealed class ToolCallRecorder(
 
 /// <summary>
 /// One run being recorded. <see cref="Feed"/> takes the stdout lines of the worker; <see cref="Dispose"/> closes the calls
-/// still running as <c>unknown</c>. Not thread-safe across callers, but safe against a concurrent <see cref="Dispose"/>.
+/// still running as <c>unknown</c>. Not thread-safe across callers, but safe against a concurrent <see cref="Dispose"/> or
+/// <see cref="IsToolRunning"/>.
 /// </summary>
 public sealed class ToolCallRun : IDisposable
 {
@@ -243,6 +244,16 @@ public sealed class ToolCallRun : IDisposable
         catch (Exception)
         {
             // Recording is a side channel: the worker goes on.
+        }
+    }
+
+    /// <summary>True while a tool call that started has not ended: the worker is silent because the tool runs.</summary>
+    public bool IsToolRunning
+    {
+        get
+        {
+            lock (_gate)
+                return _calls.Values.Any(c => c.State == ToolCallState.Running);
         }
     }
 

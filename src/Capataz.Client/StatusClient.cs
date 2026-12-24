@@ -30,7 +30,13 @@ public sealed record JobSnapshot
     public string? Partial { get; init; }
     public bool Merged { get; init; }
     public bool Discarded { get; init; }
-    public bool WaitingApproval { get; init; }
+
+    /// <summary>A tool approval or a worker's question is pending: either way the job waits for the user.</summary>
+    public bool WaitingApproval { get => _waitingApproval || WaitingInput; init => _waitingApproval = value; }
+    private readonly bool _waitingApproval;
+
+    /// <summary>A worker's question has no answer yet.</summary>
+    public bool WaitingInput { get; init; }
 }
 
 /// <summary>Read-only polling client for the desktop app: /health and the job list.</summary>

@@ -331,6 +331,16 @@ public sealed class CapatazClient : IDisposable
                 : $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/steer",
             new { text }, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/subtasks/{subtaskId}/retry: stops the running attempt and runs the subtask again, with another worker,
+    /// model or effort when given.
+    /// </summary>
+    public Task<JsonElement> RetrySubtaskAsync(
+        string jobId, string subtaskId, string? worker, string? model, string? effort, bool fromScratch, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/retry",
+            new { worker, model, effort, fromScratch }, ct);
+
     /// <summary>A worker asks whoever created its job; answers only when the server has the answer or gives up.</summary>
     public Task<QuestionReply> AskCallerAsync(
         string jobId, string subtaskId, string question, IReadOnlyList<string>? options, CancellationToken ct) =>

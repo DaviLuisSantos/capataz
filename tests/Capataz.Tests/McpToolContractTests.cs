@@ -40,6 +40,17 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void An_unfixed_blocking_finding_asks_for_a_continuation_instead_of_a_merge()
+    {
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Completed) with { TestCommand = "dotnet test", UnresolvedBlocking = 2 };
+
+        var next = McpJobView.NextStep(job);
+
+        Assert.Contains("continuesFrom: \"job-1\"", next);
+        Assert.DoesNotContain("capataz_merge_job", next);
+    }
+
+    [Fact]
     public void A_failure_against_the_original_tests_says_so_and_where_a_continuation_starts()
     {
         var failed = FakeCapatazHandler.Job("job-1", JobStatus.Failed) with { IntegrationBranch = "capataz/job-1/integration", LastTestOutput = ["Expected: 2"] };

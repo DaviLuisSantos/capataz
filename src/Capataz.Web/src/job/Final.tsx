@@ -29,6 +29,19 @@ interface FinalProps {
   onResume: () => void;
   onRetryWithPlan?: () => void;
   onEditPrompt?: () => void;
+  /** Continues the job to fix the blocking findings left behind; absent when a later request already followed. */
+  onFix?: () => void;
+  fixing?: boolean;
+}
+
+const blockingFindings = (j: JobState) => (j.reviewResult?.findings ?? []).filter((f) => f.severity === 'blocking');
+
+const findingLine = (f: { file: string; message: string }) => (f.file ? `${f.file}: ${f.message}` : f.message);
+
+/** The request that continues a job to fix what its review left blocking. */
+export function fixPrompt(j: JobState): string {
+  const lines = blockingFindings(j).map((f) => `- ${findingLine(f)}`);
+  return lines.length ? t('job.final.fixPrompt', { findings: lines.join('\n') }) : t('job.final.fixPromptNoList');
 }
 
 /** The plumb line's weight: where the thread ends when the next move is the user's. */
@@ -61,7 +74,7 @@ function Box({ tone, vez, label, title, meta, children }: {
   );
 }
 
-export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt }: FinalProps) {
+export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt, onFix, fixing }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
   const [autoMergeBusy, setAutoMergeBusy] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
@@ -125,20 +138,28 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     }
     const files = unique(j.subtasks.flatMap((s) => s.files));
     const autoMergeOn = !!projectInfo(j.repoPath)?.autoMerge;
-    const warn = limited || !!j.unverified || !!j.partial;
-    const title = j.partial ? t('job.final.partial') : limited ? t('job.final.withWarning') : j.unverified ? t('job.final.unverified') : t('job.final.delivered');
+    const blocking = j.unresolvedBlocking ?? 0;
+    const fix = blocking > 0 ? onFix : undefined;
+    const warn = limited || !!j.unverified || !!j.partial || blocking > 0;
+    const title = j.partial ? t('job.final.partial') : limited || blocking > 0 ? t('job.final.withWarning') : j.unverified ? t('job.final.unverified') : t('job.final.delivered');
     const mt = merge?.res ? mergeText(merge.res) : null;
     const renamed = j.autoMerge?.status === 'merged' ? renamedNotice(j.autoMerge.message) : '';
     const held = !merged && j.autoMerge ? serverText(j.autoMerge.message) : null;
     // With a step-limit warning the diff comes first; otherwise the merge is the decision left.
     const diffFirst = merged || limited;
-    const diffBtn = <button type="button" class={diffFirst ? main : 'btn'} onClick={onDiff}>{t('job.shared.viewDiff')}</button>;
+    const diffBtn = <button type="button" class={diffFirst && !fix ? main : 'btn'} onClick={onDiff}>{t('job.shared.viewDiff')}</button>;
     return (
       <Box tone={merged ? 'ok' : warn ? 'warn' : 'ok'} vez={vez} title={title}
         label={warn ? title : t('job.final.deliveredLabel')}
         meta={[files.length ? tn('job.shared.files', files.length) : null, time, cost].filter(Boolean).join(' · ')}>
         {partialNote}
         {stepWarning}
+        {blocking > 0 && (
+          <>
+            <div class="warn-band">{tn('job.final.blockingLeft', blocking)}</div>
+            {blockingFindings(j).map((f, i) => <p key={i} class="fbox-text">{findingLine(f)}</p>)}
+          </>
+        )}
         {j.unverified && <p class="fbox-text t-warn">{t(`job.final.${unverifiedReason(j)}`)}</p>}
         {j.unverified && textReviewSaid(j) && <p class="fbox-text">{textReviewSaid(j)}</p>}
         {j.voiceNotMade && <p class="fbox-text t-warn">{t('job.final.voiceNotMade')}</p>}
@@ -162,10 +183,13 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
           </button>
         </div>
         <div class="row-btns">
+          {fix && (
+            <button type="button" class={main} disabled={!!fixing} onClick={fix}>{fixing ? t('job.final.starting') : t('job.final.fix')}</button>
+          )}
           {diffFirst && diffBtn}
           {!merged && (
             <>
-              <button type="button" class={diffFirst ? 'btn' : main} disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? t('job.final.merging') : t('job.final.merge')}</button>
+              <button type="button" class={diffFirst || fix ? 'btn' : main} disabled={!!merge?.busy} onClick={onMerge}>{merge?.busy ? t('job.final.merging') : t('job.final.merge')}</button>
               {!diffFirst && diffBtn}
               <button type="button" class="btn" disabled={!!sync?.busy || !!j.syncing} onClick={onSync}>{sync?.busy || j.syncing ? t('job.final.syncing') : t('job.final.updateBase')}</button>
               {!autoMergeOn && (

@@ -489,7 +489,7 @@ public sealed class GeminiClient(
     /// Whether a 429 is about the account's credit or billing, which no minute clears. The sentence every Gemini 429
     /// carries ("check your plan and billing details") says nothing about it.
     /// </summary>
-    private static bool SaysAccountMoney(string message) =>
+    internal static bool SaysAccountMoney(string message) =>
         AccountMoneyPattern.IsMatch(
             message.Replace("check your plan and billing details", "", StringComparison.OrdinalIgnoreCase));
 

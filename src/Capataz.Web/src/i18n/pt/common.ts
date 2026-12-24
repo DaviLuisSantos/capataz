@@ -16,7 +16,7 @@ export default {
   'common.fmt.reason.advisor': 'assessor',
   'common.fmt.reason.rules': 'regras',
   'common.fmt.reason.request': 'escolha manual',
-  'common.fmt.reason.workerFallback': 'failover de executor',
+  'common.fmt.reason.workerFallback': 'troca de executor após falha',
   'common.fmt.reason.budgetSwap': 'troca por orçamento',
   'common.fmt.reason.quota': 'cota',
   'common.fmt.reason.quotaSwap': 'troca por cota',
@@ -58,6 +58,7 @@ export default {
   'common.labels.attention.idle': 'Concluída',
 
   'common.labels.reason.approve': 'Aprovar ação',
+  'common.labels.reason.answer': 'Responder pergunta',
   'common.labels.reason.waiting': 'Aguardando cota',
   'common.labels.reason.plan': 'Plano pronto para aprovar',
   'common.labels.reason.stopped': 'Interrompida',
@@ -78,6 +79,11 @@ export default {
   'common.labels.role.lead': 'Planejamento',
   'common.labels.role.workers': 'Execução',
   'common.labels.role.escalation': 'Escalonamento',
+
+  'common.derive.workerSilent': '{sub} executor sem saída há {time}',
+  'common.derive.workerResumed': '{sub} o executor voltou a responder',
+
+  'common.store.notification.question': 'Capataz · pergunta do executor',
 
   'common.labels.yourTurn.one': '{n} sessão na sua vez',
   'common.labels.yourTurn.other': '{n} sessões na sua vez',

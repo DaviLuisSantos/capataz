@@ -21,10 +21,14 @@ public class WorkerQuestionTests
     {
         private readonly List<TaskEvent> _events = [];
 
-        public MemoryStore(string channel)
+        /// <param name="channel">Null for a job without origin.</param>
+        public MemoryStore(string? channel, bool deferrable = false, PairedRun? paired = null)
         {
+            if (deferrable)
+                Add(JobEventTypes.JobAccepted, new JobAccepted(new CreateJobRequest(
+                    "C:/repo", "do", null, null, null, null, null, Deferrable: true)), null);
             Add(JobEventTypes.JobCreated, new JobCreated("C:/repo", "do", null, null, ["w"], "main", "abc", false,
-                Origin: new JobOrigin(channel)), null);
+                Paired: paired, Origin: channel is null ? null : new JobOrigin(channel)), null);
             var subtask = new Subtask("s1", "title", "description", [], [], "", "w");
             Add(JobEventTypes.PlanCreated, new PlanCreated(0, new Plan([subtask]), [], []), null);
         }
@@ -198,10 +202,29 @@ public class WorkerQuestionTests
         Assert.True(Assert.Single(store.Of<WorkerQuestionAnswered>(JobEventTypes.WorkerQuestionAnswered)).TimedOut);
     }
 
-    [Fact]
-    public async Task A_job_no_ai_client_created_has_nobody_to_ask()
+    [Theory]
+    [InlineData("ui")]
+    [InlineData("cli")]
+    [InlineData(null)]
+    public async Task A_job_of_any_origin_gets_the_question_and_the_answer_reaches_the_worker(string? channel)
     {
-        var store = new MemoryStore("cli");
+        var store = new MemoryStore(channel);
+        var broker = Broker(store, new ManualTime());
+
+        var waiting = broker.AskAsync("job", "s1", "Which port?", null, CancellationToken.None);
+        var asked = Assert.Single(store.Of<WorkerQuestionAsked>(JobEventTypes.WorkerQuestionAsked));
+        Assert.True(broker.Reply("job", asked.QuestionId, "443"));
+
+        var result = await waiting;
+        Assert.Equal((WorkerQuestionStatus.Ok, "443"), (result.Status, result.Answer));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_job_nobody_follows_has_nobody_to_ask(bool deferrable)
+    {
+        var store = new MemoryStore(JobOrigin.Mcp, deferrable, deferrable ? null : new PairedRun("set", "task", "arm"));
 
         var result = await Broker(store, new ManualTime()).AskAsync("job", "s1", "Which port?", null, CancellationToken.None);
 

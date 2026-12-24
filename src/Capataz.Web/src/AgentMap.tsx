@@ -2,11 +2,11 @@
 // Opened, the same agents as a map of what waits for what.
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { STATE_LABEL, agentName, agentRows, agentWho, fitLayout, graphItems, speaks, swapText, type AgentRow, type AgentState } from './agents';
-import { dur } from './fmt';
+import { dur, unique, workerShort } from './fmt';
 import { t } from './i18n';
 import { levels } from './panel/teamGraph';
 import { ProviderMark } from './ProviderMark';
-import { jobData } from './store';
+import { announce, jobData, retrySubtask, workers } from './store';
 import type { JobState } from './types';
 import { Elapsed, Icon } from './ui';
 
@@ -55,6 +55,8 @@ export function AgentMap({ job, onSelect }: { job: JobState; onSelect?: (id: str
   const rows = agentRows(job, data?.events ?? [], data?.calls ?? {}, Date.now());
   if (rows.length === 0) return null;
   if (job.question || job.chat) return <Author row={rows[0]} onSelect={onSelect} />;
+  // Only a subtask with an attempt going on can be redone, and never in a race.
+  const retryable = job.isTerminal || job.raceSize ? [] : rows.filter((r) => r.role === 'worker' && r.active);
 
   return (
     <section class="plan-bar agents" aria-label={t('shell.agentMap.label')}>
@@ -78,9 +80,83 @@ export function AgentMap({ job, onSelect }: { job: JobState; onSelect?: (id: str
           {rows.map((r) => r.swap && (
             <p key={r.id} class="agents-note"><b>{agentName(r)}</b> {swapText(r.swap)}</p>
           ))}
+          {retryable.map((r) => <Retry key={r.id} jobId={job.id} row={r} />)}
         </div>
       )}
     </section>
+  );
+}
+
+/** Stops the attempt of a running subtask and starts it again with the chosen worker. */
+function Retry({ jobId, row }: { jobId: string; row: AgentRow }) {
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState('');
+  const [fromScratch, setFromScratch] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const select = useRef<HTMLSelectElement>(null);
+  const closed = useRef(false);
+  // The focus follows the form: into it when it opens, back to its button when it closes.
+  useLayoutEffect(() => {
+    if (open) select.current?.focus();
+    else if (closed.current) trigger.current?.focus();
+    closed.current = open;
+  }, [open]);
+
+  const names = unique([...(row.provider ? [row.provider] : []), ...workers.value.map((w) => w.name)]);
+  // Redoing is mostly for trying somebody else: the form opens on the first other worker that can run.
+  const other = workers.value.find((w) => w.name !== row.provider && w.healthy !== false)?.name;
+  const worker = picked || other || names[0] || '';
+  const close = () => { setOpen(false); setErr(''); };
+  const send = async (e: Event) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await retrySubtask(jobId, row.id, { worker: worker || undefined, fromScratch });
+      announce(t('shell.agentMap.retry.sent', { id: row.id }));
+      close();
+    } catch (x) {
+      setErr((x as Error).message);
+    }
+    setBusy(false);
+  };
+
+  if (!open) {
+    return (
+      <p class="agents-note agents-retry">
+        <b>{agentName(row)}</b> <span>{agentWho(row)}</span>
+        <button ref={trigger} type="button" class="btn btn-sm" aria-label={t('shell.agentMap.retry.label', { id: row.id })}
+          onClick={() => setOpen(true)}>{t('shell.agentMap.retry.open')}</button>
+      </p>
+    );
+  }
+  return (
+    <form class="agents-note agents-retry is-open" aria-label={t('shell.agentMap.retry.label', { id: row.id })}
+      onSubmit={send} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); close(); } }}>
+      <b>{agentName(row)}</b>
+      <label class="msg-field">
+        <span>{t('shell.agentMap.retry.worker')}</span>
+        <select ref={select} value={worker} disabled={busy} onChange={(e) => setPicked(e.currentTarget.value)}>
+          {names.map((name) => (
+            <option key={name} value={name}>
+              {workerShort(name)}{workers.value.find((w) => w.name === name)?.healthy === false ? ` (${t('shell.agentMap.retry.unavailable')})` : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label class="agents-scratch">
+        <input type="checkbox" checked={fromScratch} disabled={busy} onChange={(e) => setFromScratch(e.currentTarget.checked)} />
+        <span>{t('shell.agentMap.retry.fromScratch')}</span>
+      </label>
+      <span class="agents-retry-actions">
+        <button type="submit" class="btn btn-sm btn-primary" disabled={busy}>{t('shell.agentMap.retry.confirm')}</button>
+        <button type="button" class="btn btn-sm btn-quiet" disabled={busy} onClick={close}>{t('shell.agentMap.retry.cancel')}</button>
+      </span>
+      {err && <span class="warn-band" role="alert">{err}</span>}
+    </form>
   );
 }
 

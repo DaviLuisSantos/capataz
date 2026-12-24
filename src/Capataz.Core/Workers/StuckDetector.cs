@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Workers;
@@ -9,6 +10,19 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public sealed partial class StuckDetector
 {
+    /// <summary>How the reason of a run stopped for giving no output starts.</summary>
+    public const string SilentPrefix = "no worker output";
+
+    /// <summary>Seconds without output after which a running worker is shown as silent.</summary>
+    public const int SilentNoticeSeconds = 90;
+
+    /// <summary>The reason of a run stopped after <paramref name="seconds"/> without output.</summary>
+    public static string SilentReason(int seconds) => $"{SilentPrefix} for {seconds}s";
+
+    /// <summary>Whether <paramref name="reason"/> is a <see cref="SilentReason"/>, not a loop.</summary>
+    public static bool IsSilence([NotNullWhen(true)] string? reason) =>
+        reason?.StartsWith(SilentPrefix, StringComparison.Ordinal) == true;
+
     private readonly StuckDetectionOptions _options;
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
@@ -139,11 +153,23 @@ public sealed partial class StuckDetector
         return null;
     }
 
-    /// <summary>Counts as progress without any output: a run that waits for an answer is silent, not stuck.</summary>
+    /// <summary>
+    /// Restarts the idle count: any line of output is a sign of life, and so is a run that waits for an answer or for a tool.
+    /// </summary>
     public void Touch()
     {
         lock (_gate)
             _lastProgressAt = _time.GetUtcNow();
+    }
+
+    /// <summary>The last sign of life, once it is <see cref="SilentNoticeSeconds"/> old; null before.</summary>
+    public DateTimeOffset? SilentSince
+    {
+        get
+        {
+            lock (_gate)
+                return (_time.GetUtcNow() - _lastProgressAt).TotalSeconds >= SilentNoticeSeconds ? _lastProgressAt : null;
+        }
     }
 
     /// <summary>Checks whether idle timeout elapsed without progress. Returns trigger reason if tripped.</summary>
@@ -159,7 +185,7 @@ public sealed partial class StuckDetector
                 return TriggeredReason;
             if ((current - _lastProgressAt).TotalSeconds >= _options.MaxIdleSeconds)
             {
-                TriggeredReason = $"no worker output for {_options.MaxIdleSeconds}s";
+                TriggeredReason = SilentReason(_options.MaxIdleSeconds);
                 return TriggeredReason;
             }
         }
@@ -171,4 +197,67 @@ public sealed partial class StuckDetector
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex MultiSpace();
+}
+
+/// <summary>
+/// Looks every second at how long a running worker has given no output: tells once when it goes silent and once when it is
+/// back, and cancels the run at the idle limit of the detector. Dispose it when the run is over and before the source.
+/// </summary>
+public sealed class SilenceWatch : IAsyncDisposable
+{
+    private readonly StuckDetector _detector;
+    private readonly Func<bool> _busy;
+    private readonly Func<DateTimeOffset?, Task> _tell;
+    private readonly CancellationTokenSource _run;
+    private readonly PeriodicTimer _ticks;
+    private readonly Task _watching;
+    private DateTimeOffset? _told;
+
+    /// <param name="busy">True while silence is expected: a tool runs, or the worker waits for an answer.</param>
+    /// <param name="tell">Gets the last sign of life of a worker that went silent, null when it is back. Must not throw.</param>
+    /// <param name="run">Cancelled at the idle limit.</param>
+    public SilenceWatch(
+        StuckDetector detector, TimeProvider time, Func<bool> busy, Func<DateTimeOffset?, Task> tell, CancellationTokenSource run)
+    {
+        _detector = detector;
+        _busy = busy;
+        _tell = tell;
+        _run = run;
+        _ticks = new PeriodicTimer(TimeSpan.FromSeconds(1), time);
+        _watching = WatchAsync();
+    }
+
+    private async Task WatchAsync()
+    {
+        while (await _ticks.WaitForNextTickAsync().ConfigureAwait(false))
+        {
+            if (_busy())
+                _detector.Touch();
+            await TellAsync(_detector.SilentSince).ConfigureAwait(false);
+            if (_detector.CheckIdle() is null)
+                continue;
+            await _run.CancelAsync().ConfigureAwait(false);
+            return;
+        }
+    }
+
+    private async Task TellAsync(DateTimeOffset? since)
+    {
+        if (since == _told)
+            return;
+        // Back and silent again between two looks.
+        if (since is not null && _told is not null)
+            await _tell(null).ConfigureAwait(false);
+        _told = since;
+        await _tell(since).ConfigureAwait(false);
+    }
+
+    /// <summary>A run that ended by itself is no longer silent; one that was stopped never came back.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        _ticks.Dispose();
+        await _watching.ConfigureAwait(false);
+        if (!_run.IsCancellationRequested)
+            await TellAsync(null).ConfigureAwait(false);
+    }
 }
