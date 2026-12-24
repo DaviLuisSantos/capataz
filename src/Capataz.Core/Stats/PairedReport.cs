@@ -6,7 +6,7 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Stats;
 
 /// <summary>One way of running a task: a worker (with its model and effort), directly or through the lead.</summary>
-public sealed record PairedArmSpec(string Name, string Worker, string? Model = null, string? Effort = null, bool SkipPlan = true);
+public sealed record PairedArmSpec(string Name, string Worker, string? Model = null, string? Effort = null, bool SkipPlan = true, string? Swarm = null);
 
 /// <summary>A request and the commit it is made on, so every arm starts from the same code.</summary>
 public sealed record PairedTaskSpec(string Id, string Repo, string BaseRef, string Prompt, string? TestCommand = null,

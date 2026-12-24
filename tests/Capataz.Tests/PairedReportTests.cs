@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -102,6 +103,26 @@ public sealed class PairedReportTests : IAsyncLifetime
         Assert.Equal((1, 2, 0), (report.Tasks, report.Pending, report.CompleteTasks));
         Assert.Null(report.BestArm);
         Assert.Empty(report.Differences);
+    }
+
+    [Fact]
+    public void A_paired_set_reads_the_swarm_of_an_arm_and_leaves_it_null_when_absent()
+    {
+        const string json = """
+            {
+              "name": "s",
+              "arms": [
+                { "name": "a", "worker": "codex", "swarm": "on" },
+                { "name": "b", "worker": "dsh" }
+              ],
+              "tasks": []
+            }
+            """;
+
+        var set = JsonSerializer.Deserialize<PairedSet>(json, CapatazJson.Options)!;
+
+        Assert.Equal("on", set.Arms[0].Swarm);
+        Assert.Null(set.Arms[1].Swarm);
     }
 
     private sealed class NoRouter : IRouter
