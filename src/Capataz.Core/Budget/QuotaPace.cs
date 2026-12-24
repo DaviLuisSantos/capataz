@@ -32,4 +32,12 @@ public static class QuotaPace
         var elapsed = Elapsed(window, now);
         return elapsed > 0 && window.UsedPercent < 100 * elapsed - IdleMargin;
     }
+
+    /// <summary>
+    /// True when the windows of a worker, together, would leave quota unused: at least one is under pace and none of the others
+    /// presses. A window nobody used yet does not press: its provider only starts counting it at the first call, so its reset
+    /// keeps moving ahead and it would never be under pace by itself.
+    /// </summary>
+    public static bool Idle(IReadOnlyCollection<ClaudeUsageWindow> windows, DateTimeOffset now) =>
+        windows.Any(w => UnderPace(w, now)) && windows.All(w => w.UsedPercent <= 0 || UnderPace(w, now));
 }

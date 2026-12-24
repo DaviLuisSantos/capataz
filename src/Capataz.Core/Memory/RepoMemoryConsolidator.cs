@@ -160,7 +160,8 @@ public sealed partial class RepoMemoryConsolidator(
         var added = 0;
         var rejected = new List<string>();
         var repoKey = ArmStatistics.RepoKey(created.RepoPath);
-        if (repoKey.Length > 0 && (repairs.Count > 0 || blocking.Count > 0))
+        // The work of a paired run is thrown away: what it learned is not about the repository as it is.
+        if (created.Paired is null && repoKey.Length > 0 && (repairs.Count > 0 || blocking.Count > 0))
         {
             var job = new Job(jobId, created, repoKey, lastCommit ?? created.BaseCommit,
                 scheduled, committed, triggers, repairs, blocking, fixes.FirstOrDefault(), verified);

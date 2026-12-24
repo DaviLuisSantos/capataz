@@ -283,6 +283,21 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.Equal("no calls left", refused.StopReason);
     }
 
+    [Theory]
+    [InlineData("swarm", "codex", false)] // the rescue would count as the arm's own success
+    [InlineData("claude", "claude", true)]
+    [InlineData("golden", "codex", true)] // the golden set measures the configuration as it is
+    public async Task A_paired_arm_is_repaired_only_by_its_own_workers(string arm, string worker, bool proceeds)
+    {
+        await _store.AppendAsync("job", JobEventTypes.JobCreated,
+            new JobCreated("repo", "Do it", null, null, [worker], "HEAD", "abc", false, Paired: new("set", "t1", arm)),
+            new EventScope("job", null));
+
+        var choice = await ChooseAsync(Repair(2, "claude") with { AllowedWorkers = [worker] });
+
+        Assert.Equal(proceeds, choice.Proceed);
+    }
+
     [Fact]
     public async Task Parallel_repairs_never_exceed_the_claude_call_limit_of_a_job()
     {

@@ -47,7 +47,8 @@ public sealed partial class MemoryRecall(
         try
         {
             var memory = options.Value.Memory;
-            if (!memory.Enabled || ArmStatistics.RepoKey(job.RepoPath) is not { Length: > 0 } repoKey)
+            // A paired run would get what an earlier run of the same task learned.
+            if (!memory.Enabled || job.Paired is not null || ArmStatistics.RepoKey(job.RepoPath) is not { Length: > 0 } repoKey)
                 return null;
 
             var mode = await MemoryModeAsync(job.WorkspaceId, ct).ConfigureAwait(false);
@@ -109,6 +110,8 @@ public sealed partial class MemoryRecall(
             var created = (await events.ReadAsync(jobId, 0, ct).ConfigureAwait(false))
                 .FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)
                 ?.GetPayload<JobCreated>();
+            if (created?.Paired is not null)
+                return null;
             var mode = await MemoryModeAsync(created?.WorkspaceId, ct).ConfigureAwait(false);
             var results = await search.SearchAsync(new MemorySearchRequest(
                 repoKey, failure + "\n" + created?.Prompt, time.GetUtcNow(), created?.WorkspaceId, mode,

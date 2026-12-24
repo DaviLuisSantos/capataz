@@ -2,6 +2,7 @@ using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -619,6 +620,10 @@ public sealed class ModelPolicy(
             return Stop(request, null);
         if (ReservedWorkers.Blocks(request.PlannedWorker, Current, await ComplexityAsync(request).ConfigureAwait(false), request.ForceClaude))
             return Stop(request, $"{request.PlannedWorker} is kept for complex tasks (Router:ComplexOnly)");
+        // A stronger worker that saved the run would be counted as the arm's own success.
+        if (await CreatedAsync(request.JobId).ConfigureAwait(false) is { Paired: { } paired } && paired.Arm != GoldenService.Arm
+            && !request.AllowedWorkers.Contains(request.PlannedWorker, StringComparer.OrdinalIgnoreCase))
+            return Stop(request, $"{request.PlannedWorker} is not a worker of the arm {paired.Arm}");
 
         // Without a login the call would be refused: it is not worth one of the job's Claude calls.
         if (Is(request.PlannedWorker, ClaudeName) && health is not null && !health.IsAvailable(ClaudeName)

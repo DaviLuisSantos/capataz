@@ -78,6 +78,9 @@ public sealed class MemoryRecallTests : IDisposable
         Assert.Equal($"- [{id}] evite: Parser validação do retorno falha (origem: job old)", same);
         Assert.Null(other);
         Assert.Empty(await InjectedAsync("job-b"));
+
+        var paired = Job(_dir.Path, prompt, workspaceId: "ws-a") with { Paired = new("set", "t1", "arm") };
+        Assert.Null(await recall.ForJobAsync("job-c", paired, default));
     }
 
     [Fact]

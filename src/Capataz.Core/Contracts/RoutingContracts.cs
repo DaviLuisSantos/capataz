@@ -3,8 +3,8 @@ namespace Capataz.Core.Contracts;
 
 /// <summary>
 /// The most pressing of a worker's subscription limits. <see cref="Paced"/> is its usage less the slack of the time
-/// already gone in the window (see <see cref="Capataz.Core.Budget.QuotaPace"/>); <see cref="UnderPace"/> says every
-/// window of the worker would leave quota unused at its reset.
+/// already gone in the window (see <see cref="Capataz.Core.Budget.QuotaPace"/>); <see cref="UnderPace"/> says the
+/// windows of the worker would leave quota unused at the reset (<see cref="Capataz.Core.Budget.QuotaPace.Idle"/>).
 /// </summary>
 public sealed record QuotaSignal(string Worker, double UsedPercent, string Window, DateTimeOffset? ResetsAt,
     double? Paced = null, bool UnderPace = false, double? Elapsed = null, double? HeldPoints = null)

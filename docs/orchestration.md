@@ -193,7 +193,7 @@ mode cuts.
 
 ## Duel mode and Bradley-Terry scores (`Capataz:Duel`)
 
-Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subscription quota (quota that would be lost at the reset: every window of the worker is under pace, the `UnderPace` signal also used by `Admission` and `Router:PreferIdleSubscription`), a share of the plain changes runs as a 2-way race between the worker chosen for the job and an idle-quota subscription worker of another model family. Quota costs nothing in that case, so the extra run is free. It reuses the race path (`RaceRoster.Plan`, `RaceArbiter`, `RaceJudge`) unchanged.
+Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subscription quota (quota that would be lost at the reset: at least one window of the worker is under pace and the others are too or were not used yet, the `UnderPace` signal also used by `Admission` and `Router:PreferIdleSubscription`), a share of the plain changes runs as a 2-way race between the worker chosen for the job and an idle-quota subscription worker of another model family. Quota costs nothing in that case, so the extra run is free. It reuses the race path (`RaceRoster.Plan`, `RaceArbiter`, `RaceJudge`) unchanged.
 
 - **Off by default.** Options: `Enabled` (`false`), `Rate` (`0.1`, share of the eligible jobs), `MinDuels` (`20`), `PriorStrength` (`4`) and `Smoothing` (`1`). With `Enabled` off nothing changes: no extra signal read, no duel, no prior.
 - **Eligible jobs**: a change that would run direct (no plan) on one worker chosen by Capataz. Never a job that names workers, a model, an effort or `--force-claude`, a continuation, a plan-only job, a question or a race.

@@ -177,7 +177,7 @@ public sealed class RouteSignalsProvider(
                 var withHeld = Held(window);
                 quotas.Add(new QuotaSignal(worker, withHeld.UsedPercent, name(window), window.ResetsAt,
                     Paced(window) is var paced && paced != withHeld.UsedPercent ? paced : null,
-                    router.QuotaPacing && set.All(w => QuotaPace.UnderPace(Held(w), now)),
+                    router.QuotaPacing && QuotaPace.Idle([.. set.Select(Held)], now),
                     window.ResetsAt is not null && window.Duration is { } span && span > TimeSpan.Zero
                         ? QuotaPace.Elapsed(window, now)
                         : null,

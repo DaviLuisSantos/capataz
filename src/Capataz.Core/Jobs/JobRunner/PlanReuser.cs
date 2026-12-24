@@ -20,7 +20,8 @@ internal sealed class PlanReuser(
         KindDefinition kind, CancellationToken ct)
     {
         var o = options.Value.Lead;
-        if (!o.ReusePlans)
+        // The rounds of a paired set repeat the request on purpose: each one measures a plan of its own.
+        if (!o.ReusePlans || job.Paired is not null)
             return null;
         try
         {

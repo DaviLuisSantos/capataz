@@ -101,6 +101,17 @@ public sealed class QuotaPaceTests
         Assert.False((await ClaudeSignalAsync(options, Week(84, daysLeft: 1), Session(10, hoursLeft: 1))).UnderPace);
     }
 
+    [Fact]
+    public async Task A_session_nobody_started_does_not_hide_an_idle_week()
+    {
+        var options = new CapatazOptions();
+
+        // The provider reports an unused session as "resets five hours from now", whatever the time.
+        Assert.True((await ClaudeSignalAsync(options, Week(30, daysLeft: 1), Session(0, hoursLeft: 5))).UnderPace);
+        Assert.False((await ClaudeSignalAsync(options, Week(84, daysLeft: 1), Session(0, hoursLeft: 5))).UnderPace);
+        Assert.False((await ClaudeSignalAsync(options, Week(0, daysLeft: 7), Session(0, hoursLeft: 5))).UnderPace);
+    }
+
     private static WorkerEntry Entry(string name, WorkerBilling billing, int rank, string? quota) =>
         new(name, "", billing, false, false, [], [], rank, quota, false, false, false, false);
 

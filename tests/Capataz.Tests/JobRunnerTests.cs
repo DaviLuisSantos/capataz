@@ -776,6 +776,11 @@ public sealed class JobRunnerTests : IAsyncLifetime
             configureJob: j => j with { PlanOnly = true },
             capatazOptions: new CapatazOptions { Lead = new LeadOptions { ReusePlans = false } });
         Assert.Equal(1, off.Calls);
+
+        var paired = new FakeLead().Enqueue(new Plan([S("A")]));
+        await RunJobAsync([], Files(("A", "a.txt", "a\n")), null, leadOverride: paired,
+            configureJob: j => j with { PlanOnly = true, Paired = new("set", "t1", "arm") });
+        Assert.Equal(1, paired.Calls);
         Assert.Null(Payload<PlanCreated>(events, JobEventTypes.PlanCreated).ReusedFrom);
     }
 }
