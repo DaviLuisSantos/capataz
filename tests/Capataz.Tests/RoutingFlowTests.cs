@@ -210,7 +210,10 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         using var behind = await BehindRepo.CreateAsync();
         // The first call answers; the later ones change nothing and give no answer, so they fail.
         var client = Start(extraWorkers: new ScriptedAnswers("claude", new string('x', 500), ""));
-        _host!.Services.GetRequiredService<IOptions<CapatazOptions>>().Value.ContextMaxChars = 100;
+        var options = _host!.Services.GetRequiredService<IOptions<CapatazOptions>>().Value;
+        options.ContextMaxChars = 100;
+        // Otherwise another worker repairs the subtask that changed nothing, and the job completes instead of escalating.
+        options.Repair.CrossModelRung1 = false;
         // The jobs do not wait for the remote check, and a finished one records nothing: no worker ends before it.
         _beforeWorker = async () =>
         {
@@ -224,7 +227,9 @@ public sealed class RoutingFlowTests : IAsyncLifetime
         _router.Handler = _ => Route("claude");
         _factory.Lead.Enqueue(new Plan([new Subtask("A", "Write a file", "Do A", ["dsh.txt"], [], "done", "dsh")], "plan"));
         var failed = await RunAsync(client, new { prompt = "Do it", continuesFrom = first.Id });
-        var escalated = await client.WaitForJobTerminalAsync(failed.EscalatedTo!);
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.NotNull(failed.EscalatedTo);
+        var escalated = await client.WaitForJobTerminalAsync(failed.EscalatedTo);
 
         var warning = new RemoteBehind("origin/main", behind.RemoteCommit);
         Assert.Equal(warning, first.Behind);

@@ -266,7 +266,9 @@ review anything: **the tests are the judge**.
    after the verification.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
-   for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2), rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
+   for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2). With `CrossModelRung1` (on by default), a
+   subtask that changed nothing, looped or hit the step limit goes to another worker instead, `claude`'s too; it stays
+   within `allowedWorkers` when the request named them. Rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
    shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
    check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
    When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
