@@ -18,7 +18,7 @@ public static class AdminEndpoints
         return app;
     }
 
-    private static HealthInfo Health(JobRunnerHost jobs, ConfigState config, LayerSnapshot startup, DataPaths paths)
+    private static HealthInfo Health(JobRunnerHost jobs, JobAdmission admission, ConfigState config, LayerSnapshot startup, DataPaths paths)
     {
         var asm = typeof(AdminEndpoints).Assembly;
         var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -44,7 +44,7 @@ public static class AdminEndpoints
             sysTotal,
             sysAvail,
             workers,
-            jobs.Running,
+            admission.Active(jobs),
             config.IsRestartPending(startup, paths));
     }
 

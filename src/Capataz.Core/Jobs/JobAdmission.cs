@@ -32,6 +32,12 @@ public sealed class JobAdmission(
         get { lock (_gate) return _waiting.Count; }
     }
 
+    /// <summary>
+    /// The jobs of <paramref name="jobs"/> that are doing something. A deferred one still waiting has nothing to lose with a
+    /// restart (it waits again), and may wait for days: it must not hold one back.
+    /// </summary>
+    public int Active(JobRunnerHost jobs) => Math.Max(0, jobs.Running - Waiting);
+
     /// <param name="allowed">The workers the request names; empty when any may be used.</param>
     /// <param name="busy">Another job is preparing or running.</param>
     public static AdmissionDecision Decide(

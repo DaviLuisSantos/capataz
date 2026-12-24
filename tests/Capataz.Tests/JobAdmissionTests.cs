@@ -142,6 +142,10 @@ public sealed class JobAdmissionTests : IAsyncLifetime
 
         Assert.Equal(JobStatus.Preparing, waiting.Status);
         Assert.Equal([JobEventTypes.JobAccepted, JobEventTypes.JobDeferred], await TypesAsync(accepted.Id));
+        // A restart or an update that waits for the running jobs does not wait for this one.
+        var jobs = _host!.Services.GetRequiredService<JobRunnerHost>();
+        Assert.Equal(1, jobs.Running);
+        Assert.Equal(0, _host.Services.GetRequiredService<JobAdmission>().Active(jobs));
 
         _signals.Idle = true;
         var job = await WaitAsync(service, accepted.Id, j => j.IsTerminal);

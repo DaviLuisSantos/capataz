@@ -428,7 +428,7 @@ try {
     if ($health -and -not $Force) {
         $jobs = Invoke-RestMethod "$Url/jobs" -TimeoutSec 5
         # An empty list ("[]") can come back as one empty array object; count only real jobs.
-        $running = @(@($jobs) | ForEach-Object { $_ } | Where-Object { $_.id -and -not $_.isTerminal })
+        $running = @(@($jobs) | ForEach-Object { $_ } | Where-Object { $_.id -and -not $_.isTerminal -and -not $_.deferred })
         if ($running.Count -gt 0) {
             Write-Host "Jobs em andamento:" -ForegroundColor Yellow
             $running | ForEach-Object { Write-Host "  $($_.id)  $($_.status)  $($_.prompt)" }

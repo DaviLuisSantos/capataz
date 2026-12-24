@@ -33,9 +33,9 @@ public sealed class ServerRestart
 
     /// <param name="serverArgs">The command-line arguments this server was started with, without the leading <c>serve</c>.</param>
     public ServerRestart(
-        JobRunnerHost jobs, IHostApplicationLifetime lifetime, Func<int, IReadOnlyList<string>, bool> launchReplacement,
+        JobRunnerHost jobs, JobAdmission admission, IHostApplicationLifetime lifetime, Func<int, IReadOnlyList<string>, bool> launchReplacement,
         IReadOnlyList<string> serverArgs)
-        : this(() => jobs.Running, lifetime, launchReplacement, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(200), serverArgs)
+        : this(() => admission.Active(jobs), lifetime, launchReplacement, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(200), serverArgs)
     {
     }
 

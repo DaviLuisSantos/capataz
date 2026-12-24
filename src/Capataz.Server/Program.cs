@@ -114,7 +114,8 @@ builder.Services.AddSingleton(capabilities);
 builder.Services.AddSingleton<ConfigState>();
 builder.Services.AddSingleton(_ => new OpenRouterAuth(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, TimeProvider.System));
 builder.Services.AddSingleton(sp => new ServerRestart(
-    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<IHostApplicationLifetime>(),
+    sp.GetRequiredService<Capataz.Core.Jobs.JobRunnerHost>(), sp.GetRequiredService<Capataz.Core.Jobs.JobAdmission>(),
+    sp.GetRequiredService<IHostApplicationLifetime>(),
     ServerRestart.LaunchReplacement, serverArgs));
 
 // A server started in the background has no console: it also logs to <DataDirectory>/logs/server.log.
