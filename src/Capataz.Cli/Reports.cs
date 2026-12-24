@@ -250,6 +250,8 @@ public static class Reports
             w.WriteLine(Texts.T("cli-reports.reports.statsSwarm", ("jobs", s.Jobs), ("subtasks", s.Subtasks), ("speedup", Ratio(s.Speedup)), ("ceiling", Ratio(s.Ceiling))));
             w.WriteLine(Texts.T("cli-reports.reports.statsSwarmLoss", ("lost", s.Lost), ("ready", s.Ready), ("join", s.FailedAtJoin), ("out", s.OutOfScope), ("changed", s.Changed),
                 ("accepted", s.Accepted), ("cost", s.CostPerAccepted is { } each ? EventRenderer.Usd(each) : "-")));
+            if (s.Amended > 0)
+                w.WriteLine(Texts.T("cli-reports.reports.statsSwarmAmended", ("added", s.Amended), ("delivered", s.AmendedDelivered)));
         }
         if (r.ByWorker.Count > 0)
         {

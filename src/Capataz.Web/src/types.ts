@@ -121,6 +121,7 @@ export interface JobSummary {
   partial?: string | null;
   /** Subtasks that failed and stayed out of a delivery that ended all the same. */
   missing?: string[];
+  swarm?: { split: boolean; reason: string; speedup: number; workers: number } | null;
   /** The earlier conversation did not fit and was cut. */
   contextCut?: boolean;
   /** The checkout was behind its upstream when the job was created. */
@@ -173,6 +174,13 @@ export interface SubtaskState {
   /** The running worker has written nothing since this instant; absent while it writes. */
   silentSince?: string | null;
   continuesFrom?: string | null;
+  /** Why the plan gained this subtask while the job ran, and after which one; absent for the first plan. */
+  addedBy?: string | null;
+  addedFor?: string | null;
+  /** Its work was already merged with the others'. */
+  integrated?: boolean;
+  /** Why the last thing it asked for was refused. */
+  blocked?: string | null;
 }
 
 export interface PlanSubtask {

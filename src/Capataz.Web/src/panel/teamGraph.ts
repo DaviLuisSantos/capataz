@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { t, type Key } from '../i18n';
 import type { JobState, SubtaskStatus, Tone } from '../types';
 
 export type TeamStage = 'wait' | 'run' | 'done' | 'bad' | 'skip';
@@ -11,6 +11,10 @@ export interface TeamItem {
   status: SubtaskStatus | 'planned';
   durationMs?: number | null;
   costUsd?: number | null;
+  addedBy?: string | null;
+  addedFor?: string | null;
+  integrated?: boolean;
+  blocked?: string | null;
 }
 
 const NODE_W = 168;
@@ -47,6 +51,10 @@ export function teamItems(job: JobState): TeamItem[] {
       status: s.status,
       durationMs: s.durationMs,
       costUsd: s.costUsd,
+      addedBy: s.addedBy,
+      addedFor: s.addedFor,
+      integrated: s.integrated,
+      blocked: s.blocked,
     }));
   }
   return (job.plan?.subtasks ?? []).map((s) => ({
@@ -56,6 +64,31 @@ export function teamItems(job: JobState): TeamItem[] {
     dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
     status: 'planned',
   }));
+}
+
+/** What happened to the item besides its status, the most important first; null when nothing did. */
+export function markOf(it: TeamItem): 'blocked' | 'added' | 'integrated' | null {
+  if (it.blocked) return 'blocked';
+  if (it.addedBy) return 'added';
+  return it.integrated ? 'integrated' : null;
+}
+
+/** Sentences about the plan changing around the item, for its details. */
+export function notesOf(it: TeamItem): string[] {
+  const notes: string[] = [];
+  if (it.addedBy) notes.push(t(`job.teamGraph.addedBy.${it.addedBy}` as Key, { id: it.addedFor ?? '' }));
+  if (it.blocked) notes.push(t('job.teamGraph.blockedWhy', { reason: t(`session.event.blocked.${it.blocked}` as Key) }));
+  if (it.integrated) notes.push(t('job.teamGraph.integratedNote'));
+  return notes;
+}
+
+/** Why the plan runs at the same time or in sequence; null when nobody had to decide. */
+export function swarmLine(job: JobState): string | null {
+  const s = job.swarm;
+  if (!s) return null;
+  return s.split
+    ? t('session.event.swarmSplit', { n: s.workers, speedup: s.speedup })
+    : t('session.event.swarmInSequence', { reason: t(`session.event.swarm.${s.reason}` as Key, { speedup: s.speedup }) });
 }
 
 /** Maps a subtask status to a coarse visual stage. */

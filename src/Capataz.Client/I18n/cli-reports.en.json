@@ -69,6 +69,7 @@
   "cli-reports.reports.statsReviews": "  reviewed by hand: {reviewed} (correct {correct}, wrong {wrong}, partial {partial}), false green {rate}%",
   "cli-reports.reports.statsSwarm": "  split jobs: {jobs} ({subtasks} subtasks); speedup {speedup} of {ceiling} possible (medians)",
   "cli-reports.reports.statsSwarmLoss": "    finished work lost: {lost} of {ready} subtasks; failed only when joining: {join}; files out of scope: {out} of {changed}; accepted: {accepted}, {cost} each",
+  "cli-reports.reports.statsSwarmAmended": "    subtasks created while the job ran: {added}; delivered: {delivered}",
   "cli-reports.reports.byWorker": "  by worker:",
   "cli-reports.reports.paid": "paid",
   "cli-reports.reports.byDay": "  by day:",

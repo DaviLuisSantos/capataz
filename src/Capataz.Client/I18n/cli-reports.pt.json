@@ -69,6 +69,7 @@
   "cli-reports.reports.statsReviews": "  revisados à mão: {reviewed} (certos {correct}, errados {wrong}, parciais {partial}), falso verde {rate}%",
   "cli-reports.reports.statsSwarm": "  jobs divididos: {jobs} ({subtasks} subtarefas); aceleração {speedup} de {ceiling} possível (medianas)",
   "cli-reports.reports.statsSwarmLoss": "    trabalho pronto perdido: {lost} de {ready} subtarefas; falharam só na junção: {join}; arquivos fora do escopo: {out} de {changed}; aceitos: {accepted}, {cost} cada",
+  "cli-reports.reports.statsSwarmAmended": "    subtarefas criadas durante o job: {added}; entregues: {delivered}",
   "cli-reports.reports.byWorker": "  por worker:",
   "cli-reports.reports.paid": "pago",
   "cli-reports.reports.byDay": "  por dia:",

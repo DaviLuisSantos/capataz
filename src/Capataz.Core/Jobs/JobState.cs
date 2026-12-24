@@ -36,6 +36,14 @@ public sealed record SubtaskState
     public DateTimeOffset? SilentSince { get; init; }
     /// <summary>The worker whose partial work this run continues.</summary>
     public string? ContinuesFrom { get; init; }
+    /// <summary>Why the plan gained this subtask while the job ran (<see cref="AmendmentTriggers"/>); null for one of the first plan.</summary>
+    public string? AddedBy { get; init; }
+    /// <summary>The subtask whose end asked for it.</summary>
+    public string? AddedFor { get; init; }
+    /// <summary>Its work was merged with the others' while the job ran.</summary>
+    public bool Integrated { get; init; }
+    /// <summary>Why the last thing it asked for was refused (<see cref="BlockReasons"/>).</summary>
+    public string? Blocked { get; init; }
 }
 
 /// <summary>The subtask waits for the quota of <paramref name="Worker"/>: see <see cref="SubtaskWaiting"/>.</summary>
@@ -48,6 +56,9 @@ public sealed record JobRoute(string Target, RouteResolution Route);
 
 /// <summary>The planning waits for the quota of <paramref name="Lead"/>: see <see cref="PlanWaiting"/>.</summary>
 public sealed record PlanWait(string Lead, string Reason, DateTimeOffset? Until);
+
+/// <summary>One change of the plan: why, after which subtask, and the subtasks it added.</summary>
+public sealed record JobAmendment(string Trigger, string? Subtask, IReadOnlyList<string> Added);
 
 public sealed record JobState
 {
@@ -196,6 +207,12 @@ public sealed record JobState
     /// <summary>The subtasks a completed job left out of its delivery because they, or one they needed, failed.</summary>
     public IReadOnlyList<string> Missing { get; init; } = [];
 
+    /// <summary>Whether the plan was split, and why; null when nobody had to decide.</summary>
+    public SwarmDecided? Swarm { get; init; }
+
+    /// <summary>The changes of the plan while the job ran, in order.</summary>
+    public IReadOnlyList<JobAmendment> Amendments { get; init; } = [];
+
     /// <summary>What the last repair that said something left undone, also before the job ends; not in the answers of the API.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LeftByRepair { get; init; }
@@ -267,6 +284,8 @@ public static class JobProjection
         IReadOnlyList<AddedDependency> added = [];
         IReadOnlyList<LeadUsage> attempts = [];
         var dropped = new List<SubtaskState>();
+        SwarmDecided? swarm = null;
+        var amendments = new List<JobAmendment>();
         var subtasks = new List<SubtaskState>();
         string? reason = null;
         IReadOnlyList<string>? terminalCompleted = null;
@@ -679,6 +698,8 @@ public static class JobProjection
 
                 case JobEventTypes.PlanAmended when plan is not null:
                     var change = e.GetPayload<PlanAmendment>();
+                    if (change.Added.Count + change.Replaced.Count > 0)
+                        amendments.Add(new JobAmendment(change.Trigger, change.Subtask, [.. change.Added.Select(s => s.Id)]));
                     plan = PlanAmender.Apply(plan, change);
                     attempts = [.. attempts, .. EffectivePlan.LeadCalls(e)];
                     // What left the plan was paid for.
@@ -693,12 +714,27 @@ public static class JobProjection
                             Status = SubtaskStatus.Pending, TaskId = null, Reason = null, FailureCategory = null, Partial = null,
                             NoChanges = false, Warning = null, Waiting = null, SilentSince = null,
                         });
-                    subtasks.AddRange(change.Added.Select(s =>
-                        new SubtaskState { Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn }));
+                    subtasks.AddRange(change.Added.Select(s => new SubtaskState
+                    {
+                        Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn, AddedBy = change.Trigger, AddedFor = change.Subtask,
+                    }));
                     break;
 
                 case JobEventTypes.SubtaskBlocked:
                     attempts = [.. attempts, .. EffectivePlan.LeadCalls(e)];
+                    var refused = e.GetPayload<SubtaskBlocked>();
+                    Update(refused.SubtaskId, s => s with { Blocked = refused.Reason });
+                    // Its worker had ended well: only the merge says it did not.
+                    if (refused.Reason == BlockReasons.Conflict)
+                        Update(refused.SubtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = $"merge conflict in {refused.Asked}" });
+                    break;
+
+                case JobEventTypes.SubtaskIntegrated:
+                    Update(e.GetPayload<SubtaskIntegrated>().SubtaskId, s => s with { Integrated = true });
+                    break;
+
+                case JobEventTypes.SwarmDecided:
+                    swarm = e.GetPayload<SwarmDecided>();
                     break;
 
                 case JobEventTypes.PlanEarlyDispatched:
@@ -722,7 +758,7 @@ public static class JobProjection
                     Update(sc.SubtaskId, s => s with
                     {
                         Worker = sc.Worker, Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch, Reason = null,
-                        Waiting = null, ContinuesFrom = sc.ContinuesFrom, SilentSince = null,
+                        Waiting = null, ContinuesFrom = sc.ContinuesFrom, SilentSince = null, Blocked = null,
                     });
                     break;
 
@@ -853,6 +889,8 @@ public static class JobProjection
             LeftByRepair = leftBefore.Count > 0 ? directPartial : null,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             Missing = missing,
+            Swarm = swarm,
+            Amendments = amendments,
             ContextCut = created.ContextCut,
             Behind = behind,
             Routes = routes,

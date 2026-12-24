@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobState } from '../types';
-import { blockers, byWorker, chain, counts, layout, levels, stageOf, teamItems, type TeamItem } from './teamGraph';
+import { blockers, byWorker, chain, counts, layout, levels, markOf, notesOf, stageOf, teamItems, type TeamItem } from './teamGraph';
 
 const item = (id: string, dependsOn: string[] = [], status: TeamItem['status'] = 'pending', worker = 'codex'): TeamItem => ({
   id,
@@ -30,6 +30,17 @@ function baseJob(overrides: Partial<JobState> = {}): JobState {
     ...overrides,
   };
 }
+
+describe('markOf', () => {
+  it('shows a refused request before the origin and the merge', () => {
+    const added = { ...item('t2'), addedBy: 'failure', addedFor: 't1', integrated: true };
+    expect(markOf(added)).toBe('added');
+    expect(notesOf(added)).toHaveLength(2);
+    expect(notesOf(added)[0]).toContain('t1');
+    expect(markOf({ ...added, blocked: 'limit' })).toBe('blocked');
+    expect(markOf(item('t1'))).toBeNull();
+  });
+});
 
 describe('levels', () => {
   it('assigns 0, 1, 2 for a linear chain t1 -> t2 -> t3', () => {

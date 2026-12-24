@@ -152,7 +152,8 @@ public class ResumeWaitingTests
         });
         await client.WaitForJobAsync(created.Id, j => j.Subtasks.Any(s => s.Waiting is not null));
         (int Running, TaskEvent? Last) atStop = (-1, null);
-        webServer.OnStop = async () => atStop = (jobs.Running, (await store.ReadAsync(created.Id))[^1]);
+        // What the job learned may still be written after its end.
+        webServer.OnStop = async () => atStop = (jobs.Running, (await store.ReadAsync(created.Id)).LastOrDefault(e => e.Type != JobEventTypes.MemoryConsolidated));
 
         await server.Services.GetRequiredService<IHost>().StopAsync();
 

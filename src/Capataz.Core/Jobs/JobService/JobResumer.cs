@@ -69,7 +69,9 @@ internal sealed class JobResumer(
 
         // A crash between the commit and the projection leaves the commit on the branch with its trailer and the task
         // verified, but the subtask not marked as succeeded: the work is done and is not redone.
-        foreach (var s in state.Subtasks.Where(s => s.Status != SubtaskStatus.Succeeded && s.TaskId is not null))
+        foreach (var s in state.Subtasks.Where(s => s.Status != SubtaskStatus.Succeeded && s.TaskId is not null
+            // Started over from what was merged, it does not conflict again.
+            && s.Blocked != BlockReasons.Conflict))
         {
             if (await IsCommittedAndVerifiedAsync(jobId, state.RepoPath, s, ct).ConfigureAwait(false))
                 kept.Add(s.Id);

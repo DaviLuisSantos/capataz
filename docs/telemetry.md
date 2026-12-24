@@ -56,6 +56,7 @@ questions apart). It comes from the events alone, so older jobs count too:
 | `ready`, `lost` | Subtasks that succeeded, and those of them in a job that failed |
 | `failedAtJoin` | Jobs that failed with every subtask succeeded |
 | `changed`, `outOfScope` | Files changed by the subtasks that declared theirs, and those they had not declared |
+| `amended`, `amendedDelivered` | Subtasks added to the plan while the jobs ran, and those of them that succeeded in a job that completed |
 | `accepted`, `costPerAccepted` | Jobs that delivered the whole plan and were neither discarded nor reviewed as wrong, and the cost of all the split jobs by accepted one |
 
 A job is the baseline of another only when both have the same kind of work: compare periods, not single jobs.

@@ -16,6 +16,8 @@ namespace Capataz.Core.Stats;
 /// <param name="FailedAtJoin">Jobs that failed with every subtask succeeded.</param>
 /// <param name="Changed">Files changed by the subtasks that declared theirs.</param>
 /// <param name="OutOfScope">Those of them the subtask had not declared.</param>
+/// <param name="Amended">Subtasks added to the plan while the jobs ran.</param>
+/// <param name="AmendedDelivered">Those of them that succeeded in a job that completed.</param>
 /// <param name="Accepted">Jobs that delivered the whole plan and were neither discarded nor reviewed as wrong.</param>
 /// <param name="CostPerAccepted">The cost of all the jobs, repairs and failures included, by accepted one; null without any.</param>
 public sealed record SwarmStats(
@@ -29,14 +31,16 @@ public sealed record SwarmStats(
     int Changed,
     int OutOfScope,
     int Accepted,
-    decimal? CostPerAccepted)
+    decimal? CostPerAccepted,
+    int Amended = 0,
+    int AmendedDelivered = 0)
 {
     /// <summary>Null when no job of <paramref name="jobs"/> (the events of each one) was split.</summary>
     public static SwarmStats? Compute(IEnumerable<IReadOnlyList<TaskEvent>> jobs, DateTimeOffset now)
     {
         var ceilings = new List<double>();
         var speedups = new List<double>();
-        int count = 0, subtasks = 0, ready = 0, lost = 0, atJoin = 0, changed = 0, outOfScope = 0, accepted = 0;
+        int count = 0, subtasks = 0, ready = 0, lost = 0, atJoin = 0, changed = 0, outOfScope = 0, accepted = 0, amended = 0, useful = 0;
         var cost = 0m;
         foreach (var events in jobs)
         {
@@ -50,6 +54,8 @@ public sealed record SwarmStats(
             cost += job.EstimatedCostUsd;
             var done = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).ToList();
             ready += done.Count;
+            amended += job.Subtasks.Count(s => s.AddedBy is not null);
+            useful += job.Status == JobStatus.Completed ? done.Count(s => s.AddedBy is not null) : 0;
             if (job.Status == JobStatus.Failed)
             {
                 lost += done.Count;
@@ -75,7 +81,7 @@ public sealed record SwarmStats(
                 speedups.Add((double)work / elapsed);
         }
         return count == 0 ? null : new SwarmStats(count, subtasks, Median(ceilings), Median(speedups), ready, lost, atJoin,
-            changed, outOfScope, accepted, accepted == 0 ? null : cost / accepted);
+            changed, outOfScope, accepted, accepted == 0 ? null : cost / accepted, amended, useful);
     }
 
     /// <summary>The work of the subtasks, their longest chain and the time from the first start to the last end, in milliseconds.</summary>

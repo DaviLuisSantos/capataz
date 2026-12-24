@@ -47,6 +47,7 @@ public static class McpJobView
         job.Warning,
         job.Partial,
         Missing = job.Missing.Count > 0 ? job.Missing : null,
+        Swarm = SwarmOf(job),
         job.Duplicate,
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
@@ -84,9 +85,22 @@ public static class McpJobView
             Files = s.Files.Count > 0 ? s.Files : null,
             Waiting = WaitOf(job, s),
             s.ContinuesFrom,
+            s.AddedBy,
+            s.Blocked,
         }).ToList(),
         job.EstimatedCostUsd,
         job.DurationMs,
+    };
+
+    /// <summary>How a split job goes; null for one nobody had to decide about.</summary>
+    private static object? SwarmOf(JobState job) => job.Swarm is not { } swarm ? null : new
+    {
+        swarm.Split,
+        swarm.Reason,
+        swarm.Speedup,
+        swarm.Workers,
+        Amendments = job.Amendments.Count > 0 ? job.Amendments : null,
+        Integrated = job.IsTerminal ? null : job.Subtasks.Where(s => s.Integrated).Select(s => s.Id).ToList() is { Count: > 0 } merged ? merged : null,
     };
 
     /// <summary>One tool call of a worker, without what only the timeline of the UI needs.</summary>

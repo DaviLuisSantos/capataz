@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { providerModelLabel, routeFor, workerShort } from '../../fmt';
 import { t } from '../../i18n';
 import type { JobState } from '../../types';
-import { blockers, chain, layout, stageOf, statusLabel, type TeamItem } from '../teamGraph';
+import { blockers, chain, layout, markOf, notesOf, stageOf, statusLabel, swarmLine, type TeamItem } from '../teamGraph';
 
 interface Props {
   job: JobState;
@@ -83,6 +83,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
       <p class="team-desc">
         {t('job.teamGraphView.desc')}
       </p>
+      {swarmLine(job) && <p class="team-desc">{swarmLine(job)}</p>}
 
       <div class="team-graph-scroll">
         <div class="team-graph-canvas" style={{ width: `${g.width}px`, height: `${g.height}px` }}>
@@ -110,6 +111,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
             const worker = workerShort(route?.worker ?? it.worker);
             const dim = !!activeChain && !inChain(it.id);
             const pinned = pinnedId === it.id;
+            const mark = markOf(it);
             return (
               <button
                 key={it.id}
@@ -130,6 +132,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
                 <span class="team-node-title">{it.title}</span>
                 <span class="team-node-foot">
                   <span>{worker}</span>
+                  {mark && <span class={mark === 'blocked' ? 't-bad' : undefined}>{t(`job.teamGraph.mark.${mark}`)}</span>}
                 </span>
               </button>
             );
@@ -144,6 +147,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
             <span>{selectedItem.title}</span>
           </div>
           <div class="team-detail-meta">{selectedWho}</div>
+          {notesOf(selectedItem).map((note) => <div key={note} class="team-detail-meta">{note}</div>)}
           {stageOf(selectedItem.status) !== 'wait' && (
             <button type="button" class="btn btn-sm" onClick={() => onOpen(selectedItem.id)}>{t('job.teamGraphView.viewActivity')}</button>
           )}

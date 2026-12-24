@@ -1,7 +1,11 @@
+using System.Text.Json;
+using Capataz.Cli;
+using Capataz.Core;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
@@ -191,5 +195,51 @@ public class SwarmAmendmentTests
         Assert.False(refused.Succeeded);
         Assert.Contains("subtask A failed", refused.FailureReason);
         Assert.DoesNotContain(runner.Requests, r => r.Subtask.Id == "B");
+    }
+
+    [Fact]
+    public void The_job_shows_how_its_plan_changed_and_what_that_gave()
+    {
+        var at = UsageEnv.Utc(2026, 3, 9);
+        var id = 0;
+        TaskEvent E<T>(string type, T payload, string task = "job", string? subtask = null) => new(
+            ++id, task, id, type, at.AddSeconds(id), JsonSerializer.SerializeToElement(payload, CapatazJson.Options), "job", subtask);
+        IEnumerable<TaskEvent> Ran(string subtask) =>
+        [
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled(subtask, "task-" + subtask, "fake", "b", [])),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true), "task-" + subtask, subtask),
+        ];
+
+        List<TaskEvent> events =
+        [
+            E(JobEventTypes.JobCreated, new JobCreated("repo", "prompt", null, null, ["fake"], "main", "abc", false)),
+            E(JobEventTypes.PlanCreated, new PlanCreated(1, P(S("A"), S("B")), [], [])),
+            E(JobEventTypes.SwarmDecided, new SwarmDecided("auto", true, "split", 2, 2, 2)),
+            .. Ran("A"),
+            E(JobEventTypes.SubtaskIntegrated, new SubtaskIntegrated("A", "c1")),
+            E(JobEventTypes.PlanAmended, new PlanAmendment(1, AmendmentTriggers.Partial, [S("a1-rest", "A")], [], [], "left", null, "A")),
+            .. Ran("a1-rest"),
+            .. Ran("B"),
+            E(JobEventTypes.SubtaskBlocked, new SubtaskBlocked("B", BlockReasons.Conflict, "A.txt", false)),
+        ];
+        var running = JobProjection.Fold(events, at.AddMinutes(5));
+
+        Assert.True(running.Subtasks.Single(s => s.Id == "A").Integrated);
+        var added = running.Subtasks.Single(s => s.Id == "a1-rest");
+        Assert.Equal((AmendmentTriggers.Partial, "A"), (added.AddedBy, added.AddedFor));
+        var blocked = running.Subtasks.Single(s => s.Id == "B");
+        Assert.Equal((BlockReasons.Conflict, SubtaskStatus.Failed), (blocked.Blocked, blocked.Status));
+
+        var swarm = JsonSerializer.SerializeToElement(McpJobView.Job(running), CapatazJson.Options).GetProperty("swarm");
+        Assert.True(swarm.GetProperty("split").GetBoolean());
+        Assert.Equal("a1-rest", swarm.GetProperty("amendments")[0].GetProperty("added")[0].GetString());
+        Assert.Equal("A", swarm.GetProperty("integrated")[0].GetString());
+
+        // Tried again, it has nothing refused any more.
+        Assert.Null(JobProjection.Fold([.. events, .. Ran("B")], at.AddMinutes(5)).Subtasks.Single(s => s.Id == "B").Blocked);
+
+        events.Add(E(JobEventTypes.JobCompleted, new JobCompleted(false, ["A", "a1-rest"], [], "b", "c")));
+        var stats = SwarmStats.Compute([events], at.AddMinutes(5))!;
+        Assert.Equal((1, 1), (stats.Amended, stats.AmendedDelivered));
     }
 }
