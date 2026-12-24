@@ -105,6 +105,8 @@ export interface JobSummary {
   createdAt: string;
   isTerminal: boolean;
   deferred?: boolean;
+  /** A run of a comparison (`capataz paired`): true in the job list, which run in the job itself. */
+  paired?: boolean | { set: string; task: string; arm: string } | null;
   reason?: string | null;
   failureKind?: string | null;
   skipPlan?: boolean;

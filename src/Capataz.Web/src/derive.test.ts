@@ -5,7 +5,7 @@ import { attentionOf, describeEvent, pipeline, reasonShort, statusOf, summaryOf 
 import type { StatusInfo, Step, StepState } from './derive';
 import { dur, whenAhead } from './fmt';
 import { FINALS } from './test/fixtures';
-import type { AttentionKind } from './types';
+import type { AttentionKind, JobSummary } from './types';
 
 const step = (label: string, state: StepState): Step => ({ label, state });
 const plan = (state: StepState) => step('plano', state);
@@ -127,6 +127,13 @@ describe('an MCP action that waits for the user', () => {
     const waiting = { ...summaryOf(FINALS.running.job), waitingApproval: true };
     expect(attentionOf(waiting, () => false, () => false)).toBe('needs_attention');
     expect(summaryOf({ ...FINALS.running.job, waitingApproval: true }).waitingApproval).toBe(true);
+  });
+
+  it('asks for nothing while a job waits for idle quota, nor when a run of a comparison ends', () => {
+    const at = (over: Partial<JobSummary>) => attentionOf({ id: 'a', isTerminal: true, status: 'failed', ...over } as JobSummary, () => false, () => false);
+    expect(at({ isTerminal: false, status: 'preparing', deferred: true })).toBe('idle');
+    expect(at({ paired: true })).toBe('idle');
+    expect(at({})).toBe('needs_attention');
   });
 });
 

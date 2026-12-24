@@ -49,7 +49,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
   discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,
-  waitingInput: j.waitingInput,
+  waitingInput: j.waitingInput, paired: !!j.paired,
 });
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
@@ -70,6 +70,8 @@ export function attentionOf(
   isMergedFn: (id: string) => boolean,
   isDiscardedFn: (id: string) => boolean,
 ): AttentionKind {
+  // Waiting for idle quota, or a finished run of a comparison: nothing runs and nobody has to decide anything.
+  if (last.deferred || (last.paired && last.isTerminal)) return 'idle';
   if (!last.isTerminal) return last.waitingApproval || last.waitingInput ? 'needs_attention' : 'running';
   if (last.status === 'planned' || (last.status === 'failed' && !last.escalatedTo) || !!last.partial || stepLimited(last.warning)) {
     return 'needs_attention';
