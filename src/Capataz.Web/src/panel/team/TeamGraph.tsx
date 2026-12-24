@@ -126,7 +126,7 @@ export function TeamGraph({ job, items, onOpen }: Props) {
                 onClick={() => setPinnedId((cur) => (cur === it.id ? null : it.id))}
               >
                 <span class="team-node-top">
-                  <span class="mono">{it.id}</span>
+                  <span class="mono" title={it.id}>{it.id}</span>
                   <span>{statusLabel(it.status)}</span>
                 </span>
                 <span class="team-node-title">{it.title}</span>

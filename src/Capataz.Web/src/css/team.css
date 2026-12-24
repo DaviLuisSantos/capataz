@@ -42,6 +42,7 @@
 .team-node.is-pinned { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
 
 .team-node-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: calc(var(--k, 1) * 10px); color: var(--i3); }
+.team-node-top > .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-node-title { font-weight: 600; color: var(--ink); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .team-node-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: calc(var(--k, 1) * 10px); color: var(--i3); white-space: nowrap; overflow: hidden; }
 .team-node-foot > span { overflow: hidden; text-overflow: ellipsis; }
