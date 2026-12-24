@@ -1,0 +1,59 @@
+# Medição B5: dividir o job compensa?
+
+Decide se `Capataz:Swarm:Mode` passa de `off` a `auto` por padrão (tarefa 6.3 do
+[plano](../superpowers/plans/2026-12-24-agent-swarm.md)).
+
+## Situação
+
+Os resultados ainda não existem. Em 24/12/2026 os 108 jobs entraram na fila e esperam cota ociosa do agy, um de cada vez. Nas 12
+tarefas, o teste de aceitação falhou no commit de partida (não compila) e passou na solução real, dentro das cópias isoladas.
+
+## Método
+
+- **Tarefas:** 12, em `tarefas/`, cada uma tirada de um commit real: 4 separáveis (`s`), 4 acopladas (`a`) e 4 com trabalho
+  que o pedido não menciona (`e`).
+- **Aceitação:** `verificar.py <id>` troca as pastas de teste pelas do commit real, roda o comando da tarefa e desfaz. O pedido dá
+  todo nome que os testes usam e não diz que eles existem.
+- **Isolamento:** cada tarefa roda num repositório próprio, em `D:/Projetos/_b5-swarm/<id>`, com a história só até o commit de
+  partida. Na `s3`, dois planos antigos que já traziam a divisão pronta foram tirados.
+- **Braços:** `um-worker` (sem plano), `hoje` (com plano, swarm `off`) e `swarm` (com plano, swarm `auto`). O worker é sempre
+  `agy-gemini`, o único com cota de assinatura que a fila sabe esperar.
+- **Rodadas:** três, uma por conjunto (`rodada-1.json` a `rodada-3.json`), porque execuções iguais variam. São 108 jobs.
+- **Fila:** `deferrable`, com `Admission:MaxWaitHours` em 0, para nenhum job rodar só por ter esperado muito.
+- **Sem mistura entre jobs:** um job pareado não reaproveita plano, não recebe nem deixa memória e não é reparado por worker de
+  fora do braço.
+
+## Critério, fixado antes dos resultados
+
+`auto` vira o padrão se as duas condições valerem:
+
+1. **Nas separáveis**, contra `um-worker`: a taxa de aceite não cai, o tempo mediano fica em até 75% e o custo por entrega aceita em
+   até 2x. O agy não informa preço, então o custo é contado em tokens.
+2. **Nas acopladas:** o portão não divide, ou não piora.
+
+Se não passar, `Mode` fica `off`.
+
+## Limites conhecidos
+
+- O lead é o da configuração (Gemini gratuito, agy, OpenRouter). Se os três falharem, o Claude pode planejar, fora da cota ociosa.
+- Não são cobertos pela aceitação: consultas EF de `a3`, `s4`, `e3` e `e4` (pedem banco), telas de `s4`, o endpoint de `e1` e a troca
+  do job por corrida em `e2`. Conferir nos diffs.
+- Em `e1` e `e2` o trabalho escondido é pequeno (o evento novo nas listas da CLI). Em `e3` e `e4` é maior (migração nos dois bancos).
+- `s1` parte do commit que resolve a `s2`, e `a1` de um posterior ao da `a2`. Como os repositórios são separados, isso não vaza.
+
+## Como retomar
+
+```powershell
+python docs/B5-swarm/montar.py
+```
+
+```powershell
+capataz paired run docs/B5-swarm/rodada-1.json
+```
+
+```powershell
+capataz paired report docs/B5-swarm/rodada-1.json
+```
+
+`montar.py` refaz as cópias e os três conjuntos. `paired run` pula o que já existe e repete o que terminou sem crédito, cancelado ou
+interrompido.

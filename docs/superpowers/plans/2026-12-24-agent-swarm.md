@@ -12,16 +12,18 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 | Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Falta ver num job real |
 | Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode` |
 | Tarefa 6.2 | Feita (`3bc7815`): grafo, MCP e "Emendas úteis" em `/stats` |
-| Tarefa 6.3 | Não começou; é a última |
+| Tarefa 6.3 | Em andamento: 108 jobs na fila desde 24/12/2026, esperando cota ociosa do agy (`docs/B5-swarm/relatorio.md`) |
 
 **Próximos passos, nesta ordem**
 
 1. **Preparar a máquina:** `git pull`, conferir em `http://127.0.0.1:5317/health` que `runningJobs` é 0 e rodar `.\scripts\Update-Capataz.ps1` no painel de terminal do usuário. O shell do agente no app do Claude enxerga uma cópia separada do `%LOCALAPPDATA%`: servidor iniciado por ele abre com o banco vazio.
 2. **Confirmar o prompt dos leads sem ferramentas.** Gemini e OpenRouter recebem `LeadRequest.NoTools`, e o prompt não manda mais explorar o repositório. Ninguém viu ainda um plano deles com esse prompt: no único teste, o Gemini deu 503, o OpenRouter estourou o tempo e o plano veio do Claude Haiku. Rodar alguns jobs com `planOnly: true` e ver quem planejou e se foi aceito (`plan.requested` e `plan.created`).
 3. **Ver uma emenda e um conflito em job real.** Nenhum dos dois apareceu ainda fora dos testes.
-4. Tarefa 6.3, a última. São 108 jobs: combinar antes com o Davi, por causa da cota.
+4. **Tarefa 6.3, a última: ler a medição quando os jobs acabarem.** Rodar `capataz paired report` nos três conjuntos (`docs/B5-swarm/rodada-1.json` a `rodada-3.json`), conferir os diffs nos pontos que a aceitação não cobre, completar `docs/B5-swarm/relatorio.md` e decidir o padrão de `Swarm:Mode` pelo critério escrito lá. Depois, tirar `Admission.MaxWaitHours` da configuração da máquina.
 
 **O que já se sabe e não aparece no código**
+
+- Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.
 
 - Primeiro job real dividido (24/12/2026, 4 partes independentes, workers opencode): `split: true`, 4 ao mesmo tempo, todas prontas, 913 s de trabalho em 340 s (2,7x de 4x possível), 11 minutos do pedido ao fim. Planejado pelo agy, porque a cota diária do Gemini tinha acabado. Um explorador lento segurou o plano até os 240 s; agora, quando a maioria já respondeu, os outros têm só mais metade daquele tempo (mínimo de 30 s).
 - Segundo job real (4 partes, uma dependente, já com a Fase 4): as 4 partes integradas durante o job, a dependente só começou depois do merge da que esperava e partiu dele, sem conflito nem emenda. 593 s de trabalho em 480 s (1,2x de 2x possível): uma parte pequena levou 416 s num worker gratuito.
