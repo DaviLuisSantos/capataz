@@ -3,6 +3,11 @@
 Orquestrador de jobs de código: um lead planeja, workers executam em worktrees isoladas, o resultado é verificado e integrado.
 Visão geral e instalação em `README.md`; assuntos em `docs/` (`architecture.md`, `config.md`, `jobs.md`, `kinds.md`, `api.md`).
 
+## Plano em andamento
+
+Agent swarm: `docs/superpowers/plans/2026-12-24-agent-swarm.md`. Quando pedirem para continuar o plano de onde parou, é este:
+leia a seção "Estado atual", siga os próximos passos dela e atualize-a ao terminar cada um. Remova esta seção quando o plano acabar.
+
 ## Mapa
 
 - `src/Capataz.Core`: lógica. Pastas por área: `Jobs` (orquestração; `Jobs/JobService/` e `Jobs/JobRunner/` guardam as partes

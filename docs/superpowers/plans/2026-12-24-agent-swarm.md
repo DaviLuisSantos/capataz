@@ -1,5 +1,37 @@
 # Plano de Implementação — Agent swarm no Capataz
 
+## Estado atual: comece por aqui
+
+Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo da lista e atualize aqui o que mudou.
+
+| Parte | Situação |
+|---|---|
+| Fase 1 (1.1 a 1.3) e tarefa 6.1 | Feitas (`aa5cace`) |
+| Fase 5 (5.1 a 5.3) | Feita (`85077e6`), atrás de `Swarm:Mode`, desligado. Falta confirmar num job real |
+| Fase 2 (2.1 a 2.3) | Não começou |
+| Fase 3 (3.1 a 3.4) | Não começou |
+| Fase 4 (4.1 a 4.3) | Não começou |
+| Tarefa 6.2 | Só a linha que diz por que o job foi ou não dividido (evento `swarm.decided`, na web e na CLI) |
+| Tarefa 6.3 | Não começou; é a última |
+
+**Próximos passos, nesta ordem**
+
+1. **Preparar a máquina:** `git pull`, conferir em `http://127.0.0.1:5317/health` que `runningJobs` é 0 e rodar `.\scripts\Update-Capataz.ps1` no painel de terminal do usuário. O shell do agente no app do Claude enxerga uma cópia separada do `%LOCALAPPDATA%`: servidor iniciado por ele abre com o banco vazio.
+2. **Confirmar o prompt dos leads sem ferramentas.** Gemini e OpenRouter recebem `LeadRequest.NoTools`, e o prompt não manda mais explorar o repositório. Ninguém viu ainda um plano deles com esse prompt: no único teste, o Gemini deu 503, o OpenRouter estourou o tempo e o plano veio do Claude Haiku. Rodar alguns jobs com `planOnly: true` e ver quem planejou e se foi aceito (`plan.requested` e `plan.created`).
+3. **Confirmar a divisão.** Rodar um job real com `swarm: "auto"`, `skipPlan: false`, `testCommand` e 3 partes independentes ou mais. O esperado é `swarm.decided` com `split: true` e mais de uma subtarefa ao mesmo tempo. No primeiro teste, o portão contava nomes de worker e pôs em fila um plano com ganho possível de 4x; agora conta as vagas da máquina (`ConcurrencyPlanner`).
+4. **Fase 2, começando pela tarefa 2.3.** É a menor e trata uma falha que aconteceu nesse teste: plano recusado por só ter exploração.
+5. Fase 3, Fase 4 e tarefas 6.2 e 6.3, como na seção "Ordem".
+
+**O que já se sabe e não aparece no código**
+
+- O planejamento gratuito é o maior gargalo: de 58 jobs com lead gratuito até 23/12/2026, 27 acabaram sem plano (19 com plano recusado ou erro do modelo, 7 sem cota, 1 por tempo). Quando o Gemini respondeu, 17 de 25 planos foram recusados.
+- Linha de base (`swarm` em `/stats`, de outubro a 24/12/2026, num só computador): 21 jobs divididos, aceleração de 1,69x para 1,72x possível, 19 de 65 subtarefas prontas perdidas, 43 de 164 arquivos fora do escopo.
+- De 22 planos reais divididos, `auto` manteria 8 em paralelo. Dos 14 que iriam para a fila, 13 têm só duas subtarefas. Se parecer conservador, o primeiro ponto a rever é o mínimo de 3 (`SwarmGate.MinSubtasks`).
+- Banco, configuração e histórico de jobs são de cada computador: os jobs de teste citados aqui não aparecem em outro.
+- Nos testes, um `--filter` explícito inclui os `Slow`. Não rodar `npm test` junto da suíte .NET: a carga faz testes da web estourarem o tempo.
+
+**Decisões ainda abertas:** as duas da seção "Decisões suas" (quem lidera um job dividido e quando ligar a entrega parcial). Perguntar antes de mudar um padrão.
+
 ## Resumo
 
 O Capataz já tem a base de um swarm: lead que planeja, grafo de subtarefas, worktree por worker, testes como juiz e reparo. Faltam quatro coisas:
