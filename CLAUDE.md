@@ -65,6 +65,7 @@ ficam em `KindStageSource`, e o motor em `Kinds/Engines/`. Passo a passo, també
 ## Armadilhas
 
 - Texto visível vai no catálogo, nos dois idiomas; nunca direto no código.
+- Mudou `src/Capataz.Web`: rode `npm run build` nessa pasta e inclua `src/Capataz.Server/wwwroot` no commit; o servidor só serve o que está lá.
 - `src/Capataz.Server/wwwroot/*.{html,js,css}` e `src/Capataz.Web/index.html` usam LF (`.gitattributes`): não converta para CRLF.
 - Testes com data/hora: use UTC fixo (`UsageEnv.Utc(...)`), nunca o fuso da máquina.
 - Serviço registrado no container é parâmetro obrigatório de construtor (`ConstructorDependencyTests`); os testes constroem

@@ -7,22 +7,23 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 | Parte | Situação |
 |---|---|
 | Fase 1 (1.1 a 1.3) e tarefa 6.1 | Feitas (`aa5cace`) |
-| Fase 5 (5.1 a 5.3) | Feita (`85077e6`), atrás de `Swarm:Mode`, desligado. Falta confirmar num job real |
-| Fase 2 (2.1 a 2.3) | Feita (`f043051`), atrás de `Swarm:Mode`. Falta ver num job real |
+| Fase 5 (5.1 a 5.3) | Feita (`85077e6`), atrás de `Swarm:Mode`, desligado. Confirmada num job real |
+| Fase 2 (2.1 a 2.3) | Feita (`f043051`), atrás de `Swarm:Mode`. Vista num job real |
 | Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Falta ver num job real |
-| Fase 4 (4.1 a 4.3) | Não começou |
-| Tarefa 6.2 | Só a linha que diz por que o job foi ou não dividido (evento `swarm.decided`, na web e na CLI) |
+| Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode` |
+| Tarefa 6.2 | Feita (`3bc7815`): grafo, MCP e "Emendas úteis" em `/stats` |
 | Tarefa 6.3 | Não começou; é a última |
 
 **Próximos passos, nesta ordem**
 
 1. **Preparar a máquina:** `git pull`, conferir em `http://127.0.0.1:5317/health` que `runningJobs` é 0 e rodar `.\scripts\Update-Capataz.ps1` no painel de terminal do usuário. O shell do agente no app do Claude enxerga uma cópia separada do `%LOCALAPPDATA%`: servidor iniciado por ele abre com o banco vazio.
 2. **Confirmar o prompt dos leads sem ferramentas.** Gemini e OpenRouter recebem `LeadRequest.NoTools`, e o prompt não manda mais explorar o repositório. Ninguém viu ainda um plano deles com esse prompt: no único teste, o Gemini deu 503, o OpenRouter estourou o tempo e o plano veio do Claude Haiku. Rodar alguns jobs com `planOnly: true` e ver quem planejou e se foi aceito (`plan.requested` e `plan.created`).
-3. **Confirmar a divisão.** Rodar um job real com `swarm: "auto"`, `skipPlan: false`, `testCommand` e 3 partes independentes ou mais. O esperado é `swarm.decided` com `split: true` e mais de uma subtarefa ao mesmo tempo. No primeiro teste, o portão contava nomes de worker e pôs em fila um plano com ganho possível de 4x; agora conta as vagas da máquina (`ConcurrencyPlanner`).
-4. Fase 4 e tarefas 6.2 e 6.3, como na seção "Ordem".
+3. **Ver uma emenda e um conflito em job real.** Nenhum dos dois apareceu ainda fora dos testes.
+4. Tarefa 6.3, a última. São 108 jobs: combinar antes com o Davi, por causa da cota.
 
 **O que já se sabe e não aparece no código**
 
+- Primeiro job real dividido (24/12/2026, 4 partes independentes, workers opencode): `split: true`, 4 ao mesmo tempo, todas prontas, 913 s de trabalho em 340 s (2,7x de 4x possível), 11 minutos do pedido ao fim. Planejado pelo agy, porque a cota diária do Gemini tinha acabado. Um explorador lento segurou o plano até os 240 s; agora, quando a maioria já respondeu, os outros têm só mais metade daquele tempo (mínimo de 30 s).
 - Com chave gratuita, a busca do Google no lead Gemini dá 429 mesmo com cota: agora ele tenta de novo sem a busca (`0bb7ae4`). Em 8 jobs só de plano em 24/12/2026 nenhum plano do Gemini chegou (503 ou primeiro token fora do tempo): o prompt sem ferramentas continua sem confirmação.
 - O planejamento gratuito é o maior gargalo: de 58 jobs com lead gratuito até 23/12/2026, 27 acabaram sem plano (19 com plano recusado ou erro do modelo, 7 sem cota, 1 por tempo). Quando o Gemini respondeu, 17 de 25 planos foram recusados.
 - Linha de base (`swarm` em `/stats`, de outubro a 24/12/2026, num só computador): 21 jobs divididos, aceleração de 1,69x para 1,72x possível, 19 de 65 subtarefas prontas perdidas, 43 de 164 arquivos fora do escopo.
@@ -286,6 +287,12 @@ Comparação com as práticas que se repetem em sistemas independentes:
 
 **Verificação da fase:** `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~MergeLane|ScopeWatch|IntegrationTests|Repair"`.
 
+**Feito em 24/12/2026 (4.1 a 4.3).** O que ficou diferente do texto acima:
+- Quando a compilação quebra no meio do job, há só o aviso, sem reparo na hora: a causa pode ser uma parte que ainda não entrou. O reparo continua no fim.
+- Com o reparo por outro modelo desligado, ou sem outro worker, o conflito fica com um dos autores.
+- Cada merge grava `subtask.integrated`. Uma subtarefa dependente só começa depois do merge da que ela espera.
+- Subtarefa barrada por conflito aparece como falha e, ao retomar, recomeça do que já foi integrado.
+
 ---
 
 ## Fase 5 — Dividir bem, ou não dividir
@@ -349,7 +356,7 @@ Comparação com as práticas que se repetem em sistemas independentes:
 
 - **Teste:** um job montado em eventos dá os valores esperados.
 
-**Feito em 24/12/2026**, em `swarm` de `/stats` e em `capataz stats`; documentado em `docs/telemetry.md`, onde está o resto de `/stats`. "Emendas úteis" espera a Fase 3, que cria o evento.
+**Feito em 24/12/2026**, em `swarm` de `/stats` e em `capataz stats`; documentado em `docs/telemetry.md`, onde está o resto de `/stats`. "Emendas úteis" entrou depois da Fase 3 (`amended` e `amendedDelivered`).
 
 ### Tarefa 6.2 — Tela, CLI e MCP
 - **Arquivos:** `src/Capataz.Web/src/panel/team/TeamGraph.tsx`, `panel/teamGraph.ts`, `AgentMap.tsx`, `PlanBar.tsx`, `i18n/{pt,en}`, `src/Capataz.Client/I18n`, `src/Capataz.Cli/McpJobView.cs`.
