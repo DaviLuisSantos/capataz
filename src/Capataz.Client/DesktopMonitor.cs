@@ -45,6 +45,7 @@ public sealed class DesktopMonitor
     public static JobAttention Classify(JobSnapshot job)
     {
         if (job.WaitingApproval && !job.IsTerminal) return JobAttention.NeedsYou;
+        if (job.Deferred || (job.Paired && job.IsTerminal)) return JobAttention.Idle;
         if (!job.IsTerminal && !Is(job, "planned")) return JobAttention.Running;
         if (Is(job, "planned") || (Is(job, "failed") && job.EscalatedTo is null) || job.Partial is not null || StepLimited(job.Warning))
             return JobAttention.NeedsYou;
@@ -69,7 +70,7 @@ public sealed class DesktopMonitor
     /// <summary>The notification a job deserves in its current state (null for none), ignoring whether it was shown.</summary>
     public static DesktopNotification? NotificationFor(JobSnapshot job)
     {
-        if (job.Discarded || job.Merged) return null;
+        if (job.Discarded || job.Merged || (job.Paired && job.IsTerminal)) return null;
         var what = Title(job.Prompt);
         if (job.WaitingApproval && !job.IsTerminal)
             return new(NotificationKind.NeedsYou, job.Id, Texts.T("desktop.note.approval"), what);

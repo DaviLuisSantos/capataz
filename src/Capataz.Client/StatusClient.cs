@@ -37,6 +37,12 @@ public sealed record JobSnapshot
 
     /// <summary>A worker's question has no answer yet.</summary>
     public bool WaitingInput { get; init; }
+
+    /// <summary>Accepted and waiting for idle quota: nothing of it runs yet.</summary>
+    public bool Deferred { get; init; }
+
+    /// <summary>A run of a comparison: nobody is going to merge it, so its end asks for nothing.</summary>
+    public bool Paired { get; init; }
 }
 
 /// <summary>Read-only polling client for the desktop app: /health and the job list.</summary>

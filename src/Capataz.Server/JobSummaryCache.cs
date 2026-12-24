@@ -145,7 +145,9 @@ public sealed class JobSummaryCache : IDisposable
             s.ContinuesFrom, s.IntegrationBranch, s.Question, s.Warning, s.Decision, s.NoChanges,
             s.Partial, s.ContextCut, s.Behind, s.Merged, s.Discarded, s.WorkspaceId, s.Chat,
             s.WaitingApproval, s.Kind, s.Artifacts.Select(a => a.Name).Distinct().Count(),
-            s.WaitingInput);
+            s.WaitingInput,
+            s.Deferred,
+            s.Paired is not null);
 
     public void Dispose()
     {

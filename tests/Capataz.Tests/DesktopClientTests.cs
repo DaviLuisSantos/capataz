@@ -22,6 +22,9 @@ public class DesktopClientTests
     {
         Assert.Equal(JobAttention.Running, DesktopMonitor.Classify(Job("a", "running", false)));
         Assert.Equal(JobAttention.Running, DesktopMonitor.Classify(Job("a", "planning", false)));
+        Assert.Equal(JobAttention.Idle, DesktopMonitor.Classify(Job("a", "preparing", false) with { Deferred = true }));
+        Assert.Equal(JobAttention.Idle, DesktopMonitor.Classify(Job("a", "failed", true) with { Paired = true }));
+        Assert.Null(DesktopMonitor.NotificationFor(Job("a", "failed", true) with { Paired = true }));
         Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(Job("a", "planned", false)));
         Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(Job("a", "planned", true)));
         Assert.Equal(JobAttention.NeedsYou, DesktopMonitor.Classify(Job("a", "failed", true)));

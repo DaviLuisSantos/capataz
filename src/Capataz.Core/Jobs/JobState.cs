@@ -198,6 +198,8 @@ public sealed record JobState
     public bool IsTerminal { get; init; }
     /// <summary>A deferrable job still waiting to be let in (see <see cref="JobAdmission"/>).</summary>
     public bool Deferred { get; init; }
+    /// <summary>The comparison this job is a run of; null for ordinary work.</summary>
+    public PairedRun? Paired { get; init; }
     public RouteDecision? Decision { get; init; }
     /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
     public bool NoChanges { get; init; }
@@ -273,7 +275,7 @@ public static class JobProjection
                 ContinuesFrom: req.ContinuesFrom, Question: req.Question ?? false, Review: req.Review ?? false,
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
                 WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
-                Origin: req.Origin, ReviewOff: req.Review == false,
+                Origin: req.Origin, ReviewOff: req.Review == false, Paired: req.Paired,
                 Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind));
         }
 
@@ -947,6 +949,7 @@ public static class JobProjection
                 && events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
                     is { Type: JobEventTypes.JobDeferred },
             WorkspaceId = created.WorkspaceId,
+            Paired = created.Paired,
         };
     }
 
