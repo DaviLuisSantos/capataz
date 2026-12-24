@@ -466,6 +466,31 @@ public sealed class GeminiIntegrationTests
         Assert.True(health.IsAvailable("gemini"));
     }
 
+    // A free key answers 429 to every request with the search on, so no plan ever came from this lead (2026-12-24).
+    [Fact]
+    public async Task GeminiLead_plans_without_the_search_when_a_free_key_is_refused_with_it()
+    {
+        var gemini = new FakeGeminiClient
+        {
+            Handler = (_, _, _, search) => search
+                ? new GeminiResponse(null, null, null, 15, [], "gemini HTTP 429: quota", RateLimited: true)
+                : new GeminiResponse(
+                    "{\"summary\":\"ok\",\"atomic\":true,\"subtasks\":[{\"id\":\"s1\",\"title\":\"Edit\",\"description\":\"Do x\",\"files\":[\"a.cs\"],\"dependsOn\":[],\"acceptance\":\"passes\",\"worker\":\"codex\"}]}",
+                    null, 0m, 250, [], null),
+        };
+        var options = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true },
+            Lead = new LeadOptions { Provider = "gemini", GeminiGoogleSearch = true },
+        });
+
+        var result = await new GeminiLead(gemini, options)
+            .PlanAsync(new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null), CancellationToken.None);
+
+        Assert.NotNull(result.Plan);
+        Assert.Equal([true, false], gemini.Calls.Select(c => c.GoogleSearch));
+    }
+
     [Fact]
     public async Task GeminiLead_plans_valid_json_and_reports_unavailable_without_key()
     {

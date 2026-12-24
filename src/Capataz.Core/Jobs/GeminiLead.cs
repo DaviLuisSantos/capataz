@@ -55,15 +55,13 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
         Func<string, ValueTask>? onDelta = o.Lead.StreamPlan && request.OnLine is { } onLine
             ? piece => onLine(PlanStreamParser.DeltaLine(piece))
             : null;
-        var resp = await gemini.GenerateAsync(
-            prompt,
-            schema,
-            timeout,
-            ct,
-            model: model,
-            googleSearch: o.Lead.GeminiGoogleSearch,
-            failover: failover,
-            onDelta: onDelta).ConfigureAwait(false);
+        Task<GeminiResponse> AskAsync(bool search) => gemini.GenerateAsync(
+            prompt, schema, timeout, ct, model: model, googleSearch: search, failover: failover, onDelta: onDelta);
+        var resp = await AskAsync(o.Lead.GeminiGoogleSearch).ConfigureAwait(false);
+        // The search has a quota of its own, which a free key does not have: the plan does without it.
+        if (o.Lead.GeminiGoogleSearch && o.Gemini.FreeTierOnly && string.IsNullOrWhiteSpace(resp.Content)
+            && (resp.RateLimited || resp.DailyQuotaExhausted) && !ct.IsCancellationRequested)
+            resp = await AskAsync(false).ConfigureAwait(false);
 
         var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, resp.Model ?? model, false, null, Name);
         if (ct.IsCancellationRequested)

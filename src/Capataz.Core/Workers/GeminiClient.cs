@@ -354,8 +354,10 @@ public sealed class GeminiClient(
                 var errMsg = TryExtractErrorMessage(body) ?? Clip(body);
                 var rateLimited = (int)resp.StatusCode == 429;
                 var daily = rateLimited && IsDailyQuotaError(body, errMsg);
-                freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
-                    cooldownSeconds: rateLimited && !daily ? 60 : null);
+                // Refused with the search on, the quota may be the search's: the model may still answer without it.
+                if (!(rateLimited && googleSearch))
+                    freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
+                        cooldownSeconds: rateLimited && !daily ? 60 : null);
                 var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg) && !SaysAccountMoney(errMsg)
                     ? " (per minute rate limit)"
                     : "";
