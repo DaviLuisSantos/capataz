@@ -25,6 +25,8 @@
   "cli-events.event.planReplan": "o lead ficou sem turnos (tentativa {attempt}); pedindo o plano sem mais exploração",
   "cli-events.event.scheduled": "agendada em {worker}",
   "cli-events.event.skipped": "pulada: {reason}",
+  "cli-events.event.subtaskWaiting": "esperando a cota de {worker} até {until}",
+  "cli-events.event.subtaskWaitingUnknown": "esperando a cota de {worker} voltar",
   "cli-events.event.workerStarted": "{worker} começou",
   "cli-events.event.workerFinished": "worker terminou (exit {code}{cost}, {duration}{extra})",
   "cli-events.event.stepLimit": ", limite de passos",

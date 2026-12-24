@@ -70,6 +70,7 @@ public static class SubtaskPrompt
             sb.AppendLine();
             sb.AppendLine(request.Handoff.TrimEnd());
         }
+        AppendContinuation(sb, request.Continues);
         if (!string.IsNullOrWhiteSpace(request.DependencyReports))
         {
             sb.AppendLine();
@@ -111,6 +112,25 @@ public static class SubtaskPrompt
         AppendKindRules(sb, request);
         sb.Append(WorkerPrompts.EditOnly);
         return sb.ToString();
+    }
+
+    private const int MaxContinuedFiles = 50;
+
+    /// <summary>What the worker before left in the working copy when its provider stopped it.</summary>
+    private static void AppendContinuation(StringBuilder sb, PriorAttempt? prior)
+    {
+        if (prior is null)
+            return;
+        sb.AppendLine();
+        sb.AppendLine("## Work already started");
+        sb.AppendLine($"Another worker ({prior.Worker}) began this subtask and stopped halfway because its provider refused to go on, "
+                      + "not because of the work. What it did is already in your working copy, in these files:");
+        foreach (var file in prior.Files.Take(MaxContinuedFiles))
+            sb.AppendLine($"- {file}");
+        if (prior.Files.Count > MaxContinuedFiles)
+            sb.AppendLine($"- and {prior.Files.Count - MaxContinuedFiles} more");
+        sb.AppendLine("Read them first, check what is already done against your subtask and continue from there instead of redoing it. "
+                      + "If nothing is missing, change nothing and say so in the final report.");
     }
 
     /// <summary>The rules of the kind of delivery and, outside the contract subtask, the files it may not touch.</summary>

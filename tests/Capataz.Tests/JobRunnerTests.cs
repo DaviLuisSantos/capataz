@@ -481,6 +481,19 @@ public sealed class JobRunnerTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_repair_refused_by_budget_or_policy_says_why_in_the_detail()
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom") with { LastReason = "budget exhausted" });
+
+        var (_, events) = await RunJobAsync(["A"], Files(("A", "a.txt", "a\n")), string.Format(FileExists, "never.txt"));
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal("needs_human", failed.Reason);
+        Assert.Contains("budget exhausted", failed.Detail);
+    }
+
+    [Fact]
     public async Task A_failed_subtask_ends_the_job_with_its_reason_in_the_detail()
     {
         // No file scripted for "A": its run throws.

@@ -95,6 +95,31 @@ describe('agentRows', () => {
     expect(speaks(lead)).toBe(true);
   });
 
+  it('shows a subtask out of quota as waiting, and forgets the wait once the request has ended', () => {
+    const until = iso(3600);
+    const subtasks = [{ ...sub('T1', 'codex', 'queued'), waiting: { worker: 'codex', reason: 'usage limit reached', until } }];
+    const events = [ev('worker.started', 2, { worker: 'codex' }, 'T1')];
+    const row = agentRows(baseJob({ subtasks }), events, {}, at(5)).find((r) => r.id === 'T1')!;
+
+    expect(row).toMatchObject({
+      provider: 'codex', state: 'waiting', active: false,
+      action: `espera a cota de Codex, renova ${whenAhead(until)}`, detail: 'usage limit reached',
+    });
+    expect(speaks(row)).toBe(true);
+    const ended = agentRows(baseJob({ subtasks, status: 'failed', isTerminal: true }), events, {}, at(5)).find((r) => r.id === 'T1')!;
+    expect(ended).toMatchObject({ state: 'skipped', action: '', detail: '' });
+  });
+
+  it('says that the new worker carries on the work of the one before', () => {
+    const job = baseJob({
+      subtasks: [{ ...sub('T1', 'gemini', 'running'), continuesFrom: 'codex' }],
+      routes: [route('subtask:T1', 'gemini', { plannedWorker: 'codex', reason: 'worker_fallback' })],
+    });
+    const row = agentRows(job, [ev('worker.started', 3, { worker: 'gemini' }, 'T1')], {}, at(4)).find((r) => r.id === 'T1')!;
+
+    expect(swapText(row.swap!)).toBe('Codex trocado por Gemini, que continua o trabalho do anterior: failover de executor');
+  });
+
   it('has only the lead and the worker when there is one subtask and nothing to check', () => {
     const job = baseJob({ subtasks: [sub('T1', 'codex', 'queued')], routes: [route('lead', 'claude')] });
     expect(agentRows(job, [], {}, at(1)).map((r) => r.id)).toEqual(['lead', 'T1']);

@@ -187,6 +187,9 @@ public sealed class CodexWorker(
             timeLimit,
             cancellationToken).ConfigureAwait(false);
 
+        // The error of the stream goes in the tail too: with a final message already written it would be lost, and a
+        // run that ended on the quota would read as a delivery.
+        var tail = string.Join(' ', (acc.Error is { } streamError ? new[] { streamError } : []).Concat(errors));
         return new WorkerResult(
             result.ExitCode,
             acc.Usage,
@@ -195,7 +198,7 @@ public sealed class CodexWorker(
             result.Cancelled,
             result.Duration,
             EstimatedCostUsd: EstimateCost(acc.Usage),
-            ErrorTail: errors.Count > 0 ? Truncate(string.Join(' ', errors)) : null);
+            ErrorTail: tail.Length > 0 ? Truncate(tail) : null);
     }
 
     private async Task<WorkerResult> RunViaAppServerAsync(

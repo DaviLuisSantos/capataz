@@ -19,6 +19,8 @@ export interface AgentSwap {
   from: AgentWho;
   to: AgentWho;
   reason: string;
+  /** The new worker goes on with the partial work of the one before. */
+  continues?: boolean;
 }
 
 export interface AgentRow {
@@ -137,6 +139,10 @@ function openRepair(job: JobState, events: JobEvent[], target: string): JobEvent
 const swapped = (state: AgentState, swap: AgentSwap | null): AgentState =>
   swap && (state === 'waiting' || state === 'running') ? 'swapped' : state;
 
+const quotaText = (worker: string, until: string | null | undefined): string =>
+  until ? t('shell.agentMap.quotaUntil', { worker: workerShort(worker), when: whenAhead(until) })
+    : t('shell.agentMap.quota', { worker: workerShort(worker) });
+
 function leadRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow | null {
   const requested = lastEvent(events, 'plan.requested');
   const route = routeFor(job.routes, 'lead');
@@ -164,9 +170,7 @@ function leadRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCa
     needsYou,
     action: needsYou ? t('shell.agentMap.approve')
       : state === 'running' ? currentAction(calls.lead)
-      : !wait ? ''
-        : wait.until ? t('shell.agentMap.quotaUntil', { worker: workerShort(wait.lead), when: whenAhead(wait.until) })
-          : t('shell.agentMap.quota', { worker: workerShort(wait.lead) }),
+      : wait ? quotaText(wait.lead, wait.until) : '',
     startedAt,
     durationMs: state === 'running' ? between(startedAt, now) : between(startedAt, lastEvent(events, 'plan.created')?.at),
     dependsOn: [],
@@ -188,25 +192,35 @@ function workerRow(
   const state: AgentState = repair ? 'running'
     : over(job) && status !== 'done' && status !== 'failed' ? 'skipped'
       : status;
-  const swap = routes.length > 0 ? swapOf(routes, starts[0]?.payload.worker ?? null) : null;
+  const subtask = job.subtasks.find((s) => s.id === item.id);
+  // The end of the request leaves the wait recorded, so it only counts while there is still something to run.
+  const wait = !job.isTerminal && !repair && state !== 'done' && state !== 'failed' && state !== 'skipped'
+    ? subtask?.waiting ?? null : null;
+  const change = !wait && routes.length > 0 ? swapOf(routes, starts[0]?.payload.worker ?? null) : null;
+  const swap: AgentSwap | null = change && subtask?.continuesFrom ? { ...change, continues: true } : change;
+  const provider = wait?.worker ?? route?.worker ?? repair?.payload.worker ?? last?.payload.worker ?? (item.worker || null);
+  const model = modelEffortLabel(route ? route.model : last?.payload.model, route ? route.effort : last?.payload.effort) || null;
   const startedAt = repair?.at ?? last?.at ?? null;
-  const live = state === 'running' || state === 'verifying';
+  const live = !wait && (state === 'running' || state === 'verifying');
   const needsYou = !job.isTerminal && !!job.pendingQuestions?.some((q) => q.subtaskId === item.id);
   return {
     id: item.id,
     role: 'worker',
     title: item.title,
-    provider: route?.worker ?? repair?.payload.worker ?? last?.payload.worker ?? (item.worker || null),
-    model: modelEffortLabel(route ? route.model : last?.payload.model, route ? route.effort : last?.payload.effort) || null,
-    state: swapped(state, swap),
-    active: state === 'running',
+    provider,
+    // The model on record belongs to another worker when the wait is for someone else's quota.
+    model: !wait || same(route?.worker ?? last?.payload.worker, provider) ? model : null,
+    state: wait ? 'waiting' : swapped(state, swap),
+    active: !wait && state === 'running',
     needsYou,
-    action: needsYou ? t('shell.agentMap.reply') : state === 'running' ? currentAction(calls[item.id]) : '',
+    action: needsYou ? t('shell.agentMap.reply') : wait ? quotaText(wait.worker, wait.until)
+      : state === 'running' ? currentAction(calls[item.id]) : '',
     startedAt,
     durationMs: live ? between(startedAt, now)
       : item.durationMs ?? between(startedAt, lastEvent(events, 'worker.finished', item.id)?.at),
     dependsOn,
     swap,
+    detail: wait ? serverLine(wait.reason) : '',
   };
 }
 
@@ -341,5 +355,6 @@ export const agentWho = (r: AgentRow): string => [r.provider && workerShort(r.pr
 export function swapText(s: AgentSwap): string {
   const model = same(s.from.provider, s.to.provider);
   const name = (w: AgentWho) => (model && w.model ? w.model : workerShort(w.provider));
-  return t('shell.agentMap.swap', { from: name(s.from), to: name(s.to), reason: routeReasonLabel(s.reason) });
+  return t(s.continues ? 'shell.agentMap.swapContinues' : 'shell.agentMap.swap',
+    { from: name(s.from), to: name(s.to), reason: routeReasonLabel(s.reason) });
 }

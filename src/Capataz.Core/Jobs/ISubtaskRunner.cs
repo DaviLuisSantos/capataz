@@ -75,8 +75,13 @@ public sealed record SubtaskRunRequest(
     string? ContextPacket = null,
     string? WorkerRules = null,
     IReadOnlyList<string>? ContractFiles = null,
-    bool ContractOwner = false);
+    bool ContractOwner = false,
+    PriorAttempt? Continues = null);
 
+/// <summary>An attempt of another worker whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
+public sealed record PriorAttempt(string Worker, string Branch, string Reason, IReadOnlyList<string> Files);
+
+/// <param name="PartialCommit">Commit, on the request's branch, of the partial work of an attempt that failed.</param>
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
-    string? Report = null, IReadOnlyList<string>? ChangedFiles = null);
+    string? Report = null, IReadOnlyList<string>? ChangedFiles = null, string? PartialCommit = null);

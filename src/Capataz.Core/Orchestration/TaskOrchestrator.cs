@@ -187,18 +187,30 @@ public sealed class TaskOrchestrator(
         await using var shared = await TryAcquireSharedWorktreeAsync(state, cancellationToken).ConfigureAwait(false);
         if (shared is not null)
             worktreePath = shared.Path;
+        else if (state.ContinuesBranch)
+            await worktrees.CreateWorktreeOnBranchAsync(state.RepoPath, worktreePath, branch, cancellationToken).ConfigureAwait(false);
         else
             await worktrees.CreateBranchWorktreeAsync(state.RepoPath, worktreePath, branch, state.BaseCommit, cancellationToken).ConfigureAwait(false);
 
+        // The work of the worker that stopped is set aside while the dependencies are merged, so that the guards and the files of
+        // the task are counted from what that worker started from.
+        var inheritedHead = state.ContinuesBranch
+            ? await worktrees.ResolveCommitAsync(worktreePath, "HEAD", cancellationToken).ConfigureAwait(false)
+            : null;
         string? headCommit = null;
         IReadOnlyList<string>? mergedBranches = null;
         if (state.MergeBranches.Count > 0)
         {
+            if (inheritedHead is not null)
+                await worktrees.ResetHardAsync(worktreePath, state.BaseCommit, cancellationToken).ConfigureAwait(false);
             var merge = await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false);
             if (!merge.Succeeded)
                 return Failed($"merge conflict with {merge.ConflictBranch}: {string.Join(", ", merge.ConflictFiles)}");
             headCommit = merge.HeadCommit;
             mergedBranches = state.MergeBranches;
+            // It was committed on top of the same merge.
+            if (inheritedHead is not null)
+                await worktrees.ResetHardAsync(worktreePath, inheritedHead, cancellationToken).ConfigureAwait(false);
         }
         await AppendAsync(taskId, EventTypes.WorktreeCreated,
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
@@ -269,6 +281,10 @@ public sealed class TaskOrchestrator(
 
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
         var guardBase = headCommit ?? state.BaseCommit;
+        var inherited = inheritedHead is null
+            ? null
+            : new CommitInfo(inheritedHead, await worktrees.ChangedFilesAsync(
+                state.RepoPath, guardBase, inheritedHead, cancellationToken).ConfigureAwait(false));
         var corrections = new List<string>();
         // Time the worker used, over every round; the checks have their own limit.
         var workerClock = new System.Diagnostics.Stopwatch();
@@ -295,7 +311,7 @@ public sealed class TaskOrchestrator(
         var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
         // The compile check only decides on a warm round: without one to give, it does not run.
         var delivery = await DeliverAsync(
-            state, run, worktreePath, guardBase, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
+            state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
             cancellationToken).ConfigureAwait(false);
 
         for (var attempt = 1; delivery.Failure is { } failure && CanRepairWarm(attempt, run); attempt++)
@@ -323,7 +339,7 @@ public sealed class TaskOrchestrator(
             }
 
             var repaired = await DeliverAsync(
-                state, next, worktreePath, guardBase, repoConfig, checkCommand, timeout, delivery, cancellationToken).ConfigureAwait(false);
+                state, next, worktreePath, guardBase, inherited, repoConfig, checkCommand, timeout, delivery, cancellationToken).ConfigureAwait(false);
             // A round that delivered nothing (no change, timeout, refusal) leaves the task as the earlier one did.
             if (repaired.Commit is null)
                 break;
@@ -515,11 +531,12 @@ public sealed class TaskOrchestrator(
     /// Turns a finished run into what the task delivers: commit, contract guard, dependency sync, test guard and check.
     /// </summary>
     /// <param name="guardBase">Commit the worker started from, the reference of the test guard.</param>
+    /// <param name="inherited">The unfinished work of another worker the task continues, already on the branch; null for none.</param>
     /// <param name="checkCommand">Compile check of a task without a test command; it never rejects the task.</param>
     /// <param name="previous">The delivery of the round this run repairs; null for the first run.</param>
     private async Task<Delivery> DeliverAsync(
-        TaskState state, WorkerRun round, string worktreePath, string guardBase, RepoConfig? repoConfig, string? checkCommand,
-        TimeSpan timeout, Delivery? previous, CancellationToken cancellationToken)
+        TaskState state, WorkerRun round, string worktreePath, string guardBase, CommitInfo? inherited, RepoConfig? repoConfig,
+        string? checkCommand, TimeSpan timeout, Delivery? previous, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
         var result = round.Result;
@@ -530,25 +547,8 @@ public sealed class TaskOrchestrator(
             // In a warm round the earlier commit stands; half a fix is not added to it.
             if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt))
             {
-                WorkspaceAttachments.CopyRequested(worktreePath);
-                var partialCommit = await worktrees.CommitAllAsync(
-                    worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
-                // Later work continues from it, so what it did to the contract is undone, deletions included.
-                if (partialCommit is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
+                if (await CommitPartialAsync(state, worktreePath, guardBase, inherited, cancellationToken).ConfigureAwait(false) is { } partialCommit)
                 {
-                    var partialContract = await InspectContractAsync(state, guardBase, partialCommit.Commit, cancellationToken).ConfigureAwait(false);
-                    if (partialContract is { Deleted.Count: > 0 } or { Modified.Count: > 0 })
-                    {
-                        partialCommit = await RestoreContractAsync(
-                            state, worktreePath, guardBase, guardBase, partialCommit,
-                            [.. partialContract.Deleted.Union(partialContract.Modified, StringComparer.Ordinal)],
-                            cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                if (partialCommit is not null)
-                {
-                    await AppendAsync(taskId, EventTypes.ChangesCommitted,
-                        new ChangesCommitted(partialCommit.Commit, partialCommit.Files)).ConfigureAwait(false);
                     return new Delivery(Failed(
                         $"{WorkerFailures.MaxSteps}: worker timed out after {state.TimeoutSeconds}s with partial changes ({partialCommit.Files.Count} file(s)); continuing from partial work."),
                         partialCommit);
@@ -557,12 +557,25 @@ public sealed class TaskOrchestrator(
             return new Delivery(Failed($"Worker timed out after {state.TimeoutSeconds}s; process tree killed."));
         }
         // The CLI ended its session on a denied permission: whatever it changed is not a result, and silence is not success.
-        if (result.FailureReason is not null)
+        if (result.FailureReason is not null && WorkerFailures.IsPermissionDenial(result.FailureReason))
+            return new Delivery(Failed($"{WorkerFailures.Denied}: {result.FailureReason}"));
+        if ((result.FailureReason ?? ProviderRefusal(state, result)) is { } failureReason)
         {
-            var failureReason = WorkerFailures.IsPermissionDenial(result.FailureReason)
-                ? $"{WorkerFailures.Denied}: {result.FailureReason}"
-                : result.FailureReason;
-            return new Delivery(Failed(failureReason));
+            // The provider stopped it halfway: what it did is kept for the worker that takes over.
+            CommitInfo? left = null;
+            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && JobScheduler.IsProviderFailure(failureReason))
+            {
+                try
+                {
+                    left = await CommitPartialAsync(state, worktreePath, guardBase, inherited, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A hook of the repository may refuse unfinished work: the failure is still the provider's.
+                    logger.LogWarning(ex, "Task {TaskId}: could not commit the partial work of {Worker}", taskId, state.Worker);
+                }
+            }
+            return new Delivery(Failed(failureReason), left);
         }
         // Nothing to commit, sync or verify: whatever the worktree holds is discarded with it.
         if (WorkerPrompts.IsReadOnly(state.Prompt))
@@ -571,6 +584,14 @@ public sealed class TaskOrchestrator(
         WorkspaceAttachments.CopyRequested(worktreePath);
         var commit = await worktrees.CommitAllAsync(worktreePath, CommitMessage(taskId, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
         var syncedFiles = previous?.SyncedFiles;
+        var report = WorkerStatus.Parse(result.FinalMessage);
+        // The worker that took over found nothing left to do: the work it was given is the delivery.
+        var nothingLeft = commit is null && previous is null && inherited is not null
+            && result.ExitCode == 0 && !result.StepLimitHit && !string.IsNullOrWhiteSpace(report.Message);
+        if (nothingLeft)
+            commit = inherited;
+        else if (commit is not null && inherited is not null)
+            commit = commit with { Files = Union(inherited.Files, commit.Files)! };
         // The contract belongs to one subtask: what another one did to it is undone before anything builds on the commit.
         if (commit is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
         {
@@ -602,7 +623,6 @@ public sealed class TaskOrchestrator(
             commit = sync.Commit;
             syncedFiles = Union(syncedFiles, sync.SyncedFiles);
         }
-        var report = WorkerStatus.Parse(result.FinalMessage);
         if (commit is null)
             return new Delivery(NoChangesOutcome(result, report));
         // The files of a warm round join those of the rounds before: the task delivers them all.
@@ -611,7 +631,9 @@ public sealed class TaskOrchestrator(
         await AppendAsync(taskId, EventTypes.ChangesCommitted, new ChangesCommitted(commit.Commit, commit.Files)).ConfigureAwait(false);
 
         // At the step limit the partial work is delivered with a warning, unless verification rejects it.
-        var warning = result.StepLimitHit ? WorkerFailures.StepLimitWarning : null;
+        var warning = result.StepLimitHit ? WorkerFailures.StepLimitWarning
+            : nothingLeft && report.NoChange is { } whyNothing ? $"{WorkerFailures.NoChangesWarning}: {Summarize(whyNothing)}"
+            : null;
 
         Delivery Ends(Terminal terminal, FailedCheck? failure = null) => new(terminal, commit, syncedFiles, failure);
 
@@ -696,6 +718,49 @@ public sealed class TaskOrchestrator(
         return Ends(
             new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
             FixableFailure(ran, verification));
+    }
+
+    /// <summary>
+    /// Why a change task ended when its worker only says by the exit code and its last text that the provider refused to go on
+    /// (quota, rate limit or login); null when it was something else. A run at its step limit ended by that limit.
+    /// </summary>
+    private static string? ProviderRefusal(TaskState state, WorkerResult result)
+    {
+        if (result.Cancelled || result.ExitCode == 0 || result.StepLimitHit || WorkerPrompts.IsReadOnly(state.Prompt))
+            return null;
+        var detail = result.ErrorTail ?? result.FinalMessage;
+        return FailureClassifier.Classify(detail).Class
+            is FailureClass.QuotaExhausted or FailureClass.RateLimited or FailureClass.ProviderAuthOrBilling
+            ? $"Worker exited with code {result.ExitCode}: {detail}"
+            : null;
+    }
+
+    /// <summary>
+    /// Commits and records what an interrupted run left, on top of <paramref name="inherited"/>. Null when it left nothing.
+    /// </summary>
+    private async Task<CommitInfo?> CommitPartialAsync(
+        TaskState state, string worktreePath, string guardBase, CommitInfo? inherited, CancellationToken cancellationToken)
+    {
+        WorkspaceAttachments.CopyRequested(worktreePath);
+        var partial = await worktrees.CommitAllAsync(
+            worktreePath, CommitMessage(state.Id, state.Title, state.Prompt, state.SubtaskId), cancellationToken).ConfigureAwait(false);
+        if (partial is not null && inherited is not null)
+            partial = partial with { Files = Union(inherited.Files, partial.Files)! };
+        // Later work continues from it, so what it did to the contract is undone, deletions included.
+        if (partial is not null && state.ContractFiles.Count > 0 && !state.ContractOwner)
+        {
+            var contract = await InspectContractAsync(state, guardBase, partial.Commit, cancellationToken).ConfigureAwait(false);
+            if (contract is { Deleted.Count: > 0 } or { Modified.Count: > 0 })
+            {
+                partial = await RestoreContractAsync(
+                    state, worktreePath, guardBase, guardBase, partial,
+                    [.. contract.Deleted.Union(contract.Modified, StringComparer.Ordinal)],
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+        if (partial is not null)
+            await AppendAsync(state.Id, EventTypes.ChangesCommitted, new ChangesCommitted(partial.Commit, partial.Files)).ConfigureAwait(false);
+        return partial;
     }
 
     private Task<ContractGuardReport> InspectContractAsync(TaskState state, string guardBase, string commit, CancellationToken cancellationToken) =>

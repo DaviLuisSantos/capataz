@@ -317,6 +317,7 @@ export default {
   'shell.agentMap.approve': 'waiting for your approval',
   'shell.agentMap.reply': 'waiting for your answer',
   'shell.agentMap.swap': '{from} swapped for {to}: {reason}',
+  'shell.agentMap.swapContinues': '{from} replaced by {to}, which carries on the previous work: {reason}',
   'shell.agentMap.quota': 'waiting for the quota of {worker}',
   'shell.agentMap.quotaUntil': 'waiting for the quota of {worker}, resets {when}',
 

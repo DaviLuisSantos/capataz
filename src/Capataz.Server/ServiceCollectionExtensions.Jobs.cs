@@ -136,6 +136,7 @@ public static partial class ServiceCollectionExtensions
             taskList: sp.GetRequiredService<IWorkerTaskList>(),
             kinds: sp.GetRequiredService<IKindRegistry>(),
             contract: sp.GetRequiredService<ContractPreparer>(),
+            time: sp.GetRequiredService<TimeProvider>(),
             logger: sp.GetRequiredService<ILogger<JobScheduler>>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));

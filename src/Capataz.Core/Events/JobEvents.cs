@@ -20,6 +20,8 @@ public static class JobEventTypes
     public const string PlanEarlyDiscarded = "plan.early_discarded";
     public const string SubtaskScheduled = "subtask.scheduled";
     public const string SubtaskSkipped = "subtask.skipped";
+    /// <summary>A subtask waits for the quota of its worker to come back: see <see cref="Events.SubtaskWaiting"/>.</summary>
+    public const string SubtaskWaiting = "subtask.waiting";
     public const string JobCompleted = "job.completed";
     public const string JobFailed = "job.failed";
     public const string JobCancelled = "job.cancelled";
@@ -264,9 +266,16 @@ public sealed record SubtaskScheduled(
     string Worker,
     string Branch,
     IReadOnlyList<string> MergeBranches,
-    RouteResolution? Route = null);
+    RouteResolution? Route = null,
+    string? ContinuesFrom = null);
 
 public sealed record SubtaskSkipped(string SubtaskId, string Reason);
+
+/// <summary>
+/// <paramref name="Worker"/> ran out and <paramref name="SubtaskId"/> waits: <paramref name="Reason"/> is the error of its provider
+/// and <paramref name="Until"/> when the quota comes back (null when unknown).
+/// </summary>
+public sealed record SubtaskWaiting(string SubtaskId, string Worker, string Reason, DateTimeOffset? Until);
 
 public sealed record JobCompleted(
     bool PlanOnly,

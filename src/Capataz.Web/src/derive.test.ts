@@ -175,6 +175,15 @@ it('writes a line for a plan waiting for quota', () => {
   expect(line).toMatchObject({ tone: 'warn', text: `esperando a cota de Claude, renova ${whenAhead(until)}: usage limit reached` });
 });
 
+it('writes a line for a subtask waiting for quota', () => {
+  const until = '2026-12-20T15:00:00Z';
+  const line = describeEvent({
+    id: 1, type: 'subtask.waiting', at: '2026-12-20T12:00:00Z', subtaskId: null,
+    payload: { subtaskId: 'T1', worker: 'codex', reason: 'usage limit reached', until },
+  });
+  expect(line).toMatchObject({ tone: 'warn', text: `T1 esperando a cota de Codex, renova ${whenAhead(until)}: usage limit reached` });
+});
+
 it('translates a reason of the server before cutting it', () => {
   const reason = 'narration cannot be made: this machine is missing the Python packages kokoro-onnx and soundfile. '
     + 'Run: pip install kokoro-onnx soundfile (or point HYPERFRAMES_PYTHON at a venv python that has them)';

@@ -62,6 +62,27 @@ public sealed class McpToolContractTests
     }
 
     [Fact]
+    public void A_subtask_waiting_for_quota_is_shown_only_while_it_runs()
+    {
+        var subtask = new SubtaskState
+        {
+            Id = "s1", Title = "t", Worker = "codex", DependsOn = [],
+            Waiting = new SubtaskWait("codex", "quota", null), ContinuesFrom = "claude",
+        };
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with { Subtasks = [subtask] };
+
+        var view = JsonSerializer.SerializeToElement(McpJobView.Job(job), CapatazJson.Options);
+        var done = JsonSerializer.SerializeToElement(
+            McpJobView.Job(job with { Subtasks = [subtask with { Status = SubtaskStatus.Failed }] }), CapatazJson.Options);
+
+        Assert.Equal("codex", view.GetProperty("subtasks")[0].GetProperty("waiting").GetProperty("worker").GetString());
+        Assert.Equal("claude", view.GetProperty("subtasks")[0].GetProperty("continuesFrom").GetString());
+        Assert.Contains("quota of codex", view.GetProperty("nextStep").GetString());
+        Assert.False(done.GetProperty("subtasks")[0].TryGetProperty("waiting", out _));
+        Assert.DoesNotContain("quota of", done.GetProperty("nextStep").GetString());
+    }
+
+    [Fact]
     public void A_pending_question_is_shown_with_how_to_answer_it()
     {
         var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with

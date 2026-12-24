@@ -34,7 +34,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
         using var subscription = hub.Subscribe(taskId);
 
         await store.AppendAsync(request.JobId, JobEventTypes.SubtaskScheduled,
-            new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches, request.Route),
+            new SubtaskScheduled(subtask.Id, taskId, subtask.Worker, request.Branch, request.MergeBranches, request.Route,
+                request.Continues?.Worker),
             new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
 
         var prompt = SubtaskPrompt.Build(request);
@@ -51,7 +52,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.TimeoutSeconds,
                 request.BaseRef,
                 request.BaseCommit,
-                request.MergeBranches,
+                // Its own branch in the list: the task starts from what the worker before left there.
+                request.Continues is null ? request.MergeBranches : [.. request.MergeBranches, request.Branch],
                 request.Branch,
                 subtask.Title,
                 request.Model,
@@ -136,8 +138,16 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     {
         CapatazTaskStatus.Approved => new SubtaskOutcome(subtaskId, state.Id, true, null, state.Changes?.Commit, state.NoChanges),
         CapatazTaskStatus.Rejected => new SubtaskOutcome(subtaskId, state.Id, false, $"build failed: {Tail(state)}", state.Changes?.Commit),
-        _ => new SubtaskOutcome(subtaskId, state.Id, false, state.Reason ?? state.Summary, state.Changes?.Commit),
+        _ => new SubtaskOutcome(subtaskId, state.Id, false, state.Reason ?? state.Summary, state.Changes?.Commit, PartialCommit: PartialCommitOf(state)),
     };
+
+    /// <summary>What a guard rejected is not work to continue from.</summary>
+    private static string? PartialCommitOf(TaskState state) =>
+        state.Status == CapatazTaskStatus.Failed && state.Reason is { } reason
+        && !reason.StartsWith("contract tamper:", StringComparison.Ordinal)
+        && !reason.StartsWith("test tamper:", StringComparison.Ordinal)
+            ? state.Changes?.Commit
+            : null;
 
     private static string Tail(TaskState state)
     {

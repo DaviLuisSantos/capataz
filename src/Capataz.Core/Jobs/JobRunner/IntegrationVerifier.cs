@@ -130,7 +130,7 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             if (!IntegrationRepair.Succeeded(repair))
             {
                 await ender.FailNeedsHumanAsync(jobId, job, delivery.Completed, "integration tests failed and could not be repaired",
-                    repair.LastOutput.Count > 0 ? repair.LastOutput : failureTail, repair.Cause).ConfigureAwait(false);
+                    repair.LastOutput.Count > 0 ? repair.LastOutput : failureTail, repair.Cause, repair.LastReason).ConfigureAwait(false);
                 return null;
             }
 

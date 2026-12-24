@@ -31,7 +31,13 @@ public sealed record SubtaskState
     public bool NoChanges { get; init; }
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
+    public SubtaskWait? Waiting { get; init; }
+    /// <summary>The worker whose partial work this run continues.</summary>
+    public string? ContinuesFrom { get; init; }
 }
+
+/// <summary>The subtask waits for the quota of <paramref name="Worker"/>: see <see cref="SubtaskWaiting"/>.</summary>
+public sealed record SubtaskWait(string Worker, string Reason, DateTimeOffset? Until);
 
 /// <summary>Repair = rung 1 worker; Escalation = ClaudeWorker (rung 2); Review = the visual and the text review of the delivery.</summary>
 public sealed record CostByRole(decimal Lead, decimal Workers, decimal Escalation, decimal Repair, decimal Scout = 0m, decimal Review = 0m);
@@ -626,7 +632,7 @@ public static class JobProjection
                 continue;
             }
 
-            if (e.SubtaskId is { } sid && !JobEventTypes.IsTerminal(e.Type) && e.Type != JobEventTypes.SubtaskScheduled && e.Type != JobEventTypes.SubtaskSkipped)
+            if (e.SubtaskId is { } sid && !JobEventTypes.IsTerminal(e.Type) && e.Type != JobEventTypes.SubtaskScheduled && e.Type != JobEventTypes.SubtaskSkipped && e.Type != JobEventTypes.SubtaskWaiting)
             {
                 ApplyTaskEvent(e, sid, Update);
                 continue;
@@ -671,12 +677,23 @@ public static class JobProjection
                     Update(sc.SubtaskId, s => s with
                     {
                         Worker = sc.Worker, Status = SubtaskStatus.Queued, TaskId = sc.TaskId, Branch = sc.Branch, Reason = null,
+                        Waiting = null, ContinuesFrom = sc.ContinuesFrom,
+                    });
+                    break;
+
+                case JobEventTypes.SubtaskWaiting:
+                    var sw = e.GetPayload<SubtaskWaiting>();
+                    // The attempt before the wait failed: the subtask is not over, it goes back to waiting its turn.
+                    Update(sw.SubtaskId, s => s with
+                    {
+                        Status = SubtaskStatus.Pending, Reason = null, FailureCategory = null,
+                        Waiting = new SubtaskWait(sw.Worker, sw.Reason, sw.Until),
                     });
                     break;
 
                 case JobEventTypes.SubtaskSkipped:
                     var sk = e.GetPayload<SubtaskSkipped>();
-                    Update(sk.SubtaskId, s => s with { Status = SubtaskStatus.Skipped, Reason = sk.Reason });
+                    Update(sk.SubtaskId, s => s with { Status = SubtaskStatus.Skipped, Reason = sk.Reason, Waiting = null });
                     break;
 
                 case JobEventTypes.JobCompleted:
@@ -851,7 +868,7 @@ public static class JobProjection
         switch (e.Type)
         {
             case EventTypes.WorkerStarted:
-                update(subtaskId, s => s with { Status = SubtaskStatus.Running });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Running, Waiting = null });
                 break;
 
             case EventTypes.WorkerFinished:
@@ -877,18 +894,18 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial }
-                    : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected" });
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial, Waiting = null }
+                    : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected", Waiting = null });
                 break;
 
             case EventTypes.TaskFailed:
                 var tf = e.GetPayload<TaskFailed>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Failed, Reason = tf.Reason, FailureCategory = tf.Category, Waiting = null });
                 break;
 
             case EventTypes.TaskCancelled:
                 var tx = e.GetPayload<TaskCancelled>();
-                update(subtaskId, s => s with { Status = SubtaskStatus.Cancelled, Reason = tx.Reason });
+                update(subtaskId, s => s with { Status = SubtaskStatus.Cancelled, Reason = tx.Reason, Waiting = null });
                 break;
         }
     }

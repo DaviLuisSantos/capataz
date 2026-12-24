@@ -98,8 +98,8 @@ internal sealed class IntegrationReviewer(
             if (criticRepair is { OriginalsChanged: true })
             {
                 await ender.FailNeedsHumanAsync(
-                    jobId, job, delivery.Completed, "review findings could not be repaired", criticRepair.LastOutput, criticRepair.Cause)
-                    .ConfigureAwait(false);
+                    jobId, job, delivery.Completed, "review findings could not be repaired", criticRepair.LastOutput, criticRepair.Cause,
+                    criticRepair.LastReason).ConfigureAwait(false);
                 return null;
             }
             if (criticRepair is not null)

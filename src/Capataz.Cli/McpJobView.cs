@@ -81,6 +81,8 @@ public static class McpJobView
             s.Warning,
             s.Partial,
             Files = s.Files.Count > 0 ? s.Files : null,
+            Waiting = WaitOf(job, s),
+            s.ContinuesFrom,
         }).ToList(),
         job.EstimatedCostUsd,
         job.DurationMs,
@@ -163,9 +165,9 @@ public static class McpJobView
         if (job.WaitingApproval)
             return approve;
         if (!job.IsTerminal && job.Waiting is { } wait)
-            return $"Waiting for the quota of {wait.Lead}"
-                + (wait.Until is { } until ? $" until {until.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "")
-                + ": the job goes on by itself, you do not need to act. Call capataz_wait_job.";
+            return WaitingStep(wait.Lead, wait.Until);
+        if (job.Subtasks.Select(s => WaitOf(job, s)).FirstOrDefault(w => w is not null) is { } subtaskWait)
+            return WaitingStep(subtaskWait.Worker, subtaskWait.Until);
         if (!job.IsTerminal)
         {
             // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
@@ -191,6 +193,16 @@ public static class McpJobView
             _ => null,
         };
     }
+
+    private static string WaitingStep(string who, DateTimeOffset? until) =>
+        $"Waiting for the quota of {who}"
+            + (until is { } at ? $" until {at.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "")
+            + ": the job goes on by itself, you do not need to act. Call capataz_wait_job.";
+
+    /// <summary>The quota wait of a subtask; null once the job or the subtask ended, which leaves the recorded wait behind.</summary>
+    private static SubtaskWait? WaitOf(JobState job, SubtaskState subtask) =>
+        job.IsTerminal || subtask.Status is SubtaskStatus.Succeeded or SubtaskStatus.Failed or SubtaskStatus.Skipped or SubtaskStatus.Cancelled
+            ? null : subtask.Waiting;
 
     /// <summary>What the reason of a subtask the test guard refused says (<c>TestGuard.Describe</c>).</summary>
     private const string TamperReason = "test tamper:";

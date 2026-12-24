@@ -167,6 +167,8 @@ export interface SubtaskState {
   files: string[];
   warning?: string | null;
   partial?: string | null;
+  waiting?: { worker: string; reason: string; until?: string | null } | null;
+  continuesFrom?: string | null;
 }
 
 export interface PlanSubtask {

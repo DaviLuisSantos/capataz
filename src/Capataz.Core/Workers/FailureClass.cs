@@ -125,6 +125,14 @@ public static partial class FailureClassifier
     public static bool PunishesHealth(FailureClass c) =>
         c is FailureClass.RateLimited or FailureClass.TransientInfra or FailureClass.ProviderAuthOrBilling;
 
+    /// <summary>A quota or a rate limit, which comes back by itself; an account without credit does not.</summary>
+    public static bool ComesBack(string? reason) =>
+        reason is not null
+        && Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
+        && (ParseRetryAfter(reason) is not null
+            || (FailureCategoryClassifier.Classify(reason) != FailureCategory.Credits
+                && !reason.Contains("insufficient", StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>"Retry-After: 30", "retry-after-ms: 1500" or an HTTP date; null when there is none.</summary>
     public static TimeSpan? ParseRetryAfter(string? text) => ParseRetryAfter(text, DateTimeOffset.UtcNow);
 

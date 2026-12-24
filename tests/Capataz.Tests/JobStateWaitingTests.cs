@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 
@@ -31,6 +32,40 @@ public class JobStateWaitingTests
         Assert.Equal(new PlanWait("claude", "usage limit reached", Start.AddHours(2)), waiting.Waiting);
         Assert.Null(asked.Waiting);
         Assert.Null(ended.Waiting);
+    }
+
+    [Fact]
+    public void A_subtask_waits_until_it_is_scheduled_again()
+    {
+        var dispatched = Event(2, JobEventTypes.PlanEarlyDispatched,
+            new EarlySubtaskDispatched(1, new Subtask("a", "A", "do a", [], [], "done", "codex"), 0));
+        var waiting = Event(3, JobEventTypes.SubtaskWaiting,
+            new SubtaskWaiting("a", "codex", "usage limit reached", Start.AddHours(2)));
+        var scheduled = Event(4, JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("a", "task", "claude", "branch", [], ContinuesFrom: "codex"));
+
+        var waited = JobProjection.Fold([Created(), dispatched, waiting], Start).Subtasks.Single();
+        var resumed = JobProjection.Fold([Created(), dispatched, waiting, scheduled], Start).Subtasks.Single();
+
+        Assert.Equal(new SubtaskWait("codex", "usage limit reached", Start.AddHours(2)), waited.Waiting);
+        Assert.Null(resumed.Waiting);
+        Assert.Equal("codex", resumed.ContinuesFrom);
+    }
+
+    [Fact]
+    public void A_subtask_that_waits_after_a_failed_attempt_is_not_over()
+    {
+        var dispatched = Event(2, JobEventTypes.PlanEarlyDispatched,
+            new EarlySubtaskDispatched(1, new Subtask("a", "A", "do a", [], [], "done", "codex"), 0));
+        var stopped = Event(3, JobEventTypes.SubtaskSkipped, new SubtaskSkipped("a", "out of quota"));
+        var waiting = Event(4, JobEventTypes.SubtaskWaiting,
+            new SubtaskWaiting("a", "codex", "usage limit reached", Start.AddHours(2)));
+
+        var waited = JobProjection.Fold([Created(), dispatched, stopped, waiting], Start).Subtasks.Single();
+
+        Assert.Equal(SubtaskStatus.Pending, waited.Status);
+        Assert.Null(waited.Reason);
+        Assert.NotNull(waited.Waiting);
     }
 
     [Fact]

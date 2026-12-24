@@ -95,6 +95,17 @@ public class LiveRendererTests
     }
 
     [Fact]
+    public void A_subtask_waiting_for_quota_says_whose_it_is()
+    {
+        using var doc = JsonDocument.Parse("""{"subtaskId":"s1","type":"subtask.waiting","payload":{"subtaskId":"s1","worker":"codex","reason":"quota","until":null}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", JobEventTypes.SubtaskWaiting, doc.RootElement.Clone()));
+
+        Assert.Equal("[s1] waiting for codex's quota to come back", output.ToString().TrimEnd());
+    }
+
+    [Fact]
     public void Event_renderer_describes_the_critic_start()
     {
         using var doc = JsonDocument.Parse("""{"type":"critic.started","payload":{"provider":"codex","model":"gpt"}}""");

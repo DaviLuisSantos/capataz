@@ -44,13 +44,15 @@ internal sealed class JobEnder(
     }
 
     /// <param name="cause">What the user must fix first (see <see cref="RepairOutcome.Cause"/>): it takes the place of the generic reason.</param>
+    /// <param name="repairReason">Why the repair stopped (<see cref="RepairOutcome.LastReason"/>): added to the event's detail only.</param>
     internal async Task FailNeedsHumanAsync(
         string jobId, JobCreated job, IReadOnlyList<string> completed, string detail, IReadOnlyList<string> lastOutput,
-        string? cause = null)
+        string? cause = null, string? repairReason = null)
     {
-        logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, detail);
+        var full = string.IsNullOrWhiteSpace(repairReason) ? detail : $"{detail}\nrepair: {repairReason}";
+        logger.LogWarning("Job {JobId} needs a human: {Detail}", jobId, full);
         await EscalateAsync(jobId, job, detail, lastOutput).ConfigureAwait(false);
-        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(cause ?? JobRunner.NeedsHuman, completed, JobRunner.NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(cause ?? detail), Detail: detail)).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(cause ?? JobRunner.NeedsHuman, completed, JobRunner.NeedsHuman, lastOutput, FailureCategoryClassifier.Classify(cause ?? detail), Detail: full)).ConfigureAwait(false);
     }
 
     /// <summary>

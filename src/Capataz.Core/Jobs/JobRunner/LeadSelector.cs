@@ -73,7 +73,7 @@ internal sealed class LeadSelector(
         foreach (var (name, failure) in failedLeads.ToList())
         {
             if (health?.IsAvailable(name) == true
-                && (IsQuota(failure.Error) ? failure.Blocked : FailureClassifier.Classify(failure.Error).Class == FailureClass.TransientInfra))
+                && (FailureClassifier.ComesBack(failure.Error) ? failure.Blocked : FailureClassifier.Classify(failure.Error).Class == FailureClass.TransientInfra))
                 failedLeads.Remove(name);
         }
         // Without the job id the budget check records nothing: this runs at every look at the quotas.
@@ -103,7 +103,7 @@ internal sealed class LeadSelector(
             health?.RecordFailure(active.Name, error);
         failedLeads[active.Name] = new LeadFailure(
             error, health?.IsAvailable(active.Name) == false, health?.GetStatus(active.Name).CircuitOpenUntil);
-        return IsQuota(error) || FirstBack(job, failedLeads) is { ComesBack: true }
+        return FailureClassifier.ComesBack(error) || FirstBack(job, failedLeads) is { ComesBack: true }
             || await NextLeadAsync(jobId, job, [.. failedLeads.Keys], active.Name, true, ct).ConfigureAwait(false) is not null;
     }
 
@@ -178,20 +178,13 @@ internal sealed class LeadSelector(
             .FirstOrDefault();
 
     private bool IsOutOfQuota(string name, Dictionary<string, LeadFailure> failedLeads) =>
-        OutReason(name, failedLeads) is { } reason && IsQuota(reason);
+        FailureClassifier.ComesBack(OutReason(name, failedLeads));
 
     /// <summary>The provider error that keeps a lead out: the one of this job, else the one that opened its circuit.</summary>
     private string? OutReason(string name, Dictionary<string, LeadFailure> failedLeads) =>
         failedLeads.TryGetValue(name, out var failure) ? failure.Error
         : health?.IsAvailable(name) == false ? health.GetStatus(name).LastFailureReason
         : null;
-
-    /// <summary>A quota or a rate limit, which comes back by itself; an account without credit does not.</summary>
-    private static bool IsQuota(string error) =>
-        FailureClassifier.Classify(error).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
-        && (FailureClassifier.ParseRetryAfter(error) is not null
-            || (FailureCategoryClassifier.Classify(error) != FailureCategory.Credits
-                && !error.Contains("insufficient", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Model/effort configured for the complexity the router estimated; null without one (current behavior) or for a non-Claude lead.</summary>
     internal static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity) =>

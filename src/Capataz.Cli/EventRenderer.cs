@@ -113,6 +113,10 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("scheduled", ("worker", Str(p, "worker")));
             case JobEventTypes.SubtaskSkipped:
                 return Event("skipped", ("reason", Str(p, "reason")));
+            case JobEventTypes.SubtaskWaiting:
+                return Until(p) is { } back
+                    ? Event("subtaskWaiting", ("worker", Str(p, "worker")), ("until", back))
+                    : Event("subtaskWaitingUnknown", ("worker", Str(p, "worker")));
             case EventTypes.WorkerStarted:
                 return Event("workerStarted", ("worker", Str(p, "worker")));
             case EventTypes.WorkerFinished:

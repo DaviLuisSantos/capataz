@@ -342,6 +342,9 @@ export function describeEvent(e: JobEvent): LogLine | null {
     }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
     case 'subtask.scheduled': return mk(t('session.tag.queue'), 'info', t('session.event.scheduled', { sub, worker: workerShort(p.worker) }).trim());
+    case 'subtask.waiting': return mk(t('session.tag.queue'), 'warn', t(p.until ? 'session.event.subtaskWaitingUntil' : 'session.event.subtaskWaiting', {
+      sub: p.subtaskId ?? e.subtaskId, worker: workerShort(p.worker), when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
+    }));
     case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());
     case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
     case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',

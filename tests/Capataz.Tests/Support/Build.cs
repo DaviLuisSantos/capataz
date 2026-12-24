@@ -159,7 +159,8 @@ internal static class Build
         DataPaths? paths = null,
         IWorkerTaskList? taskList = null,
         IKindRegistry? kinds = null,
-        ContractPreparer? contract = null) =>
+        ContractPreparer? contract = null,
+        TimeProvider? time = null) =>
         new(
             runner: runner,
             store: store,
@@ -182,6 +183,7 @@ internal static class Build
             taskList: taskList ?? new JobTaskList(paths!, store),
             kinds: kinds ?? new KindRegistry(),
             contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!),
+            time: time ?? TimeProvider.System,
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
 
     public static JobRunner JobRunner(

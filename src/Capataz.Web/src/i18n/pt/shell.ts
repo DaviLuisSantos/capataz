@@ -315,6 +315,7 @@ export default {
   'shell.agentMap.approve': 'espera a sua aprovação',
   'shell.agentMap.reply': 'espera a sua resposta',
   'shell.agentMap.swap': '{from} trocado por {to}: {reason}',
+  'shell.agentMap.swapContinues': '{from} trocado por {to}, que continua o trabalho do anterior: {reason}',
   'shell.agentMap.quota': 'espera a cota de {worker}',
   'shell.agentMap.quotaUntil': 'espera a cota de {worker}, renova {when}',
 

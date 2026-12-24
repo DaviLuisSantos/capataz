@@ -25,6 +25,8 @@
   "cli-events.event.planReplan": "lead ran out of turns (attempt {attempt}); asking for the plan without more exploration",
   "cli-events.event.scheduled": "scheduled on {worker}",
   "cli-events.event.skipped": "skipped: {reason}",
+  "cli-events.event.subtaskWaiting": "waiting for {worker}'s quota until {until}",
+  "cli-events.event.subtaskWaitingUnknown": "waiting for {worker}'s quota to come back",
   "cli-events.event.workerStarted": "{worker} started",
   "cli-events.event.workerFinished": "worker finished (exit {code}{cost}, {duration}{extra})",
   "cli-events.event.stepLimit": ", step limit",

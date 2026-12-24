@@ -20,6 +20,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     {
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.WaveVerified,
         JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded, JobEventTypes.PlanWaiting,
+        JobEventTypes.SubtaskWaiting,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
@@ -240,6 +241,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
             case JobEventTypes.PlanWaiting:
             case JobEventTypes.JobDeferred:
                 _status = Text("waitingQuota");
+                break;
+            case JobEventTypes.SubtaskWaiting:
+                _status = sub + Text("waitingQuota");
                 break;
             case JobEventTypes.JobAdmitted:
                 _status = Text("admitted");

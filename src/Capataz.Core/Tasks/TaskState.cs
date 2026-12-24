@@ -50,7 +50,13 @@ public sealed class TaskState
     public int LastSeq { get; internal set; }
     public string? JobId { get; init; }
     public string? SubtaskId { get; init; }
+    /// <summary>Branches of the dependencies, merged before the worker starts; never the task's own.</summary>
     public IReadOnlyList<string> MergeBranches { get; init; } = [];
+    /// <summary>
+    /// The task starts from its own branch, which holds the unfinished work of another worker, instead of creating it:
+    /// <see cref="TaskCreated"/> lists that branch among the ones to merge.
+    /// </summary>
+    public bool ContinuesBranch { get; init; }
     /// <summary>Globs of the contract files of the delivery; empty = the task has none to respect.</summary>
     public IReadOnlyList<string> ContractFiles { get; init; } = [];
     /// <summary>The task is the one that writes the contract files.</summary>
@@ -91,6 +97,8 @@ public static class TaskProjection
             if (state is not null)
                 throw new InvalidOperationException($"Task {e.TaskId} has more than one {EventTypes.TaskCreated} event.");
             var c = e.GetPayload<TaskCreated>();
+            var branch = c.Branch ?? BranchName(e.TaskId);
+            var merges = c.MergeBranches ?? [];
             return new TaskState
             {
                 Id = e.TaskId,
@@ -106,10 +114,11 @@ public static class TaskProjection
                 TimeoutSeconds = c.TimeoutSeconds,
                 BaseRef = c.BaseRef,
                 BaseCommit = c.BaseCommit,
-                Branch = c.Branch ?? BranchName(e.TaskId),
+                Branch = branch,
                 JobId = e.JobId,
                 SubtaskId = e.SubtaskId,
-                MergeBranches = c.MergeBranches ?? [],
+                MergeBranches = [.. merges.Where(b => b != branch)],
+                ContinuesBranch = merges.Contains(branch),
                 ContractFiles = c.ContractFiles ?? [],
                 ContractOwner = c.ContractOwner,
                 CreatedAt = e.OccurredAt,

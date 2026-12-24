@@ -37,8 +37,9 @@ internal sealed class RaceFinisher(
         {
             var summary = string.Join("; ", outcome.Finished.Entries.Select(e =>
                 e.Detail is null ? $"{e.SubtaskId} ({e.Worker}): {e.Status}" : $"{e.SubtaskId} ({e.Worker}): {e.Status}, {e.Detail}"));
+            var reason = $"race: nenhum competidor passou: {summary}";
             await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
-                new JobFailed($"race: nenhum competidor passou: {summary}", result.Completed, RaceStatuses.NoWinner, null, FailureCategoryClassifier.Classify($"race: nenhum competidor passou: {summary}"))).ConfigureAwait(false);
+                new JobFailed(reason, result.Completed, RaceStatuses.NoWinner, null, FailureCategoryClassifier.Classify(reason), Detail: reason)).ConfigureAwait(false);
             return;
         }
 
