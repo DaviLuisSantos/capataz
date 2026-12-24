@@ -20,9 +20,11 @@ internal sealed class LeadCaller(
     /// <param name="outOfTurns">The attempt before ran out of turns: the lead is told to answer without exploring.</param>
     /// <param name="live">Receives the subtasks started while the plan is streamed; null = the plan is not streamed.</param>
     /// <param name="clock">Runs since the start of the attempt.</param>
+    /// <param name="amendment">See <see cref="LeadRequest.Amendment"/>.</param>
     internal async Task<LeadResult> AskAsync(
         string jobId, JobCreated job, LeadInputs inputs, ILead active, string? model, string? effort, int attempt,
-        string? previousError, bool outOfTurns, List<EarlySubtask>? live, Stopwatch clock, CancellationToken ct)
+        string? previousError, bool outOfTurns, List<EarlySubtask>? live, Stopwatch clock, CancellationToken ct,
+        string? amendment = null)
     {
         var onLine = LeadLineSink(jobId, quietDeltas: live is not null);
         if (live is not null)
@@ -73,7 +75,8 @@ internal sealed class LeadCaller(
                     ReferencedFiles: inputs.ReferencedFiles,
                     ProjectContext: WorkspaceAttachments.WorktreeNote(await attachments(job, ct).ConfigureAwait(false), inputs.HasTexts),
                     KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules,
-                    CentralFiles: inputs.CentralFiles),
+                    CentralFiles: inputs.CentralFiles,
+                    Amendment: amendment),
                 ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

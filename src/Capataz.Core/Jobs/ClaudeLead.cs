@@ -35,7 +35,7 @@ public sealed class ClaudeLead(
         // read from the prompt cache instead of written again. A plan never waits for it: without a live primer it runs
         // whole and the primer is warmed in the background for the next ones.
         LeadPrimers.Entry? primer = null;
-        if (options.Primer && !skipPrimer && !request.OutOfTurns && !string.IsNullOrWhiteSpace(request.RepoMap))
+        if (options.Primer && !skipPrimer && !request.OutOfTurns && request.Amendment is null && !string.IsNullOrWhiteSpace(request.RepoMap))
         {
             var prefix = LeadPrompt.StablePrefix(request);
             var key = LeadPrimers.Key(exe, args, prefix);

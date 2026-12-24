@@ -266,6 +266,7 @@ public static class JobProjection
         Plan? plan = null;
         IReadOnlyList<AddedDependency> added = [];
         IReadOnlyList<LeadUsage> attempts = [];
+        var dropped = new List<SubtaskState>();
         var subtasks = new List<SubtaskState>();
         string? reason = null;
         IReadOnlyList<string>? terminalCompleted = null;
@@ -676,6 +677,30 @@ public static class JobProjection
                     status = created.PlanOnly ? JobStatus.Planning : JobStatus.Running;
                     break;
 
+                case JobEventTypes.PlanAmended when plan is not null:
+                    var change = e.GetPayload<PlanAmendment>();
+                    plan = PlanAmender.Apply(plan, change);
+                    attempts = [.. attempts, .. EffectivePlan.LeadCalls(e)];
+                    // What left the plan was paid for.
+                    dropped.AddRange(subtasks.Where(s => change.Dropped.Contains(s.Id)));
+                    subtasks.RemoveAll(s => change.Dropped.Contains(s.Id));
+                    foreach (var s in change.Replaced)
+                        Update(s.Id, old => old with { DependsOn = s.DependsOn });
+                    // It runs again: without its task, a resumed job does not take its first part for the whole.
+                    if (change.Replaced.Any(s => s.Id == change.Subtask))
+                        Update(change.Subtask!, old => old with
+                        {
+                            Status = SubtaskStatus.Pending, TaskId = null, Reason = null, FailureCategory = null, Partial = null,
+                            NoChanges = false, Warning = null, Waiting = null, SilentSince = null,
+                        });
+                    subtasks.AddRange(change.Added.Select(s =>
+                        new SubtaskState { Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn }));
+                    break;
+
+                case JobEventTypes.SubtaskBlocked:
+                    attempts = [.. attempts, .. EffectivePlan.LeadCalls(e)];
+                    break;
+
                 case JobEventTypes.PlanEarlyDispatched:
                     var ed = e.GetPayload<EarlySubtaskDispatched>().Subtask;
                     subtasks.RemoveAll(s => s.Id == ed.Id);
@@ -760,7 +785,7 @@ public static class JobProjection
         var tokens = ZeroTokens;
         foreach (var a in attempts)
             if (a.Tokens is not null) tokens = tokens.Add(a.Tokens);
-        foreach (var s in subtasks)
+        foreach (var s in subtasks.Concat(dropped))
             if (s.Tokens is not null) tokens = tokens.Add(s.Tokens);
         tokens = tokens.Add(repairTokens).Add(directTokens);
 
@@ -781,7 +806,7 @@ public static class JobProjection
             partials.Add(directPartial);
         partials.AddRange(subtasks.Where(s => missing.Contains(s.Id)).Select(s => $"{s.Id}: {s.Title}"));
         var leadCost = attempts.Sum(a => a.CostUsd ?? 0m) + (routing?.CostUsd ?? 0m);
-        var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m) + directCost;
+        var workerCost = subtasks.Concat(dropped).Sum(s => s.CostUsd ?? 0m) + directCost;
         var last = events[^1];
         var end = terminalAt ?? now;
 

@@ -52,6 +52,9 @@ public sealed class AdvisorReportService(
     public const int MinDecisions = 20;
     public const double MinRate = 0.8;
 
+    private static readonly string[] LeadEvents =
+        [JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanAmended, JobEventTypes.SubtaskBlocked];
+
     private const string ClaudeWorkerName = "claude";
 
     public async Task<AdvisorReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
@@ -173,7 +176,8 @@ public sealed class AdvisorReportService(
 
         var events = await store.ReadByTypesAsync(
             [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed,
-                JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.ScoutFinished],
+                JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanAmended,
+                JobEventTypes.SubtaskBlocked, JobEventTypes.ScoutFinished],
             from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         var lead = new Dictionary<string, (decimal Cost, int Turns, long Input, bool Ran)>(StringComparer.Ordinal);
         var explorer = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -182,10 +186,8 @@ public sealed class AdvisorReportService(
         {
             switch (e.Type)
             {
-                case JobEventTypes.PlanCreated or JobEventTypes.PlanRejected:
-                    var attempts = e.Type == JobEventTypes.PlanCreated
-                        ? e.GetPayload<PlanCreated>().Attempts
-                        : e.GetPayload<PlanRejected>().Attempts;
+                case JobEventTypes.PlanCreated or JobEventTypes.PlanRejected or JobEventTypes.PlanAmended or JobEventTypes.SubtaskBlocked:
+                    var attempts = EffectivePlan.LeadCalls(e);
                     var sum = lead.GetValueOrDefault(e.TaskId);
                     lead[e.TaskId] = (sum.Cost + attempts.Sum(a => a.CostUsd ?? 0), sum.Turns + attempts.Sum(a => a.Turns ?? 0),
                         sum.Input + attempts.Sum(a => a.Tokens is { } t ? t.InputTokens + t.CachedInputTokens + t.CacheWriteInputTokens : 0),
@@ -246,19 +248,17 @@ public sealed class AdvisorReportService(
 
         var events = await store.ReadByTypesAsync(
             [JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled, JobEventTypes.JobResumed,
-                JobEventTypes.JobEscalated, JobEventTypes.PlanCreated, JobEventTypes.PlanRejected],
+                JobEventTypes.JobEscalated, .. LeadEvents],
             from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
         var costs = await JobCostsAsync(from, ct).ConfigureAwait(false);
-        foreach (var e in events.Where(e => e.Type is JobEventTypes.PlanCreated or JobEventTypes.PlanRejected))
+        foreach (var e in events.Where(e => LeadEvents.Contains(e.Type)))
         {
-            var attempts = e.Type == JobEventTypes.PlanCreated
-                ? e.GetPayload<PlanCreated>().Attempts
-                : e.GetPayload<PlanRejected>().Attempts;
+            var attempts = EffectivePlan.LeadCalls(e);
             costs[e.TaskId] = costs.GetValueOrDefault(e.TaskId) + attempts.Sum(a => a.CostUsd ?? 0);
         }
 
         var ends = events
-            .Where(e => e.Type is not (JobEventTypes.JobEscalated or JobEventTypes.PlanCreated or JobEventTypes.PlanRejected))
+            .Where(e => e.Type != JobEventTypes.JobEscalated && !LeadEvents.Contains(e.Type))
             .GroupBy(e => e.TaskId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Id)!, StringComparer.Ordinal);
         var retries = events.Where(e => e.Type == JobEventTypes.JobEscalated)

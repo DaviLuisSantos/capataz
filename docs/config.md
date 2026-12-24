@@ -282,6 +282,8 @@ servers were left out and why.
 | `Capataz:Swarm:MaxImplementers` | int | Most subtasks of one job that run at the same time, with `Mode` `auto` or `on` (default: `4`). |
 | `Capataz:Swarm:Explorers` | int | With `Mode` `auto` or `on`, how many read-only explorers look at the repository at the same time before the lead plans, each for one thing (default: `3`; 1 to 8, `0` = none). Also the most that explore for a plan that only had exploration, in any mode. |
 | `Capataz:Swarm:MinSpeedup` | number | With `Mode` `auto`, the least the split must gain: the work of all the subtasks divided by their longest chain (default: `1.5`). |
+| `Capataz:Swarm:MaxAmendments` | int | With `Mode` `auto` or `on`, how many times the plan may change while the job runs (default: `3`; `0` = never). See "Plan that changes" in [jobs.md](jobs.md). |
+| `Capataz:Swarm:MaxAddedSubtasks` | int | The most subtasks those changes add to a job, all together (default: `8`). |
 | `Capataz:Swarm:PartialDelivery` | bool | Delivers the subtasks that succeeded when others failed: the job ends as partial, is never merged on its own and can be resumed (default: `false`). See "Failed subtask" in [jobs.md](jobs.md). |
 | `Capataz:Lead:LexicalSingleShot` | bool | Plans in one call without tools, with the files a lexical search of the request points to (default: `false`). |
 | `Capataz:Lead:WebResearch` | bool | Web research with Gemini Google Search before planning (default: `false`). It only runs when the request asks for it and the Gemini search (`Lead:GeminiGoogleSearch`) is on. |

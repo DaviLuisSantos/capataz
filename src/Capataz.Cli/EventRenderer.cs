@@ -116,6 +116,11 @@ public sealed class EventRenderer(TextWriter output)
                 return Bool(p, "split")
                     ? Event("swarmSplit", ("n", Int(p, "workers")), ("speedup", Speedup(p)))
                     : Event("swarmInSequence", ("reason", Event("swarm." + Str(p, "reason"), ("speedup", Speedup(p)))));
+            case JobEventTypes.PlanAmended:
+                var trigger = Count(p, "added") == 0 && Count(p, "replaced") == 0 ? "nothing" : Str(p, "trigger");
+                return Event("amended." + trigger, ("id", Str(p, "subtask")), ("n", Count(p, "added")));
+            case JobEventTypes.SubtaskBlocked:
+                return Event("blocked", ("id", Str(p, "subtaskId")), ("reason", Event("blocked." + Str(p, "reason"))), ("asked", Str(p, "asked")));
             case JobEventTypes.PlanReplan:
                 return Event("planReplan", ("attempt", Int(p, "attempt")));
             case JobEventTypes.SubtaskScheduled:

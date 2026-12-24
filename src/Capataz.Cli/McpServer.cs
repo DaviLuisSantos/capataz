@@ -846,6 +846,7 @@ public sealed class McpServer(
     private static string? Milestone(string type) => type switch
     {
         JobEventTypes.PlanCreated => "plan created",
+        JobEventTypes.PlanAmended => "plan changed",
         JobEventTypes.SubtaskScheduled => "subtask scheduled",
         EventTypes.WorkerStarted => "worker started",
         EventTypes.VerifyStarted or JobEventTypes.JobVerifyStarted => "verification started",

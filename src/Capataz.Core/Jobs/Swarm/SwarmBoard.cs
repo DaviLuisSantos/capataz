@@ -10,8 +10,8 @@ public sealed class SwarmBoard
 {
     private enum State { Pending, Running, Succeeded, Failed, Skipped }
 
-    private readonly Plan _plan;
-    private readonly IReadOnlyList<string> _priority;
+    private Plan _plan;
+    private IReadOnlyList<string> _priority;
     private readonly Dictionary<string, State> _states;
 
     /// <param name="priority">The ids of the plan in the order the ready ones start.</param>
@@ -45,6 +45,9 @@ public sealed class SwarmBoard
 
     public bool Succeeded(string id) => _states.GetValueOrDefault(id, State.Failed) == State.Succeeded;
 
+    /// <summary>It failed or will not run: nothing may wait for it.</summary>
+    public bool Lost(string id) => _states.GetValueOrDefault(id, State.Pending) is State.Failed or State.Skipped;
+
     /// <summary>It ended, well or not, or will not run.</summary>
     public bool Ended(string id) => _states.GetValueOrDefault(id, State.Failed) is State.Succeeded or State.Failed or State.Skipped;
 
@@ -56,6 +59,12 @@ public sealed class SwarmBoard
     public IReadOnlyList<string> Fail(string id)
     {
         _states[id] = State.Failed;
+        return DependentsOf(id);
+    }
+
+    /// <summary>The pending subtasks that need it, directly or not.</summary>
+    public IReadOnlyList<string> DependentsOf(string id)
+    {
         var dead = new HashSet<string> { id };
         // Until a pass adds nobody: the plan may list a subtask before the one it depends on.
         for (var before = 0; before != dead.Count;)
@@ -63,10 +72,36 @@ public sealed class SwarmBoard
             before = dead.Count;
             dead.UnionWith(_plan.Subtasks.Where(s => s.DependsOn.Any(dead.Contains)).Select(s => s.Id).ToList());
         }
+        dead.Remove(id);
         return [.. Pending.Where(dead.Contains)];
     }
 
     public void Skip(string id) => _states[id] = State.Skipped;
+
+    /// <summary>
+    /// Goes on with <paramref name="plan"/>: its new subtasks are pending and the ones it already had stay as they are.
+    /// </summary>
+    /// <param name="again">A subtask that ended and has more to do.</param>
+    public void Amend(Plan plan, IReadOnlyList<string> priority, string? again = null)
+    {
+        _plan = plan;
+        _priority = priority;
+        foreach (var s in plan.Subtasks)
+            _states.TryAdd(s.Id, State.Pending);
+        if (again is not null)
+            _states[again] = State.Pending;
+    }
+
+    /// <summary>Where each subtask stands, in the word the lead reads.</summary>
+    public IReadOnlyDictionary<string, string> Describe() =>
+        _plan.Subtasks.ToDictionary(s => s.Id, s => _states[s.Id] switch
+        {
+            State.Succeeded => "done",
+            State.Running => "running",
+            State.Failed => "failed",
+            State.Skipped => "will not run",
+            _ => "pending",
+        });
 
     private List<string> In(params State[] states) => [.. _plan.Subtasks.Select(s => s.Id).Where(id => states.Contains(_states[id]))];
 }

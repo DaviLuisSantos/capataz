@@ -97,6 +97,22 @@ public class WorkerStatusTests
     }
 
     [Fact]
+    public void The_lines_for_the_other_workers_are_read_and_removed()
+    {
+        var report = WorkerStatus.Parse(
+            "Done. Found: nothing odd.\n\n- **NEEDS:** `./src/Api.cs` - the route is there\nNEEDS: the file of the routes\n"
+            + "TASK: update the docs\nCHANGED: Api.Save(int) - takes an id\nMEMORY: m1=useful\nFOUND: src/Db.cs:12 - has a lock\nSTATUS: partial - the route");
+
+        // The second NEEDS has no path: it and what is above it are text.
+        Assert.Equal("Done. Found: nothing odd.\n\n- **NEEDS:** `./src/Api.cs` - the route is there\nNEEDS: the file of the routes", report.Message);
+        Assert.Equal("the route", report.Partial);
+
+        var handoff = WorkerStatus.Parse("Done.\n- **NEEDS:** `./src/Api.cs` - the route is there\nTASK: update the docs\nSTATUS: complete").Handoff!;
+        Assert.Equal(new HandoffNote("src/Api.cs", "the route is there"), Assert.Single(handoff.Needs));
+        Assert.Equal("update the docs", Assert.Single(handoff.Tasks));
+    }
+
+    [Fact]
     public void A_block_before_the_line_is_kept_whole()
     {
         var report = WorkerStatus.Parse("```\ncode\n```\nSTATUS: complete");

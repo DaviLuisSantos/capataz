@@ -1,4 +1,5 @@
 using Capataz.Core.Events;
+using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
 
@@ -76,12 +77,17 @@ public sealed record SubtaskRunRequest(
     string? WorkerRules = null,
     IReadOnlyList<string>? ContractFiles = null,
     bool ContractOwner = false,
-    PriorAttempt? Continues = null);
+    PriorAttempt? Continues = null,
+    bool Swarm = false,
+    string? SwarmNotes = null);
 
-/// <summary>An attempt of another worker whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
-public sealed record PriorAttempt(string Worker, string Branch, string Reason, IReadOnlyList<string> Files);
+/// <summary>An attempt whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
+/// <param name="Granted">What it asked for and now has, when that is why it stopped; null when it was stopped by something else.</param>
+public sealed record PriorAttempt(string Worker, string Branch, string Reason, IReadOnlyList<string> Files, string? Granted = null);
 
 /// <param name="PartialCommit">Commit, on the request's branch, of the partial work of an attempt that failed.</param>
+/// <param name="Partial">What the worker said is left, also when the work was accepted.</param>
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
-    string? Report = null, IReadOnlyList<string>? ChangedFiles = null, string? PartialCommit = null);
+    string? Report = null, IReadOnlyList<string>? ChangedFiles = null, string? PartialCommit = null,
+    WorkerHandoff? Handoff = null, string? Partial = null);

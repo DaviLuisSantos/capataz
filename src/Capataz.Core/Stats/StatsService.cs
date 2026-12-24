@@ -33,6 +33,8 @@ internal static class UsageCollector
         JobEventTypes.JobCreated,
         JobEventTypes.PlanCreated,
         JobEventTypes.PlanRejected,
+        JobEventTypes.PlanAmended,
+        JobEventTypes.SubtaskBlocked,
         EventTypes.WorkerFinished,
         JobEventTypes.RepairFinished,
         JobEventTypes.AdvisorAnswered,
@@ -111,6 +113,11 @@ internal static class UsageCollector
                         records.Add(Lead(attempts[i], e.OccurredAt, options, hashes[i]));
                     break;
                 }
+                case JobEventTypes.PlanAmended or JobEventTypes.SubtaskBlocked:
+                    foreach (var usage in EffectivePlan.LeadCalls(e))
+                        records.Add(Lead(usage, e.OccurredAt, options, 
+                            TryGetPropertyIgnoreCase(e.Payload, "usage", out var called) ? ExtractApiKeyHash(called) : null));
+                    break;
                 case EventTypes.WorkerFinished:
                 {
                     var p = e.GetPayload<WorkerFinished>();
@@ -184,12 +191,8 @@ internal static class UsageCollector
     public static IEnumerable<LeadUsage> LeadAttempts(IEnumerable<TaskEvent> events)
     {
         foreach (var e in events)
-        {
-            if (e.Type == JobEventTypes.PlanCreated)
-                foreach (var u in e.GetPayload<PlanCreated>().Attempts) yield return u;
-            else if (e.Type == JobEventTypes.PlanRejected)
-                foreach (var u in e.GetPayload<PlanRejected>().Attempts) yield return u;
-        }
+            foreach (var u in EffectivePlan.LeadCalls(e))
+                yield return u;
     }
 
     /// <summary>The lead's provider decides whether it spends money (a dsh lead does), like a worker of that name.</summary>

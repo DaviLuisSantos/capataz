@@ -986,6 +986,8 @@ public sealed class TaskOrchestrator(
                     files.AddRange(e.GetPayload<JobCreated>().Caller?.Files ?? []);
                 else if (e.Type == JobEventTypes.PlanCreated)
                     subtasks = e.GetPayload<PlanCreated>().Plan.Subtasks;
+                else if (e.Type == JobEventTypes.PlanAmended && e.GetPayload<PlanAmendment>() is var amendment)
+                    subtasks = [.. amendment.Added, .. amendment.Replaced];
                 else if (e.Type == JobEventTypes.PlanEarlyDispatched)
                     subtasks = [e.GetPayload<EarlySubtaskDispatched>().Subtask];
                 files.AddRange(subtasks.Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));

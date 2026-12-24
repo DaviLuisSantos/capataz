@@ -21,6 +21,12 @@ public sealed class SwarmOptions
     /// <summary>With Mode auto, the least the split must gain: the work of all the subtasks divided by their longest chain.</summary>
     public double MinSpeedup { get; set; } = 1.5;
 
+    /// <summary>With Mode auto or on, how many times the plan may change while the job runs (0 = never).</summary>
+    public int MaxAmendments { get; set; } = 3;
+
+    /// <summary>The most subtasks those changes add to a job, all together.</summary>
+    public int MaxAddedSubtasks { get; set; } = 8;
+
     /// <summary>Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.</summary>
     public bool PartialDelivery { get; set; }
 }

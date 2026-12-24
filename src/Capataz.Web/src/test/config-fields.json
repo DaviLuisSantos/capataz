@@ -351,6 +351,8 @@
   {"path":"Swarm.MaxImplementers","type":"int","description":"Most subtasks of one job that run at the same time, with Mode auto or on.","nullable":false,"secret":false},
   {"path":"Swarm.Explorers","type":"int","description":"With Mode auto or on, how many read-only explorers look at the repository at the same time before the lead plans, each for one thing (1 to 8; 0 = none). Also the most that explore for a plan that only had exploration, in any mode.","nullable":false,"secret":false},
   {"path":"Swarm.MinSpeedup","type":"number","description":"With Mode auto, the least the split must gain: the work of all the subtasks divided by their longest chain.","nullable":false,"secret":false},
+  {"path":"Swarm.MaxAmendments","type":"int","description":"With Mode auto or on, how many times the plan may change while the job runs (0 = never).","nullable":false,"secret":false},
+  {"path":"Swarm.MaxAddedSubtasks","type":"int","description":"The most subtasks those changes add to a job, all together.","nullable":false,"secret":false},
   {"path":"Swarm.PartialDelivery","type":"bool","description":"Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.","nullable":false,"secret":false},
   {"path":"Race.MaxContestants","type":"int","nullable":false,"secret":false},
   {"path":"Race.UseCritic","type":"bool","nullable":false,"secret":false},

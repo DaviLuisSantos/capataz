@@ -19,7 +19,8 @@ public static class LeadPrompt
     /// <summary>Title of the files found by <see cref="LexicalPrefetch"/>, which the request did not name.</summary>
     public const string LikelyFilesHeader = "## Likely relevant files (found by searching the repository for words of the request)";
 
-    public static string Build(LeadRequest request) => StablePrefix(request) + JobPart(request);
+    public static string Build(LeadRequest request) =>
+        request.Amendment is null ? StablePrefix(request) + JobPart(request) : AmendmentPrompt.Build(request);
 
     /// <summary>
     /// Sections 1 to 3 (rules, answer format, repository map): the same for every job of one repository at one commit.

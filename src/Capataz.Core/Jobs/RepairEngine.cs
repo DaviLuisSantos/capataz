@@ -71,7 +71,7 @@ public sealed class RepairEngine(
     {
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
         return (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>(),
-            events.LastOrDefault(e => e.Type == JobEventTypes.PlanCreated)?.GetPayload<PlanCreated>().Plan.Subtasks.Count ?? 1,
+            EffectivePlan.From(events)?.Subtasks.Count ?? 1,
             Left(events));
 
         // What the workers said they left undone, as the last of them that said something sees it.

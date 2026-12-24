@@ -95,7 +95,8 @@ public sealed class QuotaWeightsService(
     public async Task<QuotaWeightsFit> FitAsync(string window, CancellationToken ct)
     {
         var events = await store.ReadByTypesAsync(
-                [EventTypes.WorkerFinished, JobEventTypes.RepairFinished, JobEventTypes.PlanCreated, JobEventTypes.AdvisorAnswered],
+                [EventTypes.WorkerFinished, JobEventTypes.RepairFinished, JobEventTypes.PlanCreated, JobEventTypes.PlanAmended,
+                    JobEventTypes.SubtaskBlocked, JobEventTypes.AdvisorAnswered],
                 DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
             .ConfigureAwait(false);
         return Fit(Calls(events), window, options.Value.Budget.QuotaWeightsMinSamples);
@@ -103,7 +104,7 @@ public sealed class QuotaWeightsService(
 
     /// <summary>
     /// Every Claude call that recorded its tokens and quota delta: workers (<c>worker.finished</c>), repairs
-    /// (<c>repair.finished</c>), the lead's attempts (<c>plan.created</c>) and the advisor (<c>advisor.answered</c>).
+    /// (<c>repair.finished</c>), the lead's attempts (<c>plan.created</c>) and changes to the plan and the advisor (<c>advisor.answered</c>).
     /// Workers alone are rare when the router keeps Claude for planning and escalation.
     /// </summary>
     public static IEnumerable<QuotaCall> Calls(IEnumerable<TaskEvent> events)
@@ -120,8 +121,8 @@ public sealed class QuotaWeightsService(
                     var r = e.GetPayload<RepairFinished>();
                     yield return new QuotaCall(r.Tokens, r.Quota);
                     break;
-                case JobEventTypes.PlanCreated:
-                    foreach (var a in e.GetPayload<PlanCreated>().Attempts ?? [])
+                case JobEventTypes.PlanCreated or JobEventTypes.PlanAmended or JobEventTypes.SubtaskBlocked:
+                    foreach (var a in EffectivePlan.LeadCalls(e))
                         yield return new QuotaCall(a.Tokens, a.Quota);
                     break;
                 case JobEventTypes.AdvisorAnswered:

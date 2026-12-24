@@ -147,5 +147,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Swarm.MaxImplementers': { group: PLAN, label: 'Most subtasks at the same time', description: 'How many subtasks of one job can run together when the parallel split is not off.' },
   'Swarm.Explorers': { group: EXPLORE, label: 'Explorers before the plan', description: 'With the parallel split on or automatic, how many workers read the project at the same time before the plan, each looking for one thing. Free ones go first. Zero turns it off.' },
   'Swarm.MinSpeedup': { group: PLAN, label: 'Least gain to split', description: 'In automatic mode, how many times faster the plan must be able to get to run in parallel.' },
+  'Swarm.MaxAmendments': { group: PLAN, label: 'Plan changes during the job', description: 'With the parallel split on or automatic, how many times the plan may change while the job runs: more files for a subtask, or new subtasks for what was missing. Zero turns it off.' },
+  'Swarm.MaxAddedSubtasks': { group: PLAN, label: 'Subtasks added during the job', description: 'The most subtasks those changes add to a job.' },
   'Swarm.PartialDelivery': { group: PLAN, label: 'Deliver what passed', description: 'When some subtasks fail, delivers the ones that passed, marked as partial and never merged automatically; what is missing can be run later.' },
 };

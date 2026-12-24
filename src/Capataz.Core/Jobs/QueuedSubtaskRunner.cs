@@ -70,10 +70,13 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
 
         var state = TaskProjection.Fold(await store.ReadAsync(taskId, 0, CancellationToken.None).ConfigureAwait(false))
             ?? throw new InvalidOperationException($"Task {taskId} has no events.");
+        var report = WorkerStatus.Parse(state.WorkerResult?.FinalMessage);
         return ToOutcome(subtask.Id, state) with
         {
-            Report = WorkerStatus.Parse(state.WorkerResult?.FinalMessage).Message,
+            Report = report.Message,
             ChangedFiles = state.Changes?.Files,
+            Handoff = report.Handoff,
+            Partial = report.Partial,
         };
     }
 

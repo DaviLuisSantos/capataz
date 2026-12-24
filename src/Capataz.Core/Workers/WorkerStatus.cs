@@ -9,8 +9,9 @@ namespace Capataz.Core.Workers;
 /// was already done, or lacks the context to act on. Null otherwise.
 /// </param>
 /// <param name="MemoryVotes">What the worker said about the memories it was given; null when it said nothing.</param>
+/// <param name="Handoff">What it left for the other workers of the job; null when it left nothing.</param>
 public sealed record WorkerReport(string? Message, string? Partial, string? NoChange = null,
-    IReadOnlyList<MemoryVote>? MemoryVotes = null);
+    IReadOnlyList<MemoryVote>? MemoryVotes = null, WorkerHandoff? Handoff = null);
 
 public static partial class WorkerStatus
 {
@@ -23,7 +24,8 @@ public static partial class WorkerStatus
     /// <summary>
     /// Reads the status line that ends a final message, tolerating markdown around it and any casing. Without that line
     /// the message is returned as it came and the work counts as complete; a message that is only the line has no text.
-    /// A <c>MEMORY: m12=useful, m15=wrong</c> line right before it is read into the votes and removed too.
+    /// A <c>MEMORY: m12=useful, m15=wrong</c> line right before it is read into the votes and removed too,
+    /// and so are the lines of <see cref="WorkerHandoff"/>, before or after that one.
     /// </summary>
     public static WorkerReport Parse(string? finalMessage)
     {
@@ -65,12 +67,14 @@ public static partial class WorkerStatus
         var after = lines[(index + 1)..].ToList();
         while (before.Count > 0 && string.IsNullOrWhiteSpace(before[^1]))
             before.RemoveAt(before.Count - 1);
+        var handoff = WorkerHandoff.TakeFrom(before);
         IReadOnlyList<MemoryVote>? votes = null;
         if (before.Count > 0 && TryReadVotes(before[^1], out votes))
         {
             before.RemoveAt(before.Count - 1);
             while (before.Count > 0 && string.IsNullOrWhiteSpace(before[^1]))
                 before.RemoveAt(before.Count - 1);
+            handoff = WorkerHandoff.Join(WorkerHandoff.TakeFrom(before), handoff);
         }
         if (after.Exists(IsFence))
         {
@@ -81,7 +85,7 @@ public static partial class WorkerStatus
                 before.AddRange(after);
         }
         var message = string.Join('\n', before).TrimEnd();
-        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange, votes);
+        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange, votes, handoff);
     }
 
     /// <summary>

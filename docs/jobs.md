@@ -48,6 +48,20 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    is not in the base commit goes away and what more explorers named comes first. Each run is a `scout.finished`
    (`explorer`, `explorer-2`...). In any mode, a plan that only has exploration is not refused the first time: its subtasks
    become what the explorers look for, and the lead plans again with the result (`plan.replan`).
+   **Plan that changes.** With `Swarm:Mode` `on` or `auto`, a plan of two or more subtasks may change while it runs
+   (`plan.amended`; the plan of the job is `plan.created` and every `plan.amended` after it). Workers of these jobs may end
+   their message with lines for the others: `NEEDS: file - why`, `TASK: missing work`, `CHANGED: symbol - what changed`,
+   `FOUND: file:line - fact`. The last two, once confirmed in the worker's commit, go to the next workers as notes. The
+   others, a partial status and a failure change the plan, by `trigger`:
+   - `free_file`: the file is of no other subtask. The same subtask goes on, from what it did, with the file in its list.
+   - `owned_file`: the file is of another subtask. The same, after that one ends.
+   - `joined_file`: the other one waits for this one. A new subtask does the rest after both.
+   - `partial`, `missing_task`, `failure`: a lead writes 1 to 3 new subtasks. For a failure they take the place of the one
+     that failed, and only when others wait for it and the cause is not quota, credit or login. A subtask written this way
+     never asks a lead again.
+   At most `Swarm:MaxAmendments` changes and `Swarm:MaxAddedSubtasks` new subtasks per job. What is refused is a
+   `subtask.blocked` (`repeated`, `limit`, `protected`, `no_lead`, `invalid`), with `kept: true` when the work the subtask had
+   delivered stays. Atomic plans, plans with a contract and jobs that verify each wave never change.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
@@ -119,8 +133,8 @@ and `behind` (see "Conversation context", "Partial delivery" and "Remote behind 
 the last three too).
 
 **Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
-`plan.early_discarded`, `plan.created`, `swarm.decided`, `plan.rejected`,
-`subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
+`plan.early_discarded`, `plan.created`, `swarm.decided`, `plan.amended`, `plan.rejected`,
+`subtask.scheduled`, `subtask.skipped`, `subtask.blocked` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
 In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes across all streams. A durable frame is

@@ -344,6 +344,14 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'swarm.decided': return mk(t('session.tag.plan'), 'info', p.split
       ? t('session.event.swarmSplit', { n: p.workers, speedup: p.speedup })
       : t('session.event.swarmInSequence', { reason: t(`session.event.swarm.${p.reason}` as Key, { speedup: p.speedup }) }));
+    case 'plan.amended': {
+      const n = (p.added || []).length;
+      const kind = n === 0 && (p.replaced || []).length === 0 ? 'nothing' : p.trigger;
+      return mk(t('session.tag.plan'), 'info', t(`session.event.amended.${kind}` as Key, { id: p.subtask, n }));
+    }
+    case 'subtask.blocked': return mk(t('session.tag.plan'), 'warn', t('session.event.blocked', {
+      id: p.subtaskId, reason: t(`session.event.blocked.${p.reason}` as Key), asked: clip(p.asked, 120),
+    }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
     case 'subtask.scheduled': return mk(t('session.tag.queue'), 'info', t('session.event.scheduled', { sub, worker: workerShort(p.worker) }).trim());
     case 'subtask.waiting': return mk(t('session.tag.queue'), 'warn', t(p.until ? 'session.event.subtaskWaitingUntil' : 'session.event.subtaskWaiting', {

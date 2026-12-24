@@ -65,6 +65,7 @@ public sealed class JobRunner
     private readonly CitedIssues issues;
     private readonly LeadPreparation preparation;
     private readonly JobPlanner planner;
+    private readonly AmendmentWriter amendments;
     private readonly JobFinisher finisher;
     private readonly RaceFinisher raceFinisher;
     private readonly IStageRunner stageRunner;
@@ -141,13 +142,18 @@ public sealed class JobRunner
 
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
         var swarm = new SwarmPlanner(signals, options, logger);
+        var selector = new LeadSelector(lead, fallbackLead, resolveLead, leadNames, policy, budget, health, options);
+        var workerList = new LeadWorkerList(signals, catalog, options, logger);
+        var checkouts = new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync);
+        var caller = new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync);
+        amendments = new AmendmentWriter(store, selector, preparation, workerList, checkouts, caller, swarm, worktrees, options, logger);
         planner = new JobPlanner(
             eventLog,
-            new LeadSelector(lead, fallbackLead, resolveLead, leadNames, policy, budget, health, options),
+            selector,
             preparation,
-            new LeadWorkerList(signals, catalog, options, logger),
-            new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync),
-            new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync),
+            workerList,
+            checkouts,
+            caller,
             early,
             new PlanReuser(eventLog, store, swarm, options, logger),
             swarm,
@@ -316,8 +322,10 @@ public sealed class JobRunner
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
                 await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown,
-                await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false)).ConfigureAwait(false);
+                await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false),
+                await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false)).ConfigureAwait(false);
             completed = result.Completed;
+            plan = result.Plan ?? plan;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
 

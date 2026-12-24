@@ -12,6 +12,10 @@ public static class JobEventTypes
     public const string PlanRejected = "plan.rejected";
     public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
+    /// <summary>The plan of a running job changed: see <see cref="Contracts.PlanAmendment"/>.</summary>
+    public const string PlanAmended = "plan.amended";
+    /// <summary>What a subtask asked for was refused: see <see cref="Events.SubtaskBlocked"/>.</summary>
+    public const string SubtaskBlocked = "subtask.blocked";
     /// <summary>Whether the subtasks of the plan run at the same time: see <see cref="Events.SwarmDecided"/>.</summary>
     public const string SwarmDecided = "swarm.decided";
     /// <summary>No lead has quota left and the job waits for it to come back: see <see cref="Events.PlanWaiting"/>.</summary>
@@ -284,6 +288,32 @@ public sealed record SubtaskScheduled(
     string? ContinuesFrom = null);
 
 public sealed record SubtaskSkipped(string SubtaskId, string Reason);
+
+/// <summary>
+/// A subtask asked for a change to the plan, or failed and needed one, and will not get it. Nobody else is started for it.
+/// </summary>
+/// <param name="Reason">One of <see cref="BlockReasons"/>.</param>
+/// <param name="Asked">What it asked for, or why it failed.</param>
+/// <param name="Kept">Its work had been accepted and stays: only what it asked for is missing. False when the subtask failed.</param>
+/// <param name="Usage">The call to a lead that gave no usable answer; null when none was made.</param>
+/// <param name="Detail">What was wrong with that answer.</param>
+public sealed record SubtaskBlocked(
+    string SubtaskId, string Reason, string Asked, bool Kept, LeadUsage? Usage = null, string? Detail = null);
+
+/// <summary>Written in the events: never renamed.</summary>
+public static class BlockReasons
+{
+    /// <summary>It had already asked for the same.</summary>
+    public const string Repeated = "repeated";
+    /// <summary>The job reached <c>Capataz:Swarm:MaxAmendments</c> or <c>MaxAddedSubtasks</c>.</summary>
+    public const string Limit = "limit";
+    /// <summary>The file is one the workers may not change in this job.</summary>
+    public const string Protected = "protected";
+    /// <summary>No lead could be asked: its quota or the budget ended.</summary>
+    public const string NoLead = "no_lead";
+    /// <summary>The change was not a valid plan.</summary>
+    public const string Invalid = "invalid";
+}
 
 /// <summary>
 /// <paramref name="Worker"/> ran out and <paramref name="SubtaskId"/> waits: <paramref name="Reason"/> is the error of its provider
