@@ -172,6 +172,7 @@ export const META: Record<string, PartialMeta> = {
     choiceLabels: { off: 'Desligado', auto: 'Automático', on: 'Ligado' },
   },
   'Swarm.MaxImplementers': { group: PLAN, tier: 'advanced', control: 'number', label: 'Máximo de subtarefas ao mesmo tempo', description: 'Quantas subtarefas de um mesmo job podem rodar juntas quando a divisão em paralelo não está desligada.', min: 1, step: 1 },
+  'Swarm.Explorers': { group: EXPLORE, tier: 'advanced', control: 'number', label: 'Exploradores antes do plano', description: 'Com a divisão em paralelo ligada ou automática, quantos workers leem o projeto ao mesmo tempo antes do plano, cada um procurando uma coisa. Usa primeiro os gratuitos. Zero desliga.', min: 0, max: 8, step: 1 },
   'Swarm.MinSpeedup': { group: PLAN, tier: 'expert', control: 'number', label: 'Ganho mínimo para dividir', description: 'No modo automático, quantas vezes mais rápido o plano precisa poder ficar para rodar em paralelo.', min: 1, step: 0.1, dependsOn: { path: 'Swarm.Mode', equals: 'auto' } },
   'Swarm.PartialDelivery': { group: PLAN, tier: 'advanced', control: 'switch', label: 'Entregar o que passou', description: 'Quando parte das subtarefas falha, entrega as que passaram, marcado como parcial e sem merge automático; dá para rodar depois só o que faltou.' },
 };

@@ -77,7 +77,7 @@ public static partial class PlanValidator
         if (plan.Atomic && subtasks.Count != 1)
             errors.Add($"The plan is atomic but has {subtasks.Count} subtasks; an atomic (coupled) change must be exactly one subtask listing every file.");
         if (errors.Count > 0)
-            return new(false, plan, errors, []);
+            return new(false, plan, errors, []) { Exploration = dropped };
 
         var contract = kind?.ContractOf(subtasks.Count);
         string? owner = null;

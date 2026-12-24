@@ -193,7 +193,7 @@ public sealed class AdvisorReportService(
                     break;
                 case JobEventTypes.ScoutFinished:
                     var run = e.GetPayload<ScoutFinished>();
-                    if (run.SubtaskId == Scout.ExplorerSubtaskId)
+                    if (Scout.IsExplorer(run.SubtaskId))
                         explorer[e.TaskId] = explorer.GetValueOrDefault(e.TaskId) + run.CostUsd;
                     break;
                 default:

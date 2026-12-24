@@ -33,9 +33,15 @@ public interface ILeadExplorer
     /// Runs <paramref name="worker"/> read-only in <paramref name="directory"/> (the lead's checkout). Null when it fails
     /// or is not useful; never throws for a failure of the worker.
     /// </summary>
+    /// <param name="focus">What this one looks for when several explore the same job; null = everything.</param>
     Task<ExplorerHandoff?> ExploreAsync(
-        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct);
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct,
+        ExplorerFocus? focus = null);
 }
+
+/// <summary>One explorer among several of a job.</summary>
+/// <param name="Id">The subtask id of its <see cref="ScoutFinished"/> (see <see cref="Scout.ExplorerId"/>).</param>
+public sealed record ExplorerFocus(string Id, string Text);
 
 public static class ExplorerHandoffFormat
 {
@@ -65,13 +71,14 @@ public static class ExplorerHandoffFormat
         List("Relevant files:", h.Files);
         List("Entry points:", h.EntryPoints);
         List("Test commands:", h.TestCommands);
-        List("Risks:", h.Risks);
         if (!string.IsNullOrWhiteSpace(h.Notes))
         {
             sb.AppendLine();
             sb.AppendLine("Notes:");
             sb.AppendLine(h.Notes.Trim());
         }
+        // Last: they are opinions, the first to go when the text is cut.
+        List("Risks:", h.Risks);
 
         var text = sb.ToString().TrimEnd();
         if (text.Length <= maxChars)
@@ -360,6 +367,15 @@ public sealed class Scout(
     /// <summary>The subtask id of the explorer's <see cref="ScoutFinished"/>: it runs before there are subtasks.</summary>
     public const string ExplorerSubtaskId = "explorer";
 
+    /// <summary>The id of the explorer at <paramref name="index"/> (0-based): "explorer", "explorer-2"...</summary>
+    public static string ExplorerId(int index) => index == 0 ? ExplorerSubtaskId : $"{ExplorerSubtaskId}-{index + 1}";
+
+    /// <summary>The run explored the job before its lead, alone or among others.</summary>
+    public static bool IsExplorer(string? subtaskId) =>
+        subtaskId == ExplorerSubtaskId
+        || subtaskId?.StartsWith(ExplorerSubtaskId + "-", StringComparison.Ordinal) == true
+            && int.TryParse(subtaskId.AsSpan(ExplorerSubtaskId.Length + 1), out _);
+
     private readonly GitClient _git = new();
 
     private sealed record Snapshot(string Head, string Status);
@@ -374,10 +390,11 @@ public sealed class Scout(
     }
 
     public Task<ExplorerHandoff?> ExploreAsync(
-        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct) =>
+        string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct,
+        ExplorerFocus? focus = null) =>
         RunAsync(
-            jobId, job, ExplorerSubtaskId, new EventScope(jobId, null), directory, worker, allowFallback: false,
-            BuildExplorerPrompt(job, repoMap), options.Value.Lead.ExplorerTimeoutSeconds, ExplorerHandoffFormat.Parse,
+            jobId, job, focus?.Id ?? ExplorerSubtaskId, new EventScope(jobId, null), directory, worker, allowFallback: false,
+            BuildExplorerPrompt(job, repoMap, focus?.Text), options.Value.Lead.ExplorerTimeoutSeconds, ExplorerHandoffFormat.Parse,
             h => h.Files.Count, ct);
 
     /// <summary>
@@ -467,7 +484,7 @@ public sealed class Scout(
         }
     }
 
-    public static string BuildExplorerPrompt(JobCreated job, string? repoMap)
+    public static string BuildExplorerPrompt(JobCreated job, string? repoMap, string? focus = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are an explorer. Before a technical lead plans the job below, find what the lead needs to know to plan it without exploring again.");
@@ -495,6 +512,13 @@ public sealed class Scout(
             sb.AppendLine();
             sb.AppendLine("## Issues");
             sb.AppendLine(job.Issues.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(focus))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Your part");
+            sb.AppendLine("Other explorers look at the rest of this job at the same time. Look only for this, and leave the fields it says nothing about empty:");
+            sb.AppendLine(focus.Trim());
         }
         sb.AppendLine();
         sb.Append(WorkerPrompts.ReadOnly);

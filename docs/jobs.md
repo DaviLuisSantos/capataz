@@ -41,6 +41,13 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    (`split`, `few_subtasks`, `no_tests`, `one_worker`, `low_speedup`) and how many run at once: the possible gain rounded up,
    at most `Swarm:MaxImplementers`. Questions, chats, races, other kinds, paired jobs that do not ask for it and plans
    written by the caller are left as they are. `auto` does not start subtasks early.
+   **Exploration before the plan.** With `Swarm:Mode` `on` or `auto`, up to `Swarm:Explorers` read-only workers look at the
+   lead's checkout at the same time, each for one thing (where the change happens, who uses it, tests, risks). They are
+   `Lead:Explorer`, when set, and the free workers of the job, one per quota; with none of these, its cheapest. After
+   `Lead:ExplorerTimeoutSeconds` the lead plans with what arrived. The reports are put together without a model: a file that
+   is not in the base commit goes away and what more explorers named comes first. Each run is a `scout.finished`
+   (`explorer`, `explorer-2`...). In any mode, a plan that only has exploration is not refused the first time: its subtasks
+   become what the explorers look for, and the lead plans again with the result (`plan.replan`).
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its

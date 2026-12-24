@@ -104,12 +104,73 @@ public sealed class LeadExplorerTests
     {
         public List<(string Directory, string Worker)> Calls { get; } = [];
 
+        public System.Collections.Concurrent.ConcurrentQueue<ExplorerFocus?> Focuses { get; } = [];
+
         public Task<ExplorerHandoff?> ExploreAsync(
-            string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct)
+            string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct, ExplorerFocus? focus = null)
         {
-            Calls.Add((directory, worker));
+            Focuses.Enqueue(focus);
+            lock (Calls)
+                Calls.Add((directory, worker));
             return Task.FromResult(handoff);
         }
+    }
+
+    /// <summary>Plans only exploration the first <paramref name="times"/> times.</summary>
+    private sealed class ExploringLead(int times) : ILead
+    {
+        public string Name => "exploring-lead";
+
+        public List<LeadRequest> Requests { get; } = [];
+
+        public Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var plan = Requests.Count <= times
+                ? new Plan([new Subtask("explore-auth", "Explore the login", "Find who checks the token", [], [], "understood", "fake"),
+                    new Subtask("explore-ui", "Explore the screen", "Find the form", [], [], "understood", "fake")])
+                : new Plan([new Subtask("main", "Title", "Do it", [], [], "done", "fake")]);
+            return Task.FromResult(new LeadResult(plan, null, new LeadUsage(null, null, 0, null, false)));
+        }
+    }
+
+    [Theory]
+    [InlineData(1, JobStatus.Planned)]
+    [InlineData(5, JobStatus.Failed)]
+    public async Task A_plan_that_only_explores_is_explored_once_and_asked_for_again(int times, JobStatus status)
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Lead.ReusePlans = false;
+        var explorer = new FakeExplorer(new ExplorerHandoff([], ["Login.Check"], [], [], ""));
+        var lead = new ExploringLead(times);
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with
+        {
+            PlanOnly = true, ExplorerTrial = new ExplorerTrial(ExplorerTrial.Explorer, 1, "codex"),
+        });
+
+        await Runner(h, lead, explorer).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        // The one of the trial, then one per subtask of the first plan; the second plan of that kind is refused.
+        Assert.Equal([null, "Explore the login: Find who checks the token", "Explore the screen: Find the form"], explorer.Focuses.Select(f => f?.Text));
+        Assert.Contains("Login.Check", lead.Requests[1].Explorer);
+        var events = await h.Store.ReadJobAsync(jobId);
+        Assert.Single(events, e => e.Type == JobEventTypes.PlanReplan);
+        Assert.Equal(status, JobProjection.Fold(events, DateTimeOffset.UtcNow).Status);
+    }
+
+    [Fact]
+    public void Several_handoffs_become_one_with_known_files_and_the_most_named_first()
+    {
+        static ExplorerHandoff H(string[] files, string[] tests) => new(files, [], tests, [], "");
+
+        var merged = HandoffMerger.Merge(
+            [H(["src/A.cs", "src/B.cs:12"], ["dotnet test"]), H(["src/Invented.cs", "src/B.cs"], ["dotnet test"]), H(["./src/C.cs"], [])],
+            path => path != "src/Invented.cs")!;
+
+        Assert.Equal(["src/B.cs", "src/A.cs", "src/C.cs"], merged.Files);
+        Assert.Equal(["dotnet test"], merged.TestCommands);
+        Assert.Null(HandoffMerger.Merge([H(["src/Invented.cs"], [])], _ => false));
     }
 
     private sealed class RecordingLead : ILead

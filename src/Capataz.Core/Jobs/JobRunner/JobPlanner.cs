@@ -21,6 +21,10 @@ internal sealed class JobPlanner(
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
 
+    /// <summary>Told to a lead whose plan had only exploration.</summary>
+    internal const string ExploredForLead =
+        "The plan only explored the repository. That exploration was done: its result is in the explorer handoff. Plan the changes now; every subtask must change files.";
+
     /// <summary>How many of the paths a request cites are looked up in the base commit.</summary>
     private const int MaxCitedFiles = 50;
 
@@ -108,10 +112,15 @@ internal sealed class JobPlanner(
         var (workers, workerSignals) = workersTask.Result;
         await using var checkout = checkoutTask.Result;
 
-        // The explorer arm of the trial: a read-only run in the lead's checkout, whose handoff goes into the lead prompt.
-        var explorerHandoff = job.ExplorerTrial is { Arm: ExplorerTrial.Explorer } trial
-            ? await preparation.ExploreAsync(jobId, job, checkout.Directory, trial.Worker, repoMap, ct).ConfigureAwait(false)
-            : null;
+        // Read-only runs in the lead's checkout, whose handoff goes into the lead prompt: one for the explorer arm of the trial,
+        // several for a job that may be split. The arm without an explorer never has any.
+        var explorers = options.Value.Swarm.Explorers;
+        var explorerHandoff = job.ExplorerTrial is { Arm: not ExplorerTrial.Explorer }
+            ? null
+            : await preparation.ExploreAsync(
+                jobId, job, checkout.Directory, job.ExplorerTrial?.Worker,
+                swarm.ModeOf(job) != SwarmModes.Off && explorers > 0 ? ExplorerSwarm.DefaultFocuses(explorers) : null,
+                repoMap, ct).ConfigureAwait(false);
         var likelyFiles = await LexicalPrefetch.RankAsync(checkout.Directory, job.Prompt, MaxLikelyFiles, ct).ConfigureAwait(false);
         var referencedFiles = await ReferencedFilesAsync(checkout.Directory, leadPrompt, job.RepoPath, likelyFiles, ct).ConfigureAwait(false);
         var inputs = new LeadInputs(
@@ -129,6 +138,8 @@ internal sealed class JobPlanner(
         // Running out of turns gets one extra attempt per job, told to answer without exploring.
         var replanned = false;
         var outOfTurns = false;
+        // A plan that only explores is explored, once per job, and asked for again.
+        var explored = false;
         var maxAttempts = JobRunner.MaxPlanAttempts;
         // Leads out for this job: each one that failed on its provider hands the plan to the next that has not.
         var failedLeads = new Dictionary<string, LeadFailure>(StringComparer.OrdinalIgnoreCase);
@@ -197,6 +208,21 @@ internal sealed class JobPlanner(
                 return valid;
             }
             await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);
+            if (validation.Exploration.Count > 0 && !explored)
+            {
+                explored = true;
+                if (await preparation.ExploreAsync(
+                        jobId, job, checkout.Directory, job.ExplorerTrial?.Worker,
+                        ExplorerSwarm.FocusesOf(validation.Exploration, Math.Max(1, explorers)), repoMap, ct).ConfigureAwait(false) is { } found)
+                {
+                    inputs = inputs with { Explorer = inputs.Explorer is null ? found : $"{inputs.Explorer}\n\n{found}" };
+                    previousError = ExploredForLead;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    await eventLog.AppendAsync(jobId, JobEventTypes.PlanReplan, new PlanReplan(attempt, previousError)).ConfigureAwait(false);
+                    continue;
+                }
+            }
             previousError = string.Join("; ", validation.Errors);
             if (attempt < maxAttempts)
                 await selector.RejectAsync(jobId, job, active, failedLeads, rejected, ct).ConfigureAwait(false);

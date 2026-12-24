@@ -12,6 +12,12 @@ public sealed class SwarmOptions
     /// <summary>Most subtasks of one job that run at the same time, with Mode auto or on.</summary>
     public int MaxImplementers { get; set; } = 4;
 
+    /// <summary>
+    /// With Mode auto or on, how many read-only explorers look at the repository at the same time before the lead plans, each for
+    /// one thing (1 to 8; 0 = none). Also the most that explore for a plan that only had exploration, in any mode.
+    /// </summary>
+    public int Explorers { get; set; } = 3;
+
     /// <summary>With Mode auto, the least the split must gain: the work of all the subtasks divided by their longest chain.</summary>
     public double MinSpeedup { get; set; } = 1.5;
 

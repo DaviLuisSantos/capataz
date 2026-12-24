@@ -137,7 +137,7 @@ public sealed class JobRunner
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
         issues = new CitedIssues(issueReader);
-        preparation = new LeadPreparation(recall, explorer, webResearcher, verifier, options, logger);
+        preparation = new LeadPreparation(recall, explorer, webResearcher, verifier, catalog, options, logger);
 
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
         var swarm = new SwarmPlanner(signals, options, logger);

@@ -52,7 +52,7 @@ public sealed class LeadOptimizationTests
     private sealed class FixedExplorer(ExplorerHandoff? handoff) : ILeadExplorer
     {
         public Task<ExplorerHandoff?> ExploreAsync(
-            string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct) =>
+            string jobId, JobCreated job, string directory, string worker, string? repoMap, CancellationToken ct, ExplorerFocus? focus = null) =>
             Task.FromResult(handoff);
     }
 
