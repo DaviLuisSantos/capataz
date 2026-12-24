@@ -255,6 +255,7 @@ public static partial class ServiceCollectionExtensions
                 sheet: sp.GetRequiredService<ContactSheet>(),
                 exporter: sp.GetRequiredService<ArtifactExporter>(),
                 commands: sp.GetRequiredService<ICommandRunner>(),
+                steerer: sp.GetRequiredService<SubtaskSteerer>(),
                 time: sp.GetRequiredService<TimeProvider>());
         });
         services.AddSingleton<RemoteBehindNotifier>();

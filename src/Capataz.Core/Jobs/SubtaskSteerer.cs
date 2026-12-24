@@ -69,6 +69,18 @@ public sealed class SubtaskSteerer(
     }
 
     /// <summary>
+    /// Tells the worker of a running subtask something, only if it takes it without starting again. Returns the method
+    /// (<see cref="Workers.SteerMethods"/>), or null when it was not told. The caller records it.
+    /// </summary>
+    public async Task<string?> TellAsync(string jobId, string subtaskId, string text, CancellationToken ct = default)
+    {
+        var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+        var scheduled = events.LastOrDefault(e => e.Type == JobEventTypes.SubtaskScheduled && e.SubtaskId == subtaskId)
+            ?.GetPayload<SubtaskScheduled>();
+        return scheduled is null ? null : registry.SteerLive(scheduled.TaskId, text);
+    }
+
+    /// <summary>
     /// Stops the running attempt of <paramref name="subtaskId"/> and has the scheduler run it again as <paramref name="retry"/>
     /// says. Only a subtask that is running, in a job that is not a race; nothing is recorded when it is refused.
     /// </summary>

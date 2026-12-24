@@ -40,6 +40,17 @@ public static class RepairPrompt
             sb.AppendLine("These files contain conflict markers (<<<<<<<, =======, >>>>>>>). Resolve every conflict keeping the intent of both sides and remove all markers:");
             foreach (var f in conflictFiles)
                 sb.Append("- ").AppendLine(f);
+            if (request.Sides is { Count: > 0 } sides)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Each side did its own part of the task. The result must do all of them:");
+                foreach (var side in sides)
+                {
+                    sb.AppendLine();
+                    sb.Append("### ").AppendLine(side.Title);
+                    sb.AppendLine(side.Goal.Trim());
+                }
+            }
         }
 
         if (failureOutput.Count > 0)

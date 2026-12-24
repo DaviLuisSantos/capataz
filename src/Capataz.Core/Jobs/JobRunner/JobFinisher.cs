@@ -24,7 +24,8 @@ internal sealed class JobFinisher(
         var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
         var missing = plan.Subtasks.Where(s => result.Missing?.Contains(s.Id) == true).ToList();
         var delivery = new JobDelivery(
-            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context) + LeftOut(missing), defaultWorker);
+            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context) + LeftOut(missing), defaultWorker,
+            result.Integrated);
 
         if (await merger.MergeAsync(delivery, plan, ct, shutdown).ConfigureAwait(false) is not { } integrated)
             return;

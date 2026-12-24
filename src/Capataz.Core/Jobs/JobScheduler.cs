@@ -18,6 +18,7 @@ namespace Capataz.Core.Jobs;
 /// failed or the failure stopped the whole job.
 /// </param>
 /// <param name="Plan">The plan as the job ended with it, when it changed; null when it did not.</param>
+/// <param name="Integrated">The commit that already has the work of the completed subtasks; null when they are still to be merged.</param>
 public sealed record ScheduleResult(
     bool Succeeded,
     bool Cancelled,
@@ -28,14 +29,19 @@ public sealed record ScheduleResult(
     string? FailureCause = null,
     string? FailureDetail = null,
     IReadOnlyList<string>? Missing = null,
-    Plan? Plan = null);
+    Plan? Plan = null,
+    string? Integrated = null);
 
-/// <summary>What lets the plan of a job change while it runs (see <see cref="Replanner"/>).</summary>
+/// <summary>What the subtasks of a split job have besides the plan.</summary>
 /// <param name="Recorded">The plan as the events have it, without the text of the issues added for the workers.</param>
+/// <param name="Replanner">What lets the plan change while it runs; null when it does not change.</param>
 /// <param name="Write">Asks a lead for new subtasks. Never throws, except when cancelled.</param>
 /// <param name="Workers">Those a new subtask may name.</param>
+/// <param name="Lane">Merges each subtask as it ends; the scheduler disposes it. Null leaves the merges for the end.</param>
+/// <param name="Tell">Tells the worker of a subtask something without stopping it: the method, or null when it was not told.</param>
 public sealed record SwarmRun(
-    Plan Recorded, Replanner Replanner, Func<AmendmentAsk, CancellationToken, Task<AmendmentDraft>> Write, IReadOnlyCollection<string> Workers);
+    Plan Recorded, Replanner? Replanner, Func<AmendmentAsk, CancellationToken, Task<AmendmentDraft>> Write, IReadOnlyCollection<string> Workers,
+    MergeLane? Lane = null, Func<string, string, CancellationToken, Task<string?>>? Tell = null);
 
 /// <summary>
 /// Starts every subtask whose dependencies succeeded; a failed one takes down only the ones that need it. Concurrency is not limited here: the shared task queue does that.
@@ -119,6 +125,12 @@ public sealed class JobScheduler(
         var carried = new Dictionary<string, PriorAttempt>(continues ?? new Dictionary<string, PriorAttempt>());
         // Subtasks that ended and wait for what a lead writes.
         var asking = new Dictionary<Task<AmendmentDraft>, (string Id, ReplanDecision Decision, Attempt Attempt)>();
+        // Subtasks that ended and are being merged.
+        var landing = new Dictionary<Task<LaneMerge>, (string Id, SubtaskOutcome Outcome)>();
+        var landed = new HashSet<string>();
+        // By subtask, the commit its branch started from.
+        var baseOf = new Dictionary<string, string>();
+        await using var lane = swarm?.Lane;
         using var askingStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var board = new SwarmBoard(plan, PriorityOrder(plan), alreadySucceeded);
@@ -220,6 +232,76 @@ public sealed class JobScheduler(
                 new EventScope(jobId, subtaskId), CancellationToken.None).ConfigureAwait(false);
         }
 
+        // A subtask counts as succeeded once it is merged: what depends on it starts from there.
+        async Task LandAsync(string subtaskId, SubtaskOutcome outcome)
+        {
+            landed.Add(subtaskId);
+            if (lane is null || stopped || cancelled || ct.IsCancellationRequested)
+            {
+                await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
+                return;
+            }
+            var changed = outcome.ChangedFiles ?? [];
+            var scope = ScopeWatch.Classify(plan, subtaskId, changed, running.Values.Contains);
+            if (scope.Unowned.Count > 0)
+                await NoticeAsync(new SwarmNotice(SwarmNotices.OutsideScope, subtaskId, scope.Unowned)).ConfigureAwait(false);
+            if (scope.Overlaps.Count > 0)
+                await NoticeAsync(new SwarmNotice(SwarmNotices.Overlap, subtaskId,
+                    [.. scope.Overlaps.Values.SelectMany(f => f).Distinct()], [.. scope.Overlaps.Keys])).ConfigureAwait(false);
+            landing[lane.MergeAsync(byId[subtaskId], branchOf[subtaskId], changed, askingStop.Token)] = (subtaskId, outcome);
+        }
+
+        async Task LandedAsync(Task<LaneMerge> merge)
+        {
+            var (subtaskId, outcome) = landing[merge];
+            landing.Remove(merge);
+            var result = await merge.ConfigureAwait(false);
+            if (!result.Conflict)
+            {
+                await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
+                await TellStaleAsync(subtaskId, outcome.ChangedFiles ?? []).ConfigureAwait(false);
+                return;
+            }
+            if (cancelled || ct.IsCancellationRequested)
+                return;
+            if (stopped)
+            {
+                board.Fail(subtaskId);
+                return;
+            }
+            var files = string.Join(", ", result.Files);
+            await BlockAsync(subtaskId, BlockReasons.Conflict, files, kept: false, detail: result.Detail).ConfigureAwait(false);
+            var why = $"its work conflicts with {(result.With.Count > 0 ? string.Join(", ", result.With) : "what was merged before")} in {files}"
+                + " and could not be repaired";
+            await FailAsync(subtaskId, new JobFailure($"subtask {subtaskId} failed: {why}", NeedsHuman, why, WithNote(why, result.Detail)))
+                .ConfigureAwait(false);
+        }
+
+        // Only who takes it without stopping: for the others, the merge finds the problem.
+        async Task TellStaleAsync(string subtaskId, IReadOnlyList<string> changed)
+        {
+            if (swarm?.Tell is not { } tell || stopped || cancelled)
+                return;
+            foreach (var (id, files) in ScopeWatch.Stale(plan, subtaskId, changed, running.Values.Contains))
+            {
+                try
+                {
+                    var text = $"Another worker of this job changed {string.Join(", ", files)} (\"{byId[subtaskId].Title}\") and its work is already "
+                        + "accepted. Your copy does not have it. Go on with your task and keep your edits to those files small, so that both fit together.";
+                    if (await tell(id, text, ct).ConfigureAwait(false) is { } method)
+                        await NoticeAsync(new SwarmNotice(SwarmNotices.StaleBase, id, files, [subtaskId], method)).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    if (!ct.IsCancellationRequested)
+                        logger?.LogWarning(ex, "Could not tell the subtask {SubtaskId} what changed", id);
+                }
+            }
+        }
+
+        Task NoticeAsync(SwarmNotice notice) =>
+            store.AppendAsync(jobId, JobEventTypes.SwarmNotice, notice, new EventScope(jobId, null), CancellationToken.None);
+
         Task FailedAsync(string subtaskId, Attempt attempt)
         {
             var cause = attempt.UnderlyingReason ?? attempt.Outcome?.Reason ?? attempt.Error;
@@ -238,7 +320,7 @@ public sealed class JobScheduler(
             };
             await store.AppendAsync(jobId, JobEventTypes.PlanAmended, written, new EventScope(jobId, null), CancellationToken.None)
                 .ConfigureAwait(false);
-            swarm!.Replanner.Record(amendment);
+            swarm!.Replanner!.Record(amendment);
             recorded = PlanAmender.Apply(recorded, written);
             plan = PlanAmender.Apply(plan, amendment);
             byId = plan.Subtasks.ToDictionary(s => s.Id);
@@ -262,13 +344,13 @@ public sealed class JobScheduler(
                 return false;
             // The reason of a subtask nobody could repair is only that.
             var seen = outcome.Succeeded ? outcome : outcome with { Reason = attempt.UnderlyingReason ?? outcome.Reason };
-            var decision = swarm.Replanner.Decide(plan, board, subtaskId, seen);
+            var decision = stops.Replanner.Decide(plan, board, subtaskId, seen);
             if (outcome.Succeeded && outcome.Handoff is { } handoff && outcome.Commit is { } commit)
                 await RememberAsync(subtaskId, handoff, commit).ConfigureAwait(false);
             switch (decision.Action)
             {
                 case ReplanAction.Amend when decision.Amendment!.Added.Count > 0:
-                    await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
+                    await LandAsync(subtaskId, outcome).ConfigureAwait(false);
                     await AmendAsync(decision.Amendment, null).ConfigureAwait(false);
                     return true;
                 case ReplanAction.Amend:
@@ -283,11 +365,11 @@ public sealed class JobScheduler(
                 case ReplanAction.Ask:
                     // New work it only found holds nobody back.
                     if (decision.Trigger == AmendmentTriggers.MissingTask)
-                        await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
-                    swarm.Replanner.AskBegins();
+                        await LandAsync(subtaskId, outcome).ConfigureAwait(false);
+                    stops.Replanner.AskBegins();
                     asking[swarm.Write(
                         new AmendmentAsk(decision.Trigger!, decision.Asked, recorded!, board.Describe(), byId[subtaskId],
-                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail), askingStop.Token)] = (subtaskId, decision, attempt);
+                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail, baseOf.GetValueOrDefault(subtaskId)), askingStop.Token)] = (subtaskId, decision, attempt);
                     return true;
                 case ReplanAction.Block:
                     await BlockAsync(subtaskId, decision.BlockReason!, decision.Asked, outcome.Succeeded).ConfigureAwait(false);
@@ -316,9 +398,9 @@ public sealed class JobScheduler(
             var error = draft.Error;
             var subtasks = draft.Subtasks;
             if (!over && subtasks is not null)
-                (amendment, error) = swarm!.Replanner.Finish(plan, board, decision, subtaskId, subtasks, draft.Usage, swarm.Workers);
-            if (outcome.Succeeded && !board.Succeeded(subtaskId))
-                await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
+                (amendment, error) = swarm!.Replanner!.Finish(plan, board, decision, subtaskId, subtasks, draft.Usage, swarm.Workers);
+            if (outcome.Succeeded && !landed.Contains(subtaskId))
+                await LandAsync(subtaskId, outcome).ConfigureAwait(false);
             if (amendment is not null)
             {
                 await AmendAsync(amendment, null).ConfigureAwait(false);
@@ -345,7 +427,7 @@ public sealed class JobScheduler(
                 await facts.AddAsync(subtaskId, handoff,
                     async path => (tree ??= await worktrees.ListFilesAsync(job.RepoPath, commit, ct).ConfigureAwait(false))
                         .Contains(path, StringComparer.OrdinalIgnoreCase),
-                    () => worktrees.DiffAsync(job.RepoPath, job.BaseCommit, commit, ct)).ConfigureAwait(false);
+                    () => worktrees.DiffAsync(job.RepoPath, baseOf.GetValueOrDefault(subtaskId, job.BaseCommit), commit, ct)).ConfigureAwait(false);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -370,6 +452,23 @@ public sealed class JobScheduler(
             {
                 await FailAsync(contractOwner, new JobFailure(
                     $"subtask {contractOwner} failed: {narration}", kept.FailureKind, narration, narration)).ConfigureAwait(false);
+            }
+        }
+
+        if (lane is not null && alreadySucceeded is { Count: > 0 })
+        {
+            try
+            {
+                await lane.ResumeAsync([.. topo.Where(board.Succeeded).Select(id => (byId[id], branchOf[id]))], ct).ConfigureAwait(false);
+                foreach (var (id, prior) in carried)
+                {
+                    if (lane.Tip is { } tip && await worktrees.MergeBaseAsync(job.RepoPath, prior.Branch, tip, ct).ConfigureAwait(false) is { } from)
+                        baseOf[id] = from;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The loop sees the cancel.
             }
         }
 
@@ -424,10 +523,16 @@ public sealed class JobScheduler(
                         break;
                     var s = byId[id];
                     var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
+                    var needs = TransitiveDependencies(s, byId);
+                    var start = lane?.StartOf([.. topo.Where(needs.Contains)]) ?? new LaneStart(job.BaseCommit, [.. needs]);
+                    // Work that goes on stays on the commit it began from.
+                    if (carried.ContainsKey(id))
+                        start = new LaneStart(baseOf.GetValueOrDefault(id, job.BaseCommit), [.. needs]);
+                    baseOf[id] = start.Commit;
                     var request = new SubtaskRunRequest(
-                        jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
+                        jobId, s, job.RepoPath, job.Prompt, job.BaseRef, start.Commit,
                         branchOf[id],
-                        MergeBranchesFor(s, byId, topo, branchOf),
+                        [.. MergeBranchesFor(s, byId, topo, branchOf).Where(b => start.Missing.Any(d => branchOf[d] == b))],
                         // A subtask that does not compile on its own is checked only at integration.
                         ((!_options.VerifyOnlyAtEnd || job.Race is > 1) && s.VerifyAlone) ? job.BuildCommand : null,
                         timeoutSeconds,
@@ -445,8 +550,8 @@ public sealed class JobScheduler(
                         Continues: carried.GetValueOrDefault(s.Id),
                         Swarm: stops.Replanner is not null,
                         SwarmNotes: facts.For(s));
-                    // What the dependencies change is stale at the base commit.
-                    var staleFiles = TransitiveDependencies(s, byId)
+                    // What the dependencies change is stale at a commit without them.
+                    var staleFiles = start.Missing
                         .SelectMany(d => byId[d].Files ?? [])
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
                     await StartedAsync(s).ConfigureAwait(false);
@@ -463,10 +568,10 @@ public sealed class JobScheduler(
                 await askingStop.CancelAsync().ConfigureAwait(false);
             }
 
-            if (running.Count == 0 && asking.Count == 0)
+            if (running.Count == 0 && asking.Count == 0 && landing.Count == 0)
                 break;
 
-            var waitFor = running.Keys.Cast<Task>().Concat(asking.Keys).ToList();
+            var waitFor = running.Keys.Cast<Task>().Concat(asking.Keys).Concat(landing.Keys).ToList();
             if (!cancelled)
                 waitFor.Add(cancelWake.Task);
             if (maxParallel is not null)
@@ -475,6 +580,11 @@ public sealed class JobScheduler(
             if (finished is Task<AmendmentDraft> answer)
             {
                 await AnsweredAsync(answer).ConfigureAwait(false);
+                continue;
+            }
+            if (finished is Task<LaneMerge> merged)
+            {
+                await LandedAsync(merged).ConfigureAwait(false);
                 continue;
             }
             if (finished is not Task<Attempt> done)
@@ -487,7 +597,7 @@ public sealed class JobScheduler(
                 continue;
             if (attempt.Outcome is { Succeeded: true } ended)
             {
-                await SucceedAsync(subtaskId, ended).ConfigureAwait(false);
+                await LandAsync(subtaskId, ended).ConfigureAwait(false);
                 continue;
             }
 
@@ -515,10 +625,10 @@ public sealed class JobScheduler(
             await StopAsync(failure ?? new JobFailure(reason, null, reason, reason), _ => "never started").ConfigureAwait(false);
         }
         if (failure is null)
-            return new ScheduleResult(true, false, completed, branches, null, Plan: amended);
+            return new ScheduleResult(true, false, completed, branches, null, Plan: amended, Integrated: lane?.Tip);
         return new ScheduleResult(false, false, completed, branches, failure.Reason, failure.Kind, failure.Cause, failure.Detail,
             // The scenes of a contract only make sense together.
-            stopped || contractOwner is not null ? null : board.Missing, amended);
+            stopped || contractOwner is not null ? null : board.Missing, amended, lane?.Tip);
     }
 
     private sealed record JobFailure(string Reason, string? Kind, string? Cause, string? Detail);
@@ -1722,7 +1832,7 @@ public sealed class JobScheduler(
             new RepairRequest(
                 request.JobId, request.Subtask.Id, RepairKind.CriticFeedback, request.RepoPath, request.Branch,
                 SubtaskPrompt.Build(request), request.Subtask.Worker, request.BuildCommand ?? "",
-                [], blocking, [], null, request.Model, request.Effort, job.AllowedWorkers, job.ForceClaude, job.BaseCommit),
+                [], blocking, [], null, request.Model, request.Effort, job.AllowedWorkers, job.ForceClaude, request.BaseCommit),
             null, ct);
 
     private async Task<(SubtaskOutcome Outcome, string? Note)> RepairAsync(
@@ -1754,7 +1864,7 @@ public sealed class JobScheduler(
             request.Effort,
             job.AllowedWorkers,
             job.ForceClaude,
-            job.BaseCommit);
+            request.BaseCommit);
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
         return repaired.Succeeded
             ? (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit), null)

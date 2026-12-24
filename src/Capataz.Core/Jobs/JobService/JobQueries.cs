@@ -75,7 +75,8 @@ internal sealed class JobQueries(IEventStore store, WorktreeManager worktrees)
         if (!state.IsTerminal)
             return new JobDiscardResult(JobDiscardStatus.NotFinished, []);
 
-        var branches = new List<string>();
+        // The lane of a job the server left halfway is still there.
+        var branches = new List<string> { MergeLane.BranchName(jobId) };
         if (state.IntegrationBranch is { } integration)
             branches.Add(integration);
         foreach (var s in state.Subtasks)

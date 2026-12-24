@@ -9,19 +9,20 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Lets the plan of a split job change while it runs, and asks a lead for the subtasks no rule can write.</summary>
+/// <summary>What a split job has besides its plan: the merges while it runs and the changes to the plan, asking a lead for the subtasks no rule can write.</summary>
 internal sealed class AmendmentWriter(
     IEventStore store, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList,
-    LeadCheckouts checkouts, LeadCaller caller, SwarmPlanner swarm, WorktreeManager worktrees, IOptions<CapatazOptions> options, ILogger logger)
+    LeadCheckouts checkouts, LeadCaller caller, SwarmPlanner swarm, WorktreeManager worktrees, JobVerifier verifier,
+    IRepairEngine repairs, SubtaskSteerer steerer, DataPaths paths, IOptions<CapatazOptions> options, ILogger logger)
 {
     /// <summary>A lead whose provider fails hands the question to the next one, this many times.</summary>
     private const int MaxCalls = 3;
 
-    /// <summary>Null when the plan of the job does not change.</summary>
+    /// <summary>Null when the plan of the job runs as it is and is merged at the end.</summary>
     internal async Task<SwarmRun?> ForAsync(string jobId, JobCreated job, Plan plan)
     {
         var o = options.Value.Swarm;
-        if (swarm.ModeOf(job) == SwarmModes.Off || o.MaxAmendments <= 0 || plan.Atomic || plan.Subtasks.Count < 2)
+        if (swarm.ModeOf(job) == SwarmModes.Off || plan.Atomic || plan.Subtasks.Count < 2)
             return null;
         var protect = ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt);
         var earlier = await store.ReadJobAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
@@ -29,7 +30,7 @@ internal sealed class AmendmentWriter(
         var turn = new SemaphoreSlim(1, 1);
         return new SwarmRun(
             plan,
-            new Replanner(o.MaxAmendments, o.MaxAddedSubtasks, path => protect?.Ci == true && TestGuard.IsCiFile(path), earlier),
+            o.MaxAmendments <= 0 ? null : new Replanner(o.MaxAmendments, o.MaxAddedSubtasks, path => protect?.Ci == true && TestGuard.IsCiFile(path), earlier),
             async (ask, ct) =>
             {
                 await turn.WaitAsync(ct).ConfigureAwait(false);
@@ -47,8 +48,15 @@ internal sealed class AmendmentWriter(
                     turn.Release();
                 }
             },
-            job.AllowedWorkers);
+            job.AllowedWorkers,
+            new MergeLane(jobId, job, store, repairs, worktrees, paths, Check(jobId, job), logger),
+            (subtaskId, text, ct) => steerer.TellAsync(jobId, subtaskId, text, ct));
     }
+
+    private Func<string, CancellationToken, Task<VerificationResult>>? Check(string jobId, JobCreated job) =>
+        CompileCheck.CommandFor(job.RepoPath, job.BuildCommand, job.TestCommand) is { } command
+            ? (commit, ct) => verifier.VerifyQuietAsync(jobId, job.RepoPath, commit, command, "lane", ct)
+            : null;
 
     private async Task<AmendmentDraft> WriteAsync(string jobId, JobCreated job, AmendmentAsk ask, CancellationToken ct)
     {
@@ -98,7 +106,7 @@ internal sealed class AmendmentWriter(
         try
         {
             // Its first parent already has the work of what it depends on.
-            return await worktrees.DiffAsync(job.RepoPath, ask.Subtask.DependsOn.Count == 0 ? job.BaseCommit : $"{commit}~1", commit, ct)
+            return await worktrees.DiffAsync(job.RepoPath, ask.Subtask.DependsOn.Count == 0 ? ask.Base ?? job.BaseCommit : $"{commit}~1", commit, ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

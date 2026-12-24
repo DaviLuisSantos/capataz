@@ -13,6 +13,8 @@ internal sealed class IntegrationMerger(
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         var ordered = TopologicalBranches(jobId, plan, delivery.Completed);
+        if (delivery.Integrated is { } ready && await IntegratedAsync(jobId, job, ready, ordered).ConfigureAwait(false) is { } done)
+            return done;
         var workerOf = plan.Subtasks.ToDictionary(s => JobScheduler.BranchName(jobId, s.Id), s => s.Worker);
 
         var outcome = await integrator.IntegrateAsync(
@@ -52,6 +54,27 @@ internal sealed class IntegrationMerger(
         if (repaired)
             await eventLog.AppendAsync(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit)).ConfigureAwait(false);
 
+        return new IntegratedCommit(branch, commit);
+    }
+
+    /// <summary>
+    /// The integration branch on the commit the subtasks were merged into while the job ran; null when it is not usable,
+    /// which leaves them to be merged here.
+    /// </summary>
+    private async Task<IntegratedCommit?> IntegratedAsync(string jobId, JobCreated job, string commit, IReadOnlyList<string> ordered)
+    {
+        var branch = JobIntegrator.BranchName(jobId);
+        if (await worktrees.BranchExistsAsync(job.RepoPath, branch, CancellationToken.None).ConfigureAwait(false))
+            return null;
+        foreach (var subtask in ordered)
+        {
+            if (await worktrees.ResolveCommitAsync(job.RepoPath, $"refs/heads/{subtask}", CancellationToken.None).ConfigureAwait(false) is not { } tip
+                || !await worktrees.IsAncestorAsync(job.RepoPath, tip, commit, CancellationToken.None).ConfigureAwait(false))
+                return null;
+        }
+        await eventLog.AppendAsync(jobId, JobEventTypes.IntegrationStarted, new IntegrationStarted(branch, ordered)).ConfigureAwait(false);
+        await worktrees.CreateBranchAsync(job.RepoPath, branch, commit, CancellationToken.None).ConfigureAwait(false);
+        await eventLog.AppendAsync(jobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit)).ConfigureAwait(false);
         return new IntegratedCommit(branch, commit);
     }
 

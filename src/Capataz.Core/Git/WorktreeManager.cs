@@ -256,6 +256,13 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
 
+    /// <summary>The last commit two histories have in common; null when they have none.</summary>
+    public async Task<string?> MergeBaseAsync(string repo, string one, string other, CancellationToken ct = default)
+    {
+        var found = await git.RunAsync(repo, ["merge-base", "--end-of-options", one, other], ct).ConfigureAwait(false);
+        return found.Success ? found.StdOut.Split('\n')[0].Trim() : null;
+    }
+
     /// <summary>
     /// The commit that <see cref="StartMergeAsync"/> plus <see cref="CommitMergeAsync"/> would write on
     /// <paramref name="head"/>, built with <c>git merge-tree --write-tree</c>: no worktree, no branch moved. Null on a

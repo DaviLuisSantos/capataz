@@ -5,9 +5,11 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>What a lead is told to write new subtasks for a job that is running.</summary>
 /// <param name="States">Where each subtask stands, by id, in one word.</param>
+/// <param name="Base">What its branch started from; null when not known.</param>
 /// <param name="Detail">The output of the check that failed; null when nothing failed.</param>
 public sealed record AmendmentAsk(
-    string Trigger, string Asked, Plan Plan, IReadOnlyDictionary<string, string> States, Subtask Subtask, string? Commit, string? Detail);
+    string Trigger, string Asked, Plan Plan, IReadOnlyDictionary<string, string> States, Subtask Subtask, string? Commit, string? Detail,
+    string? Base = null);
 
 /// <param name="Subtasks">Empty when nothing is missing; null with an error.</param>
 /// <param name="NoLead">Nobody could be asked: no quota or no budget.</param>

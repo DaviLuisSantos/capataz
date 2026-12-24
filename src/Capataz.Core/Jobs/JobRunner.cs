@@ -114,6 +114,7 @@ public sealed class JobRunner
         ContactSheet sheet,
         ArtifactExporter exporter,
         ICommandRunner commands,
+        SubtaskSteerer steerer,
         TimeProvider time,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null,
@@ -146,7 +147,8 @@ public sealed class JobRunner
         var workerList = new LeadWorkerList(signals, catalog, options, logger);
         var checkouts = new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync);
         var caller = new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync);
-        amendments = new AmendmentWriter(store, selector, preparation, workerList, checkouts, caller, swarm, worktrees, options, logger);
+        amendments = new AmendmentWriter(store, selector, preparation, workerList, checkouts, caller, swarm, worktrees,
+            verifier, repairEngine, steerer, paths, options, logger);
         planner = new JobPlanner(
             eventLog,
             selector,

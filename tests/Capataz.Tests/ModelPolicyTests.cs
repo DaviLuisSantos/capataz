@@ -384,6 +384,22 @@ public class ModelPolicyTests : IAsyncLifetime
         Assert.Equal((worker, reason), (choice.Route.Worker, choice.Route.Reason));
     }
 
+    [Theory]
+    [InlineData(true, "codex")] // neither author
+    [InlineData(false, "dsh")] // nobody else: one of them
+    public async Task A_conflict_is_repaired_by_who_wrote_neither_side(bool another, string expected)
+    {
+        AddSameFamilyAsDsh();
+        string[] names = another ? ["dsh", "twin", "codex"] : ["dsh", "twin"];
+
+        var choice = await CatalogPolicy(names).ChooseAsync(
+            Repair(1, "dsh") with { Kind = RepairKind.IntegrationConflict, AllowedWorkers = names, ExcludedWorkers = ["twin", "dsh"] },
+            CancellationToken.None);
+
+        Assert.True(choice.Proceed);
+        Assert.Equal(expected, choice.Route.Worker);
+    }
+
     [Fact]
     public async Task First_repair_attempt_takes_another_worker_of_the_same_family_and_keeps_the_worker_without_any()
     {

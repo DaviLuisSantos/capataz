@@ -17,6 +17,7 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
 /// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>).
 /// <paramref name="Misplaced"/> are the files the findings ask to move, which a worker can only leave empty: those are deleted.
+/// <paramref name="Sides"/> are the subtasks whose work conflicts: whoever repairs is none of their workers when there is another.
 /// <paramref name="Trail"/> follows what the attempts leave on the branch, for a caller that may have to take it back.
 /// </summary>
 public sealed record RepairRequest(
@@ -41,7 +42,11 @@ public sealed record RepairRequest(
     IReadOnlyList<string>? PromoteWarnings = null,
     string? CheckParse = null,
     BranchTrail? Trail = null,
-    IReadOnlyList<string>? Misplaced = null);
+    IReadOnlyList<string>? Misplaced = null,
+    IReadOnlyList<ConflictSide>? Sides = null);
+
+/// <summary>One of the subtasks whose work conflicts.</summary>
+public sealed record ConflictSide(string Title, string Goal, string Worker);
 
 /// <summary>
 /// The commit the caller of a repair and its attempts left on the branch, also when the repair throws. An attempt that starts from

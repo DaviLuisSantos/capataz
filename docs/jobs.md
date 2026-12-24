@@ -60,8 +60,17 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
      that failed, and only when others wait for it and the cause is not quota, credit or login. A subtask written this way
      never asks a lead again.
    At most `Swarm:MaxAmendments` changes and `Swarm:MaxAddedSubtasks` new subtasks per job. What is refused is a
-   `subtask.blocked` (`repeated`, `limit`, `protected`, `no_lead`, `invalid`), with `kept: true` when the work the subtask had
+   `subtask.blocked` (`repeated`, `limit`, `protected`, `no_lead`, `invalid`, or `conflict`, see below), with `kept: true` when the work the subtask had
    delivered stays. Atomic plans, plans with a contract and jobs that verify each wave never change.
+   **Merges while it runs.** In the same jobs, a subtask that ends is merged at once into `capataz/job-{id}/lane`
+   (`subtask.integrated`), one at a time, and only then its dependents start. The merged commit is compiled in the background
+   (`buildCommand`, or what compiles the target of `testCommand`); one check covers every merge that arrived during the one
+   before. A subtask that has not started yet starts from the last commit that compiled. The whole `testCommand` still runs
+   once, at the end, on the same commit. A merge that conflicts is repaired right away by a worker that wrote neither side,
+   when there is another; if nobody can, the later subtask fails (`subtask.blocked`, `conflict`) and the rest goes on.
+   `swarm.notice` tells what the merges showed, by `kind`: `outside_scope`, `overlap` (files of a running subtask),
+   `conflict`, `build_broken` (the first merge that does not compile; the end of the job repairs it) and `stale_base` (a
+   running worker that takes messages without stopping was told that files it uses changed).
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
@@ -134,7 +143,7 @@ the last three too).
 
 **Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
 `plan.early_discarded`, `plan.created`, `swarm.decided`, `plan.amended`, `plan.rejected`,
-`subtask.scheduled`, `subtask.skipped`, `subtask.blocked` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
+`subtask.scheduled`, `subtask.skipped`, `subtask.blocked`, `subtask.integrated`, `swarm.notice` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
 In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes across all streams. A durable frame is

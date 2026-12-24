@@ -18,7 +18,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     /// <summary>Durable events printed as a permanent line (through <see cref="EventRenderer"/>).</summary>
     public static readonly IReadOnlySet<string> Milestones = new HashSet<string>(StringComparer.Ordinal)
     {
-        JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.SwarmDecided, JobEventTypes.PlanAmended, JobEventTypes.SubtaskBlocked, JobEventTypes.WaveVerified,
+        JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.SwarmDecided, JobEventTypes.PlanAmended, JobEventTypes.SubtaskBlocked, JobEventTypes.SwarmNotice, JobEventTypes.WaveVerified,
         JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded, JobEventTypes.PlanWaiting,
         JobEventTypes.SubtaskWaiting, JobEventTypes.SubtaskRetryRequested,
         EventTypes.WorkerSilent, EventTypes.WorkerResumed,

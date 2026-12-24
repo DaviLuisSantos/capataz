@@ -8,7 +8,8 @@ namespace Capataz.Core.Jobs;
 /// <param name="OriginalPrompt">The request with its issues and the earlier conversation, for the repairs and the critic.</param>
 /// <param name="DefaultWorker">The worker a repair is attributed to when no single subtask is at fault.</param>
 public sealed record JobDelivery(
-    string JobId, JobCreated Job, IReadOnlyList<string> Completed, string OriginalPrompt, string DefaultWorker);
+    string JobId, JobCreated Job, IReadOnlyList<string> Completed, string OriginalPrompt, string DefaultWorker,
+    string? Integrated = null);
 
 /// <summary>The integration branch and its tip.</summary>
 internal sealed record IntegratedCommit(string Branch, string Commit);

@@ -280,6 +280,7 @@ internal static class Build
             sheet: sheet ?? ContactSheet(options),
             exporter: exporter ?? ArtifactExporter(paths, store, options),
             commands: commands ?? new ProcessCommandRunner(),
+            steerer: new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), catalog!, TimeProvider.System),
             time: time ?? TimeProvider.System,
             leadNames: leadNames);
 

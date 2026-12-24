@@ -121,6 +121,11 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("amended." + trigger, ("id", Str(p, "subtask")), ("n", Count(p, "added")));
             case JobEventTypes.SubtaskBlocked:
                 return Event("blocked", ("id", Str(p, "subtaskId")), ("reason", Event("blocked." + Str(p, "reason"))), ("asked", Str(p, "asked")));
+            case JobEventTypes.SubtaskIntegrated:
+                return Event(Bool(p, "repaired") ? "integratedRepaired" : "integrated", ("id", Str(p, "subtaskId")));
+            case JobEventTypes.SwarmNotice:
+                return Event("notice." + Str(p, "kind"), ("id", Str(p, "subtaskId")), ("files", string.Join(", ", Strings(p, "files"))),
+                    ("with", string.Join(", ", Strings(p, "with"))));
             case JobEventTypes.PlanReplan:
                 return Event("planReplan", ("attempt", Int(p, "attempt")));
             case JobEventTypes.SubtaskScheduled:

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Workers;
@@ -8,11 +9,14 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Several read-only explorers at the same time, each looking at the repository for one thing. Whoever does not finish in
-/// time is left out, and what the others found is put together without a model (<see cref="HandoffMerger"/>).
+/// time, or takes much longer than most of them, is left out, and what the others found is put together without a model (<see cref="HandoffMerger"/>).
 /// </summary>
 internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? catalog, IOptions<CapatazOptions> options, ILogger logger)
 {
     public const int MaxExplorers = 8;
+
+    /// <summary>Once most of them ended with something, the others get half of the time that took, and never less than this.</summary>
+    private static readonly TimeSpan MinGrace = TimeSpan.FromSeconds(30);
 
     /// <summary>Longest text of a focus taken from a subtask the lead wrote.</summary>
     private const int MaxFocusChars = 600;
@@ -60,6 +64,14 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
         return chosen;
     }
 
+    /// <summary>What is left for the explorers still running when most of them took <paramref name="elapsed"/>.</summary>
+    internal static TimeSpan GraceAfter(TimeSpan elapsed, TimeSpan longest)
+    {
+        var grace = elapsed / 2 > MinGrace ? elapsed / 2 : MinGrace;
+        var left = longest - elapsed;
+        return left <= TimeSpan.Zero ? TimeSpan.Zero : grace < left ? grace : left;
+    }
+
     /// <summary>Null when nobody can explore or nothing useful came back in time.</summary>
     internal async Task<ExplorerHandoff?> ExploreAsync(
         string jobId, JobCreated job, string directory, string? configured, IReadOnlyList<string> focuses, string? repoMap, CancellationToken ct)
@@ -70,7 +82,10 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
 
         // Counts the wait for a free slot too: the lead never waits longer than this.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, options.Value.Lead.ExplorerTimeoutSeconds)));
+        var longest = TimeSpan.FromSeconds(Math.Max(5, options.Value.Lead.ExplorerTimeoutSeconds));
+        limit.CancelAfter(longest);
+        var clock = Stopwatch.StartNew();
+        var useful = 0;
         var handoffs = await Task.WhenAll(focuses.Select((focus, i) => OneAsync(i, focus))).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return HandoffMerger.Merge([.. handoffs.OfType<ExplorerHandoff>()], path => ReferencedFilesReader.Exists(directory, path));
@@ -79,9 +94,13 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
         {
             try
             {
-                return await explorer.ExploreAsync(
+                var handoff = await explorer.ExploreAsync(
                     jobId, job, directory, workers[index % workers.Count], repoMap, limit.Token,
                     new ExplorerFocus(Scout.ExplorerId(index), focus)).ConfigureAwait(false);
+                // Exactly once: the one that makes them the majority.
+                if (handoff is not null && Interlocked.Increment(ref useful) == (focuses.Count / 2) + 1)
+                    limit.CancelAfter(GraceAfter(clock.Elapsed, longest));
+                return handoff;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

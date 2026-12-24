@@ -108,6 +108,16 @@ public sealed class WorkerSteering
     }
 
     /// <summary>
+    /// The same for a worker that takes it in its running session: the method, or null when it would have to start again, and
+    /// then nothing is sent.
+    /// </summary>
+    public string? PostLive(string text)
+    {
+        lock (_gate)
+            return _closed || _method is null ? null : Post(text);
+    }
+
+    /// <summary>
     /// Orchestrator: a run of the worker starts; a later restart cancels <paramref name="run"/>. Returns every
     /// correction so far, which the run's prompt must carry (<see cref="WithCorrections"/>).
     /// </summary>

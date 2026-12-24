@@ -458,6 +458,12 @@ public sealed class ModelPolicy(
             : request.PlannedWorker;
         var reason = request.PlannedReason;
 
+        // Whoever wrote one of the sides of a conflict tends to keep its own: another worker resolves it, when there is one.
+        if (request is { Attempt: 1, Kind: RepairKind.IntegrationConflict } && excluded?.Contains(worker) == true
+            && repair.CrossModelRung1 && catalog is not null
+            && await PickCrossModelAsync(request, [.. excluded], ct).ConfigureAwait(false) is { } neutral)
+            return await CheckAndGoAsync(request, neutral, RouteReasons.CrossModelRepair, ct, pool: [neutral]).ConfigureAwait(false);
+
         if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null)
         {
             // The worker that failed would repeat itself: any other one takes the attempt, after Claude too.

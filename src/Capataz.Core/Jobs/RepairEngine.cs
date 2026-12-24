@@ -153,6 +153,8 @@ public sealed class RepairEngine(
         for (var attempt = 1; ; attempt++)
         {
             var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
+            if (request.Sides is { Count: > 0 } sides)
+                excluded = [.. excluded.Union(sides.Select(s => s.Worker), StringComparer.OrdinalIgnoreCase)];
             // The model and effort belong to the worker that was repaired: another worker plans without them.
             var repaired = string.Equals(rung1Name, request.RepairedWorkerName, StringComparison.OrdinalIgnoreCase);
             Task<PolicyChoice> ChooseRung1Async(IReadOnlyList<string> without) => ChooseAsync(

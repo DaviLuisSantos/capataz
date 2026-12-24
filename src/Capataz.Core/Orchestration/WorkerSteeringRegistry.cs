@@ -27,6 +27,10 @@ public sealed class WorkerSteeringRegistry
     public string? Steer(string taskId, string text) =>
         _byTask.TryGetValue(taskId, out var steering) ? steering.Post(text) : null;
 
+    /// <summary>The same, but null when the running worker would have to start again to take it.</summary>
+    public string? SteerLive(string taskId, string text) =>
+        _byTask.TryGetValue(taskId, out var steering) ? steering.PostLive(text) : null;
+
     /// <summary>Whether the task's worker is running (and so can be steered).</summary>
     public bool IsRunning(string taskId) => _byTask.ContainsKey(taskId);
 }

@@ -16,6 +16,10 @@ public static class JobEventTypes
     public const string PlanAmended = "plan.amended";
     /// <summary>What a subtask asked for was refused: see <see cref="Events.SubtaskBlocked"/>.</summary>
     public const string SubtaskBlocked = "subtask.blocked";
+    /// <summary>The work of a subtask was merged while the others ran: see <see cref="Events.SubtaskIntegrated"/>.</summary>
+    public const string SubtaskIntegrated = "subtask.integrated";
+    /// <summary>What the merges of a running job showed: see <see cref="Events.SwarmNotice"/>.</summary>
+    public const string SwarmNotice = "swarm.notice";
     /// <summary>Whether the subtasks of the plan run at the same time: see <see cref="Events.SwarmDecided"/>.</summary>
     public const string SwarmDecided = "swarm.decided";
     /// <summary>No lead has quota left and the job waits for it to come back: see <see cref="Events.PlanWaiting"/>.</summary>
@@ -313,6 +317,35 @@ public static class BlockReasons
     public const string NoLead = "no_lead";
     /// <summary>The change was not a valid plan.</summary>
     public const string Invalid = "invalid";
+    /// <summary>Its work conflicts with what was merged before it and nobody could repair the conflict.</summary>
+    public const string Conflict = "conflict";
+}
+
+/// <param name="Commit">The merge, which has every subtask integrated before this one.</param>
+/// <param name="Repaired">The merge conflicted and a worker resolved it.</param>
+public sealed record SubtaskIntegrated(string SubtaskId, string Commit, bool Repaired = false);
+
+/// <param name="Kind">One of <see cref="SwarmNotices"/>.</param>
+/// <param name="With">The other subtasks it is about.</param>
+/// <param name="Method">How a running worker was told (<see cref="Workers.SteerMethods"/>).</param>
+/// <param name="Output">The end of the output of the build that broke.</param>
+public sealed record SwarmNotice(
+    string Kind, string SubtaskId, IReadOnlyList<string> Files, IReadOnlyList<string>? With = null, string? Method = null,
+    IReadOnlyList<string>? Output = null);
+
+/// <summary>Written in the events: never renamed.</summary>
+public static class SwarmNotices
+{
+    /// <summary>The subtask changed files that its plan did not list and nobody else has.</summary>
+    public const string OutsideScope = "outside_scope";
+    /// <summary>The subtask changed files of others that are running: they are merged after it.</summary>
+    public const string Overlap = "overlap";
+    /// <summary>Its merge conflicted; a repair follows.</summary>
+    public const string Conflict = "conflict";
+    /// <summary>The merged subtasks stopped compiling with this one.</summary>
+    public const string BuildBroken = "build_broken";
+    /// <summary>A running worker was told that files it uses changed.</summary>
+    public const string StaleBase = "stale_base";
 }
 
 /// <summary>
