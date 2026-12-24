@@ -53,11 +53,21 @@ public static class SubtaskPrompt
         {
             sb.AppendLine();
             sb.AppendLine("## Files to create or edit");
-            sb.AppendLine(request.Swarm
-                ? "Edit ONLY these files; if another file is needed, ask for it with a NEEDS line, explained at the end."
-                : "Edit ONLY these files; if another file is needed, stop and say which.");
+            var missing = request.Swarm
+                ? "ask for it with a NEEDS line, explained at the end."
+                : "stop and say which.";
+            // A closed list written blind would stop the worker, or leave out half of the change.
+            sb.AppendLine(s.FilesGuessed
+                ? "This list was written without opening the repository: it may leave out files or name some that do not exist. Find the real ones first, and edit every file this subtask needs, its tests and documents included."
+                : $"Edit ONLY these files; if another file is needed, {missing}");
             foreach (var file in s.Files)
                 sb.AppendLine($"- {file}");
+            if (s.FilesGuessed && request.OthersFiles is { Count: > 0 } others)
+            {
+                sb.AppendLine($"These belong to other subtasks, do not edit them; if one is needed, {missing}");
+                foreach (var file in others)
+                    sb.AppendLine($"- {file}");
+            }
         }
         if (!string.IsNullOrWhiteSpace(request.ContextPacket))
         {
@@ -120,7 +130,7 @@ public static class SubtaskPrompt
         sb.AppendLine();
         if (request.Swarm)
         {
-            sb.AppendLine(WorkerHandoff.Instruction);
+            sb.AppendLine(s.FilesGuessed ? WorkerHandoff.InstructionForGuessedFiles : WorkerHandoff.Instruction);
             sb.AppendLine();
         }
         sb.AppendLine(WorkerStatus.Instruction);

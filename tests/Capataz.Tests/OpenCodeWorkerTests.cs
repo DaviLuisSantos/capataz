@@ -20,12 +20,22 @@ public class OpenCodeWorkerTests
         import path from 'node:path';
         import { fileURLToPath } from 'node:url';
         const args = process.argv.slice(2);
-        const model = args[args.indexOf('-m') + 1];
+        const db = process.env.OPENCODE_DB;
+        if (args[0] === 'session') {
+          // The database is only usable a moment after the file appears.
+          fs.appendFileSync(db + '.created', 'x');
+          setTimeout(() => fs.writeFileSync(db, 'ready'), 100);
+        } else if (db && !fs.existsSync(db)) {
+          console.error('Error: Unexpected error Failed query: CREATE TABLE `workspace`');
+          process.exit(1);
+        }
+        const model = args[0] === 'session' ? 'session' : args[args.indexOf('-m') + 1];
         fs.appendFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'calls.txt'), model + '\n');
         const out = (type, part) => console.log(JSON.stringify({ type, part }));
         let input = '';
         process.stdin.on('data', (d) => (input += d));
         process.stdin.on('end', () => {
+          if (args[0] === 'session') return;
           const log = (service, status) => console.error('ERROR 2026-12-11T15:33:54 +1ms service=' + service +
             ' error={"statusCode":' + status + ',"requestBodyValues":"secret prompt"}');
           // The log format of OpenCode 1.19: no service and no status.
@@ -61,6 +71,15 @@ public class OpenCodeWorkerTests
             console.log(JSON.stringify({ type: 'error', error: { name: 'APIError', data: {
               message: "[Nvidia] Function id '948fe171': DEGRADED function cannot be invoked", statusCode: 400,
               isRetryable: false } } }));
+            process.exitCode = 1;
+            return;
+          }
+          if (model.includes('dropped119')) {
+            // A model the upstream no longer serves, as OpenCode 1.19 tells it (seen with Nvidia on 2026-12-24).
+            console.error('timestamp=2026-12-24T23:48:19.199Z level=ERROR run=837af67f message="stream error"' +
+              ' providerID=openrouter error.error="AI_APICallError: [Nvidia] Function \'8c5526a6\': Not found for account \'x\'"');
+            console.log(JSON.stringify({ type: 'error', error: { name: 'UnknownError', data: {
+              message: 'Unexpected server error. Check server logs for details.' } } }));
             process.exitCode = 1;
             return;
           }
@@ -154,6 +173,21 @@ public class OpenCodeWorkerTests
     private static string[] Calls(string dir) => File.ReadAllLines(Path.Combine(dir, "calls.txt"));
 
     [Fact]
+    public async Task Runs_that_start_together_wait_for_one_of_them_to_create_the_database()
+    {
+        using var dir = new TempDir("capataz-opencode");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var db = Path.Combine(dir.Path, "data", "opencode.db");
+        var worker = new OpenCodeWorker(new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/good:free"] },
+            environment: _ => "test-key", databasePath: db);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => RunAsync(worker, dir.Path)));
+
+        Assert.All(results, r => Assert.Equal(0, r.ExitCode));
+        Assert.Equal("x", await File.ReadAllTextAsync(db + ".created"));
+    }
+
+    [Fact]
     public async Task Sends_the_prompt_on_stdin_and_reads_the_answer_and_tokens()
     {
         using var dir = new TempDir("capataz-opencode");
@@ -217,10 +251,10 @@ public class OpenCodeWorkerTests
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
         var result = await RunAsync(
-            Worker(exe, "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/c/good:free"), dir.Path);
+            Worker(exe, "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/d/dropped119:free", "openrouter/c/good:free"), dir.Path);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/c/good:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/degraded:free", "openrouter/b/gone:free", "openrouter/d/dropped119:free", "openrouter/c/good:free" }, Calls(dir.Path));
     }
 
     [Fact]

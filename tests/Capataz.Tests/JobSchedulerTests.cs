@@ -478,8 +478,11 @@ public class JobSchedulerTests
         }
     }
 
-    [Fact]
-    public async Task Explicit_allowed_workers_open_to_the_catalog_when_the_provider_refuses()
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("swarm", false)] // another worker would do the work in the name of the arm
+    [InlineData("golden", true)] // the golden set measures the configuration as it is
+    public async Task Explicit_allowed_workers_open_to_the_catalog_when_the_provider_refuses(string? arm, bool opens)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -501,13 +504,14 @@ public class JobSchedulerTests
             SkipPlan = true,
             AllowedWorkers = ["dsh"],
             Decision = null,
+            Paired = arm is null ? null : new("set", "t1", arm),
         });
 
         var result = await scheduler.RunAsync(jobId, P(S("main", "dsh")), job, 60, CancellationToken.None).WaitAsync(TestTimeout);
 
         // A provider refusal (here a quota) leaves nothing to try inside the explicit pool, so the catalog is opened.
-        Assert.True(result.Succeeded, result.FailureReason);
-        Assert.Equal(["dsh", "codex"], runner.Calls);
+        Assert.Equal(opens, result.Succeeded);
+        Assert.Equal(opens ? ["dsh", "codex"] : ["dsh"], runner.Calls);
     }
 
     [Fact]

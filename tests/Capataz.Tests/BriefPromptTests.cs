@@ -25,6 +25,21 @@ public sealed class BriefPromptTests
     }
 
     [Fact]
+    public void A_file_list_guessed_by_the_lead_is_a_start_and_not_a_limit()
+    {
+        var guessed = LeadPlanParser.FromJson(
+            """{"subtasks":[{"id":"A","title":"T","description":"D","files":["src/a.cs"],"dependsOn":[],"acceptance":"ok","worker":"dsh"}]}""",
+            new LeadUsage(null, 0m, 0, null, false, null, "gemini"), blind: true).Plan!.Subtasks[0];
+        var p = SubtaskPrompt.Build(Req(guessed) with { OthersFiles = ["src/b.cs"] });
+
+        Assert.DoesNotContain("Edit ONLY these files", p);
+        Assert.Contains("edit every file this subtask needs", p);
+        Assert.Contains("These belong to other subtasks, do not edit them; if one is needed, stop and say which.", p);
+        Assert.Contains("- src/b.cs", p);
+        Assert.DoesNotContain("not in your list", SubtaskPrompt.Build(Req(guessed) with { Swarm = true }));
+    }
+
+    [Fact]
     public void Optional_sections_are_absent_when_not_in_the_request()
     {
         var p = SubtaskPrompt.Build(Req(Sub(), build: null, timeout: 0));

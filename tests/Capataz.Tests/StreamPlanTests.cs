@@ -151,6 +151,7 @@ public sealed class StreamPlanTests
             CancellationToken.None);
 
         Assert.True(result.Plan is not null, result.Error);
+        Assert.All(result.Plan.Subtasks, s => Assert.True(s.FilesGuessed));
         Assert.Equal(streamPlan ? ["a", "b"] : [], picked);
     }
 

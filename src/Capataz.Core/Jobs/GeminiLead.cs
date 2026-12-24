@@ -70,7 +70,7 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             return new LeadResult(null, resp.Error ?? "Gemini lead wrote no plan.", usage,
                 ModelOnly: failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
 
-        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage);
+        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage, blind: true);
     }
 
     /// <summary>

@@ -9,19 +9,21 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 | Fase 1 (1.1 a 1.3) e tarefa 6.1 | Feitas (`aa5cace`) |
 | Fase 5 (5.1 a 5.3) | Feita (`85077e6`), atrás de `Swarm:Mode`, desligado. Confirmada num job real |
 | Fase 2 (2.1 a 2.3) | Feita (`f043051`), atrás de `Swarm:Mode`. Vista num job real |
-| Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Falta ver num job real |
-| Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode` |
+| Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Emenda vista num job real |
+| Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode`. Conflito resolvido num job real |
 | Tarefa 6.2 | Feita (`3bc7815`): grafo, MCP e "Emendas úteis" em `/stats` |
 | Tarefa 6.3 | Em andamento: 108 jobs na fila desde 24/12/2026, esperando cota ociosa do agy (`docs/B5-swarm/relatorio.md`) |
 
 **Próximos passos, nesta ordem**
 
 1. **Preparar a máquina:** `git pull`, conferir em `http://127.0.0.1:5317/health` que `runningJobs` é 0 e rodar `.\scripts\Update-Capataz.ps1` no painel de terminal do usuário. O shell do agente no app do Claude enxerga uma cópia separada do `%LOCALAPPDATA%`: servidor iniciado por ele abre com o banco vazio.
-2. **Confirmar o prompt dos leads sem ferramentas.** Gemini e OpenRouter recebem `LeadRequest.NoTools`, e o prompt não manda mais explorar o repositório. Ninguém viu ainda um plano deles com esse prompt: no único teste, o Gemini deu 503, o OpenRouter estourou o tempo e o plano veio do Claude Haiku. Rodar alguns jobs com `planOnly: true` e ver quem planejou e se foi aceito (`plan.requested` e `plan.created`).
-3. **Ver uma emenda e um conflito em job real.** Nenhum dos dois apareceu ainda fora dos testes.
-4. **Tarefa 6.3, a última: ler a medição quando os jobs acabarem.** Rodar `capataz paired report` nos três conjuntos (`docs/B5-swarm/rodada-1.json` a `rodada-3.json`), conferir os diffs nos pontos que a aceitação não cobre, completar `docs/B5-swarm/relatorio.md` e decidir o padrão de `Swarm:Mode` pelo critério escrito lá. Depois, tirar `Admission.MaxWaitHours` da configuração da máquina.
+2. **Tarefa 6.3, a última: ler a medição quando os jobs acabarem.** Rodar `capataz paired report` nos três conjuntos (`docs/B5-swarm/rodada-1.json` a `rodada-3.json`), conferir os diffs nos pontos que a aceitação não cobre, completar `docs/B5-swarm/relatorio.md` e decidir o padrão de `Swarm:Mode` pelo critério escrito lá. Depois, tirar `Admission.MaxWaitHours` da configuração da máquina.
 
 **O que já se sabe e não aparece no código**
+
+- Leads sem ferramentas confirmados em 24/12/2026: 4 jobs só de plano (2 Gemini `gemini-3.8-flash`, 2 OpenRouter), todos aceitos na primeira tentativa, em 17 a 30 s. O defeito é adivinhar arquivos. Por isso a lista deles vai marcada (`Subtask.FilesGuessed`) e o worker pode editar o que a parte precisar. Com `Lead:StreamPlan` (desligado), a parte adiantada ainda sai sem a marca.
+- Emenda e conflito vistos em jobs reais, num repositório de brinquedo de 3 partes. Emenda: o worker pediu `shop/core.py`, `plan.amended` (`free_file`) refez a parte e ela integrou. Conflito: duas partes trocaram a mesma linha do `CHANGELOG.md`; o reparo ficou com as duas entradas em 33 s e o teste do job passou. O reparo foi do `opencode`, o mesmo worker das partes, porque era o único permitido: o agente neutro de outro modelo ainda não foi visto.
+- Defeitos achados nesses jobs e corrigidos: braço pareado trocava de worker quando o provedor falhava (contaminaria a 6.3); três `opencode` abrindo juntos um banco novo derrubavam dois; `opencode` não passava ao modelo seguinte quando o provedor tirava o modelo do ar.
 
 - Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.
 

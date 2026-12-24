@@ -45,6 +45,6 @@ public sealed class OpenRouterLead(IOpenRouterClient openRouter, IOptions<Capata
         if (string.IsNullOrWhiteSpace(resp.Content))
             return new LeadResult(null, resp.Error ?? "OpenRouter lead wrote no plan.", usage);
 
-        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage);
+        return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage, blind: true);
     }
 }

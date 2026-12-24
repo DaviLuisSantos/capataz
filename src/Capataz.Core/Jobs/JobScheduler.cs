@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
+using Capataz.Core.Stats;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Logging;
@@ -549,7 +550,8 @@ public sealed class JobScheduler(
                         ContractOwner: contractOwner == s.Id,
                         Continues: carried.GetValueOrDefault(s.Id),
                         Swarm: stops.Replanner is not null,
-                        SwarmNotes: facts.For(s));
+                        SwarmNotes: facts.For(s),
+                        OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null);
                     // What the dependencies change is stale at a commit without them.
                     var staleFiles = start.Missing
                         .SelectMany(d => byId[d].Files ?? [])
@@ -1544,6 +1546,9 @@ public sealed class JobScheduler(
         return legacy;
     }
 
+    /// <summary>A run of a comparison measures its own workers: another one would finish the work in the name of the arm.</summary>
+    private static bool KeepsItsWorkers(JobCreated job) => job.Paired is { } paired && paired.Arm != GoldenService.Arm;
+
     private IReadOnlyList<string> Candidates(JobCreated job, string? failure, bool widen)
     {
         if (catalog is null)
@@ -1587,7 +1592,7 @@ public sealed class JobScheduler(
         try
         {
             result = await _selector!.SelectAsync(selection, ct).ConfigureAwait(false);
-            if (!result.Found && !(job.Decision?.AutoWorkers == true) && failure is not null && IsProviderFailure(failure))
+            if (!result.Found && !(job.Decision?.AutoWorkers == true) && !KeepsItsWorkers(job) && failure is not null && IsProviderFailure(failure))
             {
                 selection = BuildSelection(request, job, tried, largerThan, promptTokens, failure, Candidates(job, failure, widen: true));
                 result = await _selector.SelectAsync(selection, ct).ConfigureAwait(false);
@@ -1696,7 +1701,7 @@ public sealed class JobScheduler(
         if (ordered is null)
             return null;
         // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
-        if (ordered.Count == 0 && providerFailure && !autoWorkers)
+        if (ordered.Count == 0 && providerFailure && !autoWorkers && !KeepsItsWorkers(job))
         {
             ordered = await OrderedAsync(Unreserved(catalog.All, job).Where(e => !e.Direct).Select(e => e.Name)).ConfigureAwait(false);
             if (ordered is null)

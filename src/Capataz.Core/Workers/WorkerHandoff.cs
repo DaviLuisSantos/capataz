@@ -22,10 +22,16 @@ public sealed partial record WorkerHandoff(
     public const string Instruction =
         "Other workers do the other parts of this job, and only Capataz reads what you write here. When it applies, and only then, "
         + "write these lines right before the STATUS line, one per line, in upper case, at most 5 of each:\n"
-        + "NEEDS: path/of/file - why (you must edit a file that is not in your list: do not edit it, do the rest of the work and stop)\n"
+        + "NEEDS: path/of/file - why (you must edit a file " + NotInList + ": do not edit it, do the rest of the work and stop)\n"
         + "TASK: description (the job needs work that is not in your subtask)\n"
         + "CHANGED: symbol - what changed (you changed a signature or a contract that other code uses)\n"
         + "FOUND: path/of/file:line - fact (something the next workers must know and would not see)";
+
+    private const string NotInList = "that is not in your list";
+
+    /// <summary>The instruction for a subtask whose list of files is a guess: only the files of the others are off limits.</summary>
+    public static readonly string InstructionForGuessedFiles =
+        Instruction.Replace(NotInList, "that belongs to another subtask", StringComparison.Ordinal);
 
     private const string Decoration = @"[\s>#*_`~\-+]*";
 

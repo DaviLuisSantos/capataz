@@ -22,7 +22,9 @@ public sealed record Subtask(
     string Worker,
     bool VerifyAlone = true,
     IReadOnlyList<string>? Decisions = null,
-    IReadOnlyList<string>? ContextFiles = null);
+    IReadOnlyList<string>? ContextFiles = null,
+    /// <summary>The lead could not open the repository: <c>Files</c> is where to start, not the limit of the change.</summary>
+    bool FilesGuessed = false);
 
 /// <summary>
 /// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only

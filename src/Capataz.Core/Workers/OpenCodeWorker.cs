@@ -40,10 +40,37 @@ public sealed partial class OpenCodeWorker(
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, bool Daily)>
         _coolingUntil = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly object _databaseGate = new();
+    private Task? _database;
+
     public string Name => WorkerName;
     public string Executable => options.Executable;
     public string? DefaultModel => WorkerValues.Clean(options.Models.FirstOrDefault());
     public string? DefaultEffort => null;
+
+    /// <summary>
+    /// The first OpenCode process creates or migrates the database, and others starting meanwhile fail on the half-made schema:
+    /// one short command does it alone, once. When it fails the run goes on and says why.
+    /// </summary>
+    private Task DatabaseReadyAsync(string exe, string workingDirectory, Dictionary<string, string?> environment)
+    {
+        lock (_databaseGate)
+        {
+            // One that could not even start is not remembered: the next run tries again.
+            if (_database is { IsFaulted: false })
+                return _database;
+            return _database = ProcessRunner.RunAsync(
+                new ProcessSpec
+                {
+                    FileName = exe,
+                    Arguments = ["session", "list"],
+                    WorkingDirectory = workingDirectory,
+                    StandardInput = "",
+                    Environment = environment,
+                },
+                _ => ValueTask.CompletedTask, TimeSpan.FromSeconds(30), CancellationToken.None);
+        }
+    }
 
     public async Task<WorkerResult> RunAsync(
         string workingDirectory,
@@ -74,6 +101,7 @@ public sealed partial class OpenCodeWorker(
         {
             Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
             processEnvironment["OPENCODE_DB"] = databasePath;
+            await DatabaseReadyAsync(exe, workingDirectory, processEnvironment).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         if (!WorkerPrompts.IsReadOnly(prompt))
             prompt = WorkerPrompts.EnsureEditOnly(prompt);
@@ -518,8 +546,11 @@ public sealed partial class OpenCodeWorker(
     [GeneratedRegex(@"database is locked|Failed to run the query 'PRAGMA journal_mode", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LockedDatabase();
 
-    /// <summary>The provider is down; "DEGRADED function" is an upstream outage OpenRouter passes on as a 400.</summary>
-    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway|degraded function",
+    /// <summary>
+    /// The provider is down; "DEGRADED function" is an upstream outage OpenRouter passes on as a 400. OpenCode 1.19 ends the
+    /// run with "Unexpected server error" when the upstream dropped the model, and only its log says so.
+    /// </summary>
+    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*5\d\d\b|overloaded|service unavailable|bad gateway|degraded function|unexpected server error",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerFailure();
 
