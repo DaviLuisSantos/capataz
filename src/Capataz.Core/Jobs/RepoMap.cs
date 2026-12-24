@@ -102,6 +102,8 @@ public static class RepoMap
             var name = parts[^1];
             if (BinaryExtensions.Contains(Path.GetExtension(name)))
                 continue;
+            if (IsGeneratedFile(name))
+                continue;
             var dir = parts.Length == 1 ? "." : string.Join('/', parts[..^1]);
             if (!groups.TryGetValue(dir, out var list))
                 groups[dir] = list = [];
@@ -205,6 +207,8 @@ public static class RepoMap
                 continue;
             var path = row[..first].Replace('\\', '/');
             if (path.Split('/').SkipLast(1).Any(IgnoredDirs.Contains))
+                continue;
+            if (IsGeneratedFile(path))
                 continue;
             var text = row[(second + 1)..];
             if (lang.Extract(text) is not { } symbol)
@@ -362,6 +366,11 @@ public static class RepoMap
                || name.Contains(".test.", StringComparison.OrdinalIgnoreCase)
                || name.Contains(".spec.", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsGeneratedFile(string name) =>
+        name.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".min.js", StringComparison.OrdinalIgnoreCase);
 
     private sealed record FocusTerms(string Text, HashSet<string> Words)
     {
