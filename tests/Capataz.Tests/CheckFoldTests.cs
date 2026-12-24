@@ -78,4 +78,19 @@ public class CheckFoldTests
         Assert.Contains("## Check findings to fix", prompt);
         Assert.DoesNotContain("produced no file changes", prompt);
     }
+
+    [Theory]
+    [InlineData("stuck_loop: repeated read", false)]
+    [InlineData("max_steps: 50 steps", true)]
+    [InlineData(null, true)]
+    public void Only_a_repair_after_the_step_limit_speaks_of_partial_changes(string? reason, bool partial)
+    {
+        var request = new RepairRequest("job", "s1", RepairKind.SubtaskMaxSteps, "repo", "branch", "do it", "fake", "",
+            [], [], [], null);
+
+        var prompt = RepairPrompt.Build(request, [], [], failureReason: reason);
+
+        Assert.Equal(partial, prompt.Contains("Any partial changes it made are already in this"));
+        Assert.Equal(!partial, prompt.Contains("its changes were kept. Take a different approach"));
+    }
 }

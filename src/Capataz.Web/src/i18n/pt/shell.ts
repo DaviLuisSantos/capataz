@@ -311,6 +311,8 @@ export default {
   'shell.agentMap.title.lead': 'Planejar o pedido',
   'shell.agentMap.title.tests': 'Rodar os testes do projeto',
   'shell.agentMap.title.critic': 'Revisar a entrega',
+  'shell.agentMap.name.answer': 'Resposta',
+  'shell.agentMap.title.answer': 'Responder a mensagem',
   'shell.agentMap.count': '{done} de {total} prontos',
   'shell.agentMap.approve': 'espera a sua aprovação',
   'shell.agentMap.reply': 'espera a sua resposta',

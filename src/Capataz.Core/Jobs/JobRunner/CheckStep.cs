@@ -57,7 +57,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         {
             var moved = await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
             if (!keepAccepted || outcome.Cause is not null)
-                return failure with { Cause = outcome.Cause };
+                return failure with { Cause = outcome.Cause, RepairReason = outcome.LastReason };
             if (!moved)
                 throw Moved(branch, commit);
             await undo.RestoreAsync(delivery.JobId, mark, commit, accepted.Stages ?? []).ConfigureAwait(false);
@@ -169,13 +169,13 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         if (kept.Cancelled)
                             return await CancelledAsync().ConfigureAwait(false);
                         if (CheckScore.Of(kept).CompareTo(CheckScore.Of(best.Run)) > 0)
-                            return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput };
+                            return failure with { Cause = outcome.Cause, LastOutput = outcome.LastOutput, RepairReason = outcome.LastReason };
                     }
 
                     // The attempts that failed left their commits on the branch.
                     if (await repairs.RollBack(job.RepoPath, branch, best.Commit, null).ConfigureAwait(false) && outcome.BestCommit is not null)
                         await undo.RestoreAsync(jobId, best.Mark, best.Commit, best.Run.Stages).ConfigureAwait(false);
-                    return failure with { Cause = outcome.Cause };
+                    return failure with { Cause = outcome.Cause, RepairReason = outcome.LastReason };
                 }
 
                 // A green test can be a false green: the repair may have undone the workers' change in production code.

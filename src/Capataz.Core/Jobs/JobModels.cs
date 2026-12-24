@@ -11,4 +11,6 @@ public sealed record PlanValidationResult(
 }
 
 /// <summary>What a resumed job keeps: its saved plan and the subtasks whose branches are still good.</summary>
-public sealed record JobResume(Plan? Plan, IReadOnlyList<string> Succeeded);
+/// <param name="Continues">By subtask, the attempt whose partial work is still on the branch, for the next worker to continue.</param>
+public sealed record JobResume(
+    Plan? Plan, IReadOnlyList<string> Succeeded, IReadOnlyDictionary<string, PriorAttempt>? Continues = null);

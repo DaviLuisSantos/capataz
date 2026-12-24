@@ -21,6 +21,8 @@ public sealed class DataPaths
     public string LogsDirectory => Path.Combine(Root, "logs");
     public string WorktreesDirectory => Path.Combine(Root, "worktrees");
     public string VerifyDirectory => Path.Combine(Root, "verify");
+    /// <summary>When the server last started, in UTC.</summary>
+    public string LastStartFile => Path.Combine(Root, "last-start.txt");
     public string ArtifactsDirectory => Path.Combine(Root, "artifacts");
 
     /// <summary>Git directories of the adopted folders, one per folder.</summary>

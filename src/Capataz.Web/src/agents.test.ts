@@ -120,6 +120,19 @@ describe('agentRows', () => {
     expect(swapText(row.swap!)).toBe('Codex trocado por Gemini, que continua o trabalho do anterior: failover de executor');
   });
 
+  it('shows only the author of a question while it runs, and nothing once it has ended', () => {
+    const question = { question: true, plan: undefined, routes: [route('answer', 'codex')] };
+    const events = [ev('worker.started', 2, { worker: 'codex', model: 'gpt-5.3-codex' }, 'answer')];
+    const calls = { answer: [call('answer', 3, 'src/A.cs', 'running')] };
+    const rows = agentRows(baseJob(question), events, calls, at(5));
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: 'answer', provider: 'codex', model: 'gpt-5.3-codex', state: 'running', active: true, action: 'Lendo src/A.cs',
+    });
+    expect(agentRows(baseJob({ ...question, status: 'completed', isTerminal: true }), events, calls, at(5))).toEqual([]);
+  });
+
   it('has only the lead and the worker when there is one subtask and nothing to check', () => {
     const job = baseJob({ subtasks: [sub('T1', 'codex', 'queued')], routes: [route('lead', 'claude')] });
     expect(agentRows(job, [], {}, at(1)).map((r) => r.id)).toEqual(['lead', 'T1']);

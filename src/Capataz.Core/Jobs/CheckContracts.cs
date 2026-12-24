@@ -83,5 +83,6 @@ public sealed record BranchRepairs(
 /// <summary>A non-null <paramref name="Commit"/> means the delivery was accepted.</summary>
 /// <param name="Stages">The stages of the run that accepted the delivery; null when none ran.</param>
 /// <param name="Cause">What the user must fix first, when the repair said so (<see cref="RepairOutcome.Cause"/>).</param>
+/// <param name="RepairReason">Why the failed repair stopped (<see cref="RepairOutcome.LastReason"/>).</param>
 public sealed record CheckStepResult(string? Commit, bool Cancelled, string? FailureDetail, IReadOnlyList<string> LastOutput,
-    IReadOnlyList<CheckFinished>? Stages = null, string? Cause = null);
+    IReadOnlyList<CheckFinished>? Stages = null, string? Cause = null, string? RepairReason = null);

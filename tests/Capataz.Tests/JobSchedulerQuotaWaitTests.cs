@@ -30,7 +30,8 @@ public class JobSchedulerQuotaWaitTests
     [Fact]
     public async Task A_wait_past_the_ceiling_fails_with_the_error_of_the_provider()
     {
-        var run = await RunAsync(["solo"], failures: 0, spentBefore: true, configure: o => o.Admission.MaxWaitHours = 1);
+        var run = await RunAsync(
+            ["solo"], failures: 0, spentBefore: true, readingSpentFor: TimeSpan.FromHours(24), configure: o => o.Admission.MaxWaitHours = 1);
 
         Assert.False(run.Result.Succeeded);
         Assert.StartsWith("subtask main failed: " + JobScheduler.NoWorkerWithQuota + QuotaFailure, run.Result.FailureReason);
@@ -50,66 +51,182 @@ public class JobSchedulerQuotaWaitTests
         Assert.Equal(JumpingClock.Start, run.Clock.Now);
     }
 
-    private sealed record Run(
-        ScheduleResult Result, IReadOnlyList<SubtaskRunRequest> Requests, IReadOnlyList<SubtaskWaiting> Waits, JumpingClock Clock);
+    [Fact]
+    public async Task An_open_circuit_with_a_known_return_is_waited_for_before_the_first_run()
+    {
+        var run = await RunAsync(["solo"], failures: 0, spentBefore: true);
 
-    /// <param name="failures">How many of the first runs fail for quota.</param>
-    /// <param name="spentBefore">The quota of the first worker is spent before the job, whose workers the router chose.</param>
+        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
+        Assert.Null(Assert.Single(run.Requests).Continues);
+        Assert.Equal(new SubtaskWaiting("main", "solo", QuotaFailure, JumpingClock.Start.AddHours(2)), Assert.Single(run.Waits));
+        Assert.Equal([TimeSpan.FromHours(2)], run.StartedAt);
+    }
+
+    /// <summary>The usage reading still says spent when the circuit closes: the subtask looks again at the next poll.</summary>
+    [Fact]
+    public async Task A_subtask_the_policy_stopped_runs_when_the_policy_lets_its_worker_back()
+    {
+        var run = await RunAsync(["solo"], failures: 0, spentBefore: true, readingSpentFor: new TimeSpan(2, 1, 0));
+
+        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
+        Assert.Equal("solo", Assert.Single(run.Requests).Subtask.Worker);
+        Assert.Single(run.Waits);
+        Assert.Equal([new TimeSpan(2, 2, 0)], run.StartedAt);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_without_a_return_time_doubles_the_pause_up_to_the_poll_interval()
+    {
+        var run = await RunAsync(
+            ["solo"], failures: 4, failure: "HTTP 429 too many requests", configure: o => o.Admission.PollSeconds = 200);
+
+        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
+        Assert.Equal([0, 60, 180, 380, 580], run.StartedAt.Select(t => (int)t.TotalSeconds));
+    }
+
+    [Fact]
+    public async Task A_failed_sibling_ends_the_wait()
+    {
+        var clock = new HeldClock();
+        var plan = new Plan(
+        [
+            new Subtask("A", "Title A", "Do A", [], [], "done", "solo"),
+            new Subtask("B", "Title B", "Do B", [], [], "done", "solo"),
+        ]);
+
+        var (result, events) = await ScheduleAsync(["solo"], plan, clock, health => new SiblingsRunner(health, clock.Waiting));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("subtask B failed: boom", result.FailureReason);
+        Assert.Equal("A", Assert.Single(Payloads<SubtaskWaiting>(events, JobEventTypes.SubtaskWaiting)).SubtaskId);
+        Assert.Equal(
+            new SubtaskSkipped("A", JobScheduler.NoWorkerWithQuota + QuotaFailure),
+            Assert.Single(Payloads<SubtaskSkipped>(events, JobEventTypes.SubtaskSkipped)));
+    }
+
+    /// <param name="StartedAt">When each run started, counted from the start of the clock.</param>
+    private sealed record Run(
+        ScheduleResult Result, IReadOnlyList<SubtaskRunRequest> Requests, IReadOnlyList<TimeSpan> StartedAt,
+        IReadOnlyList<SubtaskWaiting> Waits, JumpingClock Clock);
+
+    /// <param name="failures">How many of the first runs fail with <paramref name="failure"/>.</param>
     private static async Task<Run> RunAsync(
-        string[] workers, int failures, bool spentBefore = false, Action<CapatazOptions>? configure = null)
+        string[] workers, int failures, bool spentBefore = false, TimeSpan? readingSpentFor = null,
+        string failure = QuotaFailure, Action<CapatazOptions>? configure = null)
+    {
+        var clock = new JumpingClock();
+        QuotaRunner? runner = null;
+        var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", workers[0])]);
+
+        var (result, events) = await ScheduleAsync(
+            workers, plan, clock, health => runner = new QuotaRunner(health, clock, failures, failure), spentBefore, readingSpentFor, configure);
+
+        return new Run(result, runner!.Requests, runner.StartedAt, Payloads<SubtaskWaiting>(events, JobEventTypes.SubtaskWaiting), clock);
+    }
+
+    private static List<T> Payloads<T>(IEnumerable<TaskEvent> events, string type) =>
+        events.Where(e => e.Type == type).Select(e => e.GetPayload<T>()).ToList();
+
+    /// <param name="spentBefore">The circuit of the first worker is open for quota before the job.</param>
+    /// <param name="readingSpentFor">
+    /// How long the usage reading says the quota of the first worker is spent; the policy reads it, as for a job whose
+    /// workers the router chose. Null = no reading, workers named in the request.
+    /// </param>
+    private static async Task<(ScheduleResult Result, List<TaskEvent> Events)> ScheduleAsync(
+        string[] workers, Plan plan, TimeProvider clock, Func<IWorkerHealth, ISubtaskRunner> createRunner, bool spentBefore = false,
+        TimeSpan? readingSpentFor = null, Action<CapatazOptions>? configure = null)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
         configure?.Invoke(h.Options);
         h.Options.Workers[workers[0]] = new() { QuotaSource = workers[0] };
         var options = Options.Create(h.Options);
-        var clock = new JumpingClock();
         var health = Build.WorkerHealthTracker(options, clock);
         if (spentBefore)
             health.RecordFailure(workers[0], QuotaFailure);
         var registry = new WorkerRegistry(workers.Select(w => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = w })));
-        var catalog = Build.WorkerCatalog(registry, options, spentBefore ? new SpentQuota(workers[0]) : null, health: health);
+        var signals = readingSpentFor is { } spentFor ? new SpentQuota(workers[0], clock, clock.GetUtcNow() + spentFor) : null;
+        var catalog = Build.WorkerCatalog(registry, options, signals, health: health);
         var policy = Build.ModelPolicy(h.Store, options, h.Guard, catalog, health: health);
-        var runner = new QuotaRunner(health, failures);
         var scheduler = Build.JobScheduler(
-            runner, h.Store, h.Repair, h.Guard, policy, catalog, health, options: options, paths: h.Paths, time: clock);
+            createRunner(health), h.Store, h.Repair, h.Guard, policy, catalog, health, options: options, paths: h.Paths, time: clock);
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = true,
             SkipPlan = true,
             AllowedWorkers = workers,
-            Decision = spentBefore ? new RouteDecision(true, workers[0], null, null, false, "r", "rules") : null,
+            Decision = signals is not null ? new RouteDecision(true, workers[0], null, null, false, "r", "rules") : null,
         });
-        var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", workers[0])]);
 
         var result = await scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
 
-        var waits = (await h.JobStreamEventsAsync(jobId))
-            .Where(e => e.Type == JobEventTypes.SubtaskWaiting)
-            .Select(e => e.GetPayload<SubtaskWaiting>())
-            .ToList();
-        return new Run(result, runner.Requests, waits, clock);
+        return (result, await h.JobStreamEventsAsync(jobId));
     }
 
     /// <summary>Records each failure in the health of the worker, as the orchestrator does.</summary>
-    private sealed class QuotaRunner(IWorkerHealth health, int failures) : ISubtaskRunner
+    private sealed class QuotaRunner(IWorkerHealth health, JumpingClock clock, int failures, string failure) : ISubtaskRunner
     {
         public List<SubtaskRunRequest> Requests { get; } = [];
+        public List<TimeSpan> StartedAt { get; } = [];
 
         public Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
         {
             Requests.Add(request);
+            StartedAt.Add(clock.Now - JumpingClock.Start);
             if (Requests.Count > failures)
                 return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", true, null, null));
-            health.RecordFailure(request.Subtask.Worker, QuotaFailure, request.Model);
-            return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", false, QuotaFailure, null, PartialCommit: "abc"));
+            health.RecordFailure(request.Subtask.Worker, failure, request.Model);
+            return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", false, failure, null, PartialCommit: "abc"));
         }
     }
 
-    private sealed class SpentQuota(string worker) : IRouteSignals
+    /// <summary>A runs out of quota once B runs too; B fails for its own reasons once A waits.</summary>
+    private sealed class SiblingsRunner(IWorkerHealth health, Task waiting) : ISubtaskRunner
+    {
+        private readonly TaskCompletionSource _secondStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            if (request.Subtask.Id == "B")
+            {
+                _secondStarted.TrySetResult();
+                await waiting.WaitAsync(TestTimeouts.Flow, ct);
+                return new SubtaskOutcome("B", "t", false, "boom", null);
+            }
+            await _secondStarted.Task.WaitAsync(TestTimeouts.Flow, ct);
+            health.RecordFailure(request.Subtask.Worker, QuotaFailure, request.Model);
+            return new SubtaskOutcome("A", "t", false, QuotaFailure, null);
+        }
+    }
+
+    private sealed class SpentQuota(string worker, TimeProvider clock, DateTimeOffset until) : IRouteSignals
     {
         public Task<RouteSignals> GetAsync(string repoPath, CancellationToken ct) =>
-            Task.FromResult(new RouteSignals([new QuotaSignal(worker, 100, "5h", null)], []));
+            Task.FromResult(new RouteSignals([new QuotaSignal(worker, clock.GetUtcNow() < until ? 100 : 0, "5h", null)], []));
+    }
+
+    /// <summary>A clock that stands still: a wait on it only ends when it is cancelled.</summary>
+    private sealed class HeldClock : TimeProvider
+    {
+        private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Ends when the first wait starts.</summary>
+        public Task Waiting => _waiting.Task;
+
+        public override DateTimeOffset GetUtcNow() => JumpingClock.Start;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _waiting.TrySetResult();
+            return new IdleTimer();
+        }
+    }
+
+    private sealed class IdleTimer : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>A clock that jumps to the end of each wait instead of waiting.</summary>
@@ -125,14 +242,7 @@ public class JobSchedulerQuotaWaitTests
         {
             Now += dueTime;
             ThreadPool.QueueUserWorkItem(_ => callback(state));
-            return new FiredTimer();
-        }
-
-        private sealed class FiredTimer : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
-            public void Dispose() { }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            return new IdleTimer();
         }
     }
 }

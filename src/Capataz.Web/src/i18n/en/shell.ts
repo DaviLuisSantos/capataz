@@ -313,6 +313,8 @@ export default {
   'shell.agentMap.title.lead': 'Plan the request',
   'shell.agentMap.title.tests': 'Run the project tests',
   'shell.agentMap.title.critic': 'Review the delivery',
+  'shell.agentMap.name.answer': 'Answer',
+  'shell.agentMap.title.answer': 'Answer the message',
   'shell.agentMap.count': '{done} of {total} done',
   'shell.agentMap.approve': 'waiting for your approval',
   'shell.agentMap.reply': 'waiting for your answer',

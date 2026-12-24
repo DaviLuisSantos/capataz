@@ -1,8 +1,10 @@
 using Capataz.Core;
 using Capataz.Core.Budget;
+using Capataz.Core.Config;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
@@ -121,7 +123,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         CancellationToken ct = default, FakeLead? leadOverride = null, Func<JobCreated, JobCreated>? configureJob = null,
         CapatazOptions? capatazOptions = null, IJobEscalator? escalator = null, ILead? fallbackLead = null,
         IWorkerHealth? health = null, IUsageSource? claudeUsage = null, Func<string, ILead?>? resolveLead = null,
-        Verifier? verifier = null, IReadOnlyList<string>? leadNames = null, TimeProvider? time = null)
+        Verifier? verifier = null, IReadOnlyList<string>? leadNames = null, TimeProvider? time = null, FailingLint? lint = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", testCommand, null, ["fake"], "HEAD", _repo.InitialCommit, false);
@@ -139,7 +141,9 @@ public sealed class JobRunnerTests : IAsyncLifetime
             _repair, _wt, _paths,
             budget: claudeUsage is null ? null : Build.BudgetGuard(_store, options, TimeProvider.System, claudeUsage: claudeUsage),
             escalator: escalator, fallbackLead: fallbackLead, health: health, resolveLead: resolveLead,
-            leadNames: leadNames, time: time);
+            leadNames: leadNames, time: time,
+            checks: lint is null ? null : Build.CheckPipeline(_store, _paths, _wt, options, source: lint, runner: lint),
+            stageRunner: lint);
 
         await runner.RunAsync(jobId, job, ct, CancellationToken.None).WaitAsync(TestTimeout);
         return (jobId, [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)]);
@@ -490,6 +494,39 @@ public sealed class JobRunnerTests : IAsyncLifetime
 
         var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
         Assert.Equal("needs_human", failed.Reason);
+        Assert.Contains("budget exhausted", failed.Detail);
+    }
+
+    /// <summary>One integration stage that always fails.</summary>
+    private sealed class FailingLint : IStageSource, IStageRunner
+    {
+        public Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
+            Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
+            Func<CancellationToken, Task<IReadOnlyList<string>>>? listFiles = null) =>
+            Task.FromResult<IReadOnlyList<CheckStage>>([new("lint", "lint", "integration")]);
+
+        public Task<StageRun> RunAsync(string repo, string commit, CheckStage stage, TimeSpan timeout,
+            Func<string, CancellationToken, Task>? afterRun, CancellationToken ct) =>
+            Task.FromResult(new StageRun(false, 1, false, false, TimeSpan.Zero, "", ["broken"]));
+
+        public Task<string?> ReadFileAsync(string repo, string commit, string path, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_check_repair_that_stops_says_why_in_the_detail()
+    {
+        _repair.Handler = (_, _) => Task.FromResult(ScriptedRepairEngine.Failed("boom") with { LastReason = "budget exhausted" });
+        var options = new CapatazOptions { ValidateCommands = false };
+        // The programs a motion job needs are not expected on the machine of the tests.
+        (options.Media.FfprobePath, options.Media.FfmpegPath) = ("git", "git");
+
+        var (_, events) = await RunJobAsync(
+            ["A"], Files(("A", "a.txt", "a\n")), null, configureJob: j => j with { Kind = "motion" },
+            capatazOptions: options, lint: new FailingLint());
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
         Assert.Contains("budget exhausted", failed.Detail);
     }
 

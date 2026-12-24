@@ -390,7 +390,7 @@ public class JobBaseSyncerTests : IAsyncLifetime
             new EventScope(jobId, null));
 
         var initializer = new CapatazInitializer(
-            _dbFactory, _store, new TaskQueue(), _worktrees, _paths, NullLogger<CapatazInitializer>.Instance);
+            _dbFactory, _store, new TaskQueue(), _worktrees, _paths, TimeProvider.System, NullLogger<CapatazInitializer>.Instance);
         await initializer.InitializeAsync();
 
         Assert.Contains(jobId, initializer.InterruptedJobIds);

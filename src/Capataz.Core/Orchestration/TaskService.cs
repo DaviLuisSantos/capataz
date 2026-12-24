@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -167,9 +168,13 @@ public sealed class CapatazInitializer(
     TaskQueue queue,
     WorktreeManager worktrees,
     DataPaths paths,
+    TimeProvider time,
     ILogger<CapatazInitializer> logger)
 {
     public const string InterruptedReason = "interrupted";
+
+    /// <summary>How far back a clean shutdown is looked for when nothing tells when the server started before.</summary>
+    private static readonly TimeSpan UnknownStartWindow = TimeSpan.FromHours(24);
 
     private readonly List<string> _interruptedJobIds = [];
 
@@ -181,10 +186,29 @@ public sealed class CapatazInitializer(
     /// <summary>Deferrable jobs found still waiting during <see cref="InitializeAsync"/>; they are not failed.</summary>
     public IReadOnlyList<string> DeferredJobIds => _deferredJobIds;
 
+    private readonly List<string> _waitingJobIds = [];
+
+    /// <summary>
+    /// Jobs that waited for quota when the server stopped, by a crash or by a clean shutdown: they are failed as interrupted,
+    /// and run again whatever <see cref="CapatazOptions.AutoResumeInterrupted"/> says.
+    /// </summary>
+    public IReadOnlyList<string> WaitingJobIds => _waitingJobIds;
+
+    private readonly List<string> _stoppedJobIds = [];
+
+    /// <summary>
+    /// Jobs the clean shutdown of the previous run ended, running or still being prepared. Those of earlier runs are left out:
+    /// they were not resumed at the start that followed them.
+    /// </summary>
+    public IReadOnlyList<string> StoppedJobIds => _stoppedJobIds;
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         _interruptedJobIds.Clear();
         _deferredJobIds.Clear();
+        _waitingJobIds.Clear();
+        _stoppedJobIds.Clear();
+        var startedAt = time.GetUtcNow();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
             await DatabaseBackup.BackupIfPendingAsync(db, paths.DatabasePath, paths.Root, DatabaseBackup.CurrentVersion(), ct).ConfigureAwait(false);
@@ -226,6 +250,10 @@ public sealed class CapatazInitializer(
             logger.LogInformation("Task {TaskId} was in progress at startup and is now failed (interrupted)", taskId);
         }
 
+        _waitingJobIds.AddRange(await StoppedWaitingAsync(ct).ConfigureAwait(false));
+        _stoppedJobIds.AddRange(await StoppedSinceAsync(
+            await PreviousStartAsync(ct).ConfigureAwait(false) ?? startedAt - UnknownStartWindow, ct).ConfigureAwait(false));
+
         // Jobs last: their subtasks' tasks were just closed above.
         foreach (var jobId in await store.ListUnfinishedJobIdsAsync(ct).ConfigureAwait(false))
         {
@@ -242,6 +270,8 @@ public sealed class CapatazInitializer(
             await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed, null, null, FailureCategoryClassifier.Classify(InterruptedReason)),
                 new EventScope(jobId, null), ct).ConfigureAwait(false);
             _interruptedJobIds.Add(jobId);
+            if (JobProjection.WaitsForQuota(job))
+                _waitingJobIds.Add(jobId);
             logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);
         }
 
@@ -258,5 +288,66 @@ public sealed class CapatazInitializer(
                 logger.LogWarning(ex, "Could not remove stale worktree locks in {Repo}", repo);
             }
         }
+
+        try
+        {
+            await File.WriteAllTextAsync(paths.LastStartFile, startedAt.ToString("O", CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not record the start of the server in {File}", paths.LastStartFile);
+        }
+    }
+
+    /// <summary>When the server started before this time; null when that was not recorded or does not read.</summary>
+    private async Task<DateTimeOffset?> PreviousStartAsync(CancellationToken ct)
+    {
+        try
+        {
+            return DateTimeOffset.TryParse(await File.ReadAllTextAsync(paths.LastStartFile, ct).ConfigureAwait(false),
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The jobs a clean shutdown ended since <paramref name="since"/>.</summary>
+    private async Task<List<string>> StoppedSinceAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        var ended = new List<string>();
+        foreach (var reason in new[] { JobRunner.ShutdownReason, JobService.PreparingInterruptedReason })
+            ended.AddRange((await store.FindByPayloadAsync(JobEventTypes.JobFailed, reason, since, int.MaxValue, ct).ConfigureAwait(false))
+                .Select(e => e.TaskId));
+
+        var found = new List<string>();
+        foreach (var jobId in ended.Distinct())
+        {
+            if (JobProjection.StoppedByShutdown(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false)))
+                found.Add(jobId);
+        }
+        return found;
+    }
+
+    /// <summary>The jobs a clean shutdown ended while they waited for quota. Only the streams of jobs that ever waited are read.</summary>
+    private async Task<List<string>> StoppedWaitingAsync(CancellationToken ct)
+    {
+        var stopped = await store.FindByPayloadAsync(
+            JobEventTypes.JobFailed, JobRunner.ShutdownReason, DateTimeOffset.MinValue, int.MaxValue, ct).ConfigureAwait(false);
+        if (stopped.Count == 0)
+            return [];
+
+        var waited = (await store.ReadByTypesAsync(
+                [JobEventTypes.PlanWaiting, JobEventTypes.SubtaskWaiting], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false))
+            .Select(e => e.TaskId)
+            .ToHashSet();
+        var found = new List<string>();
+        foreach (var jobId in stopped.Select(e => e.TaskId).Distinct().Where(waited.Contains))
+        {
+            if (JobProjection.StoppedWaiting(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow))
+                found.Add(jobId);
+        }
+        return found;
     }
 }

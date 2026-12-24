@@ -316,7 +316,7 @@ public sealed class JobRunner
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
-                await memoryTask.ConfigureAwait(false), StartedEarly()).ConfigureAwait(false);
+                await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);

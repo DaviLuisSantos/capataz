@@ -385,15 +385,46 @@ public class ModelPolicyTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task First_repair_attempt_keeps_the_worker_without_a_cross_family_candidate()
+    public async Task First_repair_attempt_takes_another_worker_of_the_same_family_and_keeps_the_worker_without_any()
     {
         AddSameFamilyAsDsh();
+        var request = Repair(1, "dsh") with { Kind = RepairKind.SubtaskNoChanges, AllowedWorkers = ["dsh", "twin"] };
 
-        var choice = await CatalogPolicy("dsh", "twin").ChooseAsync(
-            Repair(1, "dsh") with { Kind = RepairKind.SubtaskNoChanges, AllowedWorkers = ["dsh", "twin"] }, CancellationToken.None);
+        var other = await CatalogPolicy("dsh", "twin").ChooseAsync(request, CancellationToken.None);
+        var alone = await CatalogPolicy("dsh").ChooseAsync(request, CancellationToken.None);
+
+        Assert.True(other.Proceed);
+        Assert.Equal(("twin", RouteReasons.CrossModelRepair), (other.Route.Worker, other.Route.Reason));
+        Assert.True(alone.Proceed);
+        Assert.Equal(("dsh", RouteReasons.Repair), (alone.Route.Worker, alone.Route.Reason));
+    }
+
+    [Theory]
+    [InlineData(RepairKind.SubtaskNoChanges, true, true)]
+    [InlineData(RepairKind.SubtaskMaxSteps, true, true)]
+    [InlineData(RepairKind.SubtaskBuild, true, false)]
+    [InlineData(RepairKind.SubtaskNoChanges, false, false)]
+    public async Task First_repair_attempt_after_claude_goes_to_a_cheap_worker_for_some_kinds(
+        RepairKind kind, bool crossModel, bool proceeds)
+    {
+        _options.Repair.CrossModelRung1 = crossModel;
+
+        var choice = await CatalogPolicy(All).ChooseAsync(Repair(1, "claude") with { Kind = kind }, CancellationToken.None);
+
+        Assert.Equal(proceeds, choice.Proceed);
+        if (proceeds)
+            Assert.Equal(("dsh", RouteReasons.CrossModelRepair), (choice.Route.Worker, choice.Route.Reason));
+    }
+
+    [Fact]
+    public async Task First_repair_attempt_leaves_the_worker_whose_model_is_of_another_family_than_its_own()
+    {
+        var choice = await CatalogPolicy("dsh", "codex").ChooseAsync(
+            Repair(1, "dsh") with { Kind = RepairKind.SubtaskMaxSteps, PlannedModel = "qwen-coder", AllowedWorkers = ["dsh", "codex"] },
+            CancellationToken.None);
 
         Assert.True(choice.Proceed);
-        Assert.Equal(("dsh", RouteReasons.Repair), (choice.Route.Worker, choice.Route.Reason));
+        Assert.Equal(("codex", RouteReasons.CrossModelRepair), (choice.Route.Worker, choice.Route.Reason));
     }
 
     [Theory]

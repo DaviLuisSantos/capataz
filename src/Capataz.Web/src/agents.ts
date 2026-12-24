@@ -56,6 +56,9 @@ export const STATE_LABEL: Record<AgentState, string> = {
   swapped: t('shell.agentMap.state.swapped'),
 };
 
+/** The subtask id and route target of a direct answer. */
+const ANSWER = 'answer';
+
 const SWAP_REASONS = new Set([
   'quota', 'quota_swap', 'budget_swap', 'worker_fallback', 'lead_fallback', 'escalation_model', 'cross_model_repair',
 ]);
@@ -183,7 +186,10 @@ function workerRow(
   item: TeamItem, dependsOn: string[], job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number,
 ): AgentRow {
   const target = `subtask:${item.id}`;
-  const routes = (job.routes ?? []).filter((r) => r.target === target || r.target === `repair:${target}`).map((r) => r.route);
+  // A direct answer records its route without the `subtask:` prefix.
+  const routes = (job.routes ?? [])
+    .filter((r) => r.target === target || r.target === `repair:${target}` || (item.id === ANSWER && r.target === ANSWER))
+    .map((r) => r.route);
   const starts = events.filter((e) => e.type === 'worker.started' && e.subtaskId === item.id);
   const last = starts[starts.length - 1];
   const route = routes[routes.length - 1] ?? null;
@@ -280,8 +286,27 @@ function criticRow(job: JobState, events: JobEvent[], now: number, dependsOn: st
   };
 }
 
+/** The one author of a question or a chat: a direct answer, or the subtask it was handed to. None once it has ended. */
+function authorRows(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow[] {
+  if (job.isTerminal) return [];
+  const items = teamItems(job);
+  const item: TeamItem = items.find((i) => i.status === 'running' || i.status === 'verifying') ?? items[items.length - 1] ?? {
+    id: ANSWER, title: '', worker: '', dependsOn: [],
+    status: job.routes?.some((r) => r.target === ANSWER) ? 'running' : 'pending',
+  };
+  const row = workerRow(item, [], job, events, calls, now);
+  const started = lastEvent(events, 'worker.started', item.id)?.payload;
+  return [{
+    ...row,
+    title: t('shell.agentMap.title.answer'),
+    // A route without a model leaves it to the worker, which says it when it starts.
+    model: row.model ?? (modelEffortLabel(started?.model, started?.effort) || null),
+  }];
+}
+
 /** `calls` are the actions by subtask id (`lead` and `job` included), as the store keeps them. */
 export function agentRows(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow[] {
+  if (job.question || job.chat) return authorRows(job, events, calls, now);
   const lead = leadRow(job, events, calls, now);
   const items = teamItems(job);
   const known = new Set(items.map((i) => i.id));
@@ -344,7 +369,7 @@ export function agentName(r: AgentRow): string {
     case 'lead': return t('shell.agentMap.name.lead');
     case 'tests': return t('shell.agentMap.name.tests');
     case 'critic': return t('shell.agentMap.name.critic');
-    default: return r.id;
+    default: return r.id === ANSWER ? t('shell.agentMap.name.answer') : r.id;
   }
 }
 

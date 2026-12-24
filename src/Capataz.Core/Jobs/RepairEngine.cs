@@ -90,6 +90,18 @@ public sealed class RepairEngine(
         }
     }
 
+    /// <summary>
+    /// What the run of the subtask failed with, from the job's log: a loop and the step limit are the same kind of repair, but
+    /// only the second leaves its work on the branch. Null for the other kinds or when the log does not say.
+    /// </summary>
+    private async Task<string?> FailureReasonAsync(RepairRequest request, CancellationToken ct)
+    {
+        if (request is not { Kind: RepairKind.SubtaskMaxSteps, SubtaskId: { } subtask })
+            return null;
+        var events = await store.ReadJobAsync(request.JobId, 0, ct).ConfigureAwait(false);
+        return events.LastOrDefault(e => e.Type == EventTypes.TaskFailed && e.SubtaskId == subtask)?.GetPayload<TaskFailed>().Reason;
+    }
+
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
         var o = options.Value;
@@ -143,9 +155,16 @@ public sealed class RepairEngine(
             var excluded = attempt > o.Repair.Rung1Attempts ? attemptedRung1 : deniedRung1;
             // The model and effort belong to the worker that was repaired: another worker plans without them.
             var repaired = string.Equals(rung1Name, request.RepairedWorkerName, StringComparison.OrdinalIgnoreCase);
-            var choice = await ChooseAsync(
+            Task<PolicyChoice> ChooseRung1Async(IReadOnlyList<string> without) => ChooseAsync(
                 1, attempt, rung1Name, repaired ? request.Model : null, repaired ? request.Effort : null,
-                excluded.Count > 0 ? excluded : null).ConfigureAwait(false);
+                without.Count > 0 ? without : null);
+
+            // The repair left the worker that failed for another one: it only comes back when there is no other.
+            var leftOriginal = attempt > 1 && o.Repair.CrossModelRung1 && ModelPolicy.NeedsAnotherWorker(request.Kind)
+                && !attemptedRung1.Contains(request.RepairedWorkerName, StringComparer.OrdinalIgnoreCase);
+            var choice = await ChooseRung1Async(leftOriginal ? [.. excluded, request.RepairedWorkerName] : excluded).ConfigureAwait(false);
+            if (leftOriginal && choice is { Proceed: false, StopReason: null })
+                choice = await ChooseRung1Async(excluded).ConfigureAwait(false);
             if (!choice.Proceed)
             {
                 skippedBy = choice.Value is { SkipRung1: true } ? choice.Value : null;
@@ -649,7 +668,8 @@ public sealed class RepairEngine(
                 conflicts = await worktrees.StartMergeAsync(worktree, request.MergeBranch, ct).ConfigureAwait(false);
 
             var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput,
-                await SimilarJobAsync(request, run, ct).ConfigureAwait(false));
+                await SimilarJobAsync(request, run, ct).ConfigureAwait(false),
+                await FailureReasonAsync(request, ct).ConfigureAwait(false));
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             var (job, subtasks, leftUndone) = await JobAsync(request.JobId, ct).ConfigureAwait(false);

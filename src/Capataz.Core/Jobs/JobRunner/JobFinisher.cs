@@ -75,5 +75,5 @@ internal sealed class JobFinisher(
     /// <summary>The terminal event of a job whose stages did not accept the commit.</summary>
     private Task EndAsync(JobDelivery delivery, CheckStepResult step, CancellationToken shutdown) => step.Cancelled
         ? ender.AppendCancelledAsync(delivery.JobId, delivery.Job.RepoPath, delivery.Completed, shutdown)
-        : ender.FailNeedsHumanAsync(delivery.JobId, delivery.Job, delivery.Completed, step.FailureDetail!, step.LastOutput, step.Cause);
+        : ender.FailNeedsHumanAsync(delivery.JobId, delivery.Job, delivery.Completed, step.FailureDetail!, step.LastOutput, step.Cause, step.RepairReason);
 }

@@ -69,6 +69,27 @@ public class JobStateWaitingTests
     }
 
     [Fact]
+    public void A_resumed_job_forgets_the_wait_and_the_worker_a_subtask_continued()
+    {
+        var dispatched = Event(2, JobEventTypes.PlanEarlyDispatched,
+            new EarlySubtaskDispatched(1, new Subtask("a", "A", "do a", [], [], "done", "codex"), 0));
+        var scheduled = Event(3, JobEventTypes.SubtaskScheduled,
+            new SubtaskScheduled("a", "task", "claude", "branch", [], ContinuesFrom: "codex"));
+        var waiting = Event(4, JobEventTypes.SubtaskWaiting,
+            new SubtaskWaiting("a", "claude", "usage limit reached", Start.AddHours(2)));
+        var stopped = Event(5, JobEventTypes.JobFailed, new JobFailed(JobRunner.ShutdownReason, []));
+        var resumed = Event(6, JobEventTypes.JobResumed, new JobResumed([]));
+
+        var before = JobProjection.Fold([Created(), dispatched, scheduled, waiting, stopped], Start).Subtasks.Single();
+        var after = JobProjection.Fold([Created(), dispatched, scheduled, waiting, stopped, resumed], Start).Subtasks.Single();
+
+        Assert.NotNull(before.Waiting);
+        Assert.Equal("codex", before.ContinuesFrom);
+        Assert.Null(after.Waiting);
+        Assert.Null(after.ContinuesFrom);
+    }
+
+    [Fact]
     public void The_detail_of_a_failure_is_kept()
     {
         var state = JobProjection.Fold(

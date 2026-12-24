@@ -237,12 +237,17 @@ internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUs
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>
+/// Puts back to run the jobs the last shutdown left, and ends the running ones when the server stops. They end before any other
+/// service stops: the web server, the first to, waits for its open connections, and one that follows a job stays open until the
+/// job ends. Meanwhile the port would be free for the next server, with the jobs of this one still running.
+/// </summary>
 internal sealed class JobRunnerHostedService(
     JobRunnerHost host,
     CapatazInitializer initializer,
     JobService jobService,
     IOptions<CapatazOptions> options,
-    ILogger<JobRunnerHostedService> logger) : IHostedService
+    ILogger<JobRunnerHostedService> logger) : IHostedLifecycleService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -259,10 +264,11 @@ internal sealed class JobRunnerHostedService(
             }
         }
 
-        if (!options.Value.AutoResumeInterrupted || initializer.InterruptedJobIds.Count == 0)
-            return;
-
-        foreach (var jobId in initializer.InterruptedJobIds)
+        // A job that only waited for quota goes back to the wait, whatever the option says.
+        var resumable = options.Value.AutoResumeInterrupted
+            ? initializer.WaitingJobIds.Union(initializer.InterruptedJobIds).Union(initializer.StoppedJobIds)
+            : initializer.WaitingJobIds;
+        foreach (var jobId in resumable)
         {
             try
             {
@@ -276,10 +282,31 @@ internal sealed class JobRunnerHostedService(
         }
     }
 
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
+
+    /// <summary>A request the web server was still answering may have started another job, already cancelled.</summary>
     public Task StopAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-internal sealed class TaskRunnerHostedService(TaskRunner runner) : BackgroundService
+internal sealed class TaskRunnerHostedService(TaskRunner runner) : BackgroundService, IHostedLifecycleService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => runner.RunAsync(stoppingToken);
+
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// The tasks stop before the web server does: it waits for its open connections, and a task still running then would run
+    /// in this server and again in the next one, which puts it back in the queue.
+    /// </summary>
+    public Task StoppingAsync(CancellationToken cancellationToken) => StopAsync(cancellationToken);
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

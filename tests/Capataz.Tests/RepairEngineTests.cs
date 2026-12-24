@@ -416,6 +416,45 @@ public class RepairEngineTests : IAsyncLifetime
         await AssertNoWorktreesLeftAsync();
     }
 
+    [Theory]
+    [InlineData(true, "twin")]
+    [InlineData(false, "dsh")] // without a third worker, the original one as before
+    public async Task The_second_attempt_after_no_changes_only_goes_back_to_the_original_worker_without_another(bool withTwin, string second)
+    {
+        var capataz = new CapatazOptions();
+        capataz.Repair.Rung2Attempts = 0;
+        // Dearer than dsh, so only the exclusion of the original worker makes it the choice.
+        capataz.Workers["twin"] = new WorkerEntryOptions { ModelFamily = "deepseek", CostRank = 15, CheapRepair = true };
+        var options = Options.Create(capataz);
+        string[] names = withTwin ? ["dsh", "codex", "twin"] : ["dsh", "codex"];
+        var registry = new WorkerRegistry(names.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n, MakeChanges = false })));
+        var catalog = Build.WorkerCatalog(registry, options);
+        var engine = Build.RepairEngine(
+            registry, new FakeWorker(Bad("claude")), _worktrees, new Verifier(_worktrees), _store, _paths, options,
+            policy: Build.ModelPolicy(_store, options, catalog: catalog), catalog: catalog);
+
+        await engine.RepairAsync(
+            Request("job1", "dsh") with { Kind = RepairKind.SubtaskNoChanges, FailureOutputTail = [] }, null, CancellationToken.None);
+
+        var started = (await _store.ReadJobAsync("job1")).Where(e => e.Type == JobEventTypes.RepairStarted).Select(e => e.GetPayload<RepairStarted>().Worker);
+        Assert.Equal(["codex", second], started);
+    }
+
+    [Fact]
+    public async Task A_repair_after_a_loop_is_told_that_nothing_of_it_was_kept()
+    {
+        await _store.AppendAsync("task1", EventTypes.TaskFailed, new TaskFailed($"{WorkerFailures.Stuck}: repeated read"), new EventScope("job1", "s1"));
+        string? prompt = null;
+        var worker = new StubWorker("fixer", (_, _) =>
+            Task.FromResult(new WorkerResult(0, null, null, false, false, TimeSpan.Zero)), p => prompt = p);
+
+        await Engine(worker, new FakeWorker(Bad("claude")), o => o.Rung2Attempts = 0).RepairAsync(
+            Request("job1", "fixer") with { Kind = RepairKind.SubtaskMaxSteps, FailureOutputTail = [] }, null, CancellationToken.None);
+
+        Assert.Contains("kept repeating the same actions", prompt);
+        Assert.DoesNotContain("partial changes", prompt);
+    }
+
     [Fact]
     public async Task Cancelled_attempt_records_repair_finished_and_rethrows()
     {

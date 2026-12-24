@@ -219,4 +219,25 @@ public sealed class JobAcceptTests : IAsyncLifetime
         // A job that never got created has nothing to resume.
         Assert.Equal(JobResumeStatus.NotResumable, (await service.ResumeAsync(accepted.Id)).Status);
     }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_job_the_server_interrupted_while_preparing_is_prepared_again()
+    {
+        var service = Start();
+        var store = _host!.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobAccepted, new JobAccepted(Request()), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(JobService.PreparingInterruptedReason, []), scope);
+
+        Assert.Equal(JobResumeStatus.Resumed, (await service.ResumeAsync(jobId)).Status);
+
+        await _router.Called.WaitAsync(TestTimeouts.Flow);
+        Assert.Equal(JobStatus.Preparing, (await service.GetAsync(jobId))!.Status);
+        _router.Release();
+        await WaitTerminalAsync(service, jobId);
+        Assert.Equal([JobEventTypes.JobAccepted, JobEventTypes.JobFailed, JobEventTypes.JobResumed, JobEventTypes.JobCreated],
+            (await TypesAsync(jobId)).Where(t => t.StartsWith("job.", StringComparison.Ordinal)).Take(4));
+    }
 }

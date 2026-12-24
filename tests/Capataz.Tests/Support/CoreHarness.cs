@@ -85,7 +85,7 @@ public sealed class CoreHarness : IAsyncDisposable
         Scheduler = Build.JobScheduler(new QueuedSubtaskRunner(Store, Queue, Tasks, Hub), Store, Repair, Guard, Policy, catalog,
             worktrees: Worktrees, options: Microsoft.Extensions.Options.Options.Create(Options), paths: Paths);
         Initializer = new CapatazInitializer(
-            _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, NullLogger<CapatazInitializer>.Instance);
+            _services.GetRequiredService<IDbContextFactory<CapatazDbContext>>(), Store, Queue, Worktrees, Paths, time, NullLogger<CapatazInitializer>.Instance);
     }
 
     public DataPaths Paths { get; }
@@ -107,7 +107,7 @@ public sealed class CoreHarness : IAsyncDisposable
     public JobScheduler Scheduler { get; }
     /// <summary>The scheduler's repair engine; fails with needs_human unless <see cref="FakeRepairEngine.Handler"/> is set.</summary>
     public FakeRepairEngine Repair { get; }
-    private CapatazInitializer Initializer { get; }
+    public CapatazInitializer Initializer { get; }
 
     /// <summary>Workers available by default: fake, fake-noop, fake-slow (never finishes on its own).</summary>
     public static IEnumerable<FakeWorkerOptions> DefaultWorkers() =>

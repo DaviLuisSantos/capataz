@@ -291,6 +291,7 @@ project; until then the releases are not signed and Windows SmartScreen may warn
   symbolic links are resolved the same way. On Linux paths are only made absolute.
 - The queue is in memory. `queued` tasks created through `/tasks` survive a restart (they are enqueued again from
   the event log), but a task that was running still becomes `task.failed` (`interrupted`). An interrupted job,
-  including its queued subtasks, is not restarted automatically: resume it with `POST /jobs/{id}/resume`.
+  including its queued subtasks, is not restarted automatically: resume it with `POST /jobs/{id}/resume`. The
+  exception is a job that was waiting for a quota to come back: it is resumed when the server starts.
 - "The worker only edits" is enforced by the prompt and by Capataz running the tests itself; Codex's
   `workspace-write` sandbox (used for changes) can still run commands.

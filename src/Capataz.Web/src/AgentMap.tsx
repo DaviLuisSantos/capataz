@@ -54,6 +54,7 @@ export function AgentMap({ job, onSelect }: { job: JobState; onSelect?: (id: str
   const data = jobData.value[job.id];
   const rows = agentRows(job, data?.events ?? [], data?.calls ?? {}, Date.now());
   if (rows.length === 0) return null;
+  if (job.question || job.chat) return <Author row={rows[0]} onSelect={onSelect} />;
 
   return (
     <section class="plan-bar agents" aria-label={t('shell.agentMap.label')}>
@@ -79,6 +80,27 @@ export function AgentMap({ job, onSelect }: { job: JobState; onSelect?: (id: str
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+/** A question or a chat: no thread and no map, only who is answering and what it is doing. */
+function Author({ row, onSelect }: { row: AgentRow; onSelect?: (id: string) => void }) {
+  const text = describe(row);
+  return (
+    <section class="plan-bar agents" aria-label={t('shell.agentMap.label')}>
+      <div class="agents-head">
+        <ol class="agents-line" style={{ '--marks': '34', '--acting': '1' }}>
+          <li class="agents-stage">
+            <button type="button" class="agent" title={text.join('\n')} aria-label={text.join(', ')} onClick={() => onSelect?.(row.id)}>
+              <AgentMark row={row} />
+              <span class="agent-name">{agentWho(row) || agentName(row)} · {STATE_LABEL[row.state]}</span>
+              {row.action && <span class={`agent-action mono${row.active && !row.needsYou ? '' : ' is-idle'}`}>{row.action}</span>}
+              {row.active && row.startedAt && <span class="agent-time mono"><Elapsed since={row.startedAt} /></span>}
+            </button>
+          </li>
+        </ol>
+      </div>
     </section>
   );
 }

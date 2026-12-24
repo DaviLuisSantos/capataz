@@ -294,6 +294,7 @@ um editor desconhecido. Veja a [política de assinatura de código](docs/code-si
   jeito. No Linux os caminhos apenas viram absolutos.
 - A fila fica em memória. Tarefas `queued` criadas por `/tasks` sobrevivem a um reinício (são enfileiradas de novo a partir
   do log de eventos), mas uma tarefa que estava rodando ainda vira `task.failed` (`interrupted`). Um job interrompido,
-  incluindo as subtarefas na fila, não reinicia sozinho: retome com `POST /jobs/{id}/resume`.
+  incluindo as subtarefas na fila, não reinicia sozinho: retome com `POST /jobs/{id}/resume`. A exceção é o job que
+  esperava a cota voltar: ele é retomado quando o servidor sobe.
 - "O executor só edita" é garantido pelo prompt e pelo fato de o Capataz rodar os testes ele mesmo; o sandbox
   `workspace-write` do Codex (usado em alterações) ainda pode executar comandos.

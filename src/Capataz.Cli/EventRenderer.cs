@@ -43,7 +43,8 @@ public sealed class EventRenderer(TextWriter output)
         var prefix = root.TryGetProperty("subtaskId", out var sid) && sid.ValueKind == JsonValueKind.String
             ? $"[{sid.GetString()}] " : "";
         var line = Describe(frame.Event, p);
-        if (line is null) return;
+        // An empty line is an event with nothing to add to the ones around it.
+        if (string.IsNullOrEmpty(line)) return;
         foreach (var l in line.Split('\n'))
             output.WriteLine($"{prefix}{l}");
     }
@@ -110,7 +111,9 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.PlanReplan:
                 return Event("planReplan", ("attempt", Int(p, "attempt")));
             case JobEventTypes.SubtaskScheduled:
-                return Event("scheduled", ("worker", Str(p, "worker")));
+                return Str(p, "continuesFrom") is { Length: > 0 } scheduledAfter
+                    ? Event("scheduledContinues", ("worker", Str(p, "worker")), ("previous", scheduledAfter))
+                    : Event("scheduled", ("worker", Str(p, "worker")));
             case JobEventTypes.SubtaskSkipped:
                 return Event("skipped", ("reason", Str(p, "reason")));
             case JobEventTypes.SubtaskWaiting:
@@ -270,11 +273,14 @@ public sealed class EventRenderer(TextWriter output)
                     _ => "",
                 }) + (Str(p, "text") is { Length: > 0 } steerText ? $": {Clip(steerText.ReplaceLineEndings(" "))}" : "");
             case JobEventTypes.SubtaskClaimed:
-                return Event("subtaskClaimed", ("worker", Str(p, "worker")));
+                return Str(p, "workerName") is { Length: > 0 } claimedBy ? Event("subtaskClaimed", ("worker", claimedBy)) : "";
+            // Without a note or a report these two only repeat the lines of the task itself: an empty line, which is not printed.
             case JobEventTypes.SubtaskProgress:
-                return Event("subtaskProgress", ("message", Str(p, "message")));
+                return Str(p, "note") is { Length: > 0 } progressNote
+                    ? Event("subtaskProgress", ("message", Clip(progressNote.ReplaceLineEndings(" ")))) : "";
             case JobEventTypes.SubtaskCompleted:
-                return Event("subtaskCompleted", ("summary", Str(p, "summary")));
+                return Str(p, "report") is { Length: > 0 } doneReport
+                    ? Event("subtaskCompleted", ("summary", Clip(doneReport.ReplaceLineEndings(" ")))) : "";
             case JobEventTypes.SubtaskFailed:
                 return Event("subtaskFailed", ("reason", Str(p, "reason")));
             case JobEventTypes.MemoryInjected:

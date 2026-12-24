@@ -11,8 +11,10 @@ public static class RepairPrompt
     /// <param name="conflictFiles">Files currently in conflict in the worktree (empty when there is no merge conflict to resolve).</param>
     /// <param name="failureOutput">Tail of the build/test output that failed (empty when none).</param>
     /// <param name="similarJob">What fixed and what failed in a past job like this one (see <c>MemoryRecall.ForRepairAsync</c>); null when none.</param>
+    /// <param name="failureReason">What the repaired run failed with; it tells a loop from the step limit. Null when unknown.</param>
     public static string Build(
-        RepairRequest request, IReadOnlyList<string> conflictFiles, IReadOnlyList<string> failureOutput, string? similarJob = null)
+        RepairRequest request, IReadOnlyList<string> conflictFiles, IReadOnlyList<string> failureOutput, string? similarJob = null,
+        string? failureReason = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are repairing work that did not pass verification. Fix it with the smallest possible change.");
@@ -55,6 +57,14 @@ public static class RepairPrompt
             foreach (var line in failureOutput.TakeLast(MaxOutputLines))
                 sb.AppendLine(line);
             sb.AppendLine("```");
+        }
+        else if (request.Kind == RepairKind.SubtaskMaxSteps
+            && failureReason?.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal) == true)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Problem");
+            sb.AppendLine("The original attempt was stopped because it kept repeating the same actions without making progress, and none of");
+            sb.AppendLine("its changes were kept. Take a different approach and make the edits the task requires.");
         }
         else if (request.Kind == RepairKind.SubtaskMaxSteps)
         {

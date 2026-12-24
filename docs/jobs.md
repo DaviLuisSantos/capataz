@@ -175,11 +175,23 @@ own tokens and cost. What is checked:
 A round that changes nothing, times out or fails leaves the earlier commit as the result. A round that skips a test or
 weakens one fails the subtask, with or without a verification command.
 
-**Resume.** A job that is running when the server stops is marked `failed` (`interrupted`). `POST /jobs/{id}/resume`
+**Resume.** A job that is running when the server stops is marked `failed`: by the server itself when it is stopped
+(`interrupted (server shutting down)`), or at the next start when it crashed (`interrupted`). `POST /jobs/{id}/resume`
 (`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
 reuses the saved plan (no new lead call) and keeps every subtask whose branch still points at its commit; the rest
 start over, after their leftover branches (and a half-built integration branch) are deleted. A job interrupted before
-its plan was ready is planned again. Only jobs interrupted by the server can be resumed (`409` otherwise).
+its plan was ready is planned again, and one interrupted while it was still being prepared (`interrupted: preparing`, no
+`job.created` yet) is prepared again from its request. A job that was cancelled or failed for another reason can be
+resumed too, except one cancelled or failed during its preparation, over its budget or escalated to another job (`409`).
+
+With `Capataz:AutoResumeInterrupted` on, the server does this by itself when it starts, for the jobs a crash or a clean stop
+interrupted. After a clean stop only the jobs of the run right before are resumed: `last-start.txt`, in the data directory,
+keeps when that run started. Without the file (the first start after an update), those of the last 24 hours are.
+
+A subtask that had partial work committed when the job stopped (a worker that ran out of quota or failed on its
+provider) keeps its branch, and the worker that takes it on resume carries on from it. A job that was waiting for a
+quota to come back (`plan.waiting` or `subtask.waiting`) when the server stopped is resumed by itself when the server
+starts, with or without `Capataz:AutoResumeInterrupted`.
 
 **Nothing is done twice.** The key of each step that changes git is written into git itself, so a crash between the step
 and its event does not repeat it:

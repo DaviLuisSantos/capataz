@@ -114,13 +114,18 @@ public sealed class ModelPolicy(
                 .Append(request.PlannedWorker).Append(legacy.Worker)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var follow = isRepair || request.Attempt > 1;
+        // The repair already left the worker that failed: the selector does not bring it back.
+        IReadOnlyList<string>? excluded = isRepair && Current.Repair.CrossModelRung1 && NeedsAnotherWorker(request.Kind)
+                       && !Is(legacy.Worker, request.PlannedWorker)
+            ? [.. request.ExcludedWorkers ?? [], request.PlannedWorker]
+            : request.ExcludedWorkers;
         var req = new RouteSelectionRequest(action, created?.RepoPath ?? "", candidates, request.ForceClaude, created?.PromptTokens,
             request.Attempt,
             follow ? request.PlannedWorker : null,
             follow ? request.PlannedModel : null,
             follow ? request.PlannedEffort : null,
             isRepair ? Family(Entry(request.PlannedWorker), request.PlannedModel) : null,
-            request.ExcludedWorkers, Complexity: request.Complexity ?? created?.Decision?.Complexity, Pin: pin);
+            excluded, Complexity: request.Complexity ?? created?.Decision?.Complexity, Pin: pin);
 
         if (!(Is(multi.Mode, RoutingModes.Active) && multi.IsActiveFor(action)))
         {
@@ -418,7 +423,8 @@ public sealed class ModelPolicy(
 
     /// <summary>
     /// Rung 1: the cheap worker (<c>Repair.Rung1Worker</c> or the worker that failed), plus optional cross-model fallback.
-    /// No changes, step limit and failing integration tests go to another model family from the first attempt.
+    /// From the first attempt, no changes and the step limit go to another worker (another model family first) and failing
+    /// integration tests to another model family.
     /// </summary>
     private async Task<PolicyChoice> CheapRepairAsync(PolicyRequest request, CancellationToken ct)
     {
@@ -452,17 +458,22 @@ public sealed class ModelPolicy(
             : request.PlannedWorker;
         var reason = request.PlannedReason;
 
-        // The same family tends to fail the same way here. A configured worker of another family is already enough.
-        // Not after Claude, which has no cheap rung: its failures keep going straight to the escalation.
-        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null
-            && (!Is(worker, ClaudeName) || Profiles.IsClaudeOnly(Current))
-            && request.Kind is RepairKind.SubtaskNoChanges or RepairKind.SubtaskMaxSteps or RepairKind.IntegrationTest
-            && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker), request.PlannedModel)))
+        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null)
         {
-            var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { request.PlannedWorker };
-            var alt = await PickCrossModelAsync(request, skip, ct, otherFamilyOnly: true).ConfigureAwait(false);
-            if (alt is not null)
-                return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
+            // The worker that failed would repeat itself: any other one takes the attempt, after Claude too.
+            var repeats = NeedsAnotherWorker(request.Kind) && Is(worker, request.PlannedWorker);
+            // The same family tends to fail the same way here. A configured worker of another family is already enough.
+            // Not after Claude, which has no cheap rung: its other failures keep going straight to the escalation.
+            var sameFamily = (NeedsAnotherWorker(request.Kind) || request.Kind == RepairKind.IntegrationTest)
+                && (!Is(worker, ClaudeName) || Profiles.IsClaudeOnly(Current))
+                && Is(Family(catalog.Get(worker)), Family(catalog.Get(request.PlannedWorker), request.PlannedModel));
+            if (repeats || sameFamily)
+            {
+                var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { request.PlannedWorker };
+                var alt = await PickCrossModelAsync(request, skip, ct, otherFamilyOnly: !repeats).ConfigureAwait(false);
+                if (alt is not null)
+                    return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
+            }
         }
 
         // The recent repairs say this worker does not fix this kind of failure: another one takes the attempt, and
@@ -576,12 +587,14 @@ public sealed class ModelPolicy(
         var trigger = TriggerOf(request.Kind);
         var repo = await RepoOfAsync(request.JobId).ConfigureAwait(false);
         var claudeOnly = Profiles.IsClaudeOnly(Current);
+        var plannedLast = Current.Repair.CrossModelRung1 && NeedsAnotherWorker(request.Kind);
         return eligible
             .Where(e => ContextFit.Fits(e, promptTokens, Current.ContextRouting))
             .Where(e => !e.Direct && (claudeOnly || !Is(e.Name, ClaudeName)) && (e.CheapRepair || claudeOnly && Is(e.Name, ClaudeName)) && !skip.Contains(e.Name))
             .Where(e => !otherFamilyOnly || !Is(Family(e), failed))
             .Where(e => NotWorth(history, e.Name, trigger, repo) is null)
-            .OrderBy(e => Is(Family(e), failed))
+            .OrderBy(e => plannedLast && Is(e.Name, request.PlannedWorker))
+            .ThenBy(e => Is(Family(e), failed))
             // With a history, the lowest expected cost per working repair; without one this is the rank's order.
             .ThenBy(e => history.Arms.Count > 0 ? history.CostPerSuccess(e.Name, trigger, NominalCost(e.Name)) : 0)
             .ThenBy(e => e.CostRank)
@@ -689,6 +702,12 @@ public sealed class ModelPolicy(
         (await CreatedAsync(jobId).ConfigureAwait(false))?.RepoPath;
 
     private WorkerEntry Entry(string name) => catalog?.Get(name) ?? WorkerDefaults.Resolve(name, Current);
+
+    /// <summary>
+    /// The subtask ended without changes, in a loop or at the step limit: its worker would likely do the same again, so the
+    /// repair goes to another one while there is one (with <c>Repair.CrossModelRung1</c>).
+    /// </summary>
+    public static bool NeedsAnotherWorker(RepairKind? kind) => kind is RepairKind.SubtaskNoChanges or RepairKind.SubtaskMaxSteps;
 
     /// <summary>The trigger a repair of this kind is recorded with (see <see cref="RepairEngine"/>).</summary>
     public static string TriggerOf(RepairKind? kind) => kind switch

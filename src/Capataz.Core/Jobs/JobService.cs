@@ -97,7 +97,7 @@ public sealed class JobService
         queries = new JobQueries(store, worktrees);
         validator = new JobRequestValidator(queries, worktrees, options, selection, workspaces, threads);
         preparer = new JobPreparer(store, worktrees, catalog, options, router, issueReader, projects, time, approvedJobs, selection);
-        resumer = new JobResumer(store, worktrees, host);
+        resumer = new JobResumer(store, worktrees, host, PrepareAgainAsync);
         planExecutor = new JobPlanExecutor(store, worktrees, catalog, host);
     }
 
@@ -250,6 +250,32 @@ public sealed class JobService
         }
     }
 
+    /// <summary>
+    /// Prepares from its request, in the same job, one the server interrupted before job.created. A deferred job that was not
+    /// admitted yet waits for idle quota first.
+    /// </summary>
+    private async Task<JobResumeResult> PrepareAgainAsync(string jobId, IReadOnlyList<TaskEvent> events, CancellationToken ct)
+    {
+        var request = events[0].GetPayload<JobAccepted>().Request;
+        ValidatedRequest validated;
+        try
+        {
+            validated = await validator.ValidateAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (JobValidationException ex)
+        {
+            return new JobResumeResult(JobResumeStatus.NotResumable, [], ReasonOf(ex));
+        }
+
+        await store.AppendAsync(jobId, JobEventTypes.JobResumed, new JobResumed([]), new EventScope(jobId, null), CancellationToken.None)
+            .ConfigureAwait(false);
+        if (request.Deferrable == true && events.All(e => e.Type != JobEventTypes.JobAdmitted))
+            StartDeferred(jobId, validated, events[0].OccurredAt, alreadyDeferred: false);
+        else
+            host.StartPreparing(jobId, (token, shutdown) => PrepareAcceptedAsync(jobId, validated, token, shutdown));
+        return new JobResumeResult(JobResumeStatus.Resumed, []);
+    }
+
     private static string ReasonOf(JobValidationException ex) =>
         string.Join("; ", ex.Errors.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}")));
 
@@ -384,7 +410,7 @@ public sealed class JobService
     /// <summary>
     /// Runs again, in the same job, a job that was cancelled or failed: the saved plan is reused (with the workers
     /// swapped when it was approved) and subtasks whose branch still holds their commit are kept. Anything else starts
-    /// over; its leftover branches are deleted first.
+    /// over; its leftover branches are deleted first. A job the server interrupted while preparing it is prepared again.
     /// </summary>
     public Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default) => resumer.ResumeAsync(jobId, ct);
 

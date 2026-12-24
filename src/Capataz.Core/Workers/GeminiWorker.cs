@@ -273,7 +273,9 @@ public sealed class GeminiWorker(
                     }
                     if (Rotates(status) && await TryNextModelAsync($"HTTP {status}").ConfigureAwait(false))
                         continue;
-                    var hint = status == 429 && !daily && !WorkerFailures.SaysShortLimit(body) ? " (per minute rate limit)" : "";
+                    var hint = status == 429 && !daily && !WorkerFailures.SaysShortLimit(body) && !SaysAccountMoney(body)
+                        ? " (per minute rate limit)"
+                        : "";
                     var err = $"Gemini API HTTP {status} ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err);
@@ -772,6 +774,16 @@ public sealed class GeminiWorker(
 
     private static WorkerResult Fail(string reason, TimeSpan duration, long input = 0, long output = 0) =>
         new(1, Tokens(input, output), null, false, false, duration, ErrorTail: reason, FailureReason: reason);
+
+    /// <summary>
+    /// Whether a 429 is about the account's credit or billing, which no minute clears; the same rule as
+    /// <see cref="GeminiClient"/>. The sentence every Gemini 429 carries says nothing about it.
+    /// </summary>
+    private static bool SaysAccountMoney(string body) => System.Text.RegularExpressions.Regex.IsMatch(
+        body.Replace("check your plan and billing details", "", StringComparison.OrdinalIgnoreCase),
+        @"\bcredits?\b|\bbalance\b|billing|prepay|\bsaldo\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
 
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "...";

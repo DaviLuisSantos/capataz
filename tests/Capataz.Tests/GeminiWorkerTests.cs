@@ -25,6 +25,31 @@ public sealed class GeminiWorkerTests
         }
     }
 
+    private sealed class TooManyRequests(string message) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent(
+                    """{"error":{"message":"MESSAGE"}}""".Replace("MESSAGE", message), Encoding.UTF8, "application/json"),
+            });
+    }
+
+    [Fact]
+    public async Task A_429_about_billing_is_not_called_a_per_minute_limit()
+    {
+        using var dir = new TempDir("capataz-gemini-billing");
+        var worker = new GeminiWorker(
+            Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
+            new HttpClient(new TooManyRequests("Your billing account has no credit left.")), environment: _ => "key");
+
+        var result = await worker.RunAsync(
+            dir.Path, "Fix the slug", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings());
+
+        Assert.Contains("429", result.FailureReason);
+        Assert.DoesNotContain("per minute rate limit", result.FailureReason);
+    }
+
     [Fact]
     public async Task The_second_round_continues_the_conversation_of_the_first()
     {

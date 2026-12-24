@@ -12,7 +12,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Repair.Rung1Attempts': { group: TRIES, label: 'Cheap repair attempts', description: 'How many times to try fixing a failure in the first stage, the cheapest one.' },
   'Repair.Rung2Attempts': { group: TRIES, label: 'Reinforced repair attempts', description: 'How many times to try in the second stage, with a stronger model, after the first one fails.' },
   'Repair.MaxClaudeCalls': { group: TRIES, label: 'Maximum Claude calls in repair', description: 'Limits how many times Claude can be called to repair a failure.' },
-  'Repair.CrossModelRung1': { group: TRIES, label: 'Repair with another model family', description: 'The first repair attempt goes to a worker from a different model family than the one that failed.' },
+  'Repair.CrossModelRung1': { group: TRIES, label: 'Repair with another model family', description: 'The first repair attempt goes to a worker from a different model family than the one that failed. After "no changes" or a loop, with no other family, it goes to another worker of the same one.' },
   'Repair.RaceAfterRung2': { group: TRIES, label: 'Race if the reinforced repair fails', description: 'If the attempts run out, two workers from different families try in parallel and the work that passes verification is kept.' },
 
   'Repair.Rung1Worker': { group: MODELS, label: 'Fixed worker for cheap repair', description: 'Pins which worker does the first repair stage.' },

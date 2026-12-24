@@ -518,10 +518,10 @@ public static class JobProjection
                 failureDetail = null;
                 integrationBranch = null;
                 integrationCommit = null;
-                status = plan is null ? JobStatus.Planning : JobStatus.Running;
+                status = createdEvent is null ? JobStatus.Preparing : plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null, Waiting = null, ContinuesFrom = null }).ToList();
                 continue;
             }
 
@@ -861,6 +861,31 @@ public static class JobProjection
                     is { Type: JobEventTypes.JobDeferred },
             WorkspaceId = created.WorkspaceId,
         };
+    }
+
+    /// <summary>The job, or one of its subtasks, waits for quota.</summary>
+    public static bool WaitsForQuota(JobState state) => state.Waiting is not null || state.Subtasks.Any(s => s.Waiting is not null);
+
+    /// <summary>
+    /// Whether the job was waiting for quota when the shutdown of the server ended it, and nobody resumed or discarded it since.
+    /// </summary>
+    public static bool StoppedWaiting(IReadOnlyList<TaskEvent> jobEvents, DateTimeOffset now) =>
+        // Its end clears the wait: what counts is the state right before.
+        ShutdownEnd(jobEvents) is { } end && WaitsForQuota(Fold(jobEvents.Take(end), now));
+
+    /// <summary>Whether a clean shutdown of the server ended the job, and nobody resumed or discarded it since.</summary>
+    public static bool StoppedByShutdown(IReadOnlyList<TaskEvent> jobEvents) => ShutdownEnd(jobEvents) is not null;
+
+    /// <summary>The position of the job.failed a clean shutdown wrote, when it is still how the job stands.</summary>
+    private static int? ShutdownEnd(IReadOnlyList<TaskEvent> jobEvents)
+    {
+        var end = jobEvents.Count - 1;
+        while (end > 0 && !JobEventTypes.IsTerminal(jobEvents[end].Type)
+            && jobEvents[end].Type is not (JobEventTypes.JobResumed or JobEventTypes.PlanApproved or JobEventTypes.JobDiscarded))
+            end--;
+        return end > 0 && jobEvents[end].Type == JobEventTypes.JobFailed
+            && jobEvents[end].GetPayload<JobFailed>().Reason is JobRunner.ShutdownReason or JobService.PreparingInterruptedReason
+            ? end : null;
     }
 
     private static void ApplyTaskEvent(TaskEvent e, string subtaskId, Action<string, Func<SubtaskState, SubtaskState>> update)
