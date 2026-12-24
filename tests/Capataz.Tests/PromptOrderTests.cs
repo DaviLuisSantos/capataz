@@ -40,6 +40,20 @@ public sealed class PromptOrderTests
         Assert.True(p.IndexOf("Answer only with the JSON", StringComparison.Ordinal) < map);
     }
 
+    [Fact]
+    public void A_lead_without_tools_is_never_told_to_look_into_the_repository()
+    {
+        var request = Lead("- codex: 79% used", "THE JOB");
+        var p = LeadPrompt.Build(request with { NoTools = true });
+
+        foreach (var order in new[] { "Inspect the repository", "search for", "search before", "search first", "open only files", "belongs to planning" })
+        {
+            Assert.DoesNotContain(order, p);
+            Assert.Contains(order, LeadPrompt.Build(request));
+        }
+        Assert.Contains("You have no tools", p);
+    }
+
     [Theory]
     [InlineData("dsh")]
     [InlineData("codex")]

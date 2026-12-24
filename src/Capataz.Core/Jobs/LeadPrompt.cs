@@ -28,9 +28,13 @@ public static class LeadPrompt
     public static string StablePrefix(LeadRequest request)
     {
         var sb = new StringBuilder();
+        // Told to search, a model without tools plans the search, or fills the format with nothing.
+        var tools = !request.NoTools;
 
         // 1. Fixed rules, the same for every job and every worker.
-        sb.AppendLine("You are the technical lead of a small team of coding agents. Inspect the repository in the current directory (read-only) and break the job below into subtasks. Do not edit anything.");
+        sb.AppendLine(tools
+            ? "You are the technical lead of a small team of coding agents. Inspect the repository in the current directory (read-only) and break the job below into subtasks. Do not edit anything."
+            : "You are the technical lead of a small team of coding agents. Break the job below into subtasks. You have no tools and this is your only answer: you cannot open, search or run anything, and all you will ever know about the repository is in this message.");
         sb.AppendLine();
         sb.AppendLine("Rules:");
         sb.AppendLine("- Coupled changes are ONE subtask. A rename, a moved or renamed type, a changed signature used across files, or anything where a part of the edits does not compile without the rest: set \"atomic\": true and return exactly ONE subtask whose \"files\" lists every file involved. Otherwise set \"atomic\": false.");
@@ -39,23 +43,25 @@ public static class LeadPrompt
         sb.AppendLine("- \"files\" must list every file the subtask creates or edits (paths relative to the repository root, using forward slashes).");
         sb.AppendLine("- Each subtask needs a short unique id, a title, a self-contained description (the worker sees only its own subtask, the job prompt and the earlier conversation, when there is one), and an acceptance criterion.");
         sb.AppendLine("- Keep each description short, under 900 characters: do not restate the job (the worker already has it), do not paste code beyond signatures, and point to an example file instead of describing what it shows.");
-        sb.AppendLine("- Explore only as far as needed to name files and signatures: search first, read the relevant part of a large file instead of all of it, ask for several reads in the same turn, and write no text between tool calls.");
+        sb.AppendLine(!tools
+            ? "- Plan with what this message gives you. When you cannot see a detail (a line, a signature, the exact file), choose the most likely path of the repository map or of the job, and tell the worker in the description what to look up before editing: the workers do have the repository."
+            : "- Explore only as far as needed to name files and signatures: search first, read the relevant part of a large file instead of all of it, ask for several reads in the same turn, and write no text between tool calls.");
         sb.AppendLine("- The job may be followed by the earlier conversation it continues. Use it to resolve what the job refers to, cover every item the job asks for, and name in each description the items that subtask handles.");
         // Each of these comes from a delivery that passed build and tests and still missed what was asked.
         sb.AppendLine("- Pass every requirement of the job, and of the GitHub issues behind it, to the workers with its exact conditions (order such as \"before X\", \"never\", limits). Do not weaken one; if part of it cannot be met, say so in the summary. When a subtask implements an issue, cite it as #N in its description: the issue text is then attached for the worker.");
         sb.AppendLine("- The acceptance criterion names each of those conditions and how each is verified. Tests by risk: bug fixes (with a reproduction test), domain logic, parsers, concurrency, security and contracts need 1 to 3 short, direct tests; UI/CSS, copy, config, simple wiring and pure refactors already covered by existing tests need no new tests, only validation by compilation and the existing tests they impact. A test of the failure path does not prove an order or limit on the success path.");
-        sb.AppendLine("- When a behaviour changes or gains an option, search for every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
-        sb.AppendLine("- When the job says \"every\", \"all\", \"everywhere\" or \"across the interface\", or replaces how something is shown or computed, first search for ALL the places it happens today (every page, component, query and message), and put the complete list in the files and the description. A place you leave out on purpose is named in the summary with the reason.");
+        sb.AppendLine("- When a behaviour changes or gains an option, " + (tools ? "search for" : "name") + " every public entry point that has it (overloads, single-item and batch variants, interfaces) and every document that describes it, and include them: each caller must be able to reach both the new and the previous behaviour.");
+        sb.AppendLine("- When the job says \"every\", \"all\", \"everywhere\" or \"across the interface\", or replaces how something is shown or computed, first " + (tools ? "search for" : "list") + " ALL the places it happens today (every page, component, query and message), and put the complete list in the files and the description. A place you leave out on purpose is named in the summary with the reason.");
         sb.AppendLine("- Check what is already done at the base commit before planning it, and plan only what is missing. When a sort, filter or calculation uses a field that can be null or empty, say in the description what happens with those rows.");
-        sb.AppendLine("- Every security or privacy requirement (masking, authorization, secrets, personal data) is an acceptance criterion of a subtask, with the real names and formats the data arrives in (read them in the code and the docs; an existing list of sensitive fields was made for another input and may not have them: name the ones to add) and a test that fails if it leaks. When several subtasks build one feature, the last of them has an acceptance criterion that exercises the whole path, not only its own part.");
+        sb.AppendLine("- Every security or privacy requirement (masking, authorization, secrets, personal data) is an acceptance criterion of a subtask, with the real names and formats the data arrives in (" + (tools ? "read them in the code and the docs" : "or have the worker read them in the code") + "; an existing list of sensitive fields was made for another input and may not have them: name the ones to add) and a test that fails if it leaks. When several subtasks build one feature, the last of them has an acceptance criterion that exercises the whole path, not only its own part.");
         sb.AppendLine("- When the job asks for tests, the description lists the behaviours to cover by file (normal case, errors, limits, empty input), most important first: pure rules (calculation, parsing, dates, validation, errors) before screens, then the components with the most states. The acceptance requires each one. A test that would still pass with that behaviour broken does not count. The limit of 1 to 3 tests above does not apply to such a job.");
         sb.AppendLine("- Code that calls user-supplied code (hook, observer, callback) while someone waits for an answer needs a stated time limit and what happens when it throws or exceeds it.");
         sb.AppendLine("- Fill \"decisions\" of each subtask with the design decisions already taken (names, signatures, approach, what to reuse), so the worker does not have to decide them; use an empty list when there are none.");
         sb.AppendLine($"- \"contextFiles\" of each subtask: up to {PlanSchema.MaxContextFiles} existing files the worker needs to READ and will not edit (the ones you read to decide). Never repeat a path of \"files\"; use an empty list when there are none.");
-        sb.AppendLine("- \"files\" is a closed list: the worker edits only those files and must stop and say so if it needs another one.");
+        sb.AppendLine("- \"files\" is a closed list: the worker edits only those files and must stop and say so if it needs another one. " + (tools ? "So search before closing it, and include" : "So include") + " the existing tests of the code that changes and the files that call, implement or construct what changes its signature.");
         sb.AppendLine("- Chained work (each step needs the result of the previous one) goes into ONE subtask. Parallelize only across disjoint sets of files.");
         sb.AppendLine("- Effort rules: a small request is 1 subtask; a medium one, 2 to 3; a large one, up to 6. Never split work only to parallelize what is sequential.");
-        sb.AppendLine("- Never create read-only exploration or \"read the plan\" subtasks. Every subtask must produce concrete file changes; exploration belongs to planning, not to a subtask.");
+        sb.AppendLine("- Never create read-only exploration or \"read the plan\" subtasks. Every subtask must produce concrete file changes; " + (tools ? "exploration belongs to planning, not to a subtask." : "the worker that makes a change looks up what it needs in the same subtask."));
         sb.AppendLine("- Workers only edit files. They do not run tests, builds or any command that compiles or executes the project; verification happens afterwards.");
 
         // 2. Format. The order lets a plan read while it is written (PlanStreamParser) start subtasks early.
@@ -66,7 +72,9 @@ public static class LeadPrompt
         // 3. Repository map (stable per repository and commit).
         if (!string.IsNullOrWhiteSpace(request.RepoMap))
         {
-            sb.AppendLine("Repository map (files at the base commit) — use it instead of exploring; open only files you need:");
+            sb.AppendLine(tools
+                ? "Repository map (files at the base commit) — use it instead of exploring; open only files you need:"
+                : "Repository map (files at the base commit):");
             sb.AppendLine(request.RepoMap);
             sb.AppendLine();
         }
@@ -98,6 +106,16 @@ public static class LeadPrompt
         sb.AppendLine(DynamicSectionHeader);
         if (request.ExecutesPlan)
             AppendPlanExecutionRules(sb);
+        if (request.CentralFiles is { } central)
+        {
+            if (!request.ExecutesPlan)
+            {
+                sb.AppendLine("- When the job does split into independent parts, subtasks without dependsOn between them run at the same time:");
+                AppendSharedFileRules(sb);
+            }
+            if (central.Count > 0)
+                sb.AppendLine($"- Central files of this repository, which changes all over it touch: {string.Join(", ", central)}. In a split plan, each one the job needs belongs to ONE subtask.");
+        }
         if (request.AllowedWorkers is [var only] && string.Equals(only, "dsh", StringComparison.OrdinalIgnoreCase))
         {
             // A cheap worker delivers small, precise steps; larger ones are where it fails.
@@ -174,6 +192,12 @@ public static class LeadPrompt
             sb.AppendLine(request.KindRules.TrimEnd());
         }
 
+        if (request.NoTools)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Write the complete plan now, with the real title, description, files and acceptance of every subtask: there is no later step in which to fill it in.");
+        }
+
         // 8. Error of the previous attempt, always last.
         if (!string.IsNullOrWhiteSpace(request.PreviousError))
         {
@@ -205,9 +229,15 @@ public static class LeadPrompt
         sb.AppendLine("  - Cover every step of that plan. Each description names the plan items it carries out; drop none, and say in the summary which one cannot be done and why.");
         sb.AppendLine("  - Subtasks without dependsOn between them run at the same time. Split by disjoint sets of files so that independent steps run together: aim for waves of up to 5 subtasks and a longest dependsOn chain of 3.");
         sb.AppendLine("  - A phase of the plan is not a subtask and not a barrier: split each phase by files, and make a later subtask depend only on the subtasks whose results it needs.");
-        sb.AppendLine("  - Wave 0: when several subtasks need the same new type, interface, DTO, schema or signature, ONE first subtask creates only those contracts; the others depend on it and list the names it creates in their decisions.");
-        sb.AppendLine("  - Registration files that several steps would edit (DI setup, routes, project files, DbContext, barrel/index files, lockfiles, migrations, a shared document) belong to ONE subtask, preferably a final integration subtask that depends on the ones it wires up.");
+        AppendSharedFileRules(sb);
         sb.AppendLine($"  - Size each subtask for one worker: one coherent change in about 1 to 6 files. Up to {PlanSchema.MaxSubtasks} subtasks.");
         sb.AppendLine("  - Pick each subtask's worker by its difficulty: boilerplate, DTOs and config go to the cheapest; concurrency, security and delicate integration to a stronger one.");
+    }
+
+    /// <summary>What parallel subtasks would write at the same time gets one owner.</summary>
+    private static void AppendSharedFileRules(StringBuilder sb)
+    {
+        sb.AppendLine("  - Wave 0: when several subtasks need the same new type, interface, DTO, schema or signature, ONE first subtask creates only those contracts; the others depend on it and list the names it creates in their decisions.");
+        sb.AppendLine("  - Registration files that several steps would edit (DI setup, routes, project files, DbContext, barrel/index files, lockfiles, migrations, a shared document) belong to ONE subtask, preferably a final integration subtask that depends on the ones it wires up.");
     }
 }

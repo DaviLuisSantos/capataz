@@ -3,6 +3,18 @@ namespace Capataz.Core;
 /// <summary>A job whose plan was split in several subtasks.</summary>
 public sealed class SwarmOptions
 {
+    /// <summary>
+    /// off: the plan runs as the lead wrote it. on: the lead gets the central files of the repository, and subtasks whose files
+    /// always change together run one after the other. auto: the same, and a plan that gains little from the split runs in sequence.
+    /// </summary>
+    public string Mode { get; set; } = "off";
+
+    /// <summary>Most subtasks of one job that run at the same time, with Mode auto or on.</summary>
+    public int MaxImplementers { get; set; } = 4;
+
+    /// <summary>With Mode auto, the least the split must gain: the work of all the subtasks divided by their longest chain.</summary>
+    public double MinSpeedup { get; set; } = 1.5;
+
     /// <summary>Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.</summary>
     public bool PartialDelivery { get; set; }
 }

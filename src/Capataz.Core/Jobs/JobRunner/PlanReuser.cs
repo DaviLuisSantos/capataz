@@ -7,7 +7,8 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Takes the plan of an earlier identical job instead of asking the lead.</summary>
-internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptions<CapatazOptions> options, ILogger logger)
+internal sealed class PlanReuser(
+    JobEventLog eventLog, IEventStore store, SwarmPlanner swarm, IOptions<CapatazOptions> options, ILogger logger)
 {
     /// <summary>
     /// The plan of an earlier job with the same <paramref name="key"/> (see <see cref="PlanCache"/>), written again as
@@ -15,7 +16,7 @@ internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptio
     /// there is none, it no longer validates against the workers or the lookup fails (only logged).
     /// </summary>
     internal async Task<Plan?> ReusedPlanAsync(
-        string jobId, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask, string? jobPrompt,
+        string jobId, JobCreated job, string key, Task<(IReadOnlyList<string> Workers, string? Signals)> workersTask,
         KindDefinition kind, CancellationToken ct)
     {
         var o = options.Value.Lead;
@@ -31,12 +32,15 @@ internal sealed class PlanReuser(JobEventLog eventLog, IEventStore store, IOptio
             var (workers, _) = await workersTask.ConfigureAwait(false);
             var sourceEvents = await store.ReadJobAsync(sourceJob, 0, ct).ConfigureAwait(false);
             var sourceState = JobProjection.Fold(sourceEvents, DateTimeOffset.UtcNow);
-            var validation = PlanValidator.Validate(source.Plan, workers, jobPrompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)), kind);
+            var validation = PlanValidator.Validate(source.Plan, workers, job.Prompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)), kind);
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
+            var (plan, added, decision) = await swarm.ShapeAsync(job, valid, validation.AddedDependencies, ct).ConfigureAwait(false);
             await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
-                new PlanCreated(1, valid, validation.AddedDependencies, [], key, sourceJob, WebResearch: source.WebResearch)).ConfigureAwait(false);
-            return valid;
+                new PlanCreated(1, plan, added, [], key, sourceJob, WebResearch: source.WebResearch)).ConfigureAwait(false);
+            if (decision is not null)
+                await eventLog.AppendAsync(jobId, JobEventTypes.SwarmDecided, decision).ConfigureAwait(false);
+            return plan;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

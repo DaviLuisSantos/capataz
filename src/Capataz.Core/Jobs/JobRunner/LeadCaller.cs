@@ -72,7 +72,8 @@ internal sealed class LeadCaller(
                     Complexity: job.Decision?.Complexity,
                     ReferencedFiles: inputs.ReferencedFiles,
                     ProjectContext: WorkspaceAttachments.WorktreeNote(await attachments(job, ct).ConfigureAwait(false), inputs.HasTexts),
-                    KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules),
+                    KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules,
+                    CentralFiles: inputs.CentralFiles),
                 ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -132,7 +133,9 @@ internal sealed class LeadCaller(
 /// <param name="Prompt">The request followed by the earlier <paramref name="Context"/>.</param>
 /// <param name="Signals">The quota and history of the workers.</param>
 /// <param name="HasLikelyFiles">The search of the request (<see cref="LexicalPrefetch"/>) found files.</param>
+/// <param name="CentralFiles">See <see cref="LeadRequest.CentralFiles"/>.</param>
 /// <param name="HasTexts">The texts attached to the project are in <paramref name="Directory"/>.</param>
 internal sealed record LeadInputs(
     string Directory, string Prompt, string? Context, IReadOnlyList<string> Workers, string? Signals, string? RepoMap, string? Memory,
-    string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean, bool HasLikelyFiles, bool HasTexts);
+    string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean, bool HasLikelyFiles, bool HasTexts,
+    IReadOnlyList<string>? CentralFiles = null);

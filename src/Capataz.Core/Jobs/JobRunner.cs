@@ -140,6 +140,7 @@ public sealed class JobRunner
         preparation = new LeadPreparation(recall, explorer, webResearcher, verifier, options, logger);
 
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
+        var swarm = new SwarmPlanner(signals, options, logger);
         planner = new JobPlanner(
             eventLog,
             new LeadSelector(lead, fallbackLead, resolveLead, leadNames, policy, budget, health, options),
@@ -148,7 +149,8 @@ public sealed class JobRunner
             new LeadCheckouts(sharedWorktrees, worktrees, paths, logger, AttachmentsAsync),
             new LeadCaller(early, hub, recorder, catalog, kinds, options, logger, AttachmentsAsync),
             early,
-            new PlanReuser(eventLog, store, options, logger),
+            new PlanReuser(eventLog, store, swarm, options, logger),
+            swarm,
             catalog,
             kinds,
             options,
@@ -313,7 +315,8 @@ public sealed class JobRunner
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
-                await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown).ConfigureAwait(false);
+                await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown,
+                await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false)).ConfigureAwait(false);
             completed = result.Completed;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);

@@ -276,7 +276,16 @@ Comparação com as práticas que se repetem em sistemas independentes:
   - Grava o motivo em `swarm.decided`, inclusive quando decide não dividir.
 - **Teste:** tabela com cinco casos: divide, W/L baixo, atômico, sem teste e um só worker.
 
-**Verificação da fase:** `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Coupling|PartitionCheck|SwarmGate|PlanValidator"`.
+**Verificação da fase:** `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~SwarmPlan|PlanValidator"`.
+
+**Feito em 24/12/2026 (5.1 a 5.3)**, atrás de `Swarm:Mode`, desligado por padrão. O que ficou diferente do texto acima, depois de medir em 9 planos reais com três subtarefas ou mais:
+- O mapa usa só o histórico. "Quem cita os símbolos de quem" marcava 17 de 49 pares num plano que não teve conflito nenhum: poria em fila o que podia correr junto.
+- Dois arquivos só contam como acoplados com pelo menos 4 commits juntos e metade dos commits de qualquer um deles.
+- Arquivo central com dois donos já era ordenado pelo `PlanValidator`; o que entrou é a lista de centrais no prompt do lead, que pede um só dono.
+- Sem ganho, as subtarefas vão em fila com o worker que o lead escolheu para cada uma, não com um só: ele escolheu pela dificuldade.
+- "Pelo menos dois workers" virou "duas vagas ao mesmo tempo" (`ConcurrencyPlanner`): o mesmo worker roda várias subtarefas, e com os gratuitos primeiro quase sempre há um só na lista. Achado no primeiro job real.
+- Um plano atômico tem uma subtarefa só, então não precisa de motivo próprio. Plano escrito por quem chamou não passa pelo portão.
+- O prompt do lead agora manda declarar os testes e os arquivos que usam o que muda, também com o modo desligado: eram 41 dos 43 arquivos fora do escopo.
 
 ---
 

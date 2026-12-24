@@ -490,7 +490,8 @@ internal sealed class JobPreparer(
             Kind: question || validated.Kind == JobKinds.Code ? null : validated.Kind,
             Caller: caller,
             TestBase: validated.TestBase,
-            TestsMayChange: validated.TestsMayChange);
+            TestsMayChange: validated.TestsMayChange,
+            Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm));
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

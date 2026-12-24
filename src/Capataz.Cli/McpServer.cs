@@ -416,7 +416,8 @@ public sealed class McpServer(
             Decisions: OptionalStringList(args, "decisions"),
             Acceptance: OptionalString(args, "acceptance"),
             Plan: OptionalPlan(args),
-            TestsMayChange: OptionalStringList(args, "testsMayChange"));
+            TestsMayChange: OptionalStringList(args, "testsMayChange"),
+            Swarm: OptionalString(args, "swarm"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 

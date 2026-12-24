@@ -339,6 +339,8 @@ internal sealed class JobRequestValidator(
 
         Paths("files", "", request.Files, folders: true);
         Paths("contextFiles", "", request.ContextFiles, folders: false);
+        if (!string.IsNullOrWhiteSpace(request.Swarm) && !SwarmModes.All.Contains(request.Swarm.Trim(), StringComparer.OrdinalIgnoreCase))
+            error("swarm", $"'{request.Swarm}' is not one of {string.Join(", ", SwarmModes.All)}.");
         if (request.TestsMayChange is { Count: > 0 } tests)
         {
             Paths("testsMayChange", "", tests, folders: false);

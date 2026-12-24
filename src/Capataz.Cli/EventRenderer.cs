@@ -112,6 +112,10 @@ public sealed class EventRenderer(TextWriter output)
                     ("ms", Long(p, "elapsedMs")));
             case JobEventTypes.PlanEarlyDiscarded:
                 return Event("planEarlyDiscarded", ("id", Str(p, "subtaskId")), ("reason", Str(p, "reason")));
+            case JobEventTypes.SwarmDecided:
+                return Bool(p, "split")
+                    ? Event("swarmSplit", ("n", Int(p, "workers")), ("speedup", Speedup(p)))
+                    : Event("swarmInSequence", ("reason", Event("swarm." + Str(p, "reason"), ("speedup", Speedup(p)))));
             case JobEventTypes.PlanReplan:
                 return Event("planReplan", ("attempt", Int(p, "attempt")));
             case JobEventTypes.SubtaskScheduled:
@@ -339,6 +343,9 @@ public sealed class EventRenderer(TextWriter output)
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty("decision", out var d) && d.ValueKind == JsonValueKind.Object
             ? Reports.DecisionLine(Bool(d, "question"), Str(d, "worker"), Str(d, "model"), Str(d, "effort"), Bool(d, "plan"), Str(d, "source"))
             : null;
+
+    private static string Speedup(JsonElement p) =>
+        (p.TryGetProperty("speedup", out var x) && x.TryGetDouble(out var v) ? v : 1).ToString("0.##", CultureInfo.InvariantCulture);
 
     private static string DescribePlan(JsonElement p)
     {

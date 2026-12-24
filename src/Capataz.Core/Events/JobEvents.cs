@@ -12,6 +12,8 @@ public static class JobEventTypes
     public const string PlanRejected = "plan.rejected";
     public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
+    /// <summary>Whether the subtasks of the plan run at the same time: see <see cref="Events.SwarmDecided"/>.</summary>
+    public const string SwarmDecided = "swarm.decided";
     /// <summary>No lead has quota left and the job waits for it to come back: see <see cref="Events.PlanWaiting"/>.</summary>
     public const string PlanWaiting = "plan.waiting";
     /// <summary>A root subtask started while the lead was still writing the plan: see <see cref="Events.EarlySubtaskDispatched"/>.</summary>
@@ -178,7 +180,9 @@ public sealed record JobCreated(
     /// </summary>
     string? TestBase = null,
     /// <summary>Existing test files the caller said may change; also those of the unaccepted work the job continues.</summary>
-    IReadOnlyList<string>? TestsMayChange = null)
+    IReadOnlyList<string>? TestsMayChange = null,
+    /// <inheritdoc cref="CreateJobRequest.Swarm"/>
+    string? Swarm = null)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -253,6 +257,14 @@ public sealed record EarlySubtaskDiscarded(int Attempt, string SubtaskId, string
 
 /// <summary>The lead ran out of turns on <paramref name="Attempt"/>; the next attempt answers without exploring.</summary>
 public sealed record PlanReplan(int Attempt, string Reason);
+
+/// <summary>
+/// Written after a plan of two subtasks or more when <c>Capataz:Swarm:Mode</c> is not off. Without <paramref name="Split"/> the plan
+/// was put in sequence, and <paramref name="Reason"/> (see <see cref="SwarmReasons"/>) says why.
+/// </summary>
+/// <param name="Speedup">The work of all the subtasks divided by their longest chain, before the sequence.</param>
+/// <param name="Workers">Most subtasks of the job that run at the same time.</param>
+public sealed record SwarmDecided(string Mode, bool Split, string Reason, double Speedup, int Workers, int Subtasks);
 
 public sealed record PlanRejected(string Reason, IReadOnlyList<LeadUsage> Attempts);
 

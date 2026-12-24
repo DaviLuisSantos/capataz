@@ -85,11 +85,12 @@ public sealed class JobScheduler(
     /// <param name="memory">The repository memory block (already formatted) given to every subtask; null when there is none.</param>
     /// <param name="continues">By subtask, the partial work a resumed job still has on its branches; null when it has none.</param>
     /// <param name="shutdown">Tells a shutdown, which keeps the partial work for the resume, from a cancel of the user, which deletes it.</param>
+    /// <param name="maxParallel">Most subtasks that run at the same time, those waiting for quota apart; null = no limit of the job.</param>
     public async Task<ScheduleResult> RunAsync(
         string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
         IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null,
         string? memory = null, IReadOnlyCollection<EarlySubtask>? early = null,
-        IReadOnlyDictionary<string, PriorAttempt>? continues = null, CancellationToken shutdown = default)
+        IReadOnlyDictionary<string, PriorAttempt>? continues = null, CancellationToken shutdown = default, int? maxParallel = null)
     {
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
@@ -203,6 +204,8 @@ public sealed class JobScheduler(
 
         while (true)
         {
+            foreach (var stop in allStops)
+                stop.ResetWake();
             if (!cancelled && ct.IsCancellationRequested)
                 cancelled = true;
             if (cancelled)
@@ -243,8 +246,11 @@ public sealed class JobScheduler(
             if (!stopped && !cancelled)
             {
                 Task? previous = null;
-                foreach (var id in board.Ready().Where(WavesCleared))
+                foreach (var id in board.Ready().Where(WavesCleared).ToList())
                 {
+                    // The rest starts when one of these ends or waits.
+                    if (running.Count - allStops.Sum(s => s.Waiting) >= maxParallel)
+                        break;
                     var s = byId[id];
                     var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
                     var request = new SubtaskRunRequest(
@@ -290,9 +296,11 @@ public sealed class JobScheduler(
             var waitFor = running.Keys.Cast<Task>().ToList();
             if (!cancelled)
                 waitFor.Add(cancelWake.Task);
+            if (maxParallel is not null)
+                waitFor.AddRange(allStops.Select(s => s.Wake));
             var finished = await Task.WhenAny(waitFor).ConfigureAwait(false);
             if (finished is not Task<Attempt> done)
-                continue; // woken by cancellation
+                continue; // woken by a cancellation, or by a subtask that began to wait and left its place
 
             var subtaskId = running[done];
             running.Remove(done);
@@ -353,6 +361,30 @@ public sealed class JobScheduler(
         /// job plans again and nothing continues its work.
         /// </summary>
         public CancellationToken Shutdown { get; set; }
+
+        private int _waiting;
+        private volatile TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Subtasks started that wait for quota: they use no worker.</summary>
+        public int Waiting => Volatile.Read(ref _waiting);
+
+        /// <summary>Ends when a subtask begins to wait.</summary>
+        public Task Wake => _wake.Task;
+
+        /// <summary>Called before <see cref="Waiting"/> is read, so a wait that begins later is not missed.</summary>
+        public void ResetWake()
+        {
+            if (_wake.Task.IsCompleted)
+                _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public void WaitBegins()
+        {
+            Interlocked.Increment(ref _waiting);
+            _wake.TrySetResult();
+        }
+
+        public void WaitEnds() => Interlocked.Decrement(ref _waiting);
     }
 
     /// <param name="UnderlyingReason">Why it failed, as the failure is classified.</param>
@@ -563,7 +595,15 @@ public sealed class JobScheduler(
         {
             waitingSince ??= time.GetUtcNow();
             turn?.Release();
-            return await WaitForQuotaAsync(request, job, tried, error, failure, pause, waitingSince.Value, stops.Failing.Token, ct).ConfigureAwait(false);
+            stops.WaitBegins();
+            try
+            {
+                return await WaitForQuotaAsync(request, job, tried, error, failure, pause, waitingSince.Value, stops.Failing.Token, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                stops.WaitEnds();
+            }
         }
 
         try

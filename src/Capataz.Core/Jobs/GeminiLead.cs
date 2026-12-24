@@ -38,7 +38,7 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
                 new LeadUsage(null, 0m, 0, model, false, null, Name));
         }
 
-        var prompt = LeadPrompt.Build(request);
+        var prompt = LeadPrompt.Build(request with { NoTools = true });
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
         var handsOver = o.Gemini.FreeTierOnly && HasReserve(o.Lead.Fallback);
         // Without the main model the light one still plans a small task well and in seconds. For anything else (or an

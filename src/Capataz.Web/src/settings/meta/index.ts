@@ -85,6 +85,7 @@ const WORDS = new Map<string, string>([
   ['Reprova', t('common.meta.choice.blocks')],
   ['Só avisa', t('common.meta.choice.warns')],
   ['Desligado', t('common.meta.choice.disabledMasculine')],
+  ['Ligado', t('common.meta.choice.enabledMasculine')],
   ['Desligada', t('common.meta.choice.disabledFeminine')],
   ['Ajustada', t('common.meta.choice.fitted')],
   ['Personalizado', t('common.meta.choice.custom')],
@@ -195,6 +196,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'Scout':
     case 'Repro':
     case 'WaveReview':
+    case 'Swarm':
     case 'Race':
       return { category: 'orquestracao', group: root, defaultTier: 'advanced' };
     case 'Router':

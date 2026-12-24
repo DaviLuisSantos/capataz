@@ -28,7 +28,7 @@ public sealed class OpenRouterLead(IOpenRouterClient openRouter, IOptions<Capata
                 new LeadUsage(null, 0m, 0, openRouter.Model, false, null, Name));
         }
 
-        var prompt = LeadPrompt.Build(request);
+        var prompt = LeadPrompt.Build(request with { NoTools = true });
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
         var timeout = TimeSpan.FromSeconds(Math.Max(5, o.Lead.TimeoutSeconds));
         var requestedModel = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();

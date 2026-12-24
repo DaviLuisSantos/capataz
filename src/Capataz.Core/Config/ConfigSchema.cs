@@ -610,6 +610,8 @@ public static class ConfigSchema
                 return [.. QuotaWeightsChoices];
             if (string.Equals(path, "Repro.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. ReproModeChoices];
+            if (string.Equals(path, "Swarm.Mode", StringComparison.OrdinalIgnoreCase))
+                return [.. SwarmModes.All];
             if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))
                 return [.. UpdateChannelChoices];
             if (string.Equals(path, "Telemetry.Otlp.Protocol", StringComparison.OrdinalIgnoreCase))

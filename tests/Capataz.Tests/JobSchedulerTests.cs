@@ -194,6 +194,41 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task No_more_subtasks_than_the_limit_run_at_the_same_time()
+    {
+        var (now, most, gate) = (0, 0, new Lock());
+        var two = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new CountingRunner(async () =>
+        {
+            lock (gate)
+            {
+                most = Math.Max(most, ++now);
+                if (now == 2) two.TrySetResult();
+            }
+            await two.Task;
+            lock (gate) now--;
+        });
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(4);
+        var (job, created) = await h.CreateJobAsync(repo);
+
+        var result = await Build.JobScheduler(runner, h.Store, h.Repair, paths: h.Paths)
+            .RunAsync(job, P(S("A"), S("B"), S("C"), S("D")), created, 60, CancellationToken.None, maxParallel: 2).WaitAsync(TestTimeout);
+
+        Assert.Equal(["A", "B", "C", "D"], result.Completed.Order());
+        Assert.Equal(2, most);
+    }
+
+    private sealed class CountingRunner(Func<Task> run) : ISubtaskRunner
+    {
+        public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            await run();
+            return new SubtaskOutcome(request.Subtask.Id, "task-" + request.Subtask.Id, true, null, null);
+        }
+    }
+
+    [Fact]
     public async Task Repair_request_carries_the_jobs_allowed_workers_and_budget_context()
     {
         using var repo = await TempGitRepo.CreateAsync();

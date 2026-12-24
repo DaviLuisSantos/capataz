@@ -603,6 +603,12 @@ export default {
   'session.event.subtaskWaitingUntil': "{sub} waiting for {worker}'s quota, renews {when}: {why}",
   'session.event.planWaiting': "waiting for {worker}'s quota: {why}",
   'session.event.planWaitingUntil': "waiting for {worker}'s quota, renews {when}: {why}",
+  'session.event.swarmSplit': 'up to {n} subtasks at the same time (possible gain of {speedup}x)',
+  'session.event.swarmInSequence': 'subtasks in sequence: {reason}',
+  'session.event.swarm.few_subtasks': 'there are fewer than three',
+  'session.event.swarm.no_tests': 'the job has no test command',
+  'session.event.swarm.one_worker': 'this computer can only run one worker at a time',
+  'session.event.swarm.low_speedup': 'splitting would gain only {speedup}x',
 
   'session.sessions.groupTurn': 'Your turn',
   'session.sessions.groupRunning': 'Running',

@@ -45,7 +45,9 @@ public sealed record LeadRequest(
     string? ProjectContext = null,
     string? Complexity = null /* one of Complexities; null when the router gave none */,
     string? ReferencedFiles = null,
-    string? KindRules = null /* what the job's kind asks of the plan; null for code */);
+    string? KindRules = null /* what the job's kind asks of the plan; null for code */,
+    IReadOnlyList<string>? CentralFiles = null /* CouplingMap.Central; null when Swarm:Mode is off */,
+    bool NoTools = false /* the lead is one call to a model: it cannot open or search the repository */);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

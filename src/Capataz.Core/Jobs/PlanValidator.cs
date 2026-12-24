@@ -208,7 +208,7 @@ public static partial class PlanValidator
         if (IsReadOnlyExplorationSubtask(s))
         {
             errors.Add(
-                $"Subtask {label}: read-only exploration/reading subtask is not allowed ('{s.Title}'). Every subtask must implement concrete file changes; read referenced files during planning and return implementation subtasks.");
+                $"Subtask {label}: read-only exploration/reading subtask is not allowed ('{s.Title}'). Every subtask must change files. What is still unknown goes in the description of the subtask that makes the change, for its worker to look up.");
         }
         return errors;
     }
@@ -350,7 +350,7 @@ public static partial class PlanValidator
         return int.MaxValue;
     }
 
-    private static IEnumerable<string> Normalize(IReadOnlyList<string> files) =>
+    internal static IEnumerable<string> Normalize(IReadOnlyList<string> files) =>
         files.Select(NormalizePath).Where(f => f.Length > 0);
 
     /// <summary>True when the paths are equal, or one is a folder (ends with "/") that contains the other.</summary>
@@ -372,7 +372,7 @@ public static partial class PlanValidator
     }
 
     /// <summary>True when <paramref name="from"/> depends, directly or not, on <paramref name="to"/>.</summary>
-    private static bool Reaches(Dictionary<string, HashSet<string>> deps, string from, string to)
+    internal static bool Reaches(Dictionary<string, HashSet<string>> deps, string from, string to)
     {
         var seen = new HashSet<string>();
         var stack = new Stack<string>();

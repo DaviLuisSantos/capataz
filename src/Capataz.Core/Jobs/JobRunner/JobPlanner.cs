@@ -14,7 +14,7 @@ namespace Capataz.Core.Jobs;
 /// <summary>Gets the plan of a job: the fixed one of a race or of a job that skips the lead, a reused one, or the lead's.</summary>
 internal sealed class JobPlanner(
     JobEventLog eventLog, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList, LeadCheckouts checkouts,
-    LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, IWorkerCatalog? catalog, IKindRegistry kinds,
+    LeadCaller caller, EarlySubtasks earlySubtasks, PlanReuser reuser, SwarmPlanner swarm, IWorkerCatalog? catalog, IKindRegistry kinds,
     IOptions<CapatazOptions> options, Func<JobCreated, CancellationToken, Task<IReadOnlyList<WorkspaceAttachment>>> attachments,
     TimeProvider time, ILogger logger)
 {
@@ -79,7 +79,7 @@ internal sealed class JobPlanner(
                 leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
                 job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
                 job.ExecutesPlan, job.Kind, kind.LeadRules,
-                WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)));
+                WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)), swarm.ModeOf(job));
         }
         // With no key this plan is not reused either: nobody knows which texts it was made from.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -87,15 +87,16 @@ internal sealed class JobPlanner(
             logger.LogWarning(ex, "Job {JobId}: an attached text could not be read, so no earlier plan is reused", jobId);
         }
         if (cacheKey is not null
-            && await reuser.ReusedPlanAsync(jobId, cacheKey, workersTask, job.Prompt, kind, ct).ConfigureAwait(false) is { } reused)
+            && await reuser.ReusedPlanAsync(jobId, job, cacheKey, workersTask, kind, ct).ConfigureAwait(false) is { } reused)
             return reused;
         var mapTask = preparation.RepoMapAsync(job, ct);
         // The lead explores the commit the job starts from, which may differ from what the repository has checked out.
         var checkoutTask = checkouts.LeadCheckoutAsync(jobId, job, ct);
         var webResearchTask = preparation.WebResearchAsync(jobId, job, ct);
+        var couplingTask = swarm.CouplingAsync(job, ct);
         try
         {
-            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, webResearchTask).ConfigureAwait(false);
+            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, webResearchTask, couplingTask).ConfigureAwait(false);
         }
         catch
         {
@@ -115,12 +116,13 @@ internal sealed class JobPlanner(
         var referencedFiles = await ReferencedFilesAsync(checkout.Directory, leadPrompt, job.RepoPath, likelyFiles, ct).ConfigureAwait(false);
         var inputs = new LeadInputs(
             checkout.Directory, leadPrompt, context, workers, workerSignals, repoMap, memoryTask.Result, webResearchTask.Result,
-            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0, checkout.HasTexts);
+            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0, checkout.HasTexts, couplingTask.Result?.Central);
 
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
-        // A kind with a contract needs the whole plan first: it says which subtask owns the contract.
+        // A kind with a contract needs the whole plan first: it says which subtask owns the contract. So does the gate, which may
+        // put the roots in sequence.
         var streamPlan = early is not null && options.Value.Lead.StreamPlan && !job.Question && !job.PlanOnly
-            && !kind.RequiresContract && !kind.ContractWhenSplit;
+            && !kind.RequiresContract && !kind.ContractWhenSplit && swarm.ModeOf(job) != SwarmModes.Auto;
 
         var attempts = new List<LeadUsage>();
         string? previousError = null;
@@ -179,16 +181,19 @@ internal sealed class JobPlanner(
             }
 
             var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind);
-            if (validation.IsValid && validation.Plan is { } valid)
+            if (validation.IsValid && validation.Plan is { } checkedPlan)
             {
+                var (valid, added, decision) = await swarm.ShapeAsync(job, checkedPlan, validation.AddedDependencies, ct).ConfigureAwait(false);
                 var kept = await earlySubtasks.KeepAsync(jobId, job.RepoPath, live, valid).ConfigureAwait(false);
                 early?.AddRange(kept);
                 var firstMs = kept.Count > 0 ? kept.Min(k => k.ElapsedMs) : clock.ElapsedMilliseconds;
                 await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated,
-                    new PlanCreated(attempt, valid, validation.AddedDependencies, attempts, cacheKey,
+                    new PlanCreated(attempt, valid, added, attempts, cacheKey,
                         EarlySubtasks: kept.Count > 0 ? kept.Select(k => k.Subtask.Id).ToList() : null,
                         FirstSubtaskMs: firstMs,
                         WebResearch: webResearchTask.Result is null || kind.Name == JobKinds.Code ? null : true)).ConfigureAwait(false);
+                if (decision is not null)
+                    await eventLog.AppendAsync(jobId, JobEventTypes.SwarmDecided, decision).ConfigureAwait(false);
                 return valid;
             }
             await earlySubtasks.DiscardAsync(jobId, job.RepoPath, live, EarlyDiscardReasons.PlanInvalid).ConfigureAwait(false);

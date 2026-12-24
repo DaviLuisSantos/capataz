@@ -221,6 +221,7 @@ export default {
   'common.meta.choice.blocks': 'Blocks',
   'common.meta.choice.warns': 'Only warns',
   'common.meta.choice.disabledMasculine': 'Off',
+  'common.meta.choice.enabledMasculine': 'On',
   'common.meta.choice.disabledFeminine': 'Off',
   'common.meta.choice.fitted': 'Fitted',
   'common.meta.choice.custom': 'Custom',

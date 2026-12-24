@@ -97,12 +97,8 @@ public sealed record SwarmStats(
             }
         }
 
-        var byId = plan.Subtasks.ToDictionary(s => s.Id);
-        var chains = new Dictionary<string, long>();
-        // The validator refuses a cycle, so this ends.
-        long Chain(string id) => chains.TryGetValue(id, out var known) ? known
-            : chains[id] = spent[id] + byId[id].DependsOn.Where(byId.ContainsKey).Select(Chain).DefaultIfEmpty(0).Max();
-        return (spent.Values.Sum(), plan.Subtasks.Max(s => Chain(s.Id)),
+        var (work, chain) = PlanWork.Of(plan, s => spent[s.Id]);
+        return ((long)work, (long)chain,
             start is { } from && end is { } to ? (long)(to - from).TotalMilliseconds : 0);
     }
 

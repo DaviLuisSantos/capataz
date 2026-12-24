@@ -1,5 +1,5 @@
 import { clip, dur, stepLimited, whenAhead, workerShort } from './fmt';
-import { t, tn } from './i18n';
+import { t, tn, type Key } from './i18n';
 import { renamedNotice, serverLine, serverText } from './serverText';
 import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
@@ -341,6 +341,9 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'plan.waiting': return mk(t('session.tag.plan'), 'warn', t(p.until ? 'session.event.planWaitingUntil' : 'session.event.planWaiting', {
       worker: workerShort(p.lead), when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
     }));
+    case 'swarm.decided': return mk(t('session.tag.plan'), 'info', p.split
+      ? t('session.event.swarmSplit', { n: p.workers, speedup: p.speedup })
+      : t('session.event.swarmInSequence', { reason: t(`session.event.swarm.${p.reason}` as Key, { speedup: p.speedup }) }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
     case 'subtask.scheduled': return mk(t('session.tag.queue'), 'info', t('session.event.scheduled', { sub, worker: workerShort(p.worker) }).trim());
     case 'subtask.waiting': return mk(t('session.tag.queue'), 'warn', t(p.until ? 'session.event.subtaskWaitingUntil' : 'session.event.subtaskWaiting', {

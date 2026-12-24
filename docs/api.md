@@ -95,6 +95,8 @@ Fields of `POST /jobs` for a caller that already read the code (all optional):
 - `includeUncommitted`: the worker also sees what is not committed (default `baseRef` only).
 - `testsMayChange`: existing test files whose assertions the request changes on purpose (one path each, no pattern; not for a
   question or a chat). See [orchestration.md](orchestration.md#guard-repair-and-tool-environment).
+- `swarm`: `off`, `auto` or `on`, how the plan of the lead is split, for this job; omitted, `Capataz:Swarm:Mode`. See
+  "Split of the plan" in [jobs.md](jobs.md).
 - `escalateOnFailure`: retry a failed job once with a lead; off by default with `plan`, and over MCP with `skipPlan: true`.
 
 Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays inside the repository. See

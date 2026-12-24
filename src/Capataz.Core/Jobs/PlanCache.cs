@@ -24,7 +24,7 @@ public static partial class PlanCache
     public static string Key(
         string prompt, string baseCommit, IEnumerable<string> allowedWorkers, string lead, string? leadModel,
         string? buildCommand = null, string? priorFailure = null, bool reproTest = false, bool question = false,
-        string? repo = null, bool executesPlan = false, string? kind = null, string? kindRules = null, string? texts = null)
+        string? repo = null, bool executesPlan = false, string? kind = null, string? kindRules = null, string? texts = null, string? swarm = null)
     {
         var workers = allowedWorkers
             .Select(w => w.Trim().ToLowerInvariant())
@@ -51,6 +51,8 @@ public static partial class PlanCache
         if (!string.IsNullOrEmpty(kindRules)) parts = [.. parts, $"rules:{Normalize(kindRules)}"];
         // The lead read these: figures of the old ones may be in the plan.
         if (!string.IsNullOrEmpty(texts)) parts = [.. parts, $"texts:{texts}"];
+        // The lead is told how to split.
+        if (SwarmModes.Normalize(swarm) is var mode && mode != SwarmModes.Off) parts = [.. parts, $"swarm:{mode}"];
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n\0", parts)));
         return "plan-" + Convert.ToHexStringLower(hash)[..32];
     }

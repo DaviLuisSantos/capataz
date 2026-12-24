@@ -143,5 +143,8 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'ContextPacket.MaxFileChars': { group: EXPLORE, label: 'Maximum characters per file', description: 'How many characters of each file go into the packet.' },
   'Hedge.Enabled': { group: COSTS, label: 'Second call when slow', description: 'When a model call is slow, starts another and keeps the first good answer.' },
   'Hedge.AfterSeconds': { group: COSTS, label: 'Wait before the second call', description: 'Seconds without an answer before the second call starts.' },
+  'Swarm.Mode': { group: PLAN, label: 'Split the work in parallel', description: 'Automatic: uses the history of the repository so that files that change together are not separated, and runs in parallel only when the gain is worth it; otherwise, one subtask at a time. On: always in parallel, with the same check. Off: follows the plan as the Lead wrote it.' },
+  'Swarm.MaxImplementers': { group: PLAN, label: 'Most subtasks at the same time', description: 'How many subtasks of one job can run together when the parallel split is not off.' },
+  'Swarm.MinSpeedup': { group: PLAN, label: 'Least gain to split', description: 'In automatic mode, how many times faster the plan must be able to get to run in parallel.' },
   'Swarm.PartialDelivery': { group: PLAN, label: 'Deliver what passed', description: 'When some subtasks fail, delivers the ones that passed, marked as partial and never merged automatically; what is missing can be run later.' },
 };

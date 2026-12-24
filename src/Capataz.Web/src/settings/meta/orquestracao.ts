@@ -165,5 +165,13 @@ export const META: Record<string, PartialMeta> = {
   'ContextPacket.MaxFileChars': { group: EXPLORE, tier: 'expert', control: 'number', label: 'Máximo de caracteres por arquivo', description: 'Quantos caracteres de cada arquivo entram no pacote.', min: 0, step: 1000, unit: 'caracteres', dependsOn: { path: 'ContextPacket.Enabled' } },
   'Hedge.Enabled': { group: COSTS, tier: 'advanced', control: 'switch', label: 'Segunda chamada quando demora', description: 'Quando uma chamada ao modelo demora, dispara outra e fica com a primeira resposta boa.' },
   'Hedge.AfterSeconds': { group: COSTS, tier: 'expert', control: 'duration', label: 'Espera antes da segunda chamada', description: 'Segundos sem resposta até disparar a segunda chamada.', durationUnit: 's', min: 0, step: 1, dependsOn: { path: 'Hedge.Enabled' } },
+  'Swarm.Mode': {
+    group: PLAN, tier: 'advanced', control: 'segmented',
+    label: 'Dividir o trabalho em paralelo',
+    description: 'Automático: usa o histórico do repositório para não separar arquivos que mudam juntos e só roda em paralelo quando o ganho compensa; senão, uma subtarefa por vez. Ligado: sempre em paralelo, com a mesma conferência. Desligado: segue o plano como o Lead escreveu.',
+    choiceLabels: { off: 'Desligado', auto: 'Automático', on: 'Ligado' },
+  },
+  'Swarm.MaxImplementers': { group: PLAN, tier: 'advanced', control: 'number', label: 'Máximo de subtarefas ao mesmo tempo', description: 'Quantas subtarefas de um mesmo job podem rodar juntas quando a divisão em paralelo não está desligada.', min: 1, step: 1 },
+  'Swarm.MinSpeedup': { group: PLAN, tier: 'expert', control: 'number', label: 'Ganho mínimo para dividir', description: 'No modo automático, quantas vezes mais rápido o plano precisa poder ficar para rodar em paralelo.', min: 1, step: 0.1, dependsOn: { path: 'Swarm.Mode', equals: 'auto' } },
   'Swarm.PartialDelivery': { group: PLAN, tier: 'advanced', control: 'switch', label: 'Entregar o que passou', description: 'Quando parte das subtarefas falha, entrega as que passaram, marcado como parcial e sem merge automático; dá para rodar depois só o que faltou.' },
 };

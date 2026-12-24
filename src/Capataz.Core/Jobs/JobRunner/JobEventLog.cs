@@ -14,6 +14,11 @@ internal sealed class JobEventLog(IEventStore store)
         return store.AppendAsync(jobId, type, payload, new EventScope(jobId, null), CancellationToken.None);
     }
 
+    /// <summary>How many subtasks the last decision lets run at the same time, also for a resumed job; null without a decision.</summary>
+    internal async Task<int?> MaxParallelAsync(string jobId) =>
+        (await store.ReadJobAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false))
+            .LastOrDefault(e => e.Type == JobEventTypes.SwarmDecided)?.GetPayload<SwarmDecided>().Workers;
+
     /// <summary>
     /// True when every subtask, including those kept by a resume, succeeded without changing any file. With
     /// <paramref name="only"/>, only those subtasks are looked at.

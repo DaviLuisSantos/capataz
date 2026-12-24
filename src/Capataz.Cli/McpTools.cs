@@ -112,6 +112,7 @@ public static class McpTools
                 ["reproTest"] = Flag("Write a failing reproduction test first (true) or never (false); omit to let the router decide."),
                 ["deferrable"] = Flag("The job may wait: it runs when no other job is running and a subscription has quota going unused."),
                 ["scout"] = Flag("Run a read-only scout per subtask first and hand its findings to the worker (true) or never (false); omit for the server default."),
+                ["swarm"] = new { type = "string", @enum = new[] { "off", "auto", "on" }, description = "How the lead's plan is split. auto: only when it gains enough time, else the subtasks run in sequence. on: always. Omit for the server default." },
                 ["model"] = Text("Model for the worker. Omit for the one the router or the worker uses."),
                 ["effort"] = new { type = "string", @enum = new[] { "low", "medium", "high" }, description = "Reasoning effort of the worker." },
                 ["forceClaude"] = Flag("Ignore the Claude call limits for this job. Only when the user asked for it."),

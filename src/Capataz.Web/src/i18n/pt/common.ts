@@ -219,6 +219,7 @@ export default {
   'common.meta.choice.blocks': 'Reprova',
   'common.meta.choice.warns': 'Só avisa',
   'common.meta.choice.disabledMasculine': 'Desligado',
+  'common.meta.choice.enabledMasculine': 'Ligado',
   'common.meta.choice.disabledFeminine': 'Desligada',
   'common.meta.choice.fitted': 'Ajustada',
   'common.meta.choice.custom': 'Personalizado',

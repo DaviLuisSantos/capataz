@@ -32,8 +32,9 @@ public sealed record Subtask(
 /// verified only at integration, with the job's test command.</remarks>
 public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = null, bool Atomic = false);
 
-/// <summary>A dependency the validator added because two subtasks declare the same file.</summary>
-public sealed record AddedDependency(string Subtask, string DependsOn, string File);
+/// <summary>A dependency added because two subtasks declare the same file, or files that always change together.</summary>
+/// <param name="Coupled">The file of <paramref name="Subtask"/> that changes with <paramref name="File"/>; null when it is the same one.</param>
+public sealed record AddedDependency(string Subtask, string DependsOn, string File, string? Coupled = null);
 
 /// <summary>Marks a job as one run of a paired set: the task it is and the arm it runs in.</summary>
 public sealed record PairedRun(string Set, string Task, string Arm);
@@ -96,4 +97,6 @@ public sealed record CreateJobRequest(
     /// <summary>A plan written by the caller.</summary>
     CallerPlanRequest? Plan = null,
     /// <summary>Existing test files the request changes on purpose: they are verified as the branch has them, every other one as it was.</summary>
-    IReadOnlyList<string>? TestsMayChange = null);
+    IReadOnlyList<string>? TestsMayChange = null,
+    /// <summary>One of <see cref="SwarmModes"/>, for this job; null keeps the configuration.</summary>
+    string? Swarm = null);

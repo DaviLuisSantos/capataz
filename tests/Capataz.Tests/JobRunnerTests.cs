@@ -212,6 +212,22 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task In_auto_mode_a_plan_that_gains_nothing_runs_in_sequence_and_says_why()
+    {
+        var options = new CapatazOptions();
+        options.Swarm.Mode = "auto";
+
+        var (_, events) = await RunJobAsync(
+            ["A", "B"], Files(("A", "a.txt", "a\n"), ("B", "b.txt", "b\n")), null, capatazOptions: options);
+
+        var decision = Payload<SwarmDecided>(events, JobEventTypes.SwarmDecided);
+        Assert.Equal(("auto", false, SwarmReasons.FewSubtasks, 1), (decision.Mode, decision.Split, decision.Reason, decision.Workers));
+        Assert.Equal(["A"], Payload<PlanCreated>(events, JobEventTypes.PlanCreated).Plan.Subtasks[1].DependsOn);
+        Assert.Contains(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
     private sealed class ClaudeWeek(double used) : IUsageSource
     {
         public ClaudeUsageStatus? Peek() => new([new ClaudeUsageWindow("week", null, used, null, null)], DateTimeOffset.UtcNow);

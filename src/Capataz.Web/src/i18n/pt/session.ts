@@ -601,6 +601,12 @@ export default {
   'session.event.subtaskWaitingUntil': '{sub} esperando a cota de {worker}, renova {when}: {why}',
   'session.event.planWaiting': 'esperando a cota de {worker}: {why}',
   'session.event.planWaitingUntil': 'esperando a cota de {worker}, renova {when}: {why}',
+  'session.event.swarmSplit': 'até {n} subtarefas ao mesmo tempo (ganho possível de {speedup}x)',
+  'session.event.swarmInSequence': 'subtarefas em sequência: {reason}',
+  'session.event.swarm.few_subtasks': 'são menos de três',
+  'session.event.swarm.no_tests': 'o job não tem comando de teste',
+  'session.event.swarm.one_worker': 'só cabe um worker por vez neste computador',
+  'session.event.swarm.low_speedup': 'dividir ganharia só {speedup}x',
 
   'session.sessions.groupTurn': 'Sua vez',
   'session.sessions.groupRunning': 'Rodando',

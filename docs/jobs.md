@@ -11,6 +11,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 
 1. `plan.requested` / `plan.created`: the lead gets up to **two attempts**; the second one receives the error
    of the first (unreadable answer or validation errors). Two failures give `plan.rejected` + `job.failed`.
+   `gemini` and `openrouter` plan in one call without tools: their prompt says so and never asks them to search the
+   repository; what they cannot see goes in the description of the subtask, for its worker to look up.
    When an attempt runs out of turns (`Lead:MaxTurns`), Capataz writes `plan.replan` and asks once more (once per job,
    adding an attempt when it was the last one, on the escalation model) to answer from what it already read, without
    exploring. A request identical to an earlier one (same normalized prompt, repository, base commit, plan schema, allowed workers
@@ -28,6 +30,17 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    (`plan.early_discarded` with `changed`, `vanished`, `not_root`, `whole_job` or `plan_invalid`). Questions and
    `planOnly` jobs never start early. The trade-off: a discarded subtask's worker time is spent for nothing, so it pays off
    when leads rarely revise subtasks they already wrote.
+   **Split of the plan** (`Capataz:Swarm:Mode`, off by default; `swarm` in the request sets it for one job). With `on` or
+   `auto`, Capataz reads the last 500 commits. Files changed along with many folders are central: the lead gets their names
+   and gives each one to a single subtask. Two files that changed together in at least 4 commits, and in at least half of
+   those that touched either, are coupled: two subtasks without an order between them that have such a pair run one after the
+   other (`addedDependencies` of `plan.created`, with the second file in `coupled`). With `auto`, the subtasks run at the
+   same time only when there are 3 or more, a `testCommand`, memory for 2 workers at once, and a possible gain of at least
+   `Swarm:MinSpeedup`: the work of all the subtasks divided by their longest chain, with the usual duration of each worker.
+   Otherwise they run in sequence, each from the work of the one before. `swarm.decided` records the choice, the reason
+   (`split`, `few_subtasks`, `no_tests`, `one_worker`, `low_speedup`) and how many run at once: the possible gain rounded up,
+   at most `Swarm:MaxImplementers`. Questions, chats, races, other kinds, paired jobs that do not ask for it and plans
+   written by the caller are left as they are. `auto` does not start subtasks early.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
@@ -99,7 +112,7 @@ and `behind` (see "Conversation context", "Partial delivery" and "Remote behind 
 the last three too).
 
 **Events.** The job stream (id = job id) has `job.created`, `plan.requested`, `plan.replan`, `plan.early_dispatched`,
-`plan.early_discarded`, `plan.created`, `plan.rejected`,
+`plan.early_discarded`, `plan.created`, `swarm.decided`, `plan.rejected`,
 `subtask.scheduled`, `subtask.skipped` and one terminal `job.completed` / `job.failed` / `job.cancelled`.
 Each subtask also writes the usual task events (`task.created` ... `task.completed`) in its own stream, tagged
 with `jobId` and `subtaskId`. `worker.finished` carries `estimatedCostUsd` (DSH, from the price table).
