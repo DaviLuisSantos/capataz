@@ -8,7 +8,7 @@ Usage and cost come from the event log. The period defaults to the current month
 
 | Command | Endpoint | What it shows |
 |---|---|---|
-| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes |
+| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes; what splitting jobs gave (see "Split jobs") |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
 | `capataz stats --trajectory [--from D] [--to D]` | `GET /stats/trajectory?from=&to=` | Trajectory rule in shadow mode over the history (all of it by default) |
 | `capataz stats --quota-weights [--window 5h\|7d]` | `GET /stats/quota-weights?window=` | Token weights of the Claude quota by NNLS (see "Quota weights by token kind") |
@@ -44,6 +44,21 @@ records the verdict with `capataz review <id> correct|wrong|partial` (`POST /job
 question: 409). The latest review of a job replaces the earlier ones, `GET /jobs/{id}` shows it as `humanReview`, and
 `/stats` gains `reviews` (`reviewed`, `correct`, `wrong`, `partial`, `falseGreenRate` = wrong / reviewed) for the
 reviews made in the period; `capataz stats` prints it as `reviewed by hand`. Choosing the sample is up to you.
+
+**Split jobs.** `/stats` has `swarm` when a job of the period with more than one subtask completed or failed (races and
+questions apart). It comes from the events alone, so older jobs count too:
+
+| Field | Meaning |
+|---|---|
+| `jobs`, `subtasks` | How many jobs, and the subtasks of their plans |
+| `ceiling` | Median of the work of the job (worker and repair time of all its subtasks) divided by its longest chain of dependencies: the speedup it could reach |
+| `speedup` | Median of the same work divided by the time from the first worker to the last, waits included. Resumed jobs are left out: the pause would count |
+| `ready`, `lost` | Subtasks that succeeded, and those of them in a job that failed |
+| `failedAtJoin` | Jobs that failed with every subtask succeeded |
+| `changed`, `outOfScope` | Files changed by the subtasks that declared theirs, and those they had not declared |
+| `accepted`, `costPerAccepted` | Jobs that delivered the whole plan and were neither discarded nor reviewed as wrong, and the cost of all the split jobs by accepted one |
+
+A job is the baseline of another only when both have the same kind of work: compare periods, not single jobs.
 
 **OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
 from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no

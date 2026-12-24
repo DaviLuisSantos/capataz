@@ -165,4 +165,5 @@ export const META: Record<string, PartialMeta> = {
   'ContextPacket.MaxFileChars': { group: EXPLORE, tier: 'expert', control: 'number', label: 'Máximo de caracteres por arquivo', description: 'Quantos caracteres de cada arquivo entram no pacote.', min: 0, step: 1000, unit: 'caracteres', dependsOn: { path: 'ContextPacket.Enabled' } },
   'Hedge.Enabled': { group: COSTS, tier: 'advanced', control: 'switch', label: 'Segunda chamada quando demora', description: 'Quando uma chamada ao modelo demora, dispara outra e fica com a primeira resposta boa.' },
   'Hedge.AfterSeconds': { group: COSTS, tier: 'expert', control: 'duration', label: 'Espera antes da segunda chamada', description: 'Segundos sem resposta até disparar a segunda chamada.', durationUnit: 's', min: 0, step: 1, dependsOn: { path: 'Hedge.Enabled' } },
+  'Swarm.PartialDelivery': { group: PLAN, tier: 'advanced', control: 'switch', label: 'Entregar o que passou', description: 'Quando parte das subtarefas falha, entrega as que passaram, marcado como parcial e sem merge automático; dá para rodar depois só o que faltou.' },
 };

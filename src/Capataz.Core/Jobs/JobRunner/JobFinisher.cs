@@ -1,3 +1,4 @@
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 
 namespace Capataz.Core.Jobs;
@@ -21,8 +22,9 @@ internal sealed class JobFinisher(
         CriticReview? priorReview = null, VerifiedCommit? priorVerification = null)
     {
         var defaultWorker = plan.Subtasks.FirstOrDefault(s => result.Completed.Contains(s.Id))?.Worker ?? job.AllowedWorkers.FirstOrDefault() ?? "";
+        var missing = plan.Subtasks.Where(s => result.Missing?.Contains(s.Id) == true).ToList();
         var delivery = new JobDelivery(
-            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context), defaultWorker);
+            jobId, job, result.Completed, JobPrompts.WithConversation(JobPrompts.ForWorkers(job).Prompt, context) + LeftOut(missing), defaultWorker);
 
         if (await merger.MergeAsync(delivery, plan, ct, shutdown).ConfigureAwait(false) is not { } integrated)
             return;
@@ -66,11 +68,18 @@ internal sealed class JobFinisher(
             return;
         }
 
-        await autoMerger.AutoMergeAsync(jobId, job, branch, delivered, result.Completed, reviewed.Held, ct).ConfigureAwait(false);
+        await autoMerger.AutoMergeAsync(jobId, job, branch, delivered, result.Completed,
+            missing.Count > 0 ? "the delivery is partial" : reviewed.Held, ct).ConfigureAwait(false);
 
         await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted,
-            new JobCompleted(false, result.Completed, result.Branches, branch, delivered)).ConfigureAwait(false);
+            new JobCompleted(false, result.Completed, result.Branches, branch, delivered,
+                Missing: missing.Count > 0 ? [.. missing.Select(s => s.Id)] : null)).ConfigureAwait(false);
     }
+
+    /// <summary>Keeps the critic from asking for what failed and the repairs from writing it: a resume does that.</summary>
+    private static string LeftOut(IReadOnlyList<Subtask> missing) => missing.Count == 0 ? "" :
+        "\n\n## Not in this delivery\nThese parts of the request failed and will be done later. Do not write them and do not report them as missing:\n"
+            + string.Join("\n", missing.Select(s => $"- {s.Title}"));
 
     /// <summary>The terminal event of a job whose stages did not accept the commit.</summary>
     private Task EndAsync(JobDelivery delivery, CheckStepResult step, CancellationToken shutdown) => step.Cancelled

@@ -193,6 +193,9 @@ public sealed record JobState
     /// <summary>What the workers of a completed job said is left to do; null when all of it was done.</summary>
     public string? Partial { get; init; }
 
+    /// <summary>The subtasks a completed job left out of its delivery because they, or one they needed, failed.</summary>
+    public IReadOnlyList<string> Missing { get; init; } = [];
+
     /// <summary>What the last repair that said something left undone, also before the job ends; not in the answers of the API.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LeftByRepair { get; init; }
@@ -318,6 +321,7 @@ public static class JobProjection
         var questions = new List<WorkerQuestionAsked>();
         var integrationWarnings = new List<string>();
         IReadOnlyList<string> restoredTests = [];
+        IReadOnlyList<string> missing = [];
         var artifacts = new List<ArtifactStored>();
         var checks = new List<CheckFinished>();
         VisualFinished? visual = null;
@@ -521,6 +525,8 @@ public static class JobProjection
                 questions.Clear();
                 integrationWarnings.Clear();
                 restoredTests = [];
+                missing = [];
+                autoMerge = null;
                 // Back to running: only what already succeeded stays; the rest starts over.
                 terminal = false;
                 terminalAt = null;
@@ -718,6 +724,7 @@ public static class JobProjection
                     if (jc.IntegrationCommit is not null) integrationCommit = jc.IntegrationCommit;
                     if (textReview is not null) textReview = textReview with { Unverified = !textReview.Verifies(jc.IntegrationCommit) };
                     answer = jc.Answer ?? answer;
+                    missing = jc.Missing ?? [];
                     Terminal(e);
                     break;
 
@@ -772,6 +779,7 @@ public static class JobProjection
             .ToList();
         if (directPartial is not null)
             partials.Add(directPartial);
+        partials.AddRange(subtasks.Where(s => missing.Contains(s.Id)).Select(s => $"{s.Id}: {s.Title}"));
         var leadCost = attempts.Sum(a => a.CostUsd ?? 0m) + (routing?.CostUsd ?? 0m);
         var workerCost = subtasks.Sum(s => s.CostUsd ?? 0m) + directCost;
         var last = events[^1];
@@ -819,6 +827,7 @@ public static class JobProjection
             NoChanges = noChanges,
             LeftByRepair = leftBefore.Count > 0 ? directPartial : null,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
+            Missing = missing,
             ContextCut = created.ContextCut,
             Behind = behind,
             Routes = routes,

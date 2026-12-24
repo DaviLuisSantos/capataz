@@ -244,6 +244,13 @@ public static class Reports
         }
         if (r.Reviews is { } rv)
             w.WriteLine(Texts.T("cli-reports.reports.statsReviews", ("reviewed", rv.Reviewed), ("correct", rv.Correct), ("wrong", rv.Wrong), ("partial", rv.Partial), ("rate", $"{rv.FalseGreenRate * 100:0}")));
+        if (r.Swarm is { } s)
+        {
+            static string Ratio(double? x) => x is { } v ? v.ToString("0.##", CultureInfo.InvariantCulture) + "x" : "-";
+            w.WriteLine(Texts.T("cli-reports.reports.statsSwarm", ("jobs", s.Jobs), ("subtasks", s.Subtasks), ("speedup", Ratio(s.Speedup)), ("ceiling", Ratio(s.Ceiling))));
+            w.WriteLine(Texts.T("cli-reports.reports.statsSwarmLoss", ("lost", s.Lost), ("ready", s.Ready), ("join", s.FailedAtJoin), ("out", s.OutOfScope), ("changed", s.Changed),
+                ("accepted", s.Accepted), ("cost", s.CostPerAccepted is { } each ? EventRenderer.Usd(each) : "-")));
+        }
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine(Texts.T("cli-reports.reports.byWorker"));

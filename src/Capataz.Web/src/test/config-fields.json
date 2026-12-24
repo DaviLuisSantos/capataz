@@ -347,6 +347,7 @@
   {"path":"ContextPacket.MaxFileChars","type":"int","description":"Maximum characters read from one file of the context packet.","nullable":false,"secret":false},
   {"path":"Hedge.Enabled","type":"bool","description":"Starts a second model call when the first is slow, and keeps the first good answer.","nullable":false,"secret":false},
   {"path":"Hedge.AfterSeconds","type":"int","description":"Seconds without an answer before the second call starts.","nullable":false,"secret":false},
+  {"path":"Swarm.PartialDelivery","type":"bool","description":"Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.","nullable":false,"secret":false},
   {"path":"Race.MaxContestants","type":"int","nullable":false,"secret":false},
   {"path":"Race.UseCritic","type":"bool","nullable":false,"secret":false},
   {"path":"Race.TieTolerance","type":"number","description":"Diffs whose size differs by up to this fraction count as a tie.","nullable":false,"secret":false},

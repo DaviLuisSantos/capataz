@@ -325,8 +325,11 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         {
             if (e.Type == JobEventTypes.JobCompleted)
             {
-                if (e.GetPayload<JobCompleted>().PlanOnly) continue;
-                approved++;
+                var completed = e.GetPayload<JobCompleted>();
+                if (completed.PlanOnly) continue;
+                // A partial delivery is not what was asked.
+                if (completed.Missing is { Count: > 0 }) failed++;
+                else approved++;
             }
             else if (e.Type == JobEventTypes.JobFailed)
             {
@@ -371,7 +374,23 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             BuildLeadStats(events),
             BuildRouteStats(events),
             BuildReviewStats(events),
-            byProvider);
+            byProvider,
+            await SwarmAsync(events, from, to, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Only the logs of the jobs that ended in the period and had a plan with more than one subtask are read whole.</summary>
+    private async Task<SwarmStats?> SwarmAsync(IReadOnlyList<TaskEvent> events, DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var ended = events.Where(e => e.Type is JobEventTypes.JobCompleted or JobEventTypes.JobFailed)
+            .Select(e => e.TaskId).ToHashSet(StringComparer.Ordinal);
+        // A plan may be older than the range: the job waited for quota, or was resumed days later.
+        var since = from > DateTimeOffset.MinValue.AddDays(30) ? from.AddDays(-30) : from;
+        var plans = await store.ReadByTypesAsync([JobEventTypes.PlanCreated], since, to, ct).ConfigureAwait(false);
+        var logs = new List<IReadOnlyList<TaskEvent>>();
+        foreach (var id in plans.Where(e => ended.Contains(e.TaskId) && e.GetPayload<PlanCreated>().Plan.Subtasks.Count > 1)
+            .Select(e => e.TaskId).Distinct())
+            logs.Add(await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false));
+        return SwarmStats.Compute(logs, DateTimeOffset.UtcNow);
     }
 
     /// <summary>Null when no job was reviewed in the period.</summary>

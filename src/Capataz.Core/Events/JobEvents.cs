@@ -286,13 +286,15 @@ public sealed record SubtaskWaiting(string SubtaskId, string Worker, string Reas
 /// </summary>
 public sealed record SubtaskRetryRequested(string SubtaskId, string? Worker, string? Model, string? Effort, bool FromScratch);
 
+/// <param name="Missing">The subtasks left out of a partial delivery; null when the whole plan was delivered.</param>
 public sealed record JobCompleted(
     bool PlanOnly,
     IReadOnlyList<string> CompletedSubtasks,
     IReadOnlyList<string> Branches,
     string? IntegrationBranch = null,
     string? IntegrationCommit = null,
-    string? Answer = null);
+    string? Answer = null,
+    IReadOnlyList<string>? Missing = null);
 
 public sealed record JobFailed(
     string Reason,

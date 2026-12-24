@@ -167,6 +167,8 @@ describe('canContinue', () => {
     [{ status: 'failed', failureKind: 'budget_exceeded' }, false],
     [{ status: 'failed', escalatedTo: 'abc' }, false],
     [{ status: 'completed' }, false],
+    [{ status: 'completed', missing: ['b'] }, true],
+    [{ status: 'completed', missing: ['b'], merged: true }, false],
   ])('%o -> %s', (job, expected) => {
     expect(canContinue(job)).toBe(expected);
   });

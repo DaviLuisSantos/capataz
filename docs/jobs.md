@@ -38,9 +38,16 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    ends `completed` with `unverified: true` ("concluído sem verificação" in the Web UI).
    With `VerifyOnlyAtEnd` (the default) a subtask does not run `buildCommand` as its verification; it may still get a
    compile check (see "Warm repair" below).
-5. A failed subtask marks its transitive dependents `subtask.skipped` ("dependency X failed"), lets the
-   running ones finish and ends the job with `job.failed` ("subtask X failed: ...; completed: [...]").
-   Nothing is merged into your branch: results stay in the `capataz/job-*` branches.
+5. **Failed subtask.** It takes down only its transitive dependents, marked `subtask.skipped` ("dependency X failed"). The
+   others go on, also the ones not started yet, and then the job ends with `job.failed` ("subtask X failed: ...; completed:
+   [...]", the first failure). Nothing is merged into your branch: results stay in the `capataz/job-*` branches, and a resume
+   runs only what is missing. The whole job stops at once ("job failed" on what was pending) when nothing else could be used
+   or paid for: a question, a budget or an account that ran out, the subtask of the contract, a failed wave check, or a
+   `verifyAlone: false` subtask of a wave that has one.
+   With `Capataz:Swarm:PartialDelivery` on (off by default), the subtasks that succeeded are integrated, tested and reviewed
+   as usual, and the job ends `completed` with `missing` (the ids left out) and `partial`. Such a branch is never merged on its
+   own, does not count as approved in the stats, and the job can be resumed until it is merged or discarded. A failure that
+   stopped the whole job, a kind with a contract, a question or a race never delivers a part.
 
 | Method | Path | Result |
 |---|---|---|
@@ -207,6 +214,7 @@ start over, after their leftover branches (and a half-built integration branch) 
 its plan was ready is planned again, and one interrupted while it was still being prepared (`interrupted: preparing`, no
 `job.created` yet) is prepared again from its request. A job that was cancelled or failed for another reason can be
 resumed too, except one cancelled or failed during its preparation, over its budget or escalated to another job (`409`).
+So can a partial delivery (`missing`), which runs only what was left out and builds the integration branch again.
 
 With `Capataz:AutoResumeInterrupted` on, the server does this by itself when it starts, for the jobs a crash or a clean stop
 interrupted. After a clean stop only the jobs of the run right before are resumed: `last-start.txt`, in the data directory,

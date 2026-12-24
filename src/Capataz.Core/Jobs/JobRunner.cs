@@ -309,10 +309,7 @@ public sealed class JobRunner
             var repoMap = job.Question || options.Value.ContextPacket.Enabled
                 ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false)
                 : null;
-            
-            // Initialize task list for this job
-            await scheduler.InitializeTaskListAsync(jobId, plan, ct).ConfigureAwait(false);
-            
+
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
                 work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
@@ -330,7 +327,7 @@ public sealed class JobRunner
             // With a test base, the work it started from was never accepted: it is verified even when nothing was added to it.
             else if (result.Succeeded && job.TestBase is null && await eventLog.ChangedNothingAsync(jobId).ConfigureAwait(false))
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, completed, result.Branches)).ConfigureAwait(false);
-            else if (result.Succeeded)
+            else if (result.Succeeded || await DeliversPartAsync(jobId, result).ConfigureAwait(false))
                 await finisher.IntegrateAndFinishAsync(jobId, job, plan, result, context, ct, shutdown).ConfigureAwait(false);
             else
             {
@@ -358,6 +355,10 @@ public sealed class JobRunner
             // The Codex threads kept for this job's runs are not continued by any other job.
             codexThreads?.ForgetSession(jobId);
         }
+
+        async Task<bool> DeliversPartAsync(string id, ScheduleResult result) =>
+            options.Value.Swarm.PartialDelivery && result is { Missing.Count: > 0, Completed.Count: > 0 } && !job.Question
+                && !await eventLog.ChangedNothingAsync(id, result.Completed).ConfigureAwait(false);
 
         IReadOnlyCollection<EarlySubtask>? StartedEarly()
         {

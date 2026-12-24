@@ -5,6 +5,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Persistence;
+using Capataz.Core.Projects;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
@@ -102,32 +103,64 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
         Assert.Contains(events, e => e.Type == JobEventTypes.SubtaskClaimed);
     }
 
+    [Fact]
+    public async Task What_passed_is_delivered_as_partial_and_waits_for_the_user_when_the_option_is_on()
+    {
+        var projects = new ProjectStore(_paths, _worktrees);
+        await projects.SaveAutoMergeAsync(_repo.Path, true);
+
+        var events = await RunJobAsync("code", projects: projects, alsoFails: "B", partial: true);
+
+        var completed = Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
+        Assert.Equal(["A"], completed.CompletedSubtasks);
+        Assert.Equal(["B"], completed.Missing);
+        Assert.NotNull(completed.IntegrationCommit);
+        Assert.Contains("the delivery is partial",
+            Assert.Single(events, e => e.Type == JobEventTypes.JobAutoMerge).GetPayload<JobAutoMerged>().Message);
+        var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        Assert.Equal((JobStatus.Completed, "B: Title"), (state.Status, state.Partial));
+        // Neither the critic nor a repair is asked for what failed.
+        Assert.Contains("- Title", _critic.Last!.Prompt);
+    }
+
+    [Fact]
+    public async Task A_job_with_a_failed_subtask_still_fails_when_the_option_is_off()
+    {
+        var events = await RunJobAsync("code", alsoFails: "B");
+
+        Assert.DoesNotContain(events, e => e.Type is JobEventTypes.JobCompleted or JobEventTypes.IntegrationStarted);
+        Assert.Equal(["A"], Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>().CompletedSubtasks);
+    }
+
     private sealed class NoVoice : Capataz.Core.Processes.ICommandRunner
     {
         public Task<Capataz.Core.Processes.CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct) => Task.FromResult(new Capataz.Core.Processes.CommandResult(3, false, false, TimeSpan.Zero, "", ""));
     }
 
-    private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null, string file = "a.txt")
+    private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null, string file = "a.txt",
+        ProjectStore? projects = null, string? alsoFails = null, bool partial = false)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var job = new JobCreated(_repo.Path, prompt, null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
+        var job = new JobCreated(_repo.Path, prompt, projects is null ? null : "git --version", null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
         // The programs a motion job needs are not expected on the machine of the tests.
         var settings = new CapatazOptions { ValidateCommands = commands is not null };
+        settings.Swarm.PartialDelivery = partial;
         (settings.Media.FfprobePath, settings.Media.FfmpegPath) = ("git", "git");
         var options = Options.Create(settings);
         var stages = new FailingStages();
         var runner = Build.JobRunner(
-            new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", [file], [], "done", "fake")])),
-            Build.JobScheduler(new OneFileSubtaskRunner(this), _store, _repair, paths: _paths),
+            new FakeLead().Enqueue(new Plan([.. new[] { "A", alsoFails }.OfType<string>()
+                .Select(id => new Subtask(id, "Title", "Do it", id == "A" ? [file] : [$"{id}.txt"], [], "done", "fake"))])),
+            Build.JobScheduler(new OneFileSubtaskRunner(this, alsoFails), _store, _repair, paths: _paths),
             _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_worktrees, _paths, _store),
             new JobVerifier(new Verifier(_worktrees), _worktrees, _store, options, _paths),
             _repair, _worktrees, _paths, critic: _critic,
             checks: Build.CheckPipeline(_store, _paths, _worktrees, options, source: stages, runner: stages),
-            stageRunner: stages, commands: commands);
+            stageRunner: stages, commands: commands, merger: projects is null ? null : new BranchMerger(_repo.Git), projects: projects);
 
         await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
         return [.. (await _store.ReadJobAsync(jobId)).Where(e => e.TaskId == jobId)];
@@ -152,19 +185,23 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
     private sealed class CountingCritic : IDiffCritic
     {
         public int Calls { get; private set; }
+        public CriticRequest? Last { get; private set; }
 
         public Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct)
         {
             Calls++;
+            Last = request;
             return Task.FromResult<CriticReview?>(null);
         }
     }
 
     /// <summary>Creates the subtask's branch from the base commit with one new file.</summary>
-    private sealed class OneFileSubtaskRunner(JobFinisherChecksTests owner) : ISubtaskRunner
+    private sealed class OneFileSubtaskRunner(JobFinisherChecksTests owner, string? fails) : ISubtaskRunner
     {
         public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
         {
+            if (request.Subtask.Id == fails)
+                return new SubtaskOutcome(request.Subtask.Id, "task-" + request.Subtask.Id, false, "Unknown worker", null);
             var path = Path.Combine(owner._data.Path, "sub-" + request.Subtask.Id);
             await owner._worktrees.CreateBranchWorktreeAsync(request.RepoPath, path, request.Branch, request.BaseCommit, ct);
             await File.WriteAllTextAsync(Path.Combine(path, "a.txt"), "a\n", ct);

@@ -20,17 +20,18 @@ internal sealed class JobResumer(
     Func<string, IReadOnlyList<TaskEvent>, CancellationToken, Task<JobResumeResult>> prepareAgain)
 {
     /// <summary>
-    /// A job that can run again: cancelled, or failed for any reason except going over its budget or having been
-    /// replaced by the job it escalated to.
+    /// A job that can run again: cancelled, failed for any reason except going over its budget or having been
+    /// replaced by the job it escalated to, or completed without a part of its plan, until its branch is merged or discarded.
     /// </summary>
     private static bool IsResumable(JobState state) =>
         state.Status == JobStatus.Cancelled
+        || state is { Status: JobStatus.Completed, Missing.Count: > 0, Merged: false, Discarded: false }
         || (state.Status == JobStatus.Failed
             && state.EscalatedTo is null
             && state.FailureKind != JobScheduler.BudgetExceeded);
 
     /// <summary>
-    /// Runs again, in the same job, a job that was cancelled or failed (see <see cref="IsResumable"/>): the saved
+    /// Runs again, in the same job, a job that was cancelled, failed or delivered in part (see <see cref="IsResumable"/>): the saved
     /// plan is reused (with the workers swapped when it was approved) and subtasks whose branch still holds their commit
     /// are kept. One whose branch holds the partial work of a worker that failed continues from there. Anything else starts
     /// over; its leftover branches are deleted first. A job the server interrupted while preparing it is prepared again.
@@ -46,7 +47,8 @@ internal sealed class JobResumer(
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
         if (!IsResumable(state))
             return new JobResumeResult(JobResumeStatus.NotResumable, [],
-                "Only a job that was cancelled or failed, without going over its budget or being replanned, can be resumed.");
+                "Only a job that was cancelled, that failed without going over its budget or being replanned, or that delivered "
+                    + "only part of its plan and was not merged nor discarded, can be resumed.");
         if (JobQueries.CreatedEvent(events) is not { } createdEvent)
             return state.Reason is JobService.PreparingInterruptedReason or CapatazInitializer.InterruptedReason
                 ? await prepareAgain(jobId, events, ct).ConfigureAwait(false)

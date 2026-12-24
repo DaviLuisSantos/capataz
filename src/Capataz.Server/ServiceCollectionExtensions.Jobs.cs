@@ -71,7 +71,6 @@ public static partial class ServiceCollectionExtensions
                 logger: sp.GetRequiredService<ILogger<TaskRunner>>(),
                 slots: sp.GetRequiredService<ProcessSlots>());
         });
-        services.AddSingleton<IWorkerTaskList, JobTaskList>();
         // The stages of a job's kind: the subtask gate, the integration checks and the final render.
         services.AddSingleton<ICommandRunner, ProcessCommandRunner>();
         services.AddSingleton<IStageSource, KindStageSource>();
@@ -134,7 +133,6 @@ public static partial class ServiceCollectionExtensions
             shadowSink: sp.GetRequiredService<IRouteShadowSink>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             paths: sp.GetRequiredService<DataPaths>(),
-            taskList: sp.GetRequiredService<IWorkerTaskList>(),
             kinds: sp.GetRequiredService<IKindRegistry>(),
             contract: sp.GetRequiredService<ContractPreparer>(),
             retries: sp.GetRequiredService<SubtaskRetryRegistry>(),

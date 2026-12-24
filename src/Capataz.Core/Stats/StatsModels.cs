@@ -55,7 +55,8 @@ public sealed record StatsReport(
     LeadStats? Lead = null,
     RouteStats? Routes = null,
     ReviewStats? Reviews = null,
-    IReadOnlyList<ProviderStats>? ByProvider = null);
+    IReadOnlyList<ProviderStats>? ByProvider = null,
+    SwarmStats? Swarm = null);
 
 public interface IStatsService
 {

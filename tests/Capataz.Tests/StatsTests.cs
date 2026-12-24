@@ -110,6 +110,52 @@ internal sealed class UsageEnv : IDisposable
 public class StatsTests
 {
     [Fact]
+    public async Task Split_jobs_say_what_the_split_gave_and_what_was_lost()
+    {
+        var at = UsageEnv.Utc(2026, 3, 9);
+        using var env = await UsageEnv.CreateAsync(at);
+        var plan = new Plan([
+            new Subtask("A", "A", "A", ["src/a.cs"], [], "done", "dsh"),
+            new Subtask("B", "B", "B", ["src/b/"], [], "done", "dsh"),
+            new Subtask("C", "C", "C", ["c.cs"], ["A"], "done", "dsh")]);
+
+        async Task Add<T>(string job, string task, int second, string type, T payload, string? subtask = null)
+        {
+            env.Time.Now = at.AddSeconds(second);
+            await env.Store.AppendAsync(task, type, payload, new EventScope(job, subtask));
+        }
+
+        // A (0-10 s) and B (0-20 s) run together, then C (10-20 s): 40 s of work in 20 s, with a longest chain of 20 s.
+        async Task JobAsync(string job, bool ends)
+        {
+            await Add(job, job, 0, JobEventTypes.JobCreated, new JobCreated("repo", "prompt", null, null, ["dsh"], "main", "abc", false));
+            await Add(job, job, 0, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []));
+            foreach (var (id, from, to, file) in new[] { ("A", 0, 10, "src/a.cs"), ("B", 0, 20, "src/b/x.cs"), ("C", 10, 20, "other.cs") })
+            {
+                var task = job + id;
+                await Add(job, job, from, JobEventTypes.SubtaskScheduled, new SubtaskScheduled(id, task, "dsh", "b", []));
+                await Add(job, task, from, EventTypes.WorkerStarted, new WorkerStarted("dsh"), id);
+                await Add(job, task, to, EventTypes.WorkerFinished, new WorkerFinished(0, null, (to - from) * 1000, false, false, null, 0.10m), id);
+                await Add(job, task, to, EventTypes.ChangesCommitted, new ChangesCommitted("c" + id, [file]), id);
+                await Add(job, task, to, EventTypes.TaskCompleted, new TaskCompleted(true), id);
+            }
+            if (ends)
+                await Add(job, job, 30, JobEventTypes.JobCompleted, new JobCompleted(false, ["A", "B", "C"], [], "b", "c"));
+            else
+                await Add(job, job, 30, JobEventTypes.JobFailed, new JobFailed("tests", ["A", "B", "C"]));
+        }
+
+        await JobAsync("ok", true);
+        await JobAsync("ko", false);
+
+        var r = await new StatsService(env.Store, Options.Create(new CapatazOptions()))
+            .GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        // Of the files, only the one of C was not declared by its subtask.
+        Assert.Equal(new SwarmStats(2, 6, 2, 2, Ready: 6, Lost: 3, FailedAtJoin: 1, Changed: 6, OutOfScope: 2, Accepted: 1, CostPerAccepted: 0.60m), r.Swarm);
+    }
+
+    [Fact]
     public async Task A_dsh_lead_is_reported_as_money()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));

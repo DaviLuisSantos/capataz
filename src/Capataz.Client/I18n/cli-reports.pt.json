@@ -67,6 +67,8 @@
   "cli-reports.reports.none": "nenhum",
   "cli-reports.reports.statsRoutes": "  rotas: {calls} chamada(s), {diverged} divergentes; por motivo: {reasons}",
   "cli-reports.reports.statsReviews": "  revisados à mão: {reviewed} (certos {correct}, errados {wrong}, parciais {partial}), falso verde {rate}%",
+  "cli-reports.reports.statsSwarm": "  jobs divididos: {jobs} ({subtasks} subtarefas); aceleração {speedup} de {ceiling} possível (medianas)",
+  "cli-reports.reports.statsSwarmLoss": "    trabalho pronto perdido: {lost} de {ready} subtarefas; falharam só na junção: {join}; arquivos fora do escopo: {out} de {changed}; aceitos: {accepted}, {cost} cada",
   "cli-reports.reports.byWorker": "  por worker:",
   "cli-reports.reports.paid": "pago",
   "cli-reports.reports.byDay": "  por dia:",

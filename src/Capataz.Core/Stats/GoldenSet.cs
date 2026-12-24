@@ -107,6 +107,7 @@ public sealed class GoldenService(IEventStore store, DataPaths paths, IOptions<C
         var end = DateTimeOffset.MaxValue;
         var created = await store.ReadByTypesAsync([JobEventTypes.JobCreated], all, end, ct).ConfigureAwait(false);
         var completed = (await store.ReadByTypesAsync([JobEventTypes.JobCompleted], all, end, ct).ConfigureAwait(false))
+            .Where(e => e.GetPayload<JobCompleted>().Missing is not { Count: > 0 })
             .Select(e => e.TaskId).ToHashSet(StringComparer.Ordinal);
         var merged = (await store.ReadByTypesAsync([JobEventTypes.JobMerged], all, end, ct).ConfigureAwait(false))
             .Select(e => e.TaskId).ToHashSet(StringComparer.Ordinal);

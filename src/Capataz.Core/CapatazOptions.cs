@@ -190,6 +190,9 @@ public sealed class CapatazOptions
     /// <summary>Second model call for slow answers (see <see cref="HedgeOptions"/>).</summary>
     public HedgeOptions Hedge { get; set; } = new();
 
+    /// <summary>Jobs split in several subtasks (see <see cref="SwarmOptions"/>).</summary>
+    public SwarmOptions Swarm { get; set; } = new();
+
     public RaceOptions Race { get; set; } = new();
 
     public DuelOptions Duel { get; set; } = new();

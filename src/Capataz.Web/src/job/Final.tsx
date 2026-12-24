@@ -110,7 +110,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const main = vez ? 'btn btn-vez' : 'btn';
   const limited = stepLimited(j.warning);
   // Partial is what the worker declared left undone; the step limit is a separate warning.
-  const partialNote = j.partial && <div class="warn-band">{t('job.final.partialNote', { missing: j.partial })}</div>;
+  const partialNote = j.partial && <div class="warn-band">{t(j.missing?.length ? 'job.final.missingNote' : 'job.final.partialNote', { missing: j.partial })}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
     const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning') : t('job.final.answered');
@@ -205,6 +205,9 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
                 </button>
               )}
             </>
+          )}
+          {!merged && canContinue(j) && (
+            <button type="button" class="btn" title={t('job.final.runMissingTitle')} onClick={onResume}>{t('job.final.runMissing')}</button>
           )}
           <button type="button" class="btn btn-quiet" onClick={onDiscard}>{t('job.final.discard')}</button>
         </div>

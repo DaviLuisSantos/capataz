@@ -119,6 +119,8 @@ export interface JobSummary {
   noChanges?: boolean;
   /** What the workers said is left to do; absent when all of it was done. */
   partial?: string | null;
+  /** Subtasks that failed and stayed out of a delivery that ended all the same. */
+  missing?: string[];
   /** The earlier conversation did not fit and was cut. */
   contextCut?: boolean;
   /** The checkout was behind its upstream when the job was created. */

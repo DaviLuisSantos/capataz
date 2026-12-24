@@ -143,4 +143,5 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'ContextPacket.MaxFileChars': { group: EXPLORE, label: 'Maximum characters per file', description: 'How many characters of each file go into the packet.' },
   'Hedge.Enabled': { group: COSTS, label: 'Second call when slow', description: 'When a model call is slow, starts another and keeps the first good answer.' },
   'Hedge.AfterSeconds': { group: COSTS, label: 'Wait before the second call', description: 'Seconds without an answer before the second call starts.' },
+  'Swarm.PartialDelivery': { group: PLAN, label: 'Deliver what passed', description: 'When some subtasks fail, delivers the ones that passed, marked as partial and never merged automatically; what is missing can be run later.' },
 };

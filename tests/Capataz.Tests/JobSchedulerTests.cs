@@ -172,6 +172,28 @@ public class JobSchedulerTests
     }
 
     [Fact]
+    public async Task A_failure_does_not_stop_the_subtasks_that_do_not_depend_on_it()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        CoreHarness? harness = null;
+        string? job = null;
+        // C is over only after the failure of A was dealt with: D would then start in a job that already has a failure.
+        async Task AfterTheFailureAsync(CancellationToken ct) => Assert.True(await harness!.WaitUntilAsync(async () =>
+            (await harness.JobStreamEventsAsync(job!)).Any(e => e.Type == JobEventTypes.SubtaskSkipped)));
+        await using var h = harness = await CoreHarness.CreateAsync(2,
+            [new BarrierWorker("fake-delay-c", "c.txt", AfterTheFailureAsync)], Silent);
+        (job, var created) = await h.CreateJobAsync(repo);
+
+        var plan = P(S("A", "fake-silent"), S("B", "fake", "A"), S("C", "fake-delay-c"), S("D", "fake", "C"));
+        var result = await h.Scheduler.RunAsync(job, plan, created, 60, CancellationToken.None).WaitAsync(TestTimeout);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("subtask A failed: needs_human", result.FailureReason);
+        Assert.Equal(["C", "D"], result.Completed);
+        Assert.Equal(["A", "B"], result.Missing);
+    }
+
+    [Fact]
     public async Task Repair_request_carries_the_jobs_allowed_workers_and_budget_context()
     {
         using var repo = await TempGitRepo.CreateAsync();

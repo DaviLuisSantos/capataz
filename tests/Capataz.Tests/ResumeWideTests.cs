@@ -147,6 +147,26 @@ public sealed class ResumeWideTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_partial_delivery_can_be_resumed_until_the_plan_is_whole()
+    {
+        var store = _host!.Services.GetRequiredService<IEventStore>();
+        var jobId = Guid.CreateVersion7().ToString("N");
+        var scope = new EventScope(jobId, null);
+        await store.AppendAsync(jobId, JobEventTypes.JobCreated,
+            new JobCreated(_repo.Path, "Build the thing", PassingBuild, null, ["fake-a"], "HEAD", _repo.InitialCommit, false), scope);
+        await store.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, new Plan([S("A", "fake-a")]), [], []), scope);
+        await store.AppendAsync(jobId, JobEventTypes.JobCompleted, new JobCompleted(false, [], [], Missing: ["A"]), scope);
+
+        Assert.Equal(JobResumeStatus.Resumed, (await Service.ResumeAsync(jobId)).Status);
+
+        var job = await _client.WaitForJobAsync(jobId, j => j.IsTerminal && j.Missing.Count == 0);
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+        Assert.Null(job.Partial);
+        Assert.Equal(JobResumeStatus.NotResumable, (await Service.ResumeAsync(jobId)).Status);
+    }
+
+    [Fact]
     public async Task A_completed_job_cannot_be_resumed()
     {
         var store = _host!.Services.GetRequiredService<IEventStore>();

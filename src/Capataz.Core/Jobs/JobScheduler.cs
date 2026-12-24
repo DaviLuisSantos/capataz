@@ -13,6 +13,10 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
+/// <param name="Missing">
+/// The subtasks that failed and the ones that needed them, when the rest of the plan ran to its end; null when nothing
+/// failed or the failure stopped the whole job.
+/// </param>
 public sealed record ScheduleResult(
     bool Succeeded,
     bool Cancelled,
@@ -21,10 +25,11 @@ public sealed record ScheduleResult(
     string? FailureReason,
     string? FailureKind = null,
     string? FailureCause = null,
-    string? FailureDetail = null);
+    string? FailureDetail = null,
+    IReadOnlyList<string>? Missing = null);
 
 /// <summary>
-/// Starts every subtask whose dependencies succeeded. Concurrency is not limited here: the shared task queue does that.
+/// Starts every subtask whose dependencies succeeded; a failed one takes down only the ones that need it. Concurrency is not limited here: the shared task queue does that.
 /// A subtask that fails its build, or changes nothing without answering, is handed to the repair engine; if that fails
 /// too, the subtask fails with reason <c>needs_human</c>. Subtasks of a question job are never repaired.
 /// The subtask that owns the contract of a delivery only counts as succeeded once <see cref="ContractPreparer"/> ran on
@@ -55,7 +60,6 @@ public sealed class JobScheduler(
     IRouteShadowSink shadowSink,
     IWorkspaceStore workspaces,
     DataPaths paths,
-    IWorkerTaskList taskList,
     IKindRegistry kinds,
     ContractPreparer contract,
     SubtaskRetryRegistry retries,
@@ -72,7 +76,6 @@ public sealed class JobScheduler(
     private readonly ContextRoutingOptions _context = options?.Value.ContextRouting ?? new ContextRoutingOptions();
     private readonly IWorkspaceStore? _workspaces = workspaces;
     private readonly DataPaths? _paths = paths;
-    private readonly IWorkerTaskList _taskList = taskList;
 
     /// <summary>The stops of the subtasks started before their job had a plan.</summary>
     private readonly ConditionalWeakTable<EarlySubtask, JobStops> _earlyStops = new();
@@ -91,23 +94,12 @@ public sealed class JobScheduler(
         var order = plan.Subtasks.Select(s => s.Id).ToList();
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
         var topo = TopologicalOrder(plan);
-        // Ready subtasks start along the critical path: the ones that unblock the most work go first.
-        var priority = PriorityOrder(plan);
         var branchOf = plan.Subtasks.ToDictionary(s => s.Id, s => BranchName(jobId, s.Id));
         var kind = kinds.Resolve(JobKinds.Normalize(job.Kind), null);
         var contractFiles = kind.ContractOf(plan.Subtasks.Count);
         var contractOwner = contractFiles is null ? null : ContractPlan.Owner(plan, contractFiles);
 
-        // Initialize the task list from the plan
-        await _taskList.InitializeFromPlanAsync(jobId, plan, alreadySucceeded, ct).ConfigureAwait(false);
-
-        var pending = new HashSet<string>(order);
-        var succeeded = new HashSet<string>();
-        foreach (var kept in alreadySucceeded ?? [])
-        {
-            if (pending.Remove(kept))
-                succeeded.Add(kept);
-        }
+        var board = new SwarmBoard(plan, PriorityOrder(plan), alreadySucceeded);
         var running = new Dictionary<Task<Attempt>, string>();
         var stops = new JobStops { Shutdown = shutdown };
         var allStops = new List<JobStops> { stops };
@@ -116,7 +108,7 @@ public sealed class JobScheduler(
         // Subtasks started while the plan was streamed, and kept by it, are already running.
         foreach (var started in early ?? [])
         {
-            if (!pending.Remove(started.Subtask.Id))
+            if (!board.IsPending(started.Subtask.Id))
                 continue;
             started.SubtaskCount = plan.Subtasks.Count;
             if (_earlyStops.TryGetValue(started, out var earlyStops))
@@ -125,16 +117,12 @@ public sealed class JobScheduler(
                 allStops.Add(earlyStops);
             }
             running[started.Run] = started.Subtask.Id;
-            
-            // Mark as claimed in task list
-            await _taskList.ClaimSubtaskAsync(jobId, started.Subtask.Id, started.Subtask.Worker, ct).ConfigureAwait(false);
-            await _taskList.UpdateProgressAsync(jobId, started.Subtask.Id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
+            await StartedAsync(started.Subtask).ConfigureAwait(false);
         }
-        string? failureReason = null;
-        string? firstFailed = null;
-        string? failureKind = null;
-        string? failureCause = null;
-        string? failureDetail = null;
+        // What the job answers for: the failure that stopped it or, without one, the first.
+        JobFailure? failure = null;
+        // Nothing else starts: the failure is of the whole job, not only of the subtasks that needed the one that failed.
+        var stopped = false;
 
         // Wave checks (VerifyEachWave): a wave holding verifyAlone=false subtasks, other than the last one (the
         // integration checks that), is verified once all of its subtasks succeeded; later waves wait for that check.
@@ -149,9 +137,49 @@ public sealed class JobScheduler(
         // A subtask may start only when every earlier wave that needs a check passed it.
         bool WavesCleared(string id) => !pendingChecks.Any(w => w < levels[id]);
 
+        async Task StartedAsync(Subtask subtask)
+        {
+            board.Start(subtask.Id);
+            var scope = new EventScope(jobId, subtask.Id);
+            await store.AppendAsync(jobId, JobEventTypes.SubtaskClaimed, new SubtaskClaimed(subtask.Id, subtask.Worker),
+                scope, CancellationToken.None).ConfigureAwait(false);
+            await store.AppendAsync(jobId, JobEventTypes.SubtaskProgress,
+                new SubtaskProgress(subtask.Id, SubtaskExecutionStatus.InProgress, "Started by scheduler"),
+                scope, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        async Task StopAsync(JobFailure cause, Func<string, string> reasonOf)
+        {
+            failure = cause;
+            stopped = true;
+            foreach (var id in topo.Where(board.IsPending).ToList())
+                await SkipAsync(id, reasonOf(id)).ConfigureAwait(false);
+        }
+
+        // Only what needed the subtask goes with it, unless what failed is of the whole job.
+        async Task FailAsync(string subtaskId, JobFailure cause)
+        {
+            var blocked = board.Fail(subtaskId);
+            string ReasonOf(string id) => blocked.Contains(id) ? $"dependency {subtaskId} failed" : "job failed";
+            if (StopsJob(subtaskId, cause, blocked))
+            {
+                await StopAsync(cause, ReasonOf).ConfigureAwait(false);
+                return;
+            }
+            failure ??= cause;
+            foreach (var id in topo.Where(blocked.Contains).ToList())
+                await SkipAsync(id, ReasonOf(id)).ConfigureAwait(false);
+        }
+
+        // A question leaves no branch to resume from, no worker has money or budget left, everything builds on the contract, or a
+        // wave that must be checked together lost a part of it.
+        bool StopsJob(string subtaskId, JobFailure cause, IReadOnlyList<string> blocked) =>
+            job.Question || plan.Atomic || cause.Kind is BudgetExceeded or WorkerFailures.OutOfCredit || subtaskId == contractOwner
+            || blocked.Append(subtaskId).Any(id => !byId[id].VerifyAlone && pendingChecks.Contains(levels[id]));
+
         async Task SkipAsync(string subtaskId, string reason)
         {
-            pending.Remove(subtaskId);
+            board.Skip(subtaskId);
             await store.AppendAsync(jobId, JobEventTypes.SubtaskSkipped, new SubtaskSkipped(subtaskId, reason),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         }
@@ -163,19 +191,13 @@ public sealed class JobScheduler(
 
         // A resumed job keeps a contract subtask whose narration may have been cut short: its timeline is bound before
         // anything else starts (nothing runs when it already is).
-        if (contractOwner is not null && succeeded.Contains(contractOwner) && !job.Question && !ct.IsCancellationRequested)
+        if (contractOwner is not null && board.Succeeded(contractOwner) && !job.Question && !ct.IsCancellationRequested)
         {
             var kept = await contract.RunAsync(jobId, job, branchOf[contractOwner], ct).ConfigureAwait(false);
             if (kept.Failure is { } narration && !ct.IsCancellationRequested)
             {
-                succeeded.Remove(contractOwner);
-                firstFailed = contractOwner;
-                failureReason = $"subtask {contractOwner} failed: {narration}";
-                failureKind = kept.FailureKind;
-                failureCause = narration;
-                failureDetail = narration;
-                foreach (var id in topo.Where(pending.Contains).ToList())
-                    await SkipAsync(id, $"dependency {contractOwner} failed").ConfigureAwait(false);
+                await FailAsync(contractOwner, new JobFailure(
+                    $"subtask {contractOwner} failed: {narration}", kept.FailureKind, narration, narration)).ConfigureAwait(false);
             }
         }
 
@@ -185,7 +207,7 @@ public sealed class JobScheduler(
                 cancelled = true;
             if (cancelled)
             {
-                foreach (var id in order.Where(pending.Contains).ToList())
+                foreach (var id in board.Pending)
                 {
                     await SkipAsync(id, "job cancelled").ConfigureAwait(false);
                     if (!shutdown.IsCancellationRequested && continues?.GetValueOrDefault(id) is { } unused)
@@ -193,13 +215,13 @@ public sealed class JobScheduler(
                 }
             }
 
-            // A wave whose subtasks all succeeded gets its check before anything after it starts.
-            if (firstFailed is null && !cancelled && pendingChecks.Count > 0)
+            // A wave whose subtasks all ended gets its check before anything after it starts.
+            if (!stopped && !cancelled && pendingChecks.Count > 0)
             {
                 foreach (var wave in pendingChecks.Order().ToList())
                 {
                     var members = plan.Subtasks.Where(s => levels[s.Id] == wave).ToList();
-                    if (!members.All(s => succeeded.Contains(s.Id)))
+                    if (!members.All(s => board.Ended(s.Id)))
                         continue;
                     pendingChecks.Remove(wave);
                     var checkedIds = members.Where(s => !s.VerifyAlone).Select(s => s.Id).ToList();
@@ -209,11 +231,8 @@ public sealed class JobScheduler(
                         break;
                     if (waveFailure is null)
                         continue;
-                    firstFailed = $"wave {wave + 1}";
-                    failureReason = waveFailure;
-                    failureKind = WaveVerifyFailed;
-                    foreach (var id in topo.Where(pending.Contains).ToList())
-                        await SkipAsync(id, $"wave {wave + 1} failed its check").ConfigureAwait(false);
+                    await StopAsync(new JobFailure(waveFailure, WaveVerifyFailed, null, null), _ => $"wave {wave + 1} failed its check")
+                        .ConfigureAwait(false);
                     break;
                 }
                 // Cancelled during a check: the top of the loop skips what is pending.
@@ -221,24 +240,12 @@ public sealed class JobScheduler(
                     continue;
             }
 
-            if (firstFailed is null && !cancelled)
+            if (!stopped && !cancelled)
             {
                 Task? previous = null;
-                foreach (var id in priority.Where(pending.Contains).ToList())
+                foreach (var id in board.Ready().Where(WavesCleared))
                 {
                     var s = byId[id];
-                    if (!s.DependsOn.All(succeeded.Contains) || !WavesCleared(id))
-                        continue;
-                    
-                    // Try to claim the subtask
-                    var claimed = await _taskList.ClaimSubtaskAsync(jobId, id, s.Worker, ct).ConfigureAwait(false);
-                    if (!claimed)
-                    {
-                        // Another worker claimed it or it's not available yet
-                        continue;
-                    }
-                    
-                    pending.Remove(id);
                     var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
                     var request = new SubtaskRunRequest(
                         jobId, s, job.RepoPath, job.Prompt, job.BaseRef, job.BaseCommit,
@@ -264,15 +271,14 @@ public sealed class JobScheduler(
                     var staleFiles = TransitiveDependencies(s, byId)
                         .SelectMany(d => byId[d].Files ?? [])
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    
-                    await _taskList.UpdateProgressAsync(jobId, id, SubtaskExecutionStatus.InProgress, "Started by scheduler", ct).ConfigureAwait(false);
+                    await StartedAsync(s).ConfigureAwait(false);
                     var turn = new StartTurn(previous);
                     running[StartAsync(request, job, () => count, repoMap, staleFiles, stops, ct, turn)] = id;
                     previous = turn.Given;
                 }
             }
 
-            if (firstFailed is not null && !stops.Failing.IsCancellationRequested)
+            if (stopped && !stops.Failing.IsCancellationRequested)
             {
                 foreach (var stop in allStops)
                     await stop.Failing.CancelAsync().ConfigureAwait(false);
@@ -293,51 +299,53 @@ public sealed class JobScheduler(
             var attempt = await done.ConfigureAwait(false);
             if (attempt.Outcome is { Succeeded: true })
             {
-                succeeded.Add(subtaskId);
+                board.Succeed(subtaskId);
                 if (!string.IsNullOrWhiteSpace(attempt.Outcome.Report))
                     reports[subtaskId] = attempt.Outcome.Report;
-                
-                await _taskList.CompleteSubtaskAsync(jobId, subtaskId, attempt.Outcome, ct).ConfigureAwait(false);
+                await store.AppendAsync(jobId, JobEventTypes.SubtaskCompleted,
+                    new SubtaskCompleted(subtaskId, attempt.Outcome.TaskId, attempt.Outcome.Commit, attempt.Outcome.Report, attempt.Outcome.ChangedFiles),
+                    new EventScope(jobId, subtaskId), CancellationToken.None).ConfigureAwait(false);
                 continue;
             }
 
             // A cancelled job is reported as cancelled, not as a failure of whatever was running.
             if (cancelled || ct.IsCancellationRequested)
-            {
-                await _taskList.ReleaseClaimAsync(jobId, subtaskId, byId[subtaskId].Worker, ct).ConfigureAwait(false);
                 continue;
-            }
 
-            if (firstFailed is not null)
+            if (stopped)
             {
-                await _taskList.ReleaseClaimAsync(jobId, subtaskId, byId[subtaskId].Worker, ct).ConfigureAwait(false);
+                board.Fail(subtaskId);
                 continue;
             }
-            firstFailed = subtaskId;
-            failureReason = $"subtask {subtaskId} failed: {attempt.Outcome?.Reason ?? attempt.Error ?? "unknown error"}";
-            failureKind = attempt.Kind;
-            failureCause = attempt.UnderlyingReason ?? attempt.Outcome?.Reason ?? attempt.Error;
-            failureDetail = attempt.Detail ?? failureCause;
-            foreach (var id in topo.Where(pending.Contains).ToList())
-            {
-                var reason = TransitiveDependencies(byId[id], byId).Contains(subtaskId)
-                    ? $"dependency {subtaskId} failed"
-                    : "job failed";
-                await SkipAsync(id, reason).ConfigureAwait(false);
-            }
+            var cause = attempt.UnderlyingReason ?? attempt.Outcome?.Reason ?? attempt.Error;
+            await FailAsync(subtaskId, new JobFailure(
+                $"subtask {subtaskId} failed: {attempt.Outcome?.Reason ?? attempt.Error ?? "unknown error"}",
+                attempt.Kind, cause, attempt.Detail ?? cause)).ConfigureAwait(false);
         }
 
-        var completed = order.Where(succeeded.Contains).ToList();
+        var completed = board.Completed;
         var branches = completed.Select(id => branchOf[id]).ToList();
         if (cancelled || ct.IsCancellationRequested)
             return new ScheduleResult(false, true, completed, branches, null);
-        return new ScheduleResult(firstFailed is null, false, completed, branches, failureReason, failureKind, failureCause, failureDetail);
+        // Nothing runs and something never started: whatever the cause, the job did not do its plan.
+        if (board.Unfinished is { Count: > 0 } forgotten)
+        {
+            var reason = $"subtasks never ran: [{string.Join(", ", forgotten)}]";
+            await StopAsync(failure ?? new JobFailure(reason, null, reason, reason), _ => "never started").ConfigureAwait(false);
+        }
+        if (failure is null)
+            return new ScheduleResult(true, false, completed, branches, null);
+        return new ScheduleResult(false, false, completed, branches, failure.Reason, failure.Kind, failure.Cause, failure.Detail,
+            // The scenes of a contract only make sense together.
+            stopped || contractOwner is not null ? null : board.Missing);
     }
+
+    private sealed record JobFailure(string Reason, string? Kind, string? Cause, string? Detail);
 
     /// <summary>What reaches the subtasks of a job besides its cancel.</summary>
     private sealed class JobStops
     {
-        /// <summary>Cancelled once another subtask failed the job: it ends the waits for quota, never a run.</summary>
+        /// <summary>Cancelled once a failure stopped the whole job: it ends the waits for quota, never a run.</summary>
         public CancellationTokenSource Failing { get; } = new();
 
         /// <summary>
@@ -1115,15 +1123,6 @@ public sealed class JobScheduler(
         var full = request with { ContextPacket = packet };
         var tokens = Math.Max(job.PromptTokens ?? 0, TokenEstimator.Estimate(SubtaskPrompt.Build(full), _context.CharsPerToken));
         return WorkerTooSmall(full.Subtask.Worker, tokens) ? request : full;
-    }
-
-    /// <summary>
-    /// Initializes the task list for a job from the plan.
-    /// </summary>
-    public async Task InitializeTaskListAsync(string jobId, Plan plan, CancellationToken ct)
-    {
-        // The JobTaskList will initialize from events on first load, but we can pre-populate
-        await _taskList.GetSnapshotAsync(jobId, ct).ConfigureAwait(false);
     }
 
     /// <summary>

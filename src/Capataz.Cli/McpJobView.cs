@@ -46,6 +46,7 @@ public static class McpJobView
         job.Answer,
         job.Warning,
         job.Partial,
+        Missing = job.Missing.Count > 0 ? job.Missing : null,
         job.Duplicate,
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
@@ -189,6 +190,9 @@ public static class McpJobView
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
             JobStatus.Completed when job.NoChanges => "The worker changed no file: there is nothing to merge.",
             JobStatus.Completed when job.UnresolvedBlocking > 0 => BlockingNotice(job),
+            JobStatus.Completed when job.Missing.Count > 0 =>
+                $"Part of the plan failed and is not in the branch: {string.Join(", ", job.Missing)}. Call capataz_resume_job to run only what is missing, "
+                    + "or review what passed with capataz_diff_job and merge it." + (job.Unverified ? " " + Notice(job) : ""),
             JobStatus.Completed when job.Unverified => Notice(job),
             JobStatus.Completed => "Review it with capataz_diff_job, then capataz_merge_job or capataz_discard_job.",
             _ => null,
