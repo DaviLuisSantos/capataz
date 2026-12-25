@@ -183,7 +183,7 @@ public sealed class DirectAnswerer(
             return null;
 
         var taskId = Guid.CreateVersion7().ToString("N");
-        var timeout = options.Value.SubtaskTimeoutSeconds;
+        var timeout = options.Value.QuestionTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         // The servers of a chat and of a question about the folder; a job that changes files gets its own by kind (JobMcp).
         IReadOnlyList<ResolvedMcpServer>? resolvedMcp = null;

@@ -142,6 +142,17 @@ servers (`claude` and the ACP workers). There it shows two tools, the question t
 `--safe-mode`, which would also switch off the servers of `--mcp-config`; with `Lean` they get an empty
 `--setting-sources` instead, so no settings, hooks or plugins of the user or of the repository load.
 
+## Time limits of worker runs
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:SubtaskTimeoutSeconds` | int | Longest one worker run of a job that changes files may take, in seconds (default: `900`). |
+| `Capataz:QuestionTimeoutSeconds` | int | Longest one worker run of a read-only question job, chats included, may take, in seconds (default: `180`). |
+
+The two are independent: neither caps nor replaces the other. A question answered again, or taken over by another
+worker, starts counting again. A run whose MCP servers ask for approval gets at least 3600 seconds, because the time the
+user takes to answer counts.
+
 ## Stuck workers (`StuckDetection`)
 
 When a running worker is stopped before its time limit. They apply to subtasks and to repairs.

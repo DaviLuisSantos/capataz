@@ -110,6 +110,9 @@ public sealed class CapatazOptions
     /// <summary>Hard limit for one subtask (worker run), in seconds.</summary>
     public int SubtaskTimeoutSeconds { get; set; } = 900;
 
+    /// <summary>Hard limit for one worker run of a question job, in seconds; <see cref="SubtaskTimeoutSeconds"/> does not apply to it.</summary>
+    public int QuestionTimeoutSeconds { get; set; } = 180;
+
     /// <summary>Question jobs reuse one worktree per repository.</summary>
     public bool ReuseQuestionWorktree { get; set; } = true;
 

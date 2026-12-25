@@ -328,7 +328,7 @@ public sealed class JobRunner
 
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
-                work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
+                work, job.Question ? options.Value.QuestionTimeoutSeconds : options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
                 await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown,
                 await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false),
                 await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false)).ConfigureAwait(false);

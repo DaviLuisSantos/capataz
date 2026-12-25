@@ -166,7 +166,8 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run |
+| `Capataz:SubtaskTimeoutSeconds` | `900` | Time limit of one worker run, except in question jobs |
+| `Capataz:QuestionTimeoutSeconds` | `180` | Time limit of one worker run of a question job (see [config.md](config.md#time-limits-of-worker-runs)) |
 | `Capataz:Dsh:Executable` | `dsh` | Resolved through `PATH`/`PATHEXT` |
 | `Capataz:Dsh:MaxSteps` | `80` | Step limit; the process tree is killed beyond it (see "Step limit" below) |
 | `Capataz:Dsh:CheckBalance` | `true` | Reads the DeepSeek balance (`GET BalanceUrl` with the key in `ApiKeyVariable`, default `DEEPSEEK_API_KEY`) before offering or starting dsh. An empty account (`is_available: false`, every `total_balance` at or below `MinBalance`, or HTTP 402) excludes dsh with `no_balance`, even when named by the request, and a run already assigned fails at once as out of credit. Without a key or on a failed reading nothing changes. Kept for `BalanceCacheSeconds` (120) |
