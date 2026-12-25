@@ -173,6 +173,17 @@ public class OpenCodeWorkerTests
     private static string[] Calls(string dir) => File.ReadAllLines(Path.Combine(dir, "calls.txt"));
 
     [Fact]
+    public void The_default_models_do_not_include_the_free_router()
+    {
+        var models = new OpenCodeOptions().Models;
+
+        Assert.NotEmpty(models);
+        Assert.DoesNotContain("openrouter/openrouter/free", models);
+        Assert.Equal(
+            ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/google/gemma-4-31b-it:free"], models);
+    }
+
+    [Fact]
     public async Task Runs_that_start_together_wait_for_one_of_them_to_create_the_database()
     {
         using var dir = new TempDir("capataz-opencode");

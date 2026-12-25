@@ -15,8 +15,8 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 {
     private const string Provider = "openrouter";
 
-    /// <summary>The longest a request is held: the CLIs give up on one without an answer after five minutes.</summary>
-    private static readonly TimeSpan MaxHold = TimeSpan.FromMinutes(4);
+    /// <summary>The longest a request is held for a slot; a run with less time left than this is held for less.</summary>
+    public static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(60);
 
     private static readonly HashSet<string> NotForwarded = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,13 +38,27 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         private readonly CancellationTokenSource _closed = new();
         private int _waiting;
 
-        internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
+        private readonly long _openedAt;
+        private readonly TimeSpan? _timeLimit;
+        private readonly CancellationToken _runToken;
+
+        internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait,
+            TimeProvider clock, TimeSpan? timeLimit = null, CancellationToken runToken = default)
         {
             _owner = owner;
             _id = id;
             OnWait = onWait;
             Closed = _closed.Token;
+            _timeLimit = timeLimit;
+            _runToken = runToken;
+            _clock = clock;
+            _openedAt = clock.GetTimestamp();
         }
+
+        private readonly TimeProvider _clock;
+
+        /// <summary>The time the run has left, or null when the run has no limit.</summary>
+        internal TimeSpan? Remaining => _timeLimit is { } limit ? limit - _clock.GetElapsedTime(_openedAt) : null;
 
         public string BaseUrl => $"{_owner._address}{_id}";
 
@@ -59,8 +73,9 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             Interlocked.Increment(ref _waiting);
             try
             {
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(Closed, _runToken);
                 await OnWait(wait).ConfigureAwait(false);
-                await Task.Delay(wait, time, Closed).ConfigureAwait(false);
+                await Task.Delay(wait, time, stop.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -78,7 +93,9 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 
     /// <param name="onWait">Called with the time a request will be held, and with null when it goes on.</param>
     /// <returns>Null when this machine lets no local address be opened: the run then calls OpenRouter directly, uncounted.</returns>
-    public Lane? Open(Func<TimeSpan?, ValueTask> onWait)
+    /// <param name="timeLimit">The time the run has left: a request is never held past it. Null = no limit.</param>
+    /// <param name="cancellation">The run's own token: a request held when it is cancelled stops waiting.</param>
+    public Lane? Open(Func<TimeSpan?, ValueTask> onWait, TimeSpan? timeLimit = null, CancellationToken cancellation = default)
     {
         try
         {
@@ -89,7 +106,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             return null;
         }
         var id = Guid.NewGuid().ToString("n");
-        return _lanes[id] = new Lane(this, id, onWait);
+        return _lanes[id] = new Lane(this, id, onWait, time, timeLimit, cancellation);
     }
 
     /// <summary>The model would be refused now for more than a full minute: cooling down after a 429, or out for the day.</summary>
@@ -264,7 +281,10 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             if (gate.Allowed)
                 return null;
             var wait = FreeQuotaPacing.WaitOf(gate, time);
-            if (gate.Paced && wait is { } hold && time.GetElapsedTime(started) + hold <= MaxHold)
+            // The hold ends at the earliest of MaxHold and the run's remaining time; one that does not fit is refused at
+            // once, so the run moves on to another model instead of waiting past its own limit.
+            if (gate.Paced && wait is { } hold && time.GetElapsedTime(started) + hold <= MaxHold
+                && (lane.Remaining is not { } left || hold <= left))
             {
                 await lane.HoldAsync(hold, time).ConfigureAwait(false);
                 continue;
