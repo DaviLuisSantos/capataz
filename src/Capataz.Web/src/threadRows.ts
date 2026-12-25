@@ -113,7 +113,7 @@ function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
     };
   }
   if (j.status === 'failed') return { ...base, tone: 'bad', title: t('session.thread.planFailed'), detail: j.reason || undefined };
-  if (j.status === 'cancelled') return { ...base, tone: 'muted', title: t('session.thread.planCancelled') };
+  if (j.status === 'cancelled') return { ...base, tone: 'muted', title: t(j.paused ? 'session.thread.planPaused' : 'session.thread.planCancelled') };
   if (j.isTerminal) return null;
   return {
     ...base, tone: 'run', title: t('session.thread.planning'),
@@ -406,7 +406,9 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
     add(notice('discarded', 'muted', t('session.thread.discarded'), t('session.thread.discardedDetail')),
       discardedAt >= 0 ? discardedAt : END);
   }
-  if (j.status === 'cancelled') add(notice('cancelled', 'muted', t('session.thread.cancelled'), j.reason), END);
+  if (j.status === 'cancelled') {
+    add(notice('cancelled', 'muted', t(j.paused ? 'session.thread.paused' : 'session.thread.cancelled'), j.paused ? undefined : j.reason), END);
+  }
   if (j.escalatedTo) {
     const at = lastIndex(events, (e) => e.type === 'job.escalated');
     add(notice('escalated', 'info', t('session.thread.replanned'), j.reason), at >= 0 ? at : END);

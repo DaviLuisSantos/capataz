@@ -67,8 +67,12 @@ public static partial class ServiceCollectionExtensions
                 appServer: sp.GetService<CodexAppServerClient>());
         });
         services.AddSingleton<IWorker>(sp =>
-            new DshWorker(options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, time: sp.GetRequiredService<TimeProvider>(),
-                balance: sp.GetRequiredService<IWorkerBalance>()));
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new DshWorker(options: o.Dsh, time: sp.GetRequiredService<TimeProvider>(),
+                balance: sp.GetRequiredService<IWorkerBalance>())
+            { Sandbox = o.Sandbox };
+        });
         if (configuration.GetValue($"{CapatazOptions.Section}:Gemini:Enabled", new CapatazOptions().Gemini.Enabled))
             services.AddSingleton<IWorker>(sp =>
                 new GeminiWorker(sp.GetRequiredService<IOptions<CapatazOptions>>(), time: sp.GetRequiredService<TimeProvider>(),
@@ -102,7 +106,7 @@ public static partial class ServiceCollectionExtensions
             [
                 .. sp.GetServices<IWorker>(),
                 // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
-                .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>()),
+                .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>(), o.Sandbox),
                 // OpenCode CLI over the free OpenRouter models, under the same condition.
                 .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>(),
                     sp.GetRequiredService<OpenRouterGateway>()),
@@ -112,12 +116,14 @@ public static partial class ServiceCollectionExtensions
                     .Select(w => new CommandWorker(w.Key, w.Value.Command!)),
                 .. o.AcpWorkers
                     .Where(w => !string.IsNullOrWhiteSpace(w.Value.Executable))
-                    .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
+                    .Select(w => new AcpWorker(w.Key, w.Value, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)
+                    { Sandbox = o.Sandbox }),
                 // One ACP worker (`agy acp`) per configured Antigravity profile (agy-sonnet, agy-gemini...).
                 .. o.Antigravity.Profiles
                     .Select(w => new AcpWorker(w.Key,
                         AntigravityAcp.ToAcpOptions(o.Antigravity, w.Value),
-                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)),
+                        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AcpProcessPool>(), readable)
+                    { Sandbox = o.Sandbox }),
             ];
             return new WorkerRegistry(allWorkers.Where(w => WorkerDefaults.IsEnabled(w.Name, o)));
         });

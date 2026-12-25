@@ -457,4 +457,30 @@ public sealed class JobService
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         return CancelOutcome.Cancelled;
     }
+
+    /// <summary>
+    /// Stops a job that is to go on later: a cancel marked as a pause, so the job ends cancelled and
+    /// <see cref="JobState.Paused"/>, and <see cref="ResumeAsync"/> runs it again keeping the subtasks that have their commit.
+    /// </summary>
+    /// <param name="source">Who asked, as recorded in job.pause.requested.</param>
+    public async Task<PauseResponse> PauseAsync(string jobId, string source, CancellationToken ct = default)
+    {
+        var state = await GetAsync(jobId, ct).ConfigureAwait(false);
+        if (state is null)
+            return new PauseResponse("notFound");
+        if (state.IsTerminal)
+            return new PauseResponse("notRunning");
+
+        // Before the cancel: the job must not end cancelled without its log saying it was a pause. Neither step follows the
+        // caller's token, so a request given up halfway does not leave one without the other.
+        await store.AppendAsync(jobId, JobEventTypes.JobPauseRequested, new JobPauseRequested(source),
+            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        return new PauseResponse(await CancelAsync(jobId, CancellationToken.None).ConfigureAwait(false) switch
+        {
+            CancelOutcome.CancellationRequested => "requested",
+            CancelOutcome.Cancelled => "paused",
+            // It ended by itself meanwhile, and stays as it ended.
+            _ => "notRunning",
+        });
+    }
 }

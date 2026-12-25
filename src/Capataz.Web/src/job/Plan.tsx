@@ -9,7 +9,7 @@ export function PlanCard({ j, open, onToggle }: { j: JobState; open: boolean; on
   if (j.skipPlan) return <SimpleCard title={t('job.plan.title')} text={t('job.plan.noPlan')} line={t('job.plan.direct')} tone="muted" />;
   if (!j.plan) {
     if (j.status === 'failed') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.failed')} line={j.reason} tone="bad" />;
-    if (j.status === 'cancelled') return <SimpleCard title={t('job.plan.title')} text={t('job.plan.cancelled')} tone="muted" />;
+    if (j.status === 'cancelled') return <SimpleCard title={t('job.plan.title')} text={j.paused ? t('job.plan.paused') : t('job.plan.cancelled')} tone="muted" />;
     if (j.waiting) {
       const { lead, until } = j.waiting;
       return <SimpleCard title={t('job.plan.title')} text={t('job.plan.waiting')} tone="warn"

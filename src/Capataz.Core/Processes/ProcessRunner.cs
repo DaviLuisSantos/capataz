@@ -20,6 +20,8 @@ public sealed class ProcessSpec
     public required string WorkingDirectory { get; init; }
     public string? StandardInput { get; init; }
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>();
+    /// <summary>Restriction of the process, confined to <see cref="WorkingDirectory"/> (see <see cref="OsSandbox"/>); null changes nothing.</summary>
+    public SandboxPolicy? Sandbox { get; init; }
 }
 
 public sealed record ProcessResult(int ExitCode, bool TimedOut, bool Cancelled, TimeSpan Duration);
@@ -43,7 +45,16 @@ public static class ProcessRunner
         CancellationToken cancellationToken)
     {
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var psi = new ProcessStartInfo(spec.FileName)
+        var fileName = spec.FileName;
+        var arguments = spec.Arguments;
+        if (spec.Sandbox is { } wrap)
+        {
+            (fileName, arguments) = OsSandbox.Command(wrap, spec.FileName, spec.Arguments, spec.WorkingDirectory);
+            // A raw command line cannot be handed to the wrapper argument by argument.
+            if (spec.RawArguments is not null && fileName != spec.FileName)
+                throw new InvalidOperationException("A raw command line cannot run in the sandbox.");
+        }
+        var psi = new ProcessStartInfo(fileName)
         {
             WorkingDirectory = spec.WorkingDirectory,
             UseShellExecute = false,
@@ -59,8 +70,10 @@ public static class ProcessRunner
         if (spec.RawArguments is not null)
             psi.Arguments = spec.RawArguments;
         else
-            foreach (var arg in spec.Arguments)
+            foreach (var arg in arguments)
                 psi.ArgumentList.Add(arg);
+        if (spec.Sandbox is { } policy)
+            OsSandbox.RemoveSecrets(psi, policy);
         foreach (var (key, value) in spec.Environment)
         {
             if (value is null)
@@ -74,9 +87,13 @@ public static class ProcessRunner
         using var process = new Process { StartInfo = psi };
         var stopwatch = Stopwatch.StartNew();
         process.Start();
+        string? sandboxWarning = null;
+        using var job = spec.Sandbox is null ? null : WindowsJob.TryAssign(process, out sandboxWarning);
         using var tracked = ActiveProcessRegistry.Track(process.Id, Path.GetFileNameWithoutExtension(spec.FileName));
 
         var gate = new SemaphoreSlim(1, 1);
+        if (sandboxWarning is not null && onOutput is not null)
+            await onOutput(new OutputLine(OutputStream.StdErr, sandboxWarning)).ConfigureAwait(false);
         var stdout = PumpAsync(process.StandardOutput, OutputStream.StdOut, onOutput, gate);
         var stderr = PumpAsync(process.StandardError, OutputStream.StdErr, onOutput, gate);
         if (spec.StandardInput is not null)
@@ -95,6 +112,9 @@ public static class ProcessRunner
             killed = true;
             await StopAsync(process).ConfigureAwait(false);
         }
+
+        // In the sandbox nothing the process started outlives it.
+        job?.Dispose();
 
         // A surviving grandchild could keep the pipes open forever; never wait unbounded.
         await Task.WhenAny(Task.WhenAll(stdout, stderr), Task.Delay(DrainTimeout)).ConfigureAwait(false);

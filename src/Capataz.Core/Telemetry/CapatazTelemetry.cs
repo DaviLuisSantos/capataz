@@ -11,6 +11,8 @@ namespace Capataz.Core.Telemetry;
 /// (the server registers an OTLP exporter only when an endpoint is configured), so with no listener every
 /// <c>Start*</c> returns null and the cost is one check.
 /// Tags come from the data the events already carry (WorkerFinished, RepairFinished, JobCompleted/JobFailed/JobCancelled).
+/// Agent runs (task, repair, lead, critic, scout) also carry the OpenTelemetry GenAI attributes (<c>gen_ai.*</c>); no
+/// prompt or answer is ever put on those.
 /// </summary>
 public static class CapatazTelemetry
 {
@@ -46,6 +48,7 @@ public static class CapatazTelemetry
         activity.SetTag("capataz.worker", state.Worker);
         activity.SetTag("capataz.model", state.Model);
         activity.SetTag("capataz.effort", state.Effort);
+        Agent(activity, "worker", state.JobId, state.Worker, state.Model);
         return activity;
     }
 
@@ -60,7 +63,45 @@ public static class CapatazTelemetry
         activity.SetTag("capataz.repair.rung", rung);
         activity.SetTag("capataz.repair.attempt", attempt);
         activity.SetTag("capataz.worker", worker);
+        Agent(activity, "repair", jobId, worker, null);
         return activity;
+    }
+
+    /// <summary>A span of an agent that is neither a task nor a repair: <c>capataz.{role}</c> (lead, critic, scout).</summary>
+    public static Activity? StartAgent(string role, string jobId, string? subtaskId, string worker, string? model)
+    {
+        var activity = Source.StartActivity($"capataz.{role}", ActivityKind.Internal);
+        if (activity is null)
+            return null;
+        activity.SetTag("capataz.job.id", jobId);
+        activity.SetTag("capataz.subtask.id", subtaskId);
+        activity.SetTag("capataz.worker", worker);
+        activity.SetTag("capataz.model", model);
+        Agent(activity, role, jobId, worker, model);
+        return activity;
+    }
+
+    /// <summary>Puts usage and outcome on a span of <see cref="StartAgent"/>; the caller still disposes it.</summary>
+    /// <param name="error">Why the run failed; only its class goes on the span, never the text.</param>
+    public static void FinishAgent(Activity? activity, TokenUsage? tokens, decimal? cost, string? model, string? error)
+    {
+        if (activity is null)
+            return;
+        Usage(activity, tokens, cost);
+        if (model is not null)
+        {
+            activity.SetTag("capataz.model", model);
+            activity.SetTag("gen_ai.request.model", model);
+        }
+        if (error is null)
+        {
+            activity.SetTag("capataz.outcome", "completed");
+            activity.SetStatus(ActivityStatusCode.Ok);
+            return;
+        }
+        activity.SetTag("capataz.outcome", error == CancelledError ? CancelledError : "failed");
+        activity.SetTag("error.type", ErrorType(error, false));
+        activity.SetStatus(ActivityStatusCode.Error);
     }
 
     /// <summary>Copies what an event already says onto the enclosing span of its kind (a no-op when none is active).</summary>
@@ -80,6 +121,8 @@ public static class CapatazTelemetry
                 Usage(span, r.Tokens, r.CostUsd);
                 span.SetTag("capataz.duration_ms", r.DurationMs);
                 Finish(span, r.Succeeded ? "succeeded" : "failed", r.Succeeded, r.Reason);
+                if (!r.Succeeded)
+                    span.SetTag("error.type", ErrorType(r.Reason, false));
                 break;
             case JobCompleted c when Find(JobSpan) is { } span:
                 Finish(span, "completed", true, null);
@@ -108,6 +151,36 @@ public static class CapatazTelemetry
             _ => "failed",
         };
         Finish(activity, outcome, terminalType != EventTypes.TaskFailed, reason);
+        if (terminalType == EventTypes.TaskFailed)
+            activity.SetTag("error.type", ErrorType(reason, activity.GetTagItem("capataz.timed_out") is true));
+    }
+
+    private const string CancelledError = "cancelled";
+
+    private static void Agent(Activity span, string role, string? jobId, string worker, string? model)
+    {
+        var provider = worker.ToLowerInvariant() switch
+        {
+            "claude" => "anthropic",
+            "codex" => "openai",
+            "gemini" or "agy" or "antigravity" => "gcp.gemini",
+            "dsh" => "deepseek",
+            _ => worker,
+        };
+        span.SetTag("gen_ai.operation.name", "invoke_agent");
+        span.SetTag("gen_ai.agent.name", role);
+        span.SetTag("gen_ai.conversation.id", jobId);
+        span.SetTag("gen_ai.provider.name", provider);
+        span.SetTag("gen_ai.system", provider);
+        span.SetTag("gen_ai.request.model", model);
+    }
+
+    private static string ErrorType(string? reason, bool timedOut)
+    {
+        if (reason == CancelledError)
+            return CancelledError;
+        var failure = FailureClassifier.Classify(reason, timedOut).Class;
+        return failure == FailureClass.None ? "error" : failure.ToString();
     }
 
     private static void Usage(Activity span, TokenUsage? tokens, decimal? costUsd)
@@ -118,6 +191,11 @@ public static class CapatazTelemetry
             span.SetTag("capataz.tokens.cached_input", tokens.CachedInputTokens);
             span.SetTag("capataz.tokens.output", tokens.OutputTokens);
             span.SetTag("capataz.tokens.total", tokens.TotalTokens);
+            // InputTokens already counts the cached ones, as gen_ai.usage.input_tokens expects.
+            span.SetTag("gen_ai.usage.input_tokens", tokens.InputTokens);
+            span.SetTag("gen_ai.usage.output_tokens", tokens.OutputTokens);
+            span.SetTag("gen_ai.usage.cache_read.input_tokens", tokens.CachedInputTokens);
+            span.SetTag("gen_ai.usage.cache_creation.input_tokens", tokens.CacheWriteInputTokens);
         }
         if (costUsd is { } cost)
             span.SetTag("capataz.cost_usd", (double)cost);

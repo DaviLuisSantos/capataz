@@ -215,6 +215,43 @@
    }
   },
   {
+   "name": "capataz_open_pr",
+   "description": "Publish a completed job as a GitHub pull request: pushes its integration branch to the origin remote and opens the pull request with gh, or updates the one of the same conversation. It publishes on GitHub: call it only when the user asked for it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "jobId": {
+      "type": "string",
+      "description": "Id of the job, as returned by capataz_create_job or capataz_list_jobs."
+     },
+     "title": {
+      "type": "string",
+      "description": "Title of the pull request (default: the first line of the request)."
+     },
+     "body": {
+      "type": "string",
+      "description": "Description of the pull request (default: the request, the subtasks and the result of the checks)."
+     },
+     "base": {
+      "type": "string",
+      "description": "Branch the pull request targets (default: the default branch of the repository)."
+     },
+     "draft": {
+      "type": "boolean",
+      "description": "Open it as a draft (default false)."
+     }
+    },
+    "required": [
+     "jobId"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "openWorldHint": true
+   }
+  },
+  {
    "name": "capataz_sync_base",
    "description": "Sync a completed job integration branch with current repository HEAD (auto-repairing conflicts/tests). Use it when the repository moved on since the job started.",
    "inputSchema": {
@@ -311,6 +348,26 @@
    "annotations": {
     "readOnlyHint": false,
     "destructiveHint": true
+   }
+  },
+  {
+   "name": "capataz_pause_job",
+   "description": "Pause a running job to go on with it later: it ends as cancelled and paused, and capataz_resume_job runs it again keeping the finished subtasks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "jobId": {
+      "type": "string",
+      "description": "Id of the job, as returned by capataz_create_job or capataz_list_jobs."
+     }
+    },
+    "required": [
+     "jobId"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
    }
   },
   {

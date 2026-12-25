@@ -1,7 +1,7 @@
 import { canContinue } from './derive';
 // What the interface says about a request in each of its endings.
 import { describe, expect, it } from 'vitest';
-import { attentionOf, describeEvent, pipeline, reasonShort, statusOf, summaryOf } from './derive';
+import { attentionOf, browserProblems, describeEvent, endsPause, pipeline, reasonShort, statusOf, summaryOf } from './derive';
 import type { StatusInfo, Step, StepState } from './derive';
 import { dur, whenAhead } from './fmt';
 import { FINALS } from './test/fixtures';
@@ -214,4 +214,33 @@ it('translates a reason of the server before cutting it', () => {
   const reason = 'narration cannot be made: this machine is missing the Python packages kokoro-onnx and soundfile. '
     + 'Run: pip install kokoro-onnx soundfile (or point HYPERFRAMES_PYTHON at a venv python that has them)';
   expect(reasonShort('narration_voice_missing', reason)).toContain('a narração não pode ser feita');
+});
+
+describe('pause and pull request', () => {
+  it('shows a paused job as paused, not cancelled', () => {
+    const summary = summaryOf({ ...FINALS.cancelled.job, paused: true });
+    expect(statusOf(summary)).toEqual({ text: 'pausado', tone: 'info' });
+  });
+
+  it('writes a line for the pause and the pull request', () => {
+    const line = (type: string, payload: Record<string, unknown>) =>
+      describeEvent({ id: 1, type, at: '2026-12-20T12:00:00Z', subtaskId: null, payload })?.text;
+    expect(line('job.pause.requested', { source: 'ui' })).toBe('pausa pedida via ui');
+    expect(line('job.pr', { number: 7, url: 'https://example.test/pr/7', action: 'opened' })).toBe('PR 7 aberto · https://example.test/pr/7');
+    expect(line('job.pr.round', { number: 7, round: 1, cause: 'ci' })).toBe('PR 7: rodada 1 por falha do CI');
+  });
+});
+
+it('shows what the browser check found though the check passed', () => {
+  const check = { stage: 'browser', passed: true, exitCode: 0, timedOut: false, elapsedMs: 1, outputTail: [], findings: [] };
+  const found = { ...check, findings: [{ severity: 'warning', rule: 'browser_console', message: '/: boom' }] };
+  expect(browserProblems({ ...FINALS.approved.job, checks: [check] })).toBeUndefined();
+  expect(browserProblems({ ...FINALS.approved.job, checks: [found] })).toBe(found);
+});
+
+it('writes the cancel of a pause as paused', () => {
+  const at = '2026-12-20T12:00:00Z';
+  const events = ['job.pause.requested', 'job.cancelled', 'job.resumed', 'job.cancelled']
+    .map((type, i) => ({ id: i + 1, type, at, subtaskId: null, payload: {} }));
+  expect([events[1], events[3]].map((e) => describeEvent(e, endsPause(events, e))?.text)).toEqual(['pausado', 'cancelado']);
 });

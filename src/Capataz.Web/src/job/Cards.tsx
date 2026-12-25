@@ -1,4 +1,6 @@
 import { clip, dur, modelEffortLabel, providerModelLabel, routeFor, routeReasonLabel, secs, tokensLabel, workerFull, workerShort } from '../fmt';
+import { browserProblems } from '../derive';
+import { artifactUrl } from '../panel/previewState';
 import { jobData } from '../store';
 import { t, tn } from '../i18n';
 import { serverLine } from '../serverText';
@@ -83,6 +85,29 @@ export function repairNote(j: JobState, id: string): string {
 export function ReviewCards({ j }: { j: JobState }) {
   if (j.reviewSkipped) return <SimpleCard title={t('job.cards.crossReview')} text={t('job.cards.reviewSkipped')} line={serverLine(j.reviewSkipped)} tone="muted" />;
   return j.reviewResult ? <CriticCard review={j.reviewResult} /> : null;
+}
+
+/** What the browser check found, with its screenshots. It never blocks: the check itself always passes. */
+export function BrowserWarning({ j }: { j: JobState }) {
+  const check = browserProblems(j);
+  if (!check) return null;
+  const lines = check.findings.map((f) => f.message);
+  const shots = check.artifacts ?? [];
+  return (
+    <>
+      <div class="warn-band">{t('job.cards.browserFailed')}</div>
+      {lines.slice(0, 8).map((line, i) => <p key={i} class="fbox-text">{line}</p>)}
+      {shots.length > 0 && (
+        <div class="row-btns">
+          {shots.map((id, i) => (
+            <a key={id} href={artifactUrl(id)} target="_blank" rel="noreferrer">
+              <img src={artifactUrl(id)} alt={t('job.cards.browserShot', { n: i + 1 })} width={220} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 const RACE_STATUS: Record<string, string> = {

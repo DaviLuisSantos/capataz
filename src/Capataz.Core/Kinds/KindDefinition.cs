@@ -5,7 +5,10 @@ namespace Capataz.Core.Kinds;
 
 public sealed record OutputSpec(string Glob, string Role);
 
-/// <param name="Command">Run by the shell; empty in a stage Capataz runs itself (<see cref="FactsParse"/>, <see cref="OutputsParse"/>).</param>
+/// <param name="Command">
+/// Run by the shell; empty in a stage Capataz runs itself (<see cref="FactsParse"/>, <see cref="OutputsParse"/>,
+/// <see cref="BrowserParse"/>).
+/// </param>
 public sealed record CheckStage(string Id, string Command, string When, string Parse = "exit",
     IReadOnlyList<string>? Collect = null, int? TimeoutSeconds = null, bool Blocking = true, StageFrames? Frames = null,
     IReadOnlyList<string>? PromoteWarnings = null)
@@ -30,6 +33,12 @@ public sealed record CheckStage(string Id, string Command, string When, string P
 
     /// <summary>The factual audit of a delivery, for the kinds that deliver text.</summary>
     public static CheckStage Facts { get; } = new("facts", "", "integration", FactsParse);
+
+    /// <summary>The <c>Parse</c> of a stage with no command: the preview of the delivery, opened in a browser.</summary>
+    public const string BrowserParse = "browser";
+
+    /// <summary>The browser check of a code delivery; what it finds never stops the job.</summary>
+    public static CheckStage Browser { get; } = new("browser", "", "integration", BrowserParse, Blocking: false);
 }
 
 /// <param name="WorkingFiles">Globs of what the workers write on the way to the outputs, besides the contract.</param>

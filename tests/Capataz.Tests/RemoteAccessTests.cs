@@ -38,10 +38,12 @@ public class RemoteAccessTests
         private readonly CapatazFactory _root = new();
         private readonly WebApplicationFactory<Program> _factory;
 
-        public Host(bool remote)
+        public Host(bool remote, bool a2a = false)
         {
             if (remote)
                 _root.Settings["Capataz:Remote:Listen"] = "0.0.0.0:5317";
+            if (a2a)
+                _root.Settings["Capataz:A2A:Enabled"] = "true";
             _factory = _root.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IStartupFilter, RemoteIpStartupFilter>()));
             Client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         }
@@ -83,6 +85,19 @@ public class RemoteAccessTests
         var wrongCookie = Remote("/health");
         wrongCookie.Headers.Add("Cookie", $"{RemoteAccess.CookieName}=nope");
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.SendAsync(wrongCookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_a2a_agent_card_needs_no_token_but_the_tasks_do()
+    {
+        using var host = new Host(remote: true, a2a: true);
+        host.Token.GetOrCreate();
+
+        var card = await host.Client.SendAsync(Remote("/.well-known/agent-card.json"));
+        Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+        Assert.Contains("httpAuthSecurityScheme", await card.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, (await host.Client.SendAsync(Remote("/.well-known/agent.json"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.SendAsync(Remote("/a2a/tasks/x"))).StatusCode);
     }
 
     [Fact]

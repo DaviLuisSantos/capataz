@@ -174,7 +174,8 @@ public class VisualStepTests : IDisposable
             repairs.Add(request);
             return Task.FromResult(new RepairOutcome(true, $"c{repairs.Count + 1}", 1, 0, [], null, 0, 0, null));
         };
-        var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
+        var pipeline = new CheckPipeline(kinds, new GeometryOnly(), runner, Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner),
+            Build.BrowserCheckStep(store, paths, runner, options), options);
         var step = new VisualStep(critic, new CheckStep(pipeline, new BranchRepairs(repair,
                 (_, _, _) => Task.FromResult<Capataz.Core.Verification.VerificationResult?>(null), (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
                 (_, _, commit, discarded) =>

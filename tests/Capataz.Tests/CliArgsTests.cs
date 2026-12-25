@@ -365,6 +365,44 @@ public class CliArgsTests
     }
 
     [Fact]
+    public async Task Pr_sends_its_options_and_a_pause_of_a_finished_job_fails()
+    {
+        var server = new FakeCapatazHandler();
+        server.Routes["POST jobs/job-1/pr"] = _ => FakeCapatazHandler.Json(
+            new Capataz.Core.Contracts.PullRequestResponse("opened", 7, "https://github.com/o/r/pull/7", "capataz/job-1", null));
+        server.Routes["POST jobs/job-1/pause"] = _ => FakeCapatazHandler.Json(
+            new Capataz.Core.Contracts.PauseResponse("notRunning"), System.Net.HttpStatusCode.Conflict);
+        var stdout = new StringWriter();
+        var runner = new CliRunner(stdout, new StringWriter(), server);
+
+        Assert.Equal(0, await runner.RunAsync(["pr", "job-1", "--title", "Fix", "--base", "main", "--draft"], CancellationToken.None));
+        Assert.Equal(1, await runner.RunAsync(["pause", "job-1"], CancellationToken.None));
+
+        Assert.Contains("https://github.com/o/r/pull/7", stdout.ToString());
+        using var body = System.Text.Json.JsonDocument.Parse(server.BodyOf("POST", "jobs/job-1/pr")!);
+        Assert.Equal("Fix", body.RootElement.GetProperty("title").GetString());
+        Assert.Equal("main", body.RootElement.GetProperty("base").GetString());
+        Assert.True(body.RootElement.GetProperty("draft").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Golden_eval_exits_with_1_when_the_run_regressed()
+    {
+        var server = new FakeCapatazHandler();
+        server.Routes["GET health"] = _ => FakeCapatazHandler.Json(new { status = "ok", version = "1", pid = 1, workingSetBytes = 1 });
+        server.Routes["GET golden/eval?run=golden-2"] = _ => FakeCapatazHandler.Json(new Capataz.Core.Stats.GoldenEvalReport(
+            "golden-2", "golden-1", 40, 90, 50, true,
+            [new Capataz.Core.Stats.GoldenTrajectory("t1", "job-1", false, 3, 0, 0, null, 40)]));
+        var stdout = new StringWriter();
+        var runner = new CliRunner(stdout, new StringWriter(), server);
+
+        Assert.Equal(1, await runner.RunAsync(["golden", "eval", "--run", "golden-2"], CancellationToken.None));
+
+        Assert.Contains("t1", stdout.ToString());
+        Assert.Equal(2, await runner.RunAsync(["golden", "report", "--run", "golden-2"], CancellationToken.None));
+    }
+
+    [Fact]
     public void Uninstall_accepts_keep_data_and_yes_and_rejects_update_options()
     {
         var a = CliArgs.Parse(["uninstall", "--keep-data", "--yes"]);

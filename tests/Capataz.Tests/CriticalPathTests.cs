@@ -71,7 +71,9 @@ public class CriticalPathTests
         await h.Store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
         var pipeline = new CheckPipeline(new KindRegistry(), new LateStages(new LateAnswers(3)), new CheckPipelineTests.FakeRunner((_, _) => CheckPipelineTests.Exit(0)),
             Build.ArtifactCollector(h.Paths, h.Store), h.Store,
-            Build.FactualAudit(h.Store, h.Paths, new CheckPipelineTests.FakeRunner((_, _) => CheckPipelineTests.Exit(0))), WithoutPacket);
+            Build.FactualAudit(h.Store, h.Paths, new CheckPipelineTests.FakeRunner((_, _) => CheckPipelineTests.Exit(0))),
+            Build.BrowserCheckStep(h.Store, h.Paths, new CheckPipelineTests.FakeRunner((_, _) => CheckPipelineTests.Exit(0)), WithoutPacket),
+            WithoutPacket);
         // Nothing takes from this queue but the test.
         var queue = new TaskQueue();
         var scheduler = Build.JobScheduler(new QueuedSubtaskRunner(h.Store, queue, h.Tasks, h.Hub, pipeline), h.Store, h.Repair,

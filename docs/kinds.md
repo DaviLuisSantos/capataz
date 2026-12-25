@@ -144,6 +144,17 @@ The entry file of a document is in the root: `main.typ`, or the only `*.typ` bes
 `*.md` whose front matter has `marp: true`. With `engine` in `.capataz.json`, only that engine is tried. With no entry file,
 or more than one and none named `main`, a blocking `setup` stage says so. Marp loads `theme.css` when the root has one.
 
+## Browser stage
+
+The one stage a `code` job may have. It runs at `integration` when `Capataz:BrowserChecks:Enabled` is on and the
+repository's `.capataz.json` has `previewCommand` and `previewUrl` ([config.md](config.md#repository-fields-capatazjson)).
+The preview starts in a clean worktree of the commit, and each page of `visualChecks` is opened headless in the installed
+Edge or Chrome through the DevTools protocol.
+
+Each page leaves a screenshot, kept as a `preview` artifact, and `warning` findings: `browser_console`,
+`browser_exception`, `browser_http` (status 400 or more), `browser_network`, `browser_setup` (the check could not run) and,
+with `BrowserChecks:VisualCritic`, `browser_visual`. **It never blocks** the delivery and starts no repair.
+
 ## Where a `general` job delivers
 
 Its workers write the outputs themselves, in `out/` or where `outputs` in `.capataz.json` says. So, unlike a video or a PDF:

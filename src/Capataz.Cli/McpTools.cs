@@ -162,6 +162,17 @@ public static class McpTools
         Tool("capataz_merge_job",
             "Merge the integration branch of a completed job into the current branch of the repository. Check unverified and the diff first.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
+        Tool("capataz_open_pr",
+            "Publish a completed job as a GitHub pull request: pushes its integration branch to the origin remote and opens the pull request "
+            + "with gh, or updates the one of the same conversation. It publishes on GitHub: call it only when the user asked for it.",
+            Effect.Write, ["jobId"], new()
+            {
+                ["jobId"] = JobId,
+                ["title"] = Text("Title of the pull request (default: the first line of the request)."),
+                ["body"] = Text("Description of the pull request (default: the request, the subtasks and the result of the checks)."),
+                ["base"] = Text("Branch the pull request targets (default: the default branch of the repository)."),
+                ["draft"] = Flag("Open it as a draft (default false)."),
+            }, openWorld: true),
         Tool("capataz_sync_base",
             "Sync a completed job integration branch with current repository HEAD (auto-repairing conflicts/tests). Use it when the repository moved on since the job started.",
             Effect.Write, ["jobId"], new()
@@ -191,6 +202,9 @@ public static class McpTools
         Tool("capataz_cancel_job",
             "Cancel a running job.",
             Effect.Destructive, ["jobId"], new() { ["jobId"] = JobId }),
+        Tool("capataz_pause_job",
+            "Pause a running job to go on with it later: it ends as cancelled and paused, and capataz_resume_job runs it again keeping the finished subtasks.",
+            Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_steer_job",
             "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Claude with a live session, Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",
             Effect.Write, ["jobId", "text"], new()
@@ -376,12 +390,19 @@ public static class McpTools
 
     private static object TextList(string description) => new { type = "array", items = new { type = "string" }, description };
 
-    private static JsonElement Tool(string name, string description, Effect effect, string[] required, Dictionary<string, object> properties) =>
+    /// <param name="openWorld">The tool reaches something outside this machine, as sent in <c>openWorldHint</c>.</param>
+    private static JsonElement Tool(
+        string name, string description, Effect effect, string[] required, Dictionary<string, object> properties, bool openWorld = false) =>
         JsonSerializer.SerializeToElement(new
         {
             name,
             description,
             inputSchema = new { type = "object", properties, required },
-            annotations = new { readOnlyHint = effect == Effect.Read, destructiveHint = effect == Effect.Destructive },
+            annotations = new
+            {
+                readOnlyHint = effect == Effect.Read,
+                destructiveHint = effect == Effect.Destructive,
+                openWorldHint = openWorld ? true : (bool?)null,
+            },
         }, CapatazJson.Options);
 }

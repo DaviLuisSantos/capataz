@@ -166,7 +166,8 @@ public class FinalRenderTests : IDisposable
         var repairs = new List<RepairRequest>();
         var rolledBack = new List<(string To, string? Discarded)>();
         var pipeline = new CheckPipeline(new NoKinds(), new OneStage(stage), runner,
-            Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner), options);
+            Build.ArtifactCollector(paths, store, options), store, Build.FactualAudit(store, paths, runner),
+            Build.BrowserCheckStep(store, paths, runner, options), options);
         var render = new FinalRender(pipeline, new MediaProbe(commands, options), Build.ArtifactStore(paths, store, options), runner, store,
             new BranchRepairs(
                 (request, _) =>

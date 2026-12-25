@@ -198,6 +198,21 @@ reads the OAuth login. That would bill the API instead of the subscription, whic
 prevents. `--strict-mcp-config` and `--disable-slash-commands` (with `Lead:StablePrefix`) already cut part of what bare
 mode cuts.
 
+**Amendment to #37 (2026-12-25): optional OS sandbox (`Capataz:Sandbox:Mode: os`, off by default).** It applies to the
+processes of `dsh`, `copilot` and the ACP workers (Antigravity included). `claude`, `codex` and the other workers, the
+`dsh` lead and `dsh` text completions (`DshLead`, `DshCompletion`), and the build and test commands run as before.
+
+| System | What `os` does | What it does NOT do |
+|---|---|---|
+| Linux | runs the worker under `bwrap`: the filesystem is read-only except the worktree and `WritablePaths` (read-only runs cannot write the worktree either), `/tmp` is private, `HiddenPaths` are hidden; removes secret variables | does not restrict the network; anything outside `HiddenPaths` stays readable; without `bwrap` the run fails instead of running open |
+| Windows | puts the process in a Job Object, which kills its whole tree; removes secret variables | **does not confine files or the network**: the worker reads and writes whatever your user can |
+| Others | not supported: the run fails | |
+
+The secret variables removed are `AWS_*`, `AZURE_*`, `*_SECRET`, `*_PASSWORD`, `GH_TOKEN`, `GITHUB_TOKEN` and `NPM_TOKEN`,
+except those the worker needs (`KeepVariables`). Copilot in the sandbox therefore does not inherit `GH_TOKEN` or
+`GITHUB_TOKEN`: sign in with `copilot login` or set `COPILOT_GITHUB_TOKEN`. With the sandbox on, ACP processes are not
+pooled.
+
 ## Duel mode and Bradley-Terry scores (`Capataz:Duel`)
 
 Approved/rejected is a weak signal; a duel gives a pairwise one. With idle subscription quota (quota that would be lost at the reset: at least one window of the worker is under pace and the others are too or were not used yet, the `UnderPace` signal also used by `Admission` and `Router:PreferIdleSubscription`), a share of the plain changes runs as a 2-way race between the worker chosen for the job and an idle-quota subscription worker of another model family. Quota costs nothing in that case, so the extra run is free. It reuses the race path (`RaceRoster.Plan`, `RaceArbiter`, `RaceJudge`) unchanged.

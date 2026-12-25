@@ -513,3 +513,59 @@ A chat, or a question about a folder, may use the servers of this catalog. Befor
   The job records `mcp.skipped` when a server was left out.
 - A run that used MCP servers is never repeated by another worker, because it could do the same action twice.
 - The whole input of each request is kept in the job's history, in the local database.
+
+## Repository standards, hooks, GitHub loop, browser checks, sandbox and A2A
+
+All of these are off by default.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Capataz:RepoStandards:Enabled` | `false` | Puts the repository guide (`AGENTS.md`, else `CLAUDE.md`) and the catalog of `.agents/skills/*/SKILL.md` into the prompts of the jobs (not of questions). Read from the repository, never from a worktree. |
+| `Capataz:RepoStandards:MaxGuideChars` | `12000` | Characters of the guide put into a prompt. |
+| `Capataz:RepoStandards:MaxSkills` | `40` | Skills listed in the catalog. |
+| `Capataz:RepoStandards:MaxSkillBodyChars` | `20000` | Characters read from the body of one skill. |
+| `Capataz:RepoStandards:MaxInjectedSkills` | `2` | Skills whose body is also injected because the request names them or shares at least two meaningful words with their description. |
+| `Capataz:Hooks:Enabled` | `false` | Runs the `hooks` of `.capataz.json`. |
+| `Capataz:Hooks:DefaultTimeoutSeconds` | `120` | Time limit of a hook without `timeoutSeconds`. |
+| `Capataz:GitHubLoop:Enabled` | `false` | Follows pull requests and issues ([jobs.md](jobs.md#pull-requests-and-the-github-loop)). |
+| `Capataz:GitHubLoop:PollIntervalSeconds` | `300` | Seconds between two readings (at least 30). |
+| `Capataz:GitHubLoop:MaxRounds` | `3` | Correction rounds of one pull request. |
+| `Capataz:GitHubLoop:WatchLabels` | `[]` | Labels that make an issue be picked up. |
+| `Capataz:GitHubLoop:Repositories` | `[]` | Local paths of the repositories whose issues are read. |
+| `Capataz:GitHubLoop:OpenPullRequests` | `false` | Opens a pull request for the jobs started from issues. |
+| `Capataz:BrowserChecks:Enabled` | `false` | Runs the `browser` stage ([kinds.md](kinds.md#browser-stage)). |
+| `Capataz:BrowserChecks:Executable` | unset | Browser program; unset looks for Edge or Chrome. |
+| `Capataz:BrowserChecks:StartTimeoutSeconds` | `60` | Wait for the preview server to answer. |
+| `Capataz:BrowserChecks:PageTimeoutSeconds` | `20` | Wait for one page to load. |
+| `Capataz:BrowserChecks:VisualCritic` | `false` | Sends the screenshots to the visual critic. |
+| `Capataz:Sandbox:Mode` | `off` | `off` or `os` ([orchestration.md](orchestration.md#worker-isolation)). |
+| `Capataz:Sandbox:WritablePaths` | `~/.dsh`, `~/.copilot`, `~/.gemini`, `~/.antigravity` | Folders writable besides the worktree (Linux). |
+| `Capataz:Sandbox:HiddenPaths` | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.kube`, `~/.docker` | Folders hidden from the worker (Linux). |
+| `Capataz:A2A:Enabled` | `false` | Serves the A2A endpoints ([api.md](api.md#agent2agent-a2a)). Takes effect after a server restart. |
+| `Capataz:A2A:PublicUrl` | unset | Address written in the agent card; unset uses the address of the request. |
+
+### Repository fields (`.capataz.json`)
+
+| Field | Meaning |
+| --- | --- |
+| `hooks` | `{ preVerify, postMerge, onFailure }`, each a list of `{ command, args?, timeoutSeconds? }`: a program and its arguments, run without a shell, in order, stopping at the first that fails. |
+| `previewCommand` | Starts the preview of the delivery (run by the shell). `{port}` becomes a free port. |
+| `previewUrl` | Address of the preview, on this machine only. `{port}` as above. |
+| `visualChecks` | `[{ path?, width?, height?, name? }]` (defaults `/`, 1280, 800): pages to open, at most 10. Without it, `previewUrl` itself. |
+
+```json
+{
+  "hooks": {
+    "preVerify": [{ "command": "dotnet", "args": ["format", "--verify-no-changes"], "timeoutSeconds": 180 }],
+    "onFailure": [{ "command": "pwsh", "args": ["-File", "scripts/notify.ps1"] }]
+  },
+  "previewCommand": "npm run dev -- --port {port}",
+  "previewUrl": "http://localhost:{port}/",
+  "visualChecks": [{ "path": "/", "name": "home" }, { "path": "/settings", "width": 390, "height": 844 }]
+}
+```
+
+The hooks, `previewCommand` and `previewUrl` are read from the repository itself, never from a worktree: a worker can edit
+the copy there. `preVerify` runs in the verification worktree before the test command, and a failure fails the
+verification without running it. `postMerge` and `onFailure` run in the repository after the merge or the failure of a
+job; they only write `hook.finished` and never change the result.

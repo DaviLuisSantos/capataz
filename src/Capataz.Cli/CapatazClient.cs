@@ -311,6 +311,48 @@ public sealed class CapatazClient : IDisposable
     public Task<JsonElement> CancelJobAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/cancel", null, ct);
 
+    /// <summary>
+    /// POST /jobs/{id}/pause. A <see cref="PauseResponse"/> comes with 200, 202, 404 and 409; anything else is an
+    /// <see cref="ApiException"/>. <paramref name="source"/> as in <see cref="MergeAsync"/>.
+    /// </summary>
+    public Task<PauseResponse> PauseAsync(string id, CancellationToken ct, string source = "cli") =>
+        PostForStatusAsync<PauseResponse>($"jobs/{Uri.EscapeDataString(id)}/pause", null, source, r => r.Status, CallTimeout, ct);
+
+    /// <summary>
+    /// POST /jobs/{id}/pr. A <see cref="PullRequestResponse"/> comes with 200, 404, 409 and 502; anything else is an
+    /// <see cref="ApiException"/>. The push and <c>gh</c> get the time of a sync.
+    /// </summary>
+    public Task<PullRequestResponse> OpenPullRequestAsync(
+        string id, CreatePullRequestRequest request, CancellationToken ct, string source = "cli") =>
+        PostForStatusAsync<PullRequestResponse>($"jobs/{Uri.EscapeDataString(id)}/pr", request, source, r => r.Status, SyncTimeout, ct);
+
+    /// <summary>A POST whose error answers still carry the outcome in <typeparamref name="T"/>.</summary>
+    private async Task<T> PostForStatusAsync<T>(
+        string url, object? body, string source, Func<T, string?> status, TimeSpan timeout, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.TryAddWithoutValidation("X-Capataz-Client", source);
+        if (body is not null)
+            request.Content = JsonContent.Create(body, body.GetType(), options: CapatazJson.Options);
+        using var response = await _http.SendAsync(request, cts.Token).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode
+            || response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.BadGateway)
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<T>(text, CapatazJson.Options) is { } parsed && !string.IsNullOrEmpty(status(parsed)))
+                    return parsed;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        throw new ApiException(response.StatusCode, DescribeProblem(response.StatusCode, text));
+    }
+
     /// <summary>POST /jobs/{id}/review: records a person's verdict on an approved job.</summary>
     public Task<JsonElement> ReviewJobAsync(string id, string verdict, string? note, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/review", new { verdict, note }, ct);
@@ -510,6 +552,11 @@ public sealed class CapatazClient : IDisposable
 
     public Task<GoldenReport> GetGoldenReportAsync(CancellationToken ct) =>
         SendAsync<GoldenReport>(HttpMethod.Get, "golden/report", null, ct);
+
+    /// <summary>GET /golden/eval: the trajectory grades of <paramref name="run"/>, or of the last run when null.</summary>
+    public Task<GoldenEvalReport> GetGoldenEvalAsync(string? run, CancellationToken ct) =>
+        SendAsync<GoldenEvalReport>(HttpMethod.Get,
+            string.IsNullOrWhiteSpace(run) ? "golden/eval" : $"golden/eval?run={Uri.EscapeDataString(run)}", null, ct, SyncTimeout);
 
     public Task<QuotaWeightsFit> GetQuotaWeightsAsync(string window, CancellationToken ct) =>
         SendAsync<QuotaWeightsFit>(HttpMethod.Get, $"stats/quota-weights?window={Uri.EscapeDataString(window)}", null, ct);

@@ -37,6 +37,9 @@ public static partial class ServiceCollectionExtensions
             WarmPool = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.WarmPool,
             DotnetSharedRestore = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSharedRestore,
             DotnetSlotArtifacts = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DotnetSlotArtifacts,
+            PreVerify = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Hooks.Enabled
+                ? sp.GetRequiredService<HookRunner>().PreVerifyAsync
+                : null,
         });
         services.AddSingleton<Capataz.Core.Routing.IRouteSelector, Capataz.Core.Routing.UnifiedRouteSelector>();
         services.AddSingleton<Capataz.Core.Routing.IRouteShadowSink, Capataz.Core.Routing.EventStoreRouteShadowSink>();

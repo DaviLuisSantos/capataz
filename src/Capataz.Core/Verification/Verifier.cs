@@ -67,6 +67,12 @@ public sealed class Verifier(WorktreeManager worktrees)
     public bool DotnetSlotArtifacts { get; init; }
 
     /// <summary>
+    /// A step between the setup of the clean worktree and the test command, given the repository and the worktree; not Ok
+    /// fails the verification with its tail, and the command does not run. Never called by <see cref="InstallAsync"/>.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<(bool Ok, IReadOnlyList<string> Tail)>>? PreVerify { get; init; }
+
+    /// <summary>
     /// Folder of the pool. Null = <c>verify-pool</c> next to the per-run folders, that is, inside the folder that
     /// holds the <c>verifyPath</c> given to <see cref="VerifyAsync"/>.
     /// </summary>
@@ -461,6 +467,17 @@ public sealed class Verifier(WorktreeManager worktrees)
 
         if (installOnly)
             return new VerificationResult(true, 0, false, false, installTime, Output(true));
+
+        if (PreVerify is not null)
+        {
+            var (ok, hookTail) = await PreVerify(repo, workdir, cancellationToken).ConfigureAwait(false);
+            if (!ok)
+            {
+                foreach (var line in hookTail)
+                    await onOutput(new OutputLine(OutputStream.StdErr, line)).ConfigureAwait(false);
+                return new VerificationResult(false, 1, false, false, installTime, hookTail);
+            }
+        }
 
         var result = await RunAsync(command, workdir).ConfigureAwait(false);
 

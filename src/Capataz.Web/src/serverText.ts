@@ -44,6 +44,7 @@ const FIXED = new Map<string, ServerText>([
   // Why the automatic merge held back (JobAutoMerger): these come without the final period.
   ['nothing was tested', known('common.serverText.merge.nothingTested')],
   ['the text was not verified', known('common.serverText.merge.textUnverified')],
+  ['the GitHub loop started this job', known('common.serverText.merge.githubLoop')],
   ['the delivery is partial', known('common.serverText.merge.partialDelivery')],
   ['a worker hit the step limit', known('common.serverText.merge.stepLimit')],
   // Configuration checks (ConfigSchema).

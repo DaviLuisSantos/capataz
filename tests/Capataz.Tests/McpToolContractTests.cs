@@ -171,6 +171,45 @@ public sealed class McpToolContractTests
         Assert.Equal("boolean", create.GetProperty("adoptFolder").GetProperty("type").GetString());
         Assert.True(Hint("capataz_get_job", "readOnlyHint"));
         Assert.True(Hint("capataz_discard_job", "destructiveHint"));
+        Assert.True(Hint("capataz_open_pr", "openWorldHint"));
+    }
+
+    [Fact]
+    public async Task A_job_answer_carries_its_page_next_to_its_files()
+    {
+        var job = FakeCapatazHandler.Job("job-1", JobStatus.Running, terminal: false) with
+        {
+            Artifacts = [new ArtifactStored("a1", "f.txt", "final", "text/plain", 3, "h", 1)],
+        };
+        var server = Server(_ => Json(job));
+
+        var summary = Parse(await CallAsync(server, "capataz_get_job", new { jobId = "job-1" }));
+
+        Assert.Equal("http://localhost:5317/#/job/job-1", summary.GetProperty("url").GetString());
+        Assert.Equal(["name", "role", "mime", "size", "id"], summary.GetProperty("artifacts")[0].EnumerateObject().Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task Open_pr_and_pause_say_who_asked()
+    {
+        var sources = new List<string>();
+        var server = Server(request =>
+        {
+            sources.Add(request.Headers.GetValues("X-Capataz-Client").Single());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.RequestUri!.AbsolutePath.EndsWith("/pr", StringComparison.Ordinal)
+                    ? """{"status":"opened","number":7,"url":"https://github.com/o/r/pull/7"}"""
+                    : """{"status":"paused"}""", Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var opened = Parse(await CallAsync(server, "capataz_open_pr", new { jobId = "job-1", draft = true }));
+        var paused = Parse(await CallAsync(server, "capataz_pause_job", new { jobId = "job-1" }));
+
+        Assert.Equal(7, opened.GetProperty("number").GetInt32());
+        Assert.Equal("paused", paused.GetProperty("status").GetString());
+        Assert.Equal(["mcp", "mcp"], sources);
     }
 
     private static McpServer Server(Func<HttpRequestMessage, HttpResponseMessage> respond) =>

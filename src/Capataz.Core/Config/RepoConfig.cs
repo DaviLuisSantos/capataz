@@ -8,6 +8,16 @@ public sealed record RepoOutput(string Glob, string? Role = null);
 /// <summary>The voice and language of the narration of the repository's deliveries.</summary>
 public sealed record RepoNarration(string? Voice = null, string? Language = null);
 
+/// <summary>A command of a repository hook: program and arguments, run without a shell.</summary>
+public sealed record RepoHook(string Command, IReadOnlyList<string>? Args = null, int? TimeoutSeconds = null);
+
+/// <summary>The hooks of a repository, by the point of the job where they run.</summary>
+public sealed record RepoHooks(
+    IReadOnlyList<RepoHook>? PreVerify = null, IReadOnlyList<RepoHook>? PostMerge = null, IReadOnlyList<RepoHook>? OnFailure = null);
+
+/// <summary>A page of the preview to open in the browser, and the size of the window.</summary>
+public sealed record VisualCheck(string Path = "/", int Width = 1280, int Height = 800, string? Name = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -24,7 +34,11 @@ public sealed record RepoConfig(
     string? Engine = null,
     IReadOnlyList<RepoOutput>? Outputs = null,
     RepoNarration? Narration = null,
-    IReadOnlyList<string>? LinkDirectories = null)
+    IReadOnlyList<string>? LinkDirectories = null,
+    RepoHooks? Hooks = null,
+    string? PreviewCommand = null,
+    string? PreviewUrl = null,
+    IReadOnlyList<VisualCheck>? VisualChecks = null)
 {
     public const string FileName = ".capataz.json";
 

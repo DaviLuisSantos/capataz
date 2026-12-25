@@ -6,7 +6,8 @@ import { mergeText, parseDiff } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, resumeJob, syncJobBase,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob,
+  resumeJob, syncJobBase,
   sendPrompt, threadOfJob,
 } from './store';
 import { zen } from './shell';
@@ -64,6 +65,7 @@ export function JobBlock({
   const [executing, setExecuting] = useState(false);
   const [fixing, setFixing] = useState(false);
   const [discardErr, setDiscardErr] = useState('');
+  const [pr, setPr] = useState<{ busy?: boolean; error?: string } | null>(null);
   const replanned = !!escalatedFrom.value[sum.id];
 
   // Only while the subtask runs; a question stops showing it once the answer is there.
@@ -96,6 +98,14 @@ export function JobBlock({
       setSync(res.status === 'ok' ? null : { res });
       announce(res.reason || (res.status === 'ok' ? t('session.job.baseUpdated') : t('session.job.baseFailed')));
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
+  };
+
+  const doOpenPr = async () => {
+    setPr({ busy: true });
+    try {
+      await openPullRequest(sum.id);
+      setPr(null);
+    } catch (e) { setPr({ error: (e as Error).message }); }
   };
 
   const doExecute = async () => {
@@ -340,6 +350,12 @@ export function JobBlock({
                       onOk: async () => { setDiscardErr(''); try { await discardJob(j.id); } catch (e) { setDiscardErr((e as Error).message); } },
                     }}
                     onCancel={() => cancelJob(j.id).catch(fail)}
+                    onPause={() => pauseJob(j.id).catch(fail)}
+                    onOpenPr={() => dialog.value = {
+                      text: t('job.final.prConfirm', { branch: j.integrationBranch ?? '' }),
+                      okLabel: t('job.final.openPr'), onOk: doOpenPr,
+                    }}
+                    pr={pr}
                     onResume={() => resumeJob(j.id).catch(fail)}
                     onRetryWithPlan={onRetryWithPlan ? () => onRetryWithPlan(j.prompt, 'plan') : undefined}
                     onEditPrompt={onEditPrompt ? () => onEditPrompt(j.prompt) : undefined}

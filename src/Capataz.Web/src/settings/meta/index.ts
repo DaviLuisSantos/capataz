@@ -175,6 +175,10 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'ProtectedFiles':
     case 'ValidateCommands':
     case 'VerifyEachWave':
+    case 'RepoStandards':
+    case 'Hooks':
+    case 'BrowserChecks':
+    case 'Sandbox':
       return { category: 'execucao', group: root === 'ProtectedFiles' ? t('common.meta.group.codeSafety') : t('common.meta.group.execution'), defaultTier: 'advanced' };
     case 'Gemini':
     case 'OpenRouter':
@@ -228,6 +232,8 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'Notifiers':
     case 'Remote':
     case 'Telemetry':
+    case 'GitHubLoop':
+    case 'A2A':
       return { category: 'integracoes', group: root, defaultTier: 'advanced' };
     case 'Providers':
       return { category: 'sistema', group: t('common.meta.group.providersCatalog'), defaultTier: 'expert' };

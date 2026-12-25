@@ -86,7 +86,8 @@ public class CheckPipelineTests : IDisposable
             await TestDb.MigrateAsync(db);
         var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
         var pipeline = new CheckPipeline(new KindRegistry(), source, runner, Build.ArtifactCollector(paths, store), store,
-            Build.FactualAudit(store, paths, runner, configured, Build.SqliteWorkspaceStore(factory)), configured);
+            Build.FactualAudit(store, paths, runner, configured, Build.SqliteWorkspaceStore(factory)),
+            Build.BrowserCheckStep(store, paths, runner, configured), configured);
         return (pipeline, store);
     }
 

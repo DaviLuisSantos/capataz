@@ -61,6 +61,7 @@ public static class ConfigSchema
     private static readonly string[] AuditSeverityChoices = ["blocking", "warning", "off"];
     private static readonly string[] ReproModeChoices = ["auto", "off"];
     private static readonly string[] OtlpProtocolChoices = ["grpc", "http"];
+    private static readonly string[] SandboxModeChoices = ["off", "os"];
     private static readonly string[] UpdateChannelChoices = ["stable", "beta"];
     private static readonly string[] McpTypeChoices = ["http", "sse", "stdio"];
     private static readonly NullabilityInfoContext Nullability = new();
@@ -612,6 +613,8 @@ public static class ConfigSchema
                 return [.. ReproModeChoices];
             if (string.Equals(path, "Swarm.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. SwarmModes.All];
+            if (string.Equals(path, "Sandbox.Mode", StringComparison.OrdinalIgnoreCase))
+                return [.. SandboxModeChoices];
             if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))
                 return [.. UpdateChannelChoices];
             if (string.Equals(path, "Telemetry.Otlp.Protocol", StringComparison.OrdinalIgnoreCase))

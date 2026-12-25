@@ -3,6 +3,7 @@ using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
 using Capataz.Core.Streaming;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
 using Capataz.Core.Workers;
 using Capataz.Core.Workspaces;
@@ -27,6 +28,9 @@ internal sealed class LeadCaller(
         string? amendment = null)
     {
         var onLine = LeadLineSink(jobId, quietDeltas: live is not null);
+        // The lead's span, and the one around it: what starts while the lead still answers belongs to the outer one.
+        Activity? span = null;
+        var outer = Activity.Current;
         if (live is not null)
         {
             var picker = new EarlySubtaskPicker(inputs.Workers);
@@ -36,9 +40,13 @@ internal sealed class LeadCaller(
                 if (sink is not null)
                     await sink(line).ConfigureAwait(false);
                 foreach (var subtask in picker.Feed(line))
+                {
+                    if (span is not null)
+                        Activity.Current = outer;
                     await early.StartAsync(
                         jobId, job, live, subtask, attempt, clock.ElapsedMilliseconds, Math.Max(2, picker.Started),
                         inputs.Context, inputs.Memory, ct).ConfigureAwait(false);
+                }
             };
         }
 
@@ -59,9 +67,11 @@ internal sealed class LeadCaller(
             || (attempt == 1
                 && ((!string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot)
                     || (inputs.HasLikelyFiles && options.Value.Lead.LexicalSingleShot)));
+        using var lead = span = CapatazTelemetry.StartAgent(
+            "lead", jobId, JobRunner.LeadSubtaskId, active.Name, model ?? active.ConfiguredModel(options.Value));
         try
         {
-            return await active.PlanAsync(
+            var result = await active.PlanAsync(
                 new LeadRequest(
                     inputs.Directory, inputs.Prompt, inputs.Workers, job.BuildCommand, outOfTurns ? null : previousError,
                     model, inputs.RepoMap, job.PriorFailure, inputs.Signals, ReproTest: job.ReproTest, Effort: effort,
@@ -76,15 +86,23 @@ internal sealed class LeadCaller(
                     ProjectContext: WorkspaceAttachments.WorktreeNote(await attachments(job, ct).ConfigureAwait(false), inputs.HasTexts),
                     KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules,
                     CentralFiles: inputs.CentralFiles,
-                    Amendment: amendment),
+                    Amendment: amendment,
+                    // Read from the base checkout, never from a worktree a worker may have edited.
+                    Standards: !job.Question && RepoStandardsLoader.Load(job.RepoPath, options.Value.RepoStandards) is { } standards
+                        ? RepoStandardsLoader.Catalog(standards)
+                        : null),
                 ct).ConfigureAwait(false);
+            CapatazTelemetry.FinishAgent(span, result.Usage.Tokens, result.Usage.CostUsd, result.Usage.Model, result.Error);
+            return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            CapatazTelemetry.FinishAgent(span, null, null, null, "cancelled");
             throw;
         }
         catch (Exception ex)
         {
+            CapatazTelemetry.FinishAgent(span, null, null, null, $"lead failed: {ex.Message}");
             return new LeadResult(null, $"lead failed: {ex.Message}", new LeadUsage(null, null, 0, null, inputs.Lean));
         }
         finally

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
@@ -25,6 +26,8 @@ public static class JobEndpoints
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapGet("/{id}/activity", ActivityAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
+        jobs.MapPost("/{id}/pause", PauseAsync);
+        jobs.MapPost("/{id}/pr", OpenPullRequestAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
@@ -358,6 +361,40 @@ public static class JobEndpoints
             CancelOutcome.Cancelled => Results.Ok(await service.GetAsync(id, ct)),
             _ => Results.Accepted($"/jobs/{id}", new { id, status = "cancelling" }),
         };
+
+    /// <summary>
+    /// Stops a job that is to be resumed later: 202 requested, 200 paused, 404 for an unknown job, 409 when it is not
+    /// running. Every answer is a <see cref="PauseResponse"/>.
+    /// </summary>
+    private static async Task<IResult> PauseAsync(string id, HttpRequest request, JobService service, CancellationToken ct)
+    {
+        var result = await service.PauseAsync(id, MergeSource(request), ct);
+        return result.Status switch
+        {
+            "paused" => Results.Ok(result),
+            "requested" => Results.Json(result, statusCode: 202),
+            "notFound" => Results.Json(result, statusCode: 404),
+            _ => Results.Json(result, statusCode: 409),
+        };
+    }
+
+    /// <summary>
+    /// Publishes the integration branch of a finished job: 200 with the pull request opened or updated; 404 for an unknown
+    /// job; 409 when it still runs or has no integration branch; 502 when git or gh failed. Every answer is a
+    /// <see cref="PullRequestResponse"/>.
+    /// </summary>
+    private static async Task<IResult> OpenPullRequestAsync(
+        string id, [FromBody] CreatePullRequestRequest? body, HttpRequest request, PullRequestService pulls, CancellationToken ct)
+    {
+        var result = await pulls.OpenAsync(id, body ?? new CreatePullRequestRequest(), MergeSource(request), ct);
+        return result.Status switch
+        {
+            PullRequestStatuses.Opened or PullRequestStatuses.Updated => Results.Ok(result),
+            PullRequestStatuses.NotFound => Results.Json(result, statusCode: 404),
+            PullRequestStatuses.NotFinished or PullRequestStatuses.NoIntegration => Results.Json(result, statusCode: 409),
+            _ => Results.Json(result, statusCode: 502),
+        };
+    }
 
     /// <summary>
     /// SSE for a whole job: its own events and its subtasks' task events, plus live worker output (no id).

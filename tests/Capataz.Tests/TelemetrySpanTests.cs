@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Capataz.Core.Events;
+using Capataz.Core.Tasks;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -10,7 +11,7 @@ using OpenTelemetry.Trace;
 
 namespace Capataz.Tests;
 
-/// <summary>The "Capataz" spans (job, task, repair) and the optional OTLP exporter registration.</summary>
+/// <summary>The "Capataz" spans (job, task, repair, agents) and the optional OTLP exporter registration.</summary>
 public sealed class TelemetrySpanTests : IDisposable
 {
     private const string PassingTest = "git cat-file -e HEAD:FAKE_WORKER.txt";
@@ -68,6 +69,44 @@ public sealed class TelemetrySpanTests : IDisposable
         Assert.Equal(50L, span.GetTagItem("capataz.tokens.output"));
         Assert.Equal(0.25, span.GetTagItem("capataz.cost_usd"));
         Assert.Equal("succeeded", span.GetTagItem("capataz.outcome"));
+    }
+
+    [Fact]
+    public void Task_and_lead_spans_carry_the_gen_ai_attributes()
+    {
+        var state = new TaskState
+        {
+            Id = "task-genai", JobId = "job-genai", RepoPath = "/repo", Prompt = "secret prompt", Worker = "codex",
+            Model = "m1", BaseRef = "main", BaseCommit = "abc",
+        };
+        using (var task = CapatazTelemetry.StartTask(state))
+        {
+            CapatazTelemetry.Record(EventTypes.WorkerFinished,
+                new WorkerFinished(0, new TokenUsage(100, 60, 10, 20, 0), 5, false, false, "secret answer"));
+            CapatazTelemetry.FinishTask(task, EventTypes.TaskCompleted, null);
+        }
+        using (var lead = CapatazTelemetry.StartAgent("lead", "job-genai-lead", "lead", "claude", "m2"))
+            CapatazTelemetry.FinishAgent(lead, new TokenUsage(7, 0, 0, 3, 0), 0.5m, null, "lead failed: secret answer");
+
+        var run = Span(CapatazTelemetry.TaskSpan, "capataz.task.id", "task-genai");
+        Assert.Equal("invoke_agent", run.GetTagItem("gen_ai.operation.name"));
+        Assert.Equal("worker", run.GetTagItem("gen_ai.agent.name"));
+        Assert.Equal("job-genai", run.GetTagItem("gen_ai.conversation.id"));
+        Assert.Equal("openai", run.GetTagItem("gen_ai.provider.name"));
+        Assert.Equal("openai", run.GetTagItem("gen_ai.system"));
+        Assert.Equal("m1", run.GetTagItem("gen_ai.request.model"));
+        Assert.Equal(100L, run.GetTagItem("gen_ai.usage.input_tokens"));
+        Assert.Equal(20L, run.GetTagItem("gen_ai.usage.output_tokens"));
+        Assert.Equal(60L, run.GetTagItem("gen_ai.usage.cache_read.input_tokens"));
+        Assert.Equal(10L, run.GetTagItem("gen_ai.usage.cache_creation.input_tokens"));
+
+        var plan = Span("capataz.lead", "capataz.job.id", "job-genai-lead");
+        Assert.Equal("lead", plan.GetTagItem("gen_ai.agent.name"));
+        Assert.Equal("anthropic", plan.GetTagItem("gen_ai.provider.name"));
+        Assert.Equal("m2", plan.GetTagItem("gen_ai.request.model"));
+        Assert.Equal(7L, plan.GetTagItem("gen_ai.usage.input_tokens"));
+        Assert.NotNull(plan.GetTagItem("error.type"));
+        Assert.DoesNotContain(run.TagObjects.Concat(plan.TagObjects), t => t.Value?.ToString()?.Contains("secret") == true);
     }
 
     [Fact]

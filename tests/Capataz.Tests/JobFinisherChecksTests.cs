@@ -1,5 +1,7 @@
 using Capataz.Core;
+using Capataz.Core.Api;
 using Capataz.Core.Config;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
@@ -132,6 +134,18 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
         Assert.Equal(["A"], Assert.Single(events, e => e.Type == JobEventTypes.JobFailed).GetPayload<JobFailed>().CompletedSubtasks);
     }
 
+    [Fact]
+    public async Task A_job_of_the_github_loop_is_never_merged_by_itself()
+    {
+        var projects = new ProjectStore(_paths, _worktrees);
+        await projects.SaveAutoMergeAsync(_repo.Path, true);
+
+        var events = await RunJobAsync("code", projects: projects, origin: new JobOrigin("api", PrWatcher.Source));
+
+        var merge = Assert.Single(events, e => e.Type == JobEventTypes.JobAutoMerge).GetPayload<JobAutoMerged>();
+        Assert.Equal((MergeStatuses.Skipped, "Not merged: the GitHub loop started this job."), (merge.Status, merge.Message));
+    }
+
     private sealed class NoVoice : Capataz.Core.Processes.ICommandRunner
     {
         public Task<Capataz.Core.Processes.CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
@@ -139,10 +153,11 @@ public sealed class JobFinisherChecksTests : IAsyncLifetime
     }
 
     private async Task<List<TaskEvent>> RunJobAsync(string kind, string prompt = "Build the thing", Capataz.Core.Processes.ICommandRunner? commands = null, string file = "a.txt",
-        ProjectStore? projects = null, string? alsoFails = null, bool partial = false)
+        ProjectStore? projects = null, string? alsoFails = null, bool partial = false,
+        JobOrigin? origin = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var job = new JobCreated(_repo.Path, prompt, projects is null ? null : "git --version", null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind);
+        var job = new JobCreated(_repo.Path, prompt, projects is null ? null : "git --version", null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: kind, Origin: origin);
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
         // The programs a motion job needs are not expected on the machine of the tests.

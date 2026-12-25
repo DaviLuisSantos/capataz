@@ -19,6 +19,12 @@ public sealed class CopilotWorker(CopilotOptions options, TimeProvider? time = n
     public string? DefaultModel => WorkerValues.Clean(options.Model);
     public string? DefaultEffort => null;
 
+    /// <summary>
+    /// Restriction of the Copilot process (Sandbox); null or mode off changes nothing. In the sandbox GH_TOKEN and
+    /// GITHUB_TOKEN are not inherited: Copilot signs in with <c>copilot login</c> or COPILOT_GITHUB_TOKEN.
+    /// </summary>
+    public SandboxOptions? Sandbox { get; init; }
+
     /// <summary>Seconds Copilot gets to end its session once its input is closed; it takes longer than 2 s.</summary>
     private const int CloseGraceSeconds = 10;
 
@@ -34,7 +40,8 @@ public sealed class CopilotWorker(CopilotOptions options, TimeProvider? time = n
         WorkerSettings? settings = null)
     {
         // The model goes on the command line; the ACP session/set_model is not used.
-        var result = await new AcpWorker(Name, AcpOptions(prompt, settings), time).RunAsync(workingDirectory, prompt, timeLimit,
+        var acp = new AcpWorker(Name, AcpOptions(prompt, settings), time) { Sandbox = Sandbox };
+        var result = await acp.RunAsync(workingDirectory, prompt, timeLimit,
             onProgress, cancellationToken, settings is null ? null : settings with { Model = null }).ConfigureAwait(false);
         return WithFailure(result);
     }

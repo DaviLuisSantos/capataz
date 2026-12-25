@@ -44,7 +44,8 @@ public class SubtaskCheckCommandTests
         var options = Options.Create(new CapatazOptions());
         var pipeline = new CheckPipeline(new KindRegistry(), new FakeSource(stages), new UnusedStageRunner(),
             Build.ArtifactCollector(h.Paths, h.Store, options), h.Store,
-            Build.FactualAudit(h.Store, h.Paths, new UnusedStageRunner()), options);
+            Build.FactualAudit(h.Store, h.Paths, new UnusedStageRunner()),
+            Build.BrowserCheckStep(h.Store, h.Paths, new UnusedStageRunner(), options), options);
         var runner = new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub, pipeline);
 
         return await runner.CheckCommandAsync(new SubtaskRunRequest(

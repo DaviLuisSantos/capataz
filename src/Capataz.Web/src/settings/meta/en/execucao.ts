@@ -28,4 +28,79 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'VerifyOnlyAtEnd': { group: SAFETY, label: 'Verify only at the final integration', description: 'Skips build/verify for each subtask and wave; runs a single verification at the final integration.' },
   'FocusedIntegration': { group: SAFETY, label: 'Integration focused on the diff', description: 'At the final integration, runs only the tests affected by the changes (BaseCommit..commit).' },
   'FocusedIntegrationFallbackToFull': { group: SAFETY, label: 'Fall back to the full suite if no test matches', description: 'If the focused integration finds no tests for the diff: false = accepts a clean build; true = runs all tests.' },
+  'RepoStandards.Enabled': {
+    group: 'Repository standards',
+    label: 'Use the repository guide and skills',
+    description: 'Puts the guide and skills the repository keeps for agents into the job prompts.',
+  },
+  'RepoStandards.MaxGuideChars': {
+    group: 'Repository standards',
+    label: 'Maximum guide size',
+    description: 'Most characters of the repository guide put into a prompt.',
+  },
+  'RepoStandards.MaxSkills': {
+    group: 'Repository standards',
+    label: 'Skills in the catalog',
+    description: 'Most repository skills listed in the catalog.',
+  },
+  'RepoStandards.MaxSkillBodyChars': {
+    group: 'Repository standards',
+    label: 'Maximum skill size',
+    description: 'Most characters read from the body of one skill.',
+  },
+  'RepoStandards.MaxInjectedSkills': {
+    group: 'Repository standards',
+    label: 'Skills injected per request',
+    description: 'Most skills whose text enters the prompt because the request matches them.',
+  },
+  'Hooks.Enabled': {
+    group: 'Repository hooks',
+    label: 'Run the repository hooks',
+    description: 'Runs the commands the repository declares in .capataz.json.',
+  },
+  'Hooks.DefaultTimeoutSeconds': {
+    group: 'Repository hooks',
+    label: 'Hook time limit',
+    description: 'Longest a hook may run when it sets no limit of its own.',
+  },
+  'BrowserChecks.Enabled': {
+    group: 'Browser checks',
+    label: 'Check the page in a browser',
+    description: 'Opens the delivery preview in the installed Edge or Chrome and checks for errors.',
+  },
+  'BrowserChecks.Executable': {
+    group: 'Browser checks',
+    label: 'Browser program',
+    description: 'Browser path; empty looks for Edge or Chrome.',
+  },
+  'BrowserChecks.StartTimeoutSeconds': {
+    group: 'Browser checks',
+    label: 'Wait for the preview server',
+    description: 'Longest wait for the preview server to answer.',
+  },
+  'BrowserChecks.PageTimeoutSeconds': {
+    group: 'Browser checks',
+    label: 'Wait per page',
+    description: 'Longest wait for one page to load.',
+  },
+  'BrowserChecks.VisualCritic': {
+    group: 'Browser checks',
+    label: 'Send screenshots to the visual critic',
+    description: 'Sends the screenshots to the visual critic.',
+  },
+  'Sandbox.Mode': {
+    group: 'Sandbox',
+    label: 'Worker sandbox',
+    description: 'Restricts the worker processes with what the operating system offers; on Windows it only guarantees the process tree ends and removes secrets from the environment.',
+  },
+  'Sandbox.WritablePaths': {
+    group: 'Sandbox',
+    label: 'Writable folders',
+    description: 'Folders a sandboxed worker may write to, besides its worktree.',
+  },
+  'Sandbox.HiddenPaths': {
+    group: 'Sandbox',
+    label: 'Hidden folders',
+    description: 'Folders a sandboxed worker may not read.',
+  },
 };

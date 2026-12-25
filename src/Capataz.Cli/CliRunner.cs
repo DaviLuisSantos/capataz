@@ -8,6 +8,7 @@ using Capataz.Cli.Install;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Budget;
 using Capataz.Core.Config;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
@@ -121,6 +122,8 @@ public sealed class CliRunner(
                 "diff" => await DiffAsync(parsed, client, ct).ConfigureAwait(false),
                 "artifacts" => await ArtifactsAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
+                "pause" => await PauseAsync(parsed, client, ct).ConfigureAwait(false),
+                "pr" => await PullRequestAsync(parsed, client, ct).ConfigureAwait(false),
                 "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
                 "reply" => await ReplyAsync(parsed, client, ct).ConfigureAwait(false),
                 "retry" => await RetryAsync(parsed, client, ct).ConfigureAwait(false),
@@ -1146,6 +1149,37 @@ public sealed class CliRunner(
         return 0;
     }
 
+    private async Task<int> PauseAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "pause")));
+        var id = args.Positionals[0];
+        var result = await client.PauseAsync(id, ct).ConfigureAwait(false);
+        if (result.Status is "paused" or "requested")
+        {
+            stdout.WriteLine(Texts.T(result.Status == "paused" ? "cli-run.pause.paused" : "cli-run.pause.requested", ("id", id)));
+            return 0;
+        }
+        stderr.WriteLine(Texts.T(result.Status == "notFound" ? "cli-run.pause.notFound" : "cli-run.pause.notRunning", ("id", id)));
+        return 1;
+    }
+
+    /// <summary><c>capataz pr &lt;jobId> [--title &lt;t>] [--base &lt;branch>] [--draft]</c>: pushes the job's branch and opens or updates its pull request.</summary>
+    private async Task<int> PullRequestAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "pr")));
+        var id = args.Positionals[0];
+        var request = new CreatePullRequestRequest(args.Get("title"), null, args.Get("base"), args.Has("draft"));
+        var result = await client.OpenPullRequestAsync(id, request, ct).ConfigureAwait(false);
+        if (result.Status is PullRequestStatuses.Opened or PullRequestStatuses.Updated)
+        {
+            stdout.WriteLine(Texts.T(result.Status == PullRequestStatuses.Opened ? "cli-run.pr.opened" : "cli-run.pr.updated",
+                ("id", id), ("number", result.Number), ("url", result.Url)));
+            return 0;
+        }
+        stderr.WriteLine(Texts.T("cli-run.pr.failed", ("id", id), ("message", result.Message ?? result.Status)));
+        return 1;
+    }
+
     private async Task<int> SteerAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count < 2) return Usage(Texts.T("cli-run.steer.needs"));
@@ -1594,8 +1628,10 @@ public sealed class CliRunner(
 
     private async Task<int> GoldenAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
-        if (args.Positionals.Count != 1 || args.Positionals[0] is not ("init" or "run" or "report"))
+        if (args.Positionals.Count != 1 || args.Positionals[0] is not ("init" or "run" or "report" or "eval"))
             return Usage(Texts.T("cli-run.golden.usage"));
+        if (args.Get("run") is not null && args.Positionals[0] != "eval")
+            return Usage(Texts.T("cli-run.golden.runOnlyEval"));
         int? limit = null;
         if (args.Get("from-history") is { } raw)
         {
@@ -1626,6 +1662,8 @@ public sealed class CliRunner(
                 return 0;
             case "report":
                 return WriteGolden(await client.GetGoldenReportAsync(ct).ConfigureAwait(false));
+            case "eval":
+                return WriteGoldenEval(await client.GetGoldenEvalAsync(args.Get("run"), ct).ConfigureAwait(false));
         }
 
         var set = await client.GetGoldenAsync(ct).ConfigureAwait(false);
@@ -1699,6 +1737,33 @@ public sealed class CliRunner(
         if (!r.Alert)
             return 0;
         var warning = Texts.T("cli-run.golden.alert", ("drop", r.DropPoints?.ToString("0", c)), ("limit", Num(r.AlertDropPoints, "0")));
+        stdout.WriteLine("  " + warning);
+        stderr.WriteLine(warning);
+        return 1;
+    }
+
+    /// <summary>The trajectory grades of a golden run; exit 1 (with a warning) when the score fell past the alert threshold.</summary>
+    private int WriteGoldenEval(GoldenEvalReport r)
+    {
+        if (r.Tasks.Count == 0)
+        {
+            stdout.WriteLine(r.Run is null ? Texts.T("cli-run.golden.noRun") : Texts.T("cli-run.golden.evalNoTasks", ("run", r.Run)));
+            return 0;
+        }
+        static string Score(double? value) => value is { } v ? Num(v, "0.0") : Texts.T("cli-run.na");
+        stdout.WriteLine(Texts.T("cli-run.golden.evalHeader", ("run", r.Run)));
+        stdout.WriteLine(r.DropPoints is { } drop
+            ? Texts.T("cli-run.golden.evalCompared", ("baseline", r.Baseline), ("before", Score(r.BaselineScore)),
+                ("score", Score(r.Score)), ("points", Num(-drop, "+0.0;-0.0;0")))
+            : Texts.T("cli-run.golden.evalScore", ("score", Score(r.Score))));
+        foreach (var t in r.Tasks)
+            stdout.WriteLine(Texts.T("cli-run.golden.evalRow",
+                ("task", t.Task), ("score", Score(t.Score)), ("mark", t.Approved ? "ok" : Texts.T("cli-run.golden.fail")),
+                ("calls", t.ToolCalls), ("repeatedCalls", t.RepeatedCalls), ("repeatedErrors", t.RepeatedErrors),
+                ("cost", t.CostUsd is { } cost ? EventRenderer.Usd(cost) : Texts.T("cli-run.na")), ("job", t.JobId ?? "-")));
+        if (!r.Regressed)
+            return 0;
+        var warning = Texts.T("cli-run.golden.evalRegressed", ("drop", Score(r.DropPoints)));
         stdout.WriteLine("  " + warning);
         stderr.WriteLine(warning);
         return 1;

@@ -98,7 +98,7 @@ function Side({ label, job, onDiff }: { label: string; job: JobState | null; onD
   const files = unique(job.subtasks.flatMap((s) => s.files)).length;
   const fallback = !job.isTerminal ? t('job.messageActions.thinking')
     : job.status === 'failed' ? t('job.messageActions.failed', { reason: job.reason ?? '' })
-      : job.status === 'cancelled' ? t('job.messageActions.cancelled')
+      : job.status === 'cancelled' ? (job.paused ? t('job.messageActions.paused') : t('job.messageActions.cancelled'))
         : job.status === 'planned' ? job.plan?.summary || t('job.messageActions.planReady')
           : job.integrationBranch ? tn('job.messageActions.changedFiles', files)
             : t('job.messageActions.noAnswer');

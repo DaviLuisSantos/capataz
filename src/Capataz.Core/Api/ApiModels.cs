@@ -35,7 +35,8 @@ public sealed record JobSummary(
     int Artifacts = 0,
     bool WaitingInput = false,
     bool Deferred = false,
-    bool Paired = false);
+    bool Paired = false,
+    bool Paused = false);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);

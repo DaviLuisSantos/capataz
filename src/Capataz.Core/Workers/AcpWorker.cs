@@ -18,13 +18,19 @@ public sealed class AcpWorker(
     IReadOnlyList<string>? readableOutside = null)
     : IWorker, IExecutableWorker, IWorkerDefaults, IResumableWorker
 {
+    /// <summary>Restriction of the agent process (Sandbox); null or mode off changes nothing.</summary>
+    public SandboxOptions? Sandbox { get; init; }
+
+    // A pooled process serves several worktrees, which one sandbox cannot confine.
+    private bool Pooled => options.Pooled && !OsSandbox.IsOn(Sandbox);
+
     /// <summary>A session lives in its process, so only a pooled worker can continue one.</summary>
     public bool CanResume(WorkerSettings? settings) =>
-        options.Pooled && settings is { KeepSession: true, ChatMode: false };
+        Pooled && settings is { KeepSession: true, ChatMode: false };
 
     public void ForgetSession(string sessionId)
     {
-        if (options.Pooled)
+        if (Pooled)
             Pool().ForgetSession(Name, sessionId);
     }
 
@@ -63,7 +69,10 @@ public sealed class AcpWorker(
             : timeLimit;
         var readOnly = WorkerPrompts.IsReadOnly(prompt) || settings?.ChatMode == true;
         var model = (settings?.Model ?? options.Model) is { } m && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
-        var pooled = options.Pooled;
+        var pooled = Pooled;
+        var sandbox = OsSandbox.Policy(Sandbox) is { } policy
+            ? policy with { ReadOnly = readOnly, ReadablePaths = readableOutside ?? [], KeepVariables = options.KeepVariables }
+            : null;
         var resume = settings is { KeepSession: true, ChatMode: false } ? WorkerValues.Clean(settings.ResumeSession) : null;
         WorkerResult Unusable() =>
             new(1, null, null, false, false, _time.GetElapsedTime(started), SessionUnusable: true);
@@ -105,10 +114,12 @@ public sealed class AcpWorker(
                         }
                         else
                         {
-                            connection = AcpConnection.Start(exe, options, realWorkDir);
+                            connection = AcpConnection.Start(exe, options, realWorkDir, sandbox: sandbox);
                         }
 
                         connection.BeginRun(onProgress);
+                        if (connection.SandboxWarning is { } warning)
+                            await onProgress(new OutputLine(OutputStream.StdErr, warning)).ConfigureAwait(false);
                         session = new AcpSession(
                             connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering,
                             settings?.McpServers, readableOutside);

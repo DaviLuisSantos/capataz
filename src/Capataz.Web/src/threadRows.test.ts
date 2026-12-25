@@ -241,3 +241,9 @@ describe('needsYou', () => {
     expect(needsYou(FINALS.partial.job, { merged: true, discarded: false })).toBe(false);
   });
 });
+
+it('says a paused job is paused, in the plan row and in its notice', () => {
+  const { job, events } = FINALS.cancelled;
+  const rows = threadRows({ ...job, plan: null, paused: true }, events);
+  expect(rows.map((r) => r.title)).toEqual(['Plano pausado', 'Pausado']);
+});

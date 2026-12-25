@@ -38,6 +38,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.FolderAdopted, JobEventTypes.ArtifactsExported,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.ContractGuarded,
         EventTypes.TrajectoryEscalated, EventTypes.CheckoutChanged,
+        JobEventTypes.JobPauseRequested, JobEventTypes.JobPullRequest, JobEventTypes.JobPrRound, JobEventTypes.HookFinished,
     };
 
     /// <summary>

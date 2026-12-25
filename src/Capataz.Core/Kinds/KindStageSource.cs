@@ -10,12 +10,17 @@ namespace Capataz.Core.Kinds;
 
 /// <summary>
 /// The stages of a motion job come from the engine and the timeline of its commit, and those of a document from its entry
-/// file; the other kinds declare theirs.
+/// file; the other kinds declare theirs, and code adds the browser check when it is on and the repository has a preview.
 /// </summary>
 public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSource
 {
     private const string DefaultComposition = "Main";
     private const string DefaultEntry = "src/index.ts";
+
+    /// <summary>Whether a code job of this repository is looked at in a browser.</summary>
+    public static bool ChecksInBrowser(CapatazOptions options, RepoConfig? repo) =>
+        options.BrowserChecks.Enabled
+        && !string.IsNullOrWhiteSpace(repo?.PreviewCommand) && !string.IsNullOrWhiteSpace(repo?.PreviewUrl);
 
     public async Task<IReadOnlyList<CheckStage>> StagesAsync(KindDefinition kind, RepoConfig? repo,
         Func<string, CancellationToken, Task<string?>> readFile, CancellationToken ct,
@@ -24,7 +29,12 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         if (kind.Name == JobKinds.Document)
             return await DocumentStagesAsync(repo, readFile, listFiles, ct);
         if (kind.Name != JobKinds.Motion)
-            return options.Value.Checks.FactualAudit.Enabled ? kind.Checks : [.. kind.Checks.Where(s => s.Parse != CheckStage.FactsParse)];
+        {
+            IReadOnlyList<CheckStage> declared = options.Value.Checks.FactualAudit.Enabled
+                ? kind.Checks
+                : [.. kind.Checks.Where(s => s.Parse != CheckStage.FactsParse)];
+            return kind.Name == JobKinds.Code && ChecksInBrowser(options.Value, repo) ? [.. declared, CheckStage.Browser] : declared;
+        }
 
         var checks = options.Value.Checks;
         var engine = EngineDetector.Detect(await readFile("package.json", ct), repo) switch

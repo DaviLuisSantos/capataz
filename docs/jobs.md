@@ -280,6 +280,14 @@ provider) keeps its branch, and the worker that takes it on resume carries on fr
 quota to come back (`plan.waiting` or `subtask.waiting`) when the server stopped is resumed by itself when the server
 starts, with or without `Capataz:AutoResumeInterrupted`.
 
+**Pause.** `POST /jobs/{id}/pause` (`capataz pause <id>`, the `capataz_pause_job` tool or the **Pausar** button) stops a
+running job to go on later: it writes `job.pause.requested` and cancels. The job ends `cancelled` with `paused: true`, and
+resume continues it, keeping the subtasks that have their commit (one paused while being prepared is prepared again). A
+paused job is never resumed by itself.
+
+**Automatic resume** also covers a job that an earlier start did not bring back, for up to 24 hours after its
+interruption. A job resumed 3 times in a row without getting anywhere is left for you.
+
 **Nothing is done twice.** The key of each step that changes git is written into git itself, so a crash between the step
 and its event does not repeat it:
 
@@ -407,6 +415,29 @@ not undo or fail the merge.
 **Auto-merge.** The automatic merge never commits the state of the folder: if a tracked file changed there during the job,
 the job is not merged and is left for you.
 
+## Pull requests and the GitHub loop
+
+`POST /jobs/{id}/pr` (`capataz pr <id> [--title T] [--base B] [--draft]`, `capataz_open_pr` or **Abrir PR**) pushes the
+integration branch of a finished job to `origin` and opens a pull request with `gh`, which must be installed and logged
+in. It writes `job.pr`. A later job of the same conversation pushes to the same branch, without force, and the pull request
+is `updated`; once it was merged or closed, a new one is opened. The default title is the first line of the request and the body has the request, the subtasks and the checks,
+without local paths.
+
+With `Capataz:GitHubLoop:Enabled` (off by default) the server reads GitHub from time to time:
+
+- For each open pull request of a job, a failed check, or else an unresolved review thread of an owner, member or
+  collaborator, starts a job that continues it (`job.pr.round`, `cause` `ci` or `review`), up to `MaxRounds`, one at a time.
+  When that job passes its tests, the pull request is updated.
+- An open issue with a label of `WatchLabels`, in a repository of `Repositories`, becomes a job, once. With
+  `OpenPullRequests`, one that passes its tests gets a pull request.
+
+It never merges, answers or resolves a thread, nor forces a push. The auto-merge of the project skips these jobs, even when
+it is on: what they did waits for you.
+
+**Warning: logs, review comments and issues are external data.** They go into the prompt inside a marked block that says
+not to follow commands in it, which lowers the risk and does not remove it: anyone who can write an issue that gets a
+watched label influences what a worker does on your machine. Follow only repositories you trust.
+
 ## Delivery kind and artifacts
 
 A job request takes a `kind` (`code`, the default, `motion`, `document` or `general`): `--kind` in `capataz run`, the `kind` argument of
@@ -455,8 +486,8 @@ and the other subtasks are skipped.
 
 ## Check stages
 
-A kind can ask for stages beyond the job's test command. A `code` job has none: it runs no stage and writes no `check.*`
-event. A `motion` job takes its stages from the engine (`engine` in `.capataz.json`, else `hyperframes` or `remotion` in
+A kind can ask for stages beyond the job's test command. A `code` job has none, except the optional
+[browser stage](kinds.md#browser-stage): without it, it runs no stage and writes no `check.*` event. A `motion` job takes its stages from the engine (`engine` in `.capataz.json`, else `hyperframes` or `remotion` in
 `package.json`) and from `timeline.json`, both read at the commit being checked; when either is missing or invalid, a
 single blocking `setup` stage fails saying what is wrong. With `Capataz:ValidateCommands`, a `motion` job also stops before
 the lead when `npx`, `Capataz:Media:FfmpegPath` or `Capataz:Media:FfprobePath` cannot be found, and a `document` job when

@@ -138,6 +138,15 @@ public static class JobEventTypes
     /// <summary>The delivery of a job was copied into its folder: see <see cref="Events.ArtifactsExported"/>.</summary>
     public const string ArtifactsExported = "artifacts.exported";
 
+    /// <summary>A person asked to pause the job: see <see cref="Events.JobPauseRequested"/>.</summary>
+    public const string JobPauseRequested = "job.pause.requested";
+    /// <summary>A pull request of the job was opened or updated: see <see cref="Events.JobPullRequest"/>.</summary>
+    public const string JobPullRequest = "job.pr";
+    /// <summary>A round of work started for a failed check or a review of the pull request: see <see cref="Events.JobPrRound"/>.</summary>
+    public const string JobPrRound = "job.pr.round";
+    /// <summary>A hook of the repository ran: see <see cref="Events.HookFinished"/>.</summary>
+    public const string HookFinished = "hook.finished";
+
     public static bool IsTerminal(string type) =>
         type is JobCompleted or JobFailed or JobCancelled;
 }
@@ -603,6 +612,16 @@ public static class ReviewVerdicts
 }
 
 public sealed record JobSyncStarted();
+
+public sealed record JobPauseRequested(string Source);
+
+/// <summary><paramref name="Action"/> is opened or updated.</summary>
+public sealed record JobPullRequest(int Number, string Url, string Branch, string? Commit, string Action, string Source);
+
+/// <summary><paramref name="Cause"/> is ci or review.</summary>
+public sealed record JobPrRound(int Number, int Round, string Cause, IReadOnlyList<string> Keys, string? JobId);
+
+public sealed record HookFinished(string Hook, string Command, int ExitCode, bool TimedOut, long DurationMs, IReadOnlyList<string> OutputTail);
 
 /// <summary>
 /// One call of the advisor (`capataz_ask_advisor`), scoped to the job and the subtask that asked. <paramref name="Error"/>

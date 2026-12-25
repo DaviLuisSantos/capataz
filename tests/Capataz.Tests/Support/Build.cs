@@ -86,7 +86,16 @@ internal static class Build
         options ??= Options.Create(new CapatazOptions());
         return new(kinds ?? new KindRegistry(), source ?? new KindStageSource(options), runner ?? StageRunner(worktrees, paths),
             ArtifactCollector(paths, store, options), store,
-            FactualAudit(store, paths, runner ?? StageRunner(worktrees, paths), options), options);
+            FactualAudit(store, paths, runner ?? StageRunner(worktrees, paths), options),
+            BrowserCheckStep(store, paths, runner ?? StageRunner(worktrees, paths), options), options);
+    }
+
+    public static BrowserCheckStep BrowserCheckStep(
+        IEventStore store, DataPaths paths, IStageRunner runner, IOptions<CapatazOptions>? options = null)
+    {
+        options ??= Options.Create(new CapatazOptions());
+        return new(new BrowserCheckRunner(options), runner, ArtifactStore(paths, store, options), ContactSheet(options),
+            VisualCritic(options), options);
     }
 
     /// <summary>Without <paramref name="workspaces"/> no job has attachments.</summary>

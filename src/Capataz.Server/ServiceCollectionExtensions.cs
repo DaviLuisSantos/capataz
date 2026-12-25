@@ -97,6 +97,10 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<WorkspaceInstructionsService>();
         services.AddHostedService<ThreadTitleService>();
         services.AddHostedService<UpdateCheckService>();
+        // Last, so their hosted services start after the job runner.
+        services.AddHooks();
+        services.AddGitHubLoop();
+        services.AddBrowserChecks();
         return services;
     }
 
@@ -133,9 +137,9 @@ public static partial class ServiceCollectionExtensions
     ];
 
     /// <summary>The Copilot worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
-    public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time) =>
+    public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time, SandboxOptions? sandbox = null) =>
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
-            ? [new CopilotWorker(o, time)]
+            ? [new CopilotWorker(o, time) { Sandbox = sandbox }]
             : [];
 
     /// <summary>The OpenCode worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
@@ -283,7 +287,7 @@ internal sealed class JobRunnerHostedService(
         // The interrupted ones first: they had already started. A job that only waited for quota goes back to the wait,
         // whatever the option says.
         var resumable = options.Value.AutoResumeInterrupted
-            ? initializer.WaitingJobIds.Union(initializer.InterruptedJobIds).Union(initializer.StoppedJobIds)
+            ? initializer.WaitingJobIds.Union(initializer.AutoResumeJobIds)
             : initializer.WaitingJobIds;
         foreach (var jobId in resumable)
         {

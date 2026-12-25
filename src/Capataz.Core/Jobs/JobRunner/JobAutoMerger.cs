@@ -38,6 +38,8 @@ internal sealed class JobAutoMerger(
                 .Where(s => completed.Contains(s.Id))
                 .ToList();
             held = string.IsNullOrWhiteSpace(job.TestCommand) ? "nothing was tested"
+                // Asked for by text of GitHub (an issue, a comment, a log): a person looks at it first.
+                : job.Origin?.Client == PrWatcher.Source ? "the GitHub loop started this job"
                 // An approval by the visual critic alone, or no visual review at all, is not a verification.
                 : state.Visual?.Unverified == true ? "the visuals were not verified"
                 : state.Kind == JobKinds.General && state.TextReview?.Verifies(commit) != true ? "the text was not verified"

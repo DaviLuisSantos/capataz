@@ -35,6 +35,26 @@ public class RepoConfigTests
         Assert.Equal("make test", cfg.TestCommand);
         Assert.Null(cfg.BuildCommand);
         Assert.Null(cfg.Workers);
+        Assert.Null(cfg.Hooks);
+        Assert.Null(cfg.PreviewCommand);
+        Assert.Null(cfg.PreviewUrl);
+        Assert.Null(cfg.VisualChecks);
+    }
+
+    [Fact]
+    public void Loads_hooks_and_visual_checks()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(Path.Combine(dir.Path, ".capataz.json"),
+            """{"hooks":{"preVerify":[{"command":"npm","args":["run","lint"],"timeoutSeconds":30}]},"previewCommand":"npm run dev -- --port {port}","previewUrl":"http://localhost:{port}","visualChecks":[{"path":"/a","width":390},{}]}""");
+        var cfg = RepoConfig.Load(dir.Path);
+        Assert.NotNull(cfg);
+        var hook = Assert.Single(cfg.Hooks!.PreVerify!);
+        Assert.Equal(("npm", 30), (hook.Command, hook.TimeoutSeconds));
+        Assert.Equal(["run", "lint"], hook.Args);
+        Assert.Null(cfg.Hooks.PostMerge);
+        Assert.Equal("http://localhost:{port}", cfg.PreviewUrl);
+        Assert.Equal([new VisualCheck("/a", 390), new VisualCheck()], cfg.VisualChecks);
     }
 
     [Fact]

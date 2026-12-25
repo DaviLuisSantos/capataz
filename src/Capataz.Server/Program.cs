@@ -220,6 +220,7 @@ app.MapAdminEndpoints();
 app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
 app.MapProviderKeyEndpoints();
+app.MapA2aEndpoints();
 
 app.Run();
 return 0;

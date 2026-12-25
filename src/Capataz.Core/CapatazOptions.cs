@@ -281,6 +281,24 @@ public sealed class CapatazOptions
     /// If FocusedIntegration is on and the diff filter matches no tests: false = accept clean compile; true = run full suite.
     /// </summary>
     public bool FocusedIntegrationFallbackToFull { get; set; } = false;
+
+    /// <summary>The guide and skills of a repository (see <see cref="RepoStandardsOptions"/>).</summary>
+    public RepoStandardsOptions RepoStandards { get; set; } = new();
+
+    /// <summary>Commands a repository runs at points of a job (see <see cref="HookOptions"/>).</summary>
+    public HookOptions Hooks { get; set; } = new();
+
+    /// <summary>Pull requests and issues followed on GitHub (see <see cref="GitHubLoopOptions"/>).</summary>
+    public GitHubLoopOptions GitHubLoop { get; set; } = new();
+
+    /// <summary>Checks of delivered pages in a browser (see <see cref="BrowserCheckOptions"/>).</summary>
+    public BrowserCheckOptions BrowserChecks { get; set; } = new();
+
+    /// <summary>Restriction of the worker processes (see <see cref="SandboxOptions"/>).</summary>
+    public SandboxOptions Sandbox { get; set; } = new();
+
+    /// <summary>The Agent2Agent protocol (see <see cref="A2aOptions"/>).</summary>
+    public A2aOptions A2A { get; set; } = new();
 }
 
 /// <summary>One MCP server in the <c>McpServers</c> catalog (<c>http</c>/<c>sse</c> remote, or <c>stdio</c> local process).</summary>

@@ -9,6 +9,7 @@ import { needsYou } from '../threadRows';
 import type { JobBaseSyncResult, JobState, MergeResponse, Tone } from '../types';
 import { Elapsed } from '../ui';
 import { Answer } from './Answer';
+import { BrowserWarning } from './Cards';
 import { Glyph } from './Thread';
 
 interface FinalProps {
@@ -26,6 +27,9 @@ interface FinalProps {
   onMerge: () => void;
   onDiscard: () => void;
   onCancel: () => void;
+  onPause: () => void;
+  onOpenPr: () => void;
+  pr?: { busy?: boolean; error?: string } | null;
   onResume: () => void;
   onRetryWithPlan?: () => void;
   onEditPrompt?: () => void;
@@ -74,7 +78,7 @@ function Box({ tone, vez, label, title, meta, children }: {
   );
 }
 
-export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onResume, onRetryWithPlan, onEditPrompt, onFix, fixing }: FinalProps) {
+export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onPause, onOpenPr, pr, onResume, onRetryWithPlan, onEditPrompt, onFix, fixing }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
   const [autoMergeBusy, setAutoMergeBusy] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
@@ -96,6 +100,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
               <span class="th-title t-run">{j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
               <span class="th-sub mono"><Elapsed since={j.createdAt} /> · {cost}</span>
             </span>
+            <button type="button" class="btn btn-sm" onClick={onPause}>{t('job.final.pause')}</button>
             <button type="button" class="btn btn-danger btn-sm" onClick={onCancel}>{t('job.shared.cancel')}</button>
           </div>
         </div>
@@ -164,6 +169,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         {j.unverified && textReviewSaid(j) && <p class="fbox-text">{textReviewSaid(j)}</p>}
         {j.voiceNotMade && <p class="fbox-text t-warn">{t('job.final.voiceNotMade')}</p>}
         {textCutSaid(j) && <p class="fbox-text t-warn">{textCutSaid(j)}</p>}
+        <BrowserWarning j={j} />
         <p class="fbox-text">{merged ? t('job.final.branchMerged') : t('job.final.branchUntouched')}</p>
         {held && <p class="fbox-text t-warn">{t('job.final.autoMergeHeld', { reason: held.text })}</p>}
         {held?.next && <p class="fbox-text">{held.next}</p>}
@@ -209,6 +215,11 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
           {!merged && canContinue(j) && (
             <button type="button" class="btn" title={t('job.final.runMissingTitle')} onClick={onResume}>{t('job.final.runMissing')}</button>
           )}
+          {j.pullRequest ? (
+            <a class="btn" href={j.pullRequest.url} target="_blank" rel="noreferrer">{t('job.final.prLink', { number: j.pullRequest.number })}</a>
+          ) : !merged && (
+            <button type="button" class="btn" disabled={!!pr?.busy} onClick={onOpenPr}>{pr?.busy ? t('job.final.openingPr') : t('job.final.openPr')}</button>
+          )}
           <button type="button" class="btn btn-quiet" onClick={onDiscard}>{t('job.final.discard')}</button>
         </div>
         {sync?.res && <p class="msg-res t-bad" role="alert">{sync.res.reason || sync.res.status}</p>}
@@ -219,6 +230,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
         {!mt && merged && <p class="msg-res t-ok">{t('job.final.mergeDone')}{renamed && ` ${renamed}`}</p>}
+        {pr?.error && <p class="msg-res t-bad" role="alert">{pr.error}</p>}
         {discardErr && <p class="msg-res t-bad" role="alert">{discardErr}</p>}
       </Box>
     );
@@ -232,6 +244,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         <p class="fbox-text">{t('job.final.nothingToMerge')}</p>
         {partialNote}
         {stepWarning}
+        <BrowserWarning j={j} />
       </Box>
     );
   }
@@ -274,6 +287,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         {why.text && <p class="fbox-text">{why.text}</p>}
         {whyDetail}
         {whyNext}
+        <BrowserWarning j={j} />
         {j.question && j.answer && (
           <>
             <p class="fbox-text">{t('job.final.partialAnswer')}</p>
@@ -296,6 +310,17 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
             {retry && <button type="button" class={go ? 'btn' : main} onClick={onRetryWithPlan}>{t('job.final.retryWithPlan')}</button>}
             {onEditPrompt && <button type="button" class={go || retry ? 'btn' : main} onClick={onEditPrompt}>{t('job.final.editResend')}</button>}
           </div>
+        )}
+      </Box>
+    );
+  }
+  if (j.paused) {
+    return (
+      <Box tone="info" vez={false} label={t('job.final.paused')} title={t('job.final.paused')} meta={`${time} · ${cost}`}>
+        <p class="fbox-text">{t('job.final.pausedText')}</p>
+        {j.question && j.answer && <Answer text={j.answer} />}
+        {canContinue(j) && (
+          <div class="row-btns"><button type="button" class="btn" onClick={onResume}>{t('job.final.resume')}</button></div>
         )}
       </Box>
     );

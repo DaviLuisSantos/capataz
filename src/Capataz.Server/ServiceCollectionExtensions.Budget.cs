@@ -35,6 +35,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<Capataz.Core.Stats.ITrajectoryShadow, Capataz.Core.Stats.TrajectoryShadow>();
         services.AddSingleton<IPairedReportService, PairedReportService>();
         services.AddSingleton<IGoldenService, GoldenService>();
+        services.AddSingleton<IGoldenEval, GoldenEval>();
         services.AddSingleton(sp =>
         {
             var executable = sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Lead.Executable;

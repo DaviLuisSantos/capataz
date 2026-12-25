@@ -80,6 +80,13 @@ public static class LeadPrompt
             sb.AppendLine();
         }
 
+        // 3b. Guide and skill list of the repository (stable per repository and commit).
+        if (!string.IsNullOrWhiteSpace(request.Standards))
+        {
+            sb.AppendLine(request.Standards.TrimEnd());
+            sb.AppendLine();
+        }
+
         // 4. Project context (stable per project, shared across sessions).
         if (!string.IsNullOrWhiteSpace(request.ProjectContext))
         {

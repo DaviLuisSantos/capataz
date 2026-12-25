@@ -33,6 +33,8 @@ public static class StatsEndpoints
                 : Results.Problem($"{golden.FilePath} already exists (curated tasks would be lost); use force to replace it.",
                     statusCode: StatusCodes.Status409Conflict));
         app.MapGet("/golden/report", (IGoldenService golden, CancellationToken ct) => golden.ReportAsync(ct));
+        app.MapGet("/golden/eval", (string? run, IGoldenEval eval, CancellationToken ct) =>
+            eval.EvalAsync(string.IsNullOrWhiteSpace(run) ? null : run.Trim(), ct));
         app.MapGet("/stats/errors", GetErrorStatsAsync);
         app.MapGet("/stats/quota-weights", async (string? window, IQuotaWeights weights, CancellationToken ct) =>
             QuotaWindows.TryParse(window, out var w)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -46,6 +47,7 @@ internal sealed class CriticStep(
         CriticReview? review;
         string? skipped;
         string? noReview = null;
+        using var span = CapatazTelemetry.StartAgent("critic", jobId, null, provider, o.Critic.Model);
         try
         {
             var revision = at ?? branch;
@@ -55,6 +57,7 @@ internal sealed class CriticStep(
                 new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests,
                     OnNoReview: why => noReview = why), ct).ConfigureAwait(false);
             skipped = review is null ? noReview ?? NoReview : null;
+            CapatazTelemetry.FinishAgent(span, review?.Tokens, review?.CostUsd, null, skipped);
         }
         catch (Exception ex)
         {
@@ -63,6 +66,7 @@ internal sealed class CriticStep(
                 logger.LogWarning(ex, "Job {JobId}: the critic could not review the diff", jobId);
             var empty = new CriticReview(true, "", [], provider, watch.ElapsedMilliseconds);
             var reason = cancelled ? "cancelled" : $"the critic failed: {ex.Message}";
+            CapatazTelemetry.FinishAgent(span, null, null, null, reason);
             await eventLog.AppendAsync(jobId, JobEventTypes.CriticFinished, new CriticFinished(empty, reason)).ConfigureAwait(false);
             if (cancelled)
                 throw;

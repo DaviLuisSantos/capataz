@@ -176,6 +176,12 @@ public sealed class CapatazInitializer(
     /// <summary>How far back a clean shutdown is looked for when nothing tells when the server started before.</summary>
     private static readonly TimeSpan UnknownStartWindow = TimeSpan.FromHours(24);
 
+    /// <summary>How long after its interruption a job an earlier start did not bring back is still resumed by itself.</summary>
+    private static readonly TimeSpan AutoResumeWindow = TimeSpan.FromHours(24);
+
+    /// <summary>A job resumed this many times in a row without getting anywhere is left for a person.</summary>
+    private const int MaxIdleResumes = 3;
+
     private readonly List<string> _interruptedJobIds = [];
 
     /// <summary>Job ids marked as interrupted during <see cref="InitializeAsync"/>.</summary>
@@ -202,12 +208,22 @@ public sealed class CapatazInitializer(
     /// </summary>
     public IReadOnlyList<string> StoppedJobIds => _stoppedJobIds;
 
+    private readonly List<string> _autoResumeJobIds = [];
+
+    /// <summary>
+    /// What <see cref="CapatazOptions.AutoResumeInterrupted"/> brings back: the interrupted and stopped jobs of this start,
+    /// and those of the last 24 hours that an earlier start left behind (a recovery cut short, a resume that failed). Never
+    /// one a person paused or cancelled, nor one already resumed 3 times in a row without progress.
+    /// </summary>
+    public IReadOnlyList<string> AutoResumeJobIds => _autoResumeJobIds;
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         _interruptedJobIds.Clear();
         _deferredJobIds.Clear();
         _waitingJobIds.Clear();
         _stoppedJobIds.Clear();
+        _autoResumeJobIds.Clear();
         var startedAt = time.GetUtcNow();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
@@ -257,16 +273,25 @@ public sealed class CapatazInitializer(
         // Jobs last: their subtasks' tasks were just closed above.
         foreach (var jobId in await store.ListUnfinishedJobIdsAsync(ct).ConfigureAwait(false))
         {
-            var job = JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow);
+            var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+            var job = JobProjection.Fold(events, DateTimeOffset.UtcNow);
             if (job.IsTerminal)
                 continue;
+            var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
+            // The server stopped before a pause took effect: the job ends as the person asked, and does not come back by itself.
+            if (PauseAsked(events))
+            {
+                await store.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(JobRunner.CancelledReason, completed),
+                    new EventScope(jobId, null), ct).ConfigureAwait(false);
+                logger.LogInformation("Job {JobId} had a pause requested and is now cancelled (paused)", jobId);
+                continue;
+            }
             if (job.Deferred)
             {
                 _deferredJobIds.Add(jobId);
                 continue;
             }
 
-            var completed = job.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded).Select(s => s.Id).ToList();
             await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(InterruptedReason, completed, null, null, FailureCategoryClassifier.Classify(InterruptedReason)),
                 new EventScope(jobId, null), ct).ConfigureAwait(false);
             _interruptedJobIds.Add(jobId);
@@ -274,6 +299,9 @@ public sealed class CapatazInitializer(
                 _waitingJobIds.Add(jobId);
             logger.LogInformation("Job {JobId} was in progress at startup and is now failed (interrupted)", jobId);
         }
+
+        // After the jobs of this start were closed, so they are read as they stand now.
+        _autoResumeJobIds.AddRange(await AutoResumableAsync(startedAt - AutoResumeWindow, ct).ConfigureAwait(false));
 
         // An interrupted `git worktree add` leaves a locked entry whose directory is gone; prune skips it until unlocked.
         foreach (var repo in repos)
@@ -345,9 +373,57 @@ public sealed class CapatazInitializer(
         var found = new List<string>();
         foreach (var jobId in stopped.Select(e => e.TaskId).Distinct().Where(waited.Contains))
         {
-            if (JobProjection.StoppedWaiting(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow))
+            var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+            if (JobProjection.StoppedWaiting(events, DateTimeOffset.UtcNow) && !PauseAsked(events))
                 found.Add(jobId);
         }
         return found;
+    }
+
+    /// <summary>The jobs of <see cref="AutoResumeJobIds"/>; an earlier interruption counts when it is not older than <paramref name="since"/>.</summary>
+    private async Task<List<string>> AutoResumableAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        // Every reason an interruption writes has this one in it; the stream says whether it is exactly one of them.
+        var earlier = await store.FindByPayloadAsync(JobEventTypes.JobFailed, InterruptedReason, since, int.MaxValue, ct).ConfigureAwait(false);
+        var found = new List<string>();
+        foreach (var jobId in _interruptedJobIds.Concat(_stoppedJobIds).Concat(earlier.Select(e => e.TaskId)).Distinct())
+        {
+            if (ComesBack(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false)))
+                found.Add(jobId);
+        }
+        return found;
+    }
+
+    /// <summary>Whether an interruption is still how the job stands and it may be resumed without a person asking.</summary>
+    private static bool ComesBack(IReadOnlyList<TaskEvent> jobEvents)
+    {
+        var end = jobEvents.LastOrDefault(e => JobEventTypes.IsTerminal(e.Type)
+            || e.Type is JobEventTypes.JobResumed or JobEventTypes.PlanApproved or JobEventTypes.JobDiscarded);
+        return end?.Type == JobEventTypes.JobFailed
+            && end.GetPayload<JobFailed>().Reason is InterruptedReason or JobRunner.ShutdownReason or JobService.PreparingInterruptedReason
+            && !PauseAsked(jobEvents)
+            && IdleResumes(jobEvents) < MaxIdleResumes;
+    }
+
+    /// <summary>Whether a person asked to pause the job and it has not been started again since.</summary>
+    private static bool PauseAsked(IReadOnlyList<TaskEvent> jobEvents) =>
+        jobEvents.LastOrDefault(e => e.Type is JobEventTypes.JobPauseRequested or JobEventTypes.JobResumed or JobEventTypes.PlanApproved)
+            ?.Type == JobEventTypes.JobPauseRequested;
+
+    /// <summary>
+    /// The resumes since the job last got somewhere: it was prepared, planned, finished a subtask or reached a wait for quota.
+    /// </summary>
+    private static int IdleResumes(IReadOnlyList<TaskEvent> jobEvents)
+    {
+        var resumes = 0;
+        foreach (var e in jobEvents)
+        {
+            if (e.Type == JobEventTypes.JobResumed)
+                resumes++;
+            else if (e.Type is JobEventTypes.JobCreated or JobEventTypes.PlanCreated or JobEventTypes.PlanWaiting or JobEventTypes.SubtaskWaiting
+                || (e.Type == EventTypes.TaskCompleted && e.GetPayload<TaskCompleted>().Approved))
+                resumes = 0;
+        }
+        return resumes;
     }
 }

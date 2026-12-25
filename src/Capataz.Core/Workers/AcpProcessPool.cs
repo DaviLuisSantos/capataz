@@ -233,6 +233,7 @@ internal sealed class AcpConnection
 {
     private readonly Process _process;
     private readonly IDisposable _tracked;
+    private WindowsJob? _job;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Queue<string> _errTail = new();
     private readonly Task _stderrPump;
@@ -269,12 +270,20 @@ internal sealed class AcpConnection
         }
     }
 
+    /// <summary>Why the sandbox of this process is incomplete; null when there is nothing to say.</summary>
+    public string? SandboxWarning { get; private set; }
+
+    /// <param name="sandbox">Confines the process to <paramref name="workingDirectory"/>; never for a shared process.</param>
     public static AcpConnection Start(
         string exe, AcpWorkerOptions options, string workingDirectory, string? workerName = null,
-        bool servesManyFolders = false)
+        bool servesManyFolders = false, SandboxPolicy? sandbox = null)
     {
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var psi = new ProcessStartInfo(exe)
+        var fileName = exe;
+        IReadOnlyList<string> arguments = options.Arguments;
+        if (sandbox is not null)
+            (fileName, arguments) = OsSandbox.Command(sandbox, exe, arguments, workingDirectory);
+        var psi = new ProcessStartInfo(fileName)
         {
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
@@ -286,8 +295,10 @@ internal sealed class AcpConnection
             StandardOutputEncoding = utf8,
             StandardErrorEncoding = utf8,
         };
-        foreach (var arg in options.Arguments)
+        foreach (var arg in arguments)
             psi.ArgumentList.Add(arg);
+        if (sandbox is not null)
+            OsSandbox.RemoveSecrets(psi, sandbox);
         // Before the configured variables: an explicit value wins over the cleanup.
         WorkerEnvironment.Apply(psi,
             WorkerEnvironment.Overrides(options.KeepVariables, servesManyFolders ? null : workingDirectory));
@@ -296,7 +307,13 @@ internal sealed class AcpConnection
 
         var process = new Process { StartInfo = psi };
         process.Start();
-        return new AcpConnection(process, workerName ?? Path.GetFileNameWithoutExtension(exe));
+        string? warning = null;
+        var job = sandbox is null ? null : WindowsJob.TryAssign(process, out warning);
+        return new AcpConnection(process, workerName ?? Path.GetFileNameWithoutExtension(exe))
+        {
+            _job = job,
+            SandboxWarning = warning,
+        };
     }
 
     public int NextId() => Interlocked.Increment(ref _nextId);
@@ -396,6 +413,8 @@ internal sealed class AcpConnection
     /// <summary>Waits briefly for the stderr pump to drain after the process ended.</summary>
     public async Task FinishAsync()
     {
+        // In the sandbox nothing the agent started outlives it.
+        _job?.Dispose();
         try { await _stderrPump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
         catch { /* ignore */ }
     }
@@ -403,6 +422,7 @@ internal sealed class AcpConnection
     public void Dispose()
     {
         Kill();
+        _job?.Dispose();
         _tracked.Dispose();
         try { _process.Dispose(); } catch { /* ignore */ }
     }

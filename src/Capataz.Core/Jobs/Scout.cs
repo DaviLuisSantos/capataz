@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
@@ -7,6 +8,7 @@ using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
+using Capataz.Core.Telemetry;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -412,6 +414,7 @@ public sealed class Scout(
         var started = time.GetTimestamp();
         var workerName = "";
         decimal cost = 0m;
+        Activity? span = null;
         try
         {
             var chosen = await ChooseWorkerAsync(jobId, id, job, configured, allowFallback, ct).ConfigureAwait(false);
@@ -424,6 +427,8 @@ public sealed class Scout(
             var (worker, entry) = chosen.Value;
             workerName = worker.Name;
             await TryRecordStartAsync(jobId, id, scope, worker.Name, focus).ConfigureAwait(false);
+            // No tokens: the event of this run carries none.
+            span = CapatazTelemetry.StartAgent("scout", jobId, id, worker.Name, null);
             var timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds));
             var settings = entry.Efforts.Contains("low", StringComparer.OrdinalIgnoreCase) ? new WorkerSettings(null, "low") : null;
 
@@ -471,20 +476,27 @@ public sealed class Scout(
             }
 
             RecordHealth(worker.Name, failure, result.TimedOut);
+            CapatazTelemetry.FinishAgent(span, null, cost, null, failure);
             await RecordAsync(jobId, id, scope, worker.Name, failure is null, handoff is null ? 0 : count(handoff), cost, started, failure)
                 .ConfigureAwait(false);
             return failure is null ? handoff : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            CapatazTelemetry.FinishAgent(span, null, cost, null, "cancelled");
             await TryRecordAsync(jobId, id, scope, workerName, cost, started, "cancelled").ConfigureAwait(false);
             return null;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Job {JobId}: the read-only run {Id} failed", jobId, id);
+            CapatazTelemetry.FinishAgent(span, null, cost, null, $"Unexpected error: {ex.Message}");
             await TryRecordAsync(jobId, id, scope, workerName, cost, started, $"Unexpected error: {ex.Message}").ConfigureAwait(false);
             return null;
+        }
+        finally
+        {
+            span?.Dispose();
         }
     }
 

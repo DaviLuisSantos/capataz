@@ -129,6 +129,9 @@ public sealed class DshWorker(
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
 
+    /// <summary>Restriction of the dsh process (Sandbox); null or mode off changes nothing.</summary>
+    public SandboxOptions? Sandbox { get; init; }
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     /// <summary>
@@ -170,6 +173,18 @@ public sealed class DshWorker(
         var usePatch = model is not null && model.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase);
         var patchPath = usePatch ? Path.Combine(Path.GetTempPath(), $"capataz-worker-dsh-{Guid.NewGuid():N}.yml") : null;
         var price = model is not null && options.ModelPrices.TryGetValue(model, out var modelPrice) ? modelPrice : options.Price;
+        var sandbox = OsSandbox.Policy(Sandbox) is { } policy
+            ? policy with
+            {
+                ReadOnly = readOnly,
+                // The patch file sits in the temporary folder, which the sandbox replaces.
+                ReadablePaths = patchPath is null ? [] : [patchPath],
+                KeepVariables =
+                [
+                    string.IsNullOrWhiteSpace(options.ApiKeyVariable) ? ConfiguredKeyVariable : options.ApiKeyVariable.Trim(),
+                ],
+            }
+            : null;
 
         try
         {
@@ -195,6 +210,7 @@ public sealed class DshWorker(
                 WorkingDirectory = workingDirectory,
                 StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
                 Environment = ProcessEnvironment(workingDirectory, options.ApiKeyVariable),
+                Sandbox = sandbox,
             };
 
             return await RunCoreAsync(spec, price, readOnly, timeLimit, onProgress, cancellationToken).ConfigureAwait(false);

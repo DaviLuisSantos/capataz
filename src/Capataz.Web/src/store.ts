@@ -4,7 +4,7 @@ import type { SettingsCategoryId } from './settings/types';
 import { brandSvg } from './brand';
 import { appearanceVars, iconColors, readAppearance } from './theme';
 import type { Appearance } from './theme';
-import { api, getJson, postJson, sendJson } from './api';
+import { api, ApiError, getJson, postJson, sendJson } from './api';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
   parseView, startsRun,
@@ -12,7 +12,7 @@ import {
 import { openPanel, panels } from './panel';
 import { artifacts, kindBody, loadArtifacts, type Kind } from './panel/previewState';
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
-import { attentionOf, buildThreads, describeEvent, summaryOf } from './derive';
+import { attentionOf, buildThreads, describeEvent, endsPause, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import { locale, t as tr } from './i18n';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
@@ -502,6 +502,7 @@ const TYPES = [
   'memory.injected', 'memory.feedback', 'memory.consolidated',
   'job.remote_behind', 'task.warm_repair',
   'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',
+  'job.pause.requested', 'job.pr', 'job.pr.round', 'hook.finished',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 
@@ -602,7 +603,7 @@ export function loadHistory(id: string): Promise<void> {
       if (!jobData.value[id]?.j) await refreshJob(id);
       const last = jobData.value[id]?.j?.lastEventId ?? 0;
       const [events] = await Promise.all([readEvents(id, last), fetchActivity(id)]);
-      const marks = events.filter((e) => !isCheckEvent(e.type)).map(describeEvent).filter((l): l is LogLine => !!l);
+      const marks = events.filter((e) => !isCheckEvent(e.type)).map((e) => describeEvent(e, endsPause(events, e))).filter((l): l is LogLine => !!l);
       patchJob(id, (d) => ({ ...d, events: mergeEvents(d.events, events), marks: mergeMarks(d.marks, marks), history: 'ready' }));
     } catch {
       patchJob(id, (d) => ({ ...d, history: 'error' }));
@@ -696,7 +697,7 @@ function onFrame(id: string, type: string, e: MessageEvent) {
   if (st.seen.has(f.id)) return;
   st.seen.add(f.id);
   const ev: JobEvent = { id: f.id, type, at: f.occurredAt, subtaskId: f.subtaskId || null, payload: f.payload || {} };
-  const line = describeEvent(ev);
+  const line = describeEvent(ev, endsPause(jobData.value[id]?.events ?? [], ev));
   if (type === 'artifact.stored' || type === 'artifact.pruned') onArtifact(id, ev);
   patchJob(id, (d) => ({
     ...d, events: [...d.events, ev],
@@ -1761,6 +1762,31 @@ export async function cancelJob(id: string) {
   await api('/jobs/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
   await refreshJob(id);
   refreshJobs();
+}
+
+export async function pauseJob(id: string) {
+  try {
+    await api('/jobs/' + encodeURIComponent(id) + '/pause', { method: 'POST' });
+  } catch (e) {
+    // 409: it ended by itself meanwhile; reading it again shows how.
+    if (!(e instanceof ApiError) || e.status !== 409) throw e;
+  }
+  await refreshJob(id);
+  refreshJobs();
+}
+
+/** Pushes the integration branch and opens (or updates) its pull request. */
+export async function openPullRequest(id: string) {
+  try {
+    await sendJson('POST', '/jobs/' + encodeURIComponent(id) + '/pr', {});
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    // The refusal is a PullRequestResponse, whose `message` says why.
+    let message = '';
+    try { message = JSON.parse(e.body).message || ''; } catch { /* not JSON */ }
+    throw new Error(message || e.message);
+  }
+  await refreshJob(id);
 }
 
 export async function resumeJob(id: string) {

@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>Runs the verification stages a job's kind asks for on a commit, writing the <c>check.*</c> events.</summary>
 public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, IStageRunner runner, ArtifactCollector collector,
-    IEventStore store, FactualAuditStep facts, IOptions<CapatazOptions> options)
+    IEventStore store, FactualAuditStep facts, BrowserCheckStep browser, IOptions<CapatazOptions> options)
 {
     private readonly OutputsCheckStep _outputs = new(runner, collector, facts.RequestAsync);
 
@@ -50,6 +50,15 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                     continue;
                 }
 
+                if (stage.Parse == CheckStage.BrowserParse)
+                {
+                    if (await browser.RunAsync(jobId, job, stage, commit, ct).ConfigureAwait(false) is not { } looked)
+                        return new CheckRun(false, true, finished);
+                    await store.AppendAsync(jobId, JobEventTypes.CheckFinished, looked, scope, CancellationToken.None).ConfigureAwait(false);
+                    finished.Add(looked);
+                    continue;
+                }
+
                 var artifacts = new List<string>();
                 var timeout = TimeSpan.FromSeconds(stage.TimeoutSeconds ?? options.Value.Checks.StageTimeoutSeconds);
                 var run = await runner.RunAsync(job.RepoPath, commit, stage, timeout, Collection(jobId, stage, artifacts), ct)
@@ -79,13 +88,19 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         return new CheckRun(passed, false, finished);
     }
 
-    /// <summary>The stages of <paramref name="when"/> for the job at a commit; a code job has none.</summary>
+    /// <summary>
+    /// The stages of <paramref name="when"/> for the job at a commit; a code job has none, unless it is checked in a browser.
+    /// </summary>
     public async Task<IReadOnlyList<CheckStage>> StagesAsync(JobCreated job, string when, string commit, CancellationToken ct)
     {
-        if (JobKinds.Normalize(job.Kind) == JobKinds.Code)
+        var code = JobKinds.Normalize(job.Kind) == JobKinds.Code;
+        if (code && !options.Value.BrowserChecks.Enabled)
             return [];
 
         var (repo, kind) = Kind(job);
+        if (code && !KindStageSource.ChecksInBrowser(options.Value, repo))
+            return [];
+
         var stages = await source.StagesAsync(kind, repo,
             (path, token) => runner.ReadFileAsync(job.RepoPath, commit, path, token), ct,
             token => runner.ListFilesAsync(job.RepoPath, commit, token)).ConfigureAwait(false);

@@ -24,7 +24,9 @@ public static class RemoteAccess
     /// </summary>
     public static IApplicationBuilder UseAccessGuard(this IApplicationBuilder app)
     {
-        var remote = app.ApplicationServices.GetRequiredService<IOptions<CapatazOptions>>().Value.Remote;
+        var options = app.ApplicationServices.GetRequiredService<IOptions<CapatazOptions>>().Value;
+        var remote = options.Remote;
+        var a2a = options.A2A;
         var token = app.ApplicationServices.GetRequiredService<RemoteToken>();
         return app.Use(async (context, next) =>
         {
@@ -52,6 +54,13 @@ public static class RemoteAccess
                 return;
             }
 
+            // The A2A agent card is public: it is where a client learns that the rest asks for a token.
+            if (a2a.Enabled && IsAgentCard(context.Request))
+            {
+                await next(context);
+                return;
+            }
+
             // The Web UI takes the token once in the address, trades it for a cookie and drops it from the URL.
             if (HttpMethods.IsGet(context.Request.Method) && context.Request.Query.TryGetValue(QueryName, out var fromQuery))
             {
@@ -76,6 +85,9 @@ public static class RemoteAccess
             await RefuseAsync(context, fromLoopback);
         });
     }
+
+    private static bool IsAgentCard(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method) && request.Path.Value is A2aEndpoints.CardPath or A2aEndpoints.LegacyCardPath;
 
     internal static bool IsLoopbackHost(string host) =>
         host is "127.0.0.1" or "[::1]" or "::1"

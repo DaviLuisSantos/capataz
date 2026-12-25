@@ -26,6 +26,11 @@ public static class SubtaskPrompt
             sb.AppendLine(request.ProjectContext.TrimEnd());
             sb.AppendLine();
         }
+        if (!string.IsNullOrWhiteSpace(request.Standards))
+        {
+            sb.AppendLine(request.Standards.TrimEnd());
+            sb.AppendLine();
+        }
 
         AppendConversation(sb, request.Context);
         AppendMemory(sb, request.Memory);

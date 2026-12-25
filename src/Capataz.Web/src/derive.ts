@@ -49,8 +49,11 @@ export const summaryOf = (j: JobState): JobSummary => ({
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
   discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,
-  waitingInput: j.waitingInput, paired: !!j.paired,
+  waitingInput: j.waitingInput, paired: !!j.paired, paused: j.paused,
 });
+
+/** The browser check of the job when it found something; it always passes, so only its findings tell. */
+export const browserProblems = (j: JobState) => j.checks?.find((c) => c.stage === 'browser' && c.findings.length > 0);
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {
   if (kind === 'needs_human') return t('session.derive.reasonNeedsHuman');
@@ -95,6 +98,7 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
       if (/^interrupted/.test(j.reason || '')) return { text: t('session.derive.statusInterrupted'), tone: 'warn' };
       return { text: t('session.derive.statusFailed', { reason: reasonShort(j.failureKind, j.reason) }), tone: 'bad' };
     case 'cancelled':
+      if (j.paused) return { text: t('session.derive.statusPaused'), tone: 'info' };
       return { text: t('session.derive.statusCancelled'), tone: 'muted' };
     case 'planned':
       return { text: t('session.derive.statusPlanReady'), tone: 'info' };
@@ -326,8 +330,12 @@ const hms = (iso: string) => {
 };
 export { hms };
 
+/** Whether the cancel `e` ends a pause: a pause was asked for and the job has not resumed since. */
+export const endsPause = (events: JobEvent[], e: JobEvent): boolean => e.type === 'job.cancelled'
+  && lastOf(events.filter((x) => x.id < e.id), ['job.pause.requested', 'job.resumed'])?.type === 'job.pause.requested';
+
 /** One log line for a durable event, or null when the event is not worth a line. */
-export function describeEvent(e: JobEvent): LogLine | null {
+export function describeEvent(e: JobEvent, paused = false): LogLine | null {
   const p = e.payload || {};
   const mk = (tag: string, tone: Tone, text: string): LogLine => ({
     key: 'e' + e.id, at: e.at, subtaskId: e.subtaskId, tag, tone, text,
@@ -443,9 +451,20 @@ export function describeEvent(e: JobEvent): LogLine | null {
     }
     case 'memory.consolidated': return mk(t('job.memory.tag'), 'ok',
       t('job.memory.consolidated', { added: p.added ?? 0, rejected: (p.rejected || []).length }));
+    case 'job.pause.requested': return mk(t('session.tag.request'), 'warn', t('session.event.pauseRequested', { source: p.source }));
+    case 'job.pr': return mk(t('session.tag.pr'), 'ok',
+      t(p.action === 'updated' ? 'session.event.prUpdated' : 'session.event.prOpened', { number: p.number, url: p.url }));
+    case 'job.pr.round': return mk(t('session.tag.pr'), 'run',
+      t(p.cause === 'ci' ? 'session.event.prRoundCi' : 'session.event.prRoundReview', { number: p.number, round: p.round }));
+    case 'hook.finished': {
+      const passed = p.exitCode === 0 && !p.timedOut;
+      return mk(t('session.tag.hook'), passed ? 'ok' : 'bad', passed
+        ? t('session.event.hookPassed', { hook: p.hook, command: clip(p.command, 60), time: dur(p.durationMs) })
+        : `${t('session.event.hookFailed', { hook: p.hook, command: clip(p.command, 60), code: p.exitCode })}${p.timedOut ? ' ' + t('session.event.timedOut') : ''}`);
+    }
     case 'job.completed': return mk(t('session.tag.request'), 'ok', p.planOnly ? t('session.event.planReady') : t('session.event.completed'));
     case 'job.failed': return mk(t('session.tag.request'), 'bad', clip(serverLine(p.reason), 140));
-    case 'job.cancelled': return mk(t('session.tag.request'), 'muted', t('session.event.cancelled'));
+    case 'job.cancelled': return mk(t('session.tag.request'), 'muted', t(paused ? 'session.event.paused' : 'session.event.cancelled'));
     default: return null;
   }
 }

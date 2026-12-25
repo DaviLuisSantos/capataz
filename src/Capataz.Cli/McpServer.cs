@@ -2,7 +2,10 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capataz.Client;
 using Capataz.Core;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
@@ -312,6 +315,13 @@ public sealed class McpServer(
             "capataz_diff_job" => await ToolDiffJobAsync(args, ct).ConfigureAwait(false),
             "capataz_merge_job" => JsonSerializer.Serialize(
                 await client.MergeAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false), CapatazJson.Options),
+            "capataz_open_pr" => ToText(await client.OpenPullRequestAsync(
+                RequiredString(args, "jobId"),
+                new CreatePullRequestRequest(
+                    OptionalString(args, "title"), OptionalString(args, "body"), OptionalString(args, "base"),
+                    OptionalBool(args, "draft") ?? false),
+                ct, "mcp").ConfigureAwait(false)),
+            "capataz_pause_job" => ToText(await client.PauseAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false)),
             "capataz_wait_job" => await ToolWaitJobAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_wait_all" => await ToolWaitAllAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
@@ -368,7 +378,7 @@ public sealed class McpServer(
                     continue;
                 }
                 var job = await CreateJobAsync(item, ct).ConfigureAwait(false);
-                created.Add(new { jobId = job.Id, job.Status, duplicate = job.Duplicate == true });
+                created.Add(new { jobId = job.Id, job.Status, duplicate = job.Duplicate == true, url = UrlOf(job) });
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -437,14 +447,9 @@ public sealed class McpServer(
     {
         MarkShown(job);
         var full = OptionalBool(args, "full") == true;
+        var node = Linked(full ? job : McpJobView.Job(job, last), job);
         // The full state already carries its artifacts.
-        var listArtifacts = !full && job.Artifacts.Count > 0;
-        var view = full ? job : McpJobView.Job(job, last);
-        if (!listArtifacts && stat is null)
-            return ToText(view);
-
-        var node = JsonSerializer.SerializeToNode(view, CapatazJson.Options)!.AsObject();
-        if (listArtifacts)
+        if (!full && job.Artifacts.Count > 0)
         {
             node["artifacts"] = JsonSerializer.SerializeToNode(
                 job.Artifacts
@@ -457,6 +462,17 @@ public sealed class McpServer(
         if (stat is not null)
             node["stat"] = stat;
         return node.ToJsonString(TextOptions);
+    }
+
+    /// <summary>Where a person sees the job.</summary>
+    private string UrlOf(JobState job) => DesktopOptions.UiUrl(client.BaseUri, job.Id);
+
+    /// <summary>A view of a job with its page.</summary>
+    private JsonObject Linked(object view, JobState job)
+    {
+        var node = JsonSerializer.SerializeToNode(view, CapatazJson.Options)!.AsObject();
+        node["url"] = UrlOf(job);
+        return node;
     }
 
     /// <summary>The job waits for something this client has not been shown yet.</summary>
@@ -690,7 +706,7 @@ public sealed class McpServer(
             }
             var asks = !job.IsTerminal && Asks(job);
             MarkShown(job);
-            return (McpJobView.Waited(job, await StatOfAsync(job, ct).ConfigureAwait(false)), asks);
+            return (Linked(McpJobView.Waited(job, await StatOfAsync(job, ct).ConfigureAwait(false)), job), asks);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

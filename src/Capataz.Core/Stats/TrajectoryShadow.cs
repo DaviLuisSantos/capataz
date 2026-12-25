@@ -125,7 +125,7 @@ public sealed class TrajectoryShadow(IEventStore store, DataPaths paths, IOption
     };
 
     /// <summary>The lines of a log that may still be written to.</summary>
-    private static IEnumerable<string> ReadLines(string path)
+    internal static IEnumerable<string> ReadLines(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream);

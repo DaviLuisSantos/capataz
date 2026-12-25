@@ -505,7 +505,7 @@ function useStatusText(job: JobState | null, ended: boolean, checks: CheckRun[])
     }
     if (ended) {
       news.push(job.status === 'failed' ? t('session.timeline.newsRequestFailed')
-        : job.status === 'cancelled' ? t('session.timeline.newsRequestCancelled')
+        : job.status === 'cancelled' ? t(job.paused ? 'session.timeline.newsRequestPaused' : 'session.timeline.newsRequestCancelled')
           : job.status === 'planned' ? t('session.timeline.newsPlanReady') : t('session.timeline.newsRequestDone'));
     }
     if (news.length) setText(news.join(' '));

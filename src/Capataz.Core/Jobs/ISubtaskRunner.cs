@@ -81,7 +81,9 @@ public sealed record SubtaskRunRequest(
     bool Swarm = false,
     string? SwarmNotes = null,
     /// <summary>What the other subtasks of the plan edit; set only when the list of this one is a guess.</summary>
-    IReadOnlyList<string>? OthersFiles = null);
+    IReadOnlyList<string>? OthersFiles = null,
+    /// <summary>The repository catalog and the bodies of the skills that match the request; only for a change.</summary>
+    string? Standards = null);
 
 /// <summary>An attempt whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
 /// <param name="Granted">What it asked for and now has, when that is why it stopped; null when it was stopped by something else.</param>

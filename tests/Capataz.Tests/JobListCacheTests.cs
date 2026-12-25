@@ -98,6 +98,18 @@ public class JobListCacheTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_paused_job_is_listed_as_paused()
+    {
+        var id = await SeedJobAsync("C:/work/a", "pause me", complete: false);
+        var scope = new EventScope(id, null);
+        await _store.AppendAsync(id, JobEventTypes.JobPauseRequested, new JobPauseRequested("ui"), scope);
+        await _store.AppendAsync(id, JobEventTypes.JobCancelled, new JobCancelled("Cancelled.", []), scope);
+        using var cache = Build.JobSummaryCache(_store, _hub);
+
+        Assert.True(Assert.Single(await cache.ListAsync(10, null)).Paused);
+    }
+
+    [Fact]
     public async Task Does_not_read_the_streams_again_once_warm()
     {
         var old = await SeedJobAsync("C:/work/a", "old");

@@ -11,7 +11,10 @@ public sealed class CliArgs
         ["test"] = ["run", "chat"],
         ["build"] = ["run", "chat"],
         ["workers"] = ["run", "chat"],
-        ["base"] = ["run"],
+        ["base"] = ["run", "pr"],
+        ["title"] = ["pr"],
+        // "run" is also a command; as an option it names a golden run
+        ["run"] = ["golden"],
         ["worker"] = ["run", "errors", "retry"],
         ["model"] = ["run", "retry"],
         ["race"] = ["run"],
@@ -73,6 +76,7 @@ public sealed class CliArgs
         ["plan"] = ["run"],
         ["include-uncommitted"] = ["run"],
         ["from-scratch"] = ["retry"],
+        ["draft"] = ["pr"],
         ["adopt-folder"] = ["run"],
         ["force-claude"] = ["run", "chat"],
         ["question"] = ["run"],
@@ -110,7 +114,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
+        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "pause", "pr", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

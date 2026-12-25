@@ -552,7 +552,8 @@ public sealed class JobScheduler(
                         Continues: carried.GetValueOrDefault(s.Id),
                         Swarm: stops.Replanner is not null,
                         SwarmNotes: facts.For(s),
-                        OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null);
+                        OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null,
+                        Standards: StandardsOf(job));
                     // What the dependencies change is stale at a commit without them.
                     var staleFiles = start.Missing
                         .SelectMany(d => byId[d].Files ?? [])
@@ -715,7 +716,8 @@ public sealed class JobScheduler(
             Memory: memory,
             ProjectContext: projectContext,
             WorkerRules: RulesOf(kind),
-            ContractFiles: kind.ContractOf(1));
+            ContractFiles: kind.ContractOf(1),
+            Standards: StandardsOf(job));
         // Only roots start early: nothing they read is stale.
         var stops = new JobStops();
         _earlyStops.Add(handle, stops);
@@ -737,6 +739,20 @@ public sealed class JobScheduler(
             WorkspaceAttachments.TextPaths(attachments)).ConfigureAwait(false)).Text;
         var note = WorkspaceAttachments.WorktreeNote(attachments);
         return note is null ? text : string.IsNullOrWhiteSpace(text) ? note : $"{text.TrimEnd()}\n\n{note}";
+    }
+
+    /// <summary>
+    /// The catalog of the repository and the skills the request matches, read from the base checkout and never from a
+    /// worktree; null for a question, when the option is off or the repository has nothing to tell.
+    /// </summary>
+    private string? StandardsOf(JobCreated job)
+    {
+        var o = _options.RepoStandards;
+        if (job.Question || RepoStandardsLoader.Load(job.RepoPath, o) is not { } standards)
+            return null;
+        var catalog = RepoStandardsLoader.Catalog(standards);
+        var matching = RepoStandardsLoader.Matching(job.RepoPath, standards, job.Prompt, o);
+        return matching is null ? catalog : $"{catalog}\n\n{matching}";
     }
 
     /// <summary>The rules of the kind plus what its workers may run.</summary>

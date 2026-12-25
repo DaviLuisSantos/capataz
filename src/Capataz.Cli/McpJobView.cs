@@ -208,7 +208,8 @@ public static class McpJobView
                 $"Part of the plan failed and is not in the branch: {string.Join(", ", job.Missing)}. Call capataz_resume_job to run only what is missing, "
                     + "or review what passed with capataz_diff_job and merge it." + (job.Unverified ? " " + Notice(job) : ""),
             JobStatus.Completed when job.Unverified => Notice(job),
-            JobStatus.Completed => "Review it with capataz_diff_job, then capataz_merge_job or capataz_discard_job.",
+            JobStatus.Completed => "Review it with capataz_diff_job, then capataz_merge_job or capataz_discard_job."
+                + " For a GitHub pull request instead of a merge, when the user asked for one: capataz_open_pr.",
             _ => null,
         };
     }

@@ -276,6 +276,18 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobReviewed:
                 return Event("reviewed", ("verdict", Str(p, "verdict")))
                     + (Str(p, "note") is { Length: > 0 } reviewNote ? $" - {reviewNote.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.JobPauseRequested:
+                return Event("pauseRequested", ("source", Str(p, "source")));
+            case JobEventTypes.JobPullRequest:
+                return Event(Str(p, "action") == "updated" ? "prUpdated" : "prOpened", ("number", Int(p, "number")), ("url", Str(p, "url")));
+            case JobEventTypes.JobPrRound:
+                return Event("prRound", ("number", Int(p, "number")), ("round", Int(p, "round")), ("cause", Str(p, "cause")))
+                    + (Str(p, "jobId") is { Length: > 0 } roundJob ? $" ({roundJob})" : "");
+            case JobEventTypes.HookFinished:
+                return Int(p, "exitCode") == 0 && !Bool(p, "timedOut")
+                    ? Event("hookPassed", ("hook", Str(p, "hook")), ("command", Str(p, "command")), ("duration", Duration(Long(p, "durationMs"))))
+                    : Event("hookFailed", ("hook", Str(p, "hook")), ("command", Str(p, "command")), ("code", Int(p, "exitCode")),
+                        ("timedOut", TimedOut(p)));
             case JobEventTypes.AdvisorAnswered:
                 return Str(p, "answer") is { Length: > 0 }
                     ? Event("advisorAnswered", ("id", Str(p, "subtaskId")))

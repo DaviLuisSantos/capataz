@@ -13,6 +13,7 @@ Usage and cost come from the event log. The period defaults to the current month
 | `capataz stats --trajectory [--from D] [--to D]` | `GET /stats/trajectory?from=&to=` | Trajectory rule in shadow mode over the history (all of it by default) |
 | `capataz stats --quota-weights [--window 5h\|7d]` | `GET /stats/quota-weights?window=` | Token weights of the Claude quota by NNLS (see "Quota weights by token kind") |
 | `capataz golden init\|run\|report` | `POST /golden/init`, `GET /golden`, `GET /golden/report` | Golden set (see "Golden set") |
+| `capataz golden eval [--run <name>]` | `GET /golden/eval?run=` | Grades the trajectory of a golden run (default: the last) against the one before; exits with 1 when it regressed |
 | `capataz review <id> <verdict> [--note T]` | `POST /jobs/{id}/review` | Records a person's check of an approved job (`job.reviewed`) |
 | `capataz budget` | `GET /budget` | Money for the month, subscription equivalent and Claude calls for the day and the week, with the limits |
 | (Web UI sidebar) | `GET /usage` | Subscription quotas |
@@ -108,6 +109,17 @@ To try it with Jaeger: `docker run --rm -p 16686:16686 -p 4317:4317 jaegertracin
 | `capataz.job` | job | `capataz.job.id`, `capataz.job.question`, `capataz.job.plan_only`, `capataz.job.race`, `capataz.job.escalated`, `capataz.job.subtasks_completed`, `capataz.outcome` (`completed`, `failed`, `cancelled`), `capataz.failure_kind`, `capataz.reason` |
 | `capataz.task` | subtask or task run (child of the job span) | `capataz.task.id`, `capataz.job.id`, `capataz.subtask.id`, `capataz.worker`, `capataz.model`, `capataz.effort`, `capataz.tokens.input`, `.cached_input`, `.output`, `.total`, `capataz.cost_usd`, `capataz.exit_code`, `capataz.timed_out`, `capataz.duration_ms`, `capataz.outcome` |
 | `capataz.repair` | repair attempt (including the deterministic fix) | `capataz.job.id`, `capataz.subtask.id`, `capataz.repair.target`, `.rung`, `.attempt`, `capataz.worker`, `capataz.model`, tokens and cost as above, `capataz.outcome` (`succeeded`, `failed`), `capataz.reason` |
+
+Agent runs that are neither a task nor a repair have their own span, `capataz.{role}` (`capataz.lead`, `capataz.critic`,
+`capataz.scout`), with `capataz.job.id`, `capataz.subtask.id`, `capataz.worker`, `capataz.model`, tokens, cost and
+`capataz.outcome`.
+
+Every agent span (task, repair, lead, critic, scout) also carries the OpenTelemetry GenAI attributes:
+`gen_ai.operation.name` (`invoke_agent`), `gen_ai.agent.name` (`worker`, `repair`, `lead`, `critic`, `scout`),
+`gen_ai.conversation.id` (the job id), `gen_ai.provider.name` (and the older `gen_ai.system`), `gen_ai.request.model`
+and, when the run reports usage, `gen_ai.usage.input_tokens` (cached ones included), `gen_ai.usage.output_tokens`,
+`gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens`. No prompt or answer goes on a
+span. A failed one has `error.type`, the class of the failure.
 
 A failed job, task or repair attempt has span status `Error`. Costs are the same estimates as in the statistics.
 

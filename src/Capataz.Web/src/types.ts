@@ -107,6 +107,8 @@ export interface JobSummary {
   deferred?: boolean;
   /** A run of a comparison (`capataz paired`): true in the job list, which run in the job itself. */
   paired?: boolean | { set: string; task: string; arm: string } | null;
+  /** Cancelled by a pause: it goes on with resume. */
+  paused?: boolean;
   reason?: string | null;
   failureKind?: string | null;
   skipPlan?: boolean;
@@ -357,6 +359,56 @@ export interface JobState extends JobSummary {
   failureDetail?: string | null;
   /** The planning waits for the quota of a lead. */
   waiting?: { lead: string; reason: string; until?: string | null } | null;
+  /** The last pull request opened or updated for this job. */
+  pullRequest?: JobPullRequest | null;
+}
+
+/** Payload of `job.pause.requested`. */
+export interface JobPauseRequested {
+  source: string;
+}
+
+/** Payload of `job.pr`; `action` is opened or updated. */
+export interface JobPullRequest {
+  number: number;
+  url: string;
+  branch: string;
+  commit?: string | null;
+  action: string;
+  source: string;
+}
+
+/** Payload of `job.pr.round`; `cause` is ci or review. */
+export interface JobPrRound {
+  number: number;
+  round: number;
+  cause: string;
+  keys: string[];
+  jobId?: string | null;
+}
+
+/** Payload of `hook.finished`. */
+export interface HookFinished {
+  hook: string;
+  command: string;
+  exitCode: number;
+  timedOut: boolean;
+  durationMs: number;
+  outputTail: string[];
+}
+
+/** The answer of POST /jobs/{id}/pr. */
+export interface PullRequestResponse {
+  status: string;
+  number?: number | null;
+  url?: string | null;
+  branch?: string | null;
+  message?: string | null;
+}
+
+/** The answer of POST /jobs/{id}/pause: paused, requested, notFound or notRunning. */
+export interface PauseResponse {
+  status: string;
 }
 
 export interface ProjectGroup {

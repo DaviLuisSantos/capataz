@@ -321,7 +321,7 @@ public sealed class TextReviewStepTests : IDisposable
         runner.AuditFails = auditFails;
         var kinds = new KindRegistry();
         var pipeline = new CheckPipeline(kinds, new KindStageSource(options), runner, Build.ArtifactCollector(paths, _store, options), _store,
-            Build.FactualAudit(_store, paths, runner, options), options);
+            Build.FactualAudit(_store, paths, runner, options), Build.BrowserCheckStep(_store, paths, runner, options), options);
         var checks = new CheckStep(pipeline, new BranchRepairs(
                 (request, _) =>
                 {

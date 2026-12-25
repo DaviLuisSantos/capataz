@@ -50,6 +50,8 @@ public sealed class McpNestingTests
     [Theory]
     [InlineData("capataz_create_job")]
     [InlineData("capataz_merge_job")]
+    [InlineData("capataz_open_pr")]
+    [InlineData("capataz_pause_job")]
     [InlineData("capataz_sync_base")]
     [InlineData("capataz_cancel_job")]
     [InlineData("capataz_steer_job")]
@@ -88,7 +90,7 @@ public sealed class McpNestingTests
 
         using var doc = JsonDocument.Parse(response!);
         var tools = doc.RootElement.GetProperty("result").GetProperty("tools");
-        Assert.Equal(26, tools.GetArrayLength());
+        Assert.Equal(28, tools.GetArrayLength());
         Assert.DoesNotContain("capataz_ask_caller", tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()));
     }
 
