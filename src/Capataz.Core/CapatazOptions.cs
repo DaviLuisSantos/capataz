@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 
 namespace Capataz.Core;
 
@@ -109,6 +109,9 @@ public sealed class CapatazOptions
 
     /// <summary>Hard limit for one subtask (worker run), in seconds.</summary>
     public int SubtaskTimeoutSeconds { get; set; } = 900;
+
+    /// <summary>Hard limit for a read-only question run, in seconds (cites #3).</summary>
+    public int QuestionTimeoutSeconds { get; set; } = 180;
 
     /// <summary>Question jobs reuse one worktree per repository.</summary>
     public bool ReuseQuestionWorktree { get; set; } = true;

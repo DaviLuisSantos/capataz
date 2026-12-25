@@ -1,4 +1,4 @@
-using Capataz.Core.Approvals;
+﻿using Capataz.Core.Approvals;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
@@ -183,7 +183,7 @@ public sealed class DirectAnswerer(
             return null;
 
         var taskId = Guid.CreateVersion7().ToString("N");
-        var timeout = options.Value.SubtaskTimeoutSeconds;
+        var timeout = job.Question ? options.Value.QuestionTimeoutSeconds : options.Value.SubtaskTimeoutSeconds;
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         // The servers of a chat and of a question about the folder; a job that changes files gets its own by kind (JobMcp).
         IReadOnlyList<ResolvedMcpServer>? resolvedMcp = null;
