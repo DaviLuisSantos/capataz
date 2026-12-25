@@ -51,6 +51,7 @@
   {"path":"CodexPrice.PeakDays","type":"list","nullable":false,"secret":false},
   {"path":"EnableFakeWorker","type":"bool","description":"Registers the in-process \"fake\" worker (for local experiments).","nullable":false,"secret":false},
   {"path":"SubtaskTimeoutSeconds","type":"int","description":"Hard limit for one subtask (worker run), in seconds.","nullable":false,"secret":false},
+  {"path":"QuestionTimeoutSeconds","type":"int","description":"Hard limit for one worker run of a question job, in seconds; SubtaskTimeoutSeconds does not apply to it.","nullable":false,"secret":false},
   {"path":"ReuseQuestionWorktree","type":"bool","description":"Question jobs reuse one worktree per repository.","nullable":false,"secret":false},
   {"path":"ContextMaxChars","type":"int","description":"Maximum size of the earlier conversation given to the workers of a continuation.","nullable":false,"secret":false},
   {"path":"Dsh.Executable","type":"string","nullable":false,"secret":false},

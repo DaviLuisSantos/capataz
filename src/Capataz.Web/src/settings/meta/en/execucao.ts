@@ -12,6 +12,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'ConcurrencyPerWorkerMb': { group: PROFILE, label: 'Estimated RAM per worker', description: 'Memory assumed for each parallel worker when computing the automatic cap.' },
   'ReuseQuestionWorktree': { group: FLOW, label: 'Reuse worktree for questions', description: 'Keeps a dedicated worktree per repository for read-only questions.' },
   'SubtaskTimeoutSeconds': { group: FLOW, label: 'Default subtask timeout', description: 'Hard time limit for one worker run.' },
+  'QuestionTimeoutSeconds': { group: FLOW, label: 'Question timeout', description: 'Hard time limit for one worker run of a read-only question.' },
   'InterruptGraceSeconds': { group: FLOW, label: 'Grace period when interrupting a process', description: 'Seconds to wait for a worker to exit after an interrupt before forcing a kill (0 = immediate).' },
   'ContextMaxChars': { group: FLOW, label: 'History limit in follow-ups', description: 'Maximum size, in characters, of the previous conversation sent to workers.' },
   'Mergiraf': { group: FLOW, label: 'Merge conflict resolution', description: 'Program that resolves merge conflicts: "auto" looks for mergiraf on PATH, a path uses that executable, empty turns it off.' },

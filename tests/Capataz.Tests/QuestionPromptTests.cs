@@ -33,6 +33,15 @@ public class QuestionPromptTests
     }
 
     [Fact]
+    public void Only_a_question_prompt_asks_to_stay_focused()
+    {
+        const string note = "Stay focused on the question and avoid excessive or redundant tool calls. Answer as soon as you have enough evidence.";
+
+        Assert.Contains(note, SubtaskPrompt.Build(Request(null)));
+        Assert.DoesNotContain("Stay focused", SubtaskPrompt.Build(Request(null) with { Question = false }));
+    }
+
+    [Fact]
     public void A_question_prompt_carries_the_repository_map_before_the_read_only_instruction()
     {
         var prompt = SubtaskPrompt.Build(Request(".: README.md\nsrc: A.cs"));

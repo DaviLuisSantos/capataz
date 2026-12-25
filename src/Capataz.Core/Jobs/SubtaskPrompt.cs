@@ -240,7 +240,8 @@ public static class SubtaskPrompt
         sb.AppendLine("## How to work");
         sb.AppendLine("- Read and search with your file tools (read, grep, glob). Use the shell only for what they cannot do, such as git history or counts over many files.");
         sb.AppendLine("- Call independent tools together in the same step, for example read several files at once.");
-        var hasMap = !string.IsNullOrWhiteSpace(repoMap);
+        sb.AppendLine("- Stay focused on the question and avoid excessive or redundant tool calls. Answer as soon as you have enough evidence.");
+        var hasMap= !string.IsNullOrWhiteSpace(repoMap);
         if (hasMap)
             sb.AppendLine("- Start from the repository map below and do not list folders it already shows.");
         sb.AppendLine();

@@ -169,6 +169,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'ConcurrencyReserveMb':
     case 'ConcurrencyPerWorkerMb':
     case 'SubtaskTimeoutSeconds':
+    case 'QuestionTimeoutSeconds':
     case 'ReuseQuestionWorktree':
     case 'ContextMaxChars':
     case 'InterruptGraceSeconds':

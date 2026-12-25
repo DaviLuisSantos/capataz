@@ -50,6 +50,12 @@ export const META: Record<string, PartialMeta> = {
     description: 'Tempo limite rígido para uma execução de worker.',
     min: 30, step: 30,
   },
+  'QuestionTimeoutSeconds': {
+    group: 'Fluxo de Trabalho & Git', tier: 'advanced', control: 'duration', durationUnit: 's',
+    label: 'Timeout de perguntas',
+    description: 'Tempo limite rígido para uma execução de worker em perguntas de leitura.',
+    min: 30, step: 30,
+  },
   'InterruptGraceSeconds': {
     group: 'Fluxo de Trabalho & Git', tier: 'advanced', control: 'duration', durationUnit: 's',
     label: 'Tolerância ao interromper processo',
