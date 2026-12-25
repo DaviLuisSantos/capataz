@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -16,7 +16,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
     private const string Provider = "openrouter";
 
     /// <summary>The longest a request is held: the CLIs give up on one without an answer after five minutes.</summary>
-    private static readonly TimeSpan MaxHold = TimeSpan.FromMinutes(4);
+    private static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(60);
 
     private static readonly HashSet<string> NotForwarded = new(StringComparer.OrdinalIgnoreCase)
     {
