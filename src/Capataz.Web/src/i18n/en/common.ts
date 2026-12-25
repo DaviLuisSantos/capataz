@@ -22,6 +22,7 @@ export default {
   'common.fmt.reason.budgetSwap': 'budget swap',
   'common.fmt.reason.quota': 'quota',
   'common.fmt.reason.quotaSwap': 'quota swap',
+  'common.fmt.reason.spread': 'shared between free providers',
   'common.fmt.reason.repair': 'repair',
   'common.fmt.reason.crossModelRepair': 'cross-model repair',
   'common.fmt.reason.leadFallback': 'lead fallback',

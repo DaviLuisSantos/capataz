@@ -30,6 +30,11 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
   (`gemini-4-hydrogen`): plano aceito na primeira tentativa, 62 s até começar as partes (31 s deles à espera do terceiro explorador, um
   opencode que foi cortado), job inteiro em 217 s, 28 testes passando e aceitação externa sem falha. 30 requisições contadas, dois 429.
   As 5 partes foram para o worker `gemini`: o rodízio foi entre modelos, não entre provedores. Uma parte perdeu 120 s num modelo que não respondeu.
+- O lead escreve o mesmo worker (o mais barato) em todas as partes. Desde 25/12/2026, num job dividido, as partes de worker gratuito são
+  repartidas entre os gratuitos do job, pela cota que menos partes em andamento usam (`FreeSpread`, motivo `spread`). Repetição do teste acima:
+  o lead pediu 5 no `opencode`, rodaram 3 nele e 2 no `gemini`; partes prontas em 130 s (antes 155 s), 30 testes e aceitação externa sem falha.
+  O job levou 602 s, porque o plano só saiu aos 470 s: a cota diária do `gemini-4-hydrogen` tinha acabado, os exploradores foram até o corte de
+  240 s e o plano veio do OpenRouter em mais 229 s. O gargalo do swarm gratuito é o que vem antes das partes.
 - Trocar de modelo no meio de uma parte recomeça a conversa do opencode (os arquivos ficam). Os limites do OpenCode Zen não são conhecidos: lá o Capataz só reage à recusa.
 
 - Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.

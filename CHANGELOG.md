@@ -24,6 +24,8 @@ All notable changes to Capataz will be documented in this file.
 
 ### Changed
 
+- Swarm: subtasks planned for a free worker are shared between the free workers of the job, by quota, instead of all
+  running on the one the lead named.
 - **Behavior change:** agent processes no longer inherit the API keys of AI providers from the server's environment.
   A `Command` or ACP worker that relied on an inherited key must now list it in `KeepVariables` (configuration file only,
   see "Provider keys of workers" in `docs/config.md`). The project's own variables are still inherited.

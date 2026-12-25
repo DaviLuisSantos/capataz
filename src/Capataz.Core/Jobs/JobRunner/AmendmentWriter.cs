@@ -50,7 +50,8 @@ internal sealed class AmendmentWriter(
             },
             job.AllowedWorkers,
             new MergeLane(jobId, job, store, repairs, worktrees, paths, Check(jobId, job), logger),
-            (subtaskId, text, ct) => steerer.TellAsync(jobId, subtaskId, text, ct));
+            (subtaskId, text, ct) => steerer.TellAsync(jobId, subtaskId, text, ct),
+            ShareWorkers: job.Caller?.Plan is null && earlier.All(e => e.Type != JobEventTypes.PlanApproved));
     }
 
     private Func<string, CancellationToken, Task<VerificationResult>>? Check(string jobId, JobCreated job) =>

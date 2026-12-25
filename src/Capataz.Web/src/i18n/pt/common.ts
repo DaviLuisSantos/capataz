@@ -20,6 +20,7 @@ export default {
   'common.fmt.reason.budgetSwap': 'troca por orçamento',
   'common.fmt.reason.quota': 'cota',
   'common.fmt.reason.quotaSwap': 'troca por cota',
+  'common.fmt.reason.spread': 'dividido entre provedores gratuitos',
   'common.fmt.reason.repair': 'reparo',
   'common.fmt.reason.crossModelRepair': 'reparo cross-model',
   'common.fmt.reason.leadFallback': 'fallback do lead',

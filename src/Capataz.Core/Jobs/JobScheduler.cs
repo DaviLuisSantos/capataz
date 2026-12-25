@@ -40,9 +40,10 @@ public sealed record ScheduleResult(
 /// <param name="Workers">Those a new subtask may name.</param>
 /// <param name="Lane">Merges each subtask as it ends; the scheduler disposes it. Null leaves the merges for the end.</param>
 /// <param name="Tell">Tells the worker of a subtask something without stopping it: the method, or null when it was not told.</param>
+/// <param name="ShareWorkers">The lead named the workers, not a person or the caller: the free ones share the subtasks.</param>
 public sealed record SwarmRun(
     Plan Recorded, Replanner? Replanner, Func<AmendmentAsk, CancellationToken, Task<AmendmentDraft>> Write, IReadOnlyCollection<string> Workers,
-    MergeLane? Lane = null, Func<string, string, CancellationToken, Task<string?>>? Tell = null);
+    MergeLane? Lane = null, Func<string, string, CancellationToken, Task<string?>>? Tell = null, bool ShareWorkers = false);
 
 /// <summary>
 /// Starts every subtask whose dependencies succeeded; a failed one takes down only the ones that need it. Concurrency is not limited here: the shared task queue does that.
@@ -136,7 +137,7 @@ public sealed class JobScheduler(
 
         var board = new SwarmBoard(plan, PriorityOrder(plan), alreadySucceeded);
         var running = new Dictionary<Task<Attempt>, string>();
-        var stops = new JobStops { Shutdown = shutdown, Replanner = swarm?.Replanner };
+        var stops = new JobStops { Shutdown = shutdown, Replanner = swarm?.Replanner, Spread = swarm?.ShareWorkers == true ? new FreeSpread() : null };
         var allStops = new List<JobStops> { stops };
         // Final messages of the subtasks that succeeded in this run, handed to their dependents.
         var reports = new Dictionary<string, string>();
@@ -650,6 +651,9 @@ public sealed class JobScheduler(
         /// <summary>Null when the plan cannot change.</summary>
         public Replanner? Replanner { get; set; }
 
+        /// <summary>Null when each subtask runs on the worker of the plan.</summary>
+        public FreeSpread? Spread { get; init; }
+
         private int _waiting;
         private volatile TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -925,6 +929,10 @@ public sealed class JobScheduler(
                 choice = back;
                 acquired = true;
             }
+            else if (!race && stops.Spread is { } spread)
+            {
+                choice = await SpreadAsync(spread, request, job, choice, ct).ConfigureAwait(false);
+            }
             request = WithRoute(request, choice);
 
             var tokens = PromptTokens(request, job);
@@ -988,6 +996,7 @@ public sealed class JobScheduler(
                 }
 
                 request = WithRoute(request, next);
+                stops.Spread?.Take(request.Subtask.Id, [(next.Route.Worker, AllowanceOf(next.Route.Worker))]);
             }
 
             while (true)
@@ -1116,6 +1125,7 @@ public sealed class JobScheduler(
         finally
         {
             turn?.Give();
+            stops.Spread?.Give(request.Subtask.Id);
             if (leftBranch && ct.IsCancellationRequested)
             {
                 if (!stops.Shutdown.IsCancellationRequested)
@@ -1197,6 +1207,47 @@ public sealed class JobScheduler(
             }
             : choice;
     }
+
+    /// <summary>
+    /// Shares the subtasks of a split job between the free workers it may use, one allowance each. A model somebody named
+    /// stays, and so do the workers of a comparison and a worker that is not free.
+    /// </summary>
+    private async Task<PolicyChoice> SpreadAsync(
+        FreeSpread spread, SubtaskRunRequest request, JobCreated job, PolicyChoice choice, CancellationToken ct)
+    {
+        var planned = choice.Route.Worker;
+        if (_selector is null || catalog is null || KeepsItsWorkers(job) || job.Decision is { ModelPinned: true }
+            || catalog.Get(planned).Billing != WorkerBilling.Free)
+            return choice;
+        try
+        {
+            var free = Candidates(job, null, widen: false).Where(w => catalog.Get(w).Billing == WorkerBilling.Free).ToList();
+            // The selector leaves out who has no quota left, an open circuit or too small a window.
+            var able = await _selector.SelectAsync(
+                new RouteSelectionRequest(RouteAction.Subtask, request.RepoPath, free, job.ForceClaude, PromptTokens(request, job),
+                    PlanSkipSignals: _options.Lead.PlanSkipSignals, Complexity: job.Decision?.Complexity), ct).ConfigureAwait(false);
+            var workers = able.Ranked.Select(r => r.Candidate.Provider).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(w => string.Equals(w, planned, StringComparison.OrdinalIgnoreCase) ? 0 : 1).DefaultIfEmpty(planned);
+            var worker = spread.Take(request.Subtask.Id, [.. workers.Select(w => (w, AllowanceOf(w)))]);
+            if (string.Equals(worker, planned, StringComparison.OrdinalIgnoreCase))
+                return choice;
+            var other = await _policy.ChooseAsync(
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, 1, 0, worker, null, null, [worker],
+                    job.ForceClaude, RouteReasons.Spread, Complexity: job.Decision?.Complexity), ct).ConfigureAwait(false);
+            if (other.Proceed)
+                return other with { Route = other.Route with { Reason = RouteReasons.Spread } };
+            spread.Take(request.Subtask.Id, [(planned, AllowanceOf(planned))]);
+            return choice;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Subtask {SubtaskId} of job {JobId} stays on {Worker}", request.Subtask.Id, request.JobId, planned);
+            return choice;
+        }
+    }
+
+    /// <summary>Workers of one allowance count as one: sharing the work between them gains no quota.</summary>
+    private string AllowanceOf(string worker) => catalog?.Get(worker).QuotaSource ?? worker;
 
     private static SubtaskRunRequest WithRoute(SubtaskRunRequest request, PolicyChoice choice) => request with
     {

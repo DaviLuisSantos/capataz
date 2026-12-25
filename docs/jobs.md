@@ -41,6 +41,10 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    (`split`, `few_subtasks`, `no_tests`, `one_worker`, `low_speedup`) and how many run at once: the possible gain rounded up,
    at most `Swarm:MaxImplementers`. Questions, chats, races, other kinds, paired jobs that do not ask for it and plans
    written by the caller are left as they are. `auto` does not start subtasks early.
+   **Free workers share the work.** A lead names the cheapest worker for every subtask. In a job split with `on` or `auto`,
+   a subtask planned for a free worker starts on the free worker of the job whose quota fewest running subtasks use (reason
+   `spread`), among those that still have quota. Plans you wrote or reviewed, a model you named, comparisons and workers
+   that are not free are left as they are.
    **Exploration before the plan.** With `Swarm:Mode` `on` or `auto`, up to `Swarm:Explorers` read-only workers look at the
    lead's checkout at the same time, each for one thing (where the change happens, who uses it, tests, risks). They are
    `Lead:Explorer`, when set, and the free workers of the job, one per quota; with none of these, its cheapest. After

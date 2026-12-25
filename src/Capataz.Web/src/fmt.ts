@@ -85,6 +85,7 @@ const ROUTE_REASONS: Record<string, string> = {
   budget_swap: t('common.fmt.reason.budgetSwap'),
   quota: t('common.fmt.reason.quota'),
   quota_swap: t('common.fmt.reason.quotaSwap'),
+  spread: t('common.fmt.reason.spread'),
   repair: t('common.fmt.reason.repair'),
   cross_model_repair: t('common.fmt.reason.crossModelRepair'),
   lead_fallback: t('common.fmt.reason.leadFallback'),
