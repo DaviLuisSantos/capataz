@@ -191,7 +191,8 @@ public sealed class EventRenderer(TextWriter output)
                     ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));
             case JobEventTypes.RepairFinished:
                 return Event(Bool(p, "succeeded") ? "repairSucceeded" : "repairFailed", ("rung", Int(p, "rung")), ("cost", Cost(p, "costUsd")))
-                    + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(Reason(repairWhy))}" : "");
+                    + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(Reason(repairWhy))}" : "")
+                    + (!Bool(p, "succeeded") && Str(p, "said") is { Length: > 0 } repairSaid ? $" ({Clip(repairSaid)})" : "");
             case JobEventTypes.EscalationStarted:
                 return Event("escalationStarted", ("target", Str(p, "target")), ("from", Int(p, "fromRung")), ("to", Int(p, "toRung")),
                     ("worker", Str(p, "worker")));

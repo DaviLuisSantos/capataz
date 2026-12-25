@@ -16,6 +16,9 @@ const FIXED = new Map<string, ServerText>([
   // JobRunner.BaseInstallFailed: the base is broken, not the diff.
   ['the base commit already fails the dependency install',
     known('common.serverText.baseInstallFailed', 'common.serverText.baseInstallFailedNext')],
+  // JobRunner.BaseTestsFail: the tests were broken before the job touched anything.
+  ['the same tests already fail at the base commit',
+    known('common.serverText.baseTestsFail', 'common.serverText.baseTestsFailNext')],
   // WorkerFailures.ClaudeLoginExpired: only the user can sign in again.
   ['The Claude login expired. Run /login in the Claude CLI to sign in again, then retry.',
     known('common.serverText.claudeLogin', 'common.serverText.claudeLoginNext')],

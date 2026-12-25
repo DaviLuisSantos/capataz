@@ -1922,6 +1922,15 @@ public sealed class JobScheduler(
             job.ForceClaude,
             request.BaseCommit);
         var repaired = await repair.RepairAsync(repairRequest, null, ct).ConfigureAwait(false);
+        if (repaired is { Succeeded: true, NoChanges: true })
+        {
+            // The job's state only learns that a subtask changed nothing from the end of a task. It goes in the job's stream:
+            // the failed task's own stays as it ran.
+            var warning = repaired.LastReason is { } why ? $"{WorkerFailures.NoChangesWarning}: {why}" : WorkerFailures.NoChangesWarning;
+            await store.AppendAsync(request.JobId, EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, NoChanges: true),
+                new EventScope(request.JobId, request.Subtask.Id), CancellationToken.None).ConfigureAwait(false);
+            return (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, failed.Commit, NoChanges: true), null);
+        }
         return repaired.Succeeded
             ? (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit), null)
             : (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit), RepairNote(repaired, reason));

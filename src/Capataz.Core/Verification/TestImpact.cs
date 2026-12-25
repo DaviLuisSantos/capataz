@@ -1,6 +1,10 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Capataz.Core.Verification;
+
+/// <summary>The tests a run reported as failed; <see cref="Complete"/> is false when some of them could not be read.</summary>
+public sealed record FailedTests(IReadOnlyList<string> Names, bool Complete);
 
 /// <summary>
 /// Narrows a test command to the tests the changed files can affect (the fast verification gate of a subtask). The
@@ -51,9 +55,26 @@ public static partial class TestImpact
     [GeneratedRegex(@"^\s*FAIL\s+(.+\.(?:tsx|jsx|mjs|cjs|mts|cts|ts|js))(?=\s|$)")]
     private static partial Regex VitestFailLine();
 
-    // "FAILED  path/to/test_file.py::TestClass::test_method" (Pytest summary line for a failed test).
-    [GeneratedRegex(@"^\s*FAILED\s+(.+\.py::.+)")]
+    // "FAILED  path/to/test_file.py::TestClass::test_method[param] - message" (Pytest summary line for a failed test):
+    // the node id only, since the message is not part of it and may differ from one run to the next.
+    [GeneratedRegex(@"^\s*FAILED\s+(.+?\.py::[^\s\[]+(?:\[.*?\](?=\s|$))?)")]
     private static partial Regex PytestFailedLine();
+
+    // The failure count of a dotnet summary: VSTest's one line (its words are translated, the failures come first), the
+    // verbose "Failed: 2" and the terminal logger's "Test summary: ..., failed: 2, ...".
+    [GeneratedRegex(@"!\s+[-\u2013]\s+[^:,]+:\s*(?<n>\d+),|^\s*Failed:\s*(?<n>\d+)|^\s*Test summary:.*?\bfailed:\s*(?<n>\d+)")]
+    private static partial Regex DotnetFailedCount();
+
+    // "== 2 failed, 5 passed in 0.12s ==" (or without the "=" with -q), and each count of failures in it.
+    [GeneratedRegex(@"^(?:=+ .*|\d+ [a-z]+.*) in [\d.]+s")]
+    private static partial Regex PytestSummary();
+
+    [GeneratedRegex(@"\b(?<n>\d+) (?:failed|errors?)\b")]
+    private static partial Regex PytestFailureCount();
+
+    // A project that did not build or restore, or a run that broke in the middle: tests that never ran are not in the names.
+    [GeneratedRegex(@"\berror\s+[A-Z]{2,}\d+\b|\btest run (?:was )?aborted\b|\btest host process crashed\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DotnetBrokenRun();
 
     /// <summary>
     /// The command filtered to the changed files, or null when it cannot be narrowed safely (unknown runner, no usable
@@ -99,6 +120,60 @@ public static partial class TestImpact
                 return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The tests <paramref name="output"/> reports as failed, each name once; null when no name can be read (a runner other
+    /// than <c>dotnet test</c> and pytest, a build error). <see cref="FailedTests.Complete"/> is false when the names may
+    /// not be the whole failure: no summary, one that counts more failures than there are failure lines, or a project that did
+    /// not build.
+    /// </summary>
+    public static FailedTests? FailedTestNames(string command, IReadOnlyList<string> output)
+    {
+        if (string.IsNullOrWhiteSpace(command) || output is null)
+            return null;
+
+        var dotnet = DotnetTest().IsMatch(command);
+        // Vitest's failure lines name a file, not a test.
+        if (!dotnet && (Vitest().IsMatch(command) || !Pytest().IsMatch(command)))
+            return null;
+
+        var failedLine = dotnet ? VstestFailedLine() : PytestFailedLine();
+        var names = new List<string>();
+        var lines = 0;
+        var counted = 0;
+        var summarized = false;
+        var broken = false;
+        foreach (var raw in output)
+        {
+            var line = AnsiCode().Replace(raw, "");
+            var match = failedLine.Match(line);
+            if (match.Success)
+            {
+                // Lines, not names, are compared with the summary: a Theory repeats its name.
+                lines++;
+                var name = match.Groups[1].Value.Trim();
+                if (!names.Contains(name, StringComparer.Ordinal))
+                    names.Add(name);
+            }
+            else if (dotnet)
+            {
+                var summary = DotnetFailedCount().Match(line);
+                if (summary.Success)
+                {
+                    summarized = true;
+                    counted += int.Parse(summary.Groups["n"].Value, CultureInfo.InvariantCulture);
+                }
+                broken |= DotnetBrokenRun().IsMatch(line);
+            }
+            else if (PytestSummary().IsMatch(line))
+            {
+                summarized = true;
+                counted += PytestFailureCount().Matches(line).Sum(m => int.Parse(m.Groups["n"].Value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        return names.Count == 0 ? null : new FailedTests(names, summarized && !broken && counted <= lines);
     }
 
     /// <summary>

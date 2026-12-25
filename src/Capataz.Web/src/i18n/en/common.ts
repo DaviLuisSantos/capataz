@@ -97,6 +97,10 @@ export default {
   'common.serverText.baseInstallFailed':
     "the dependency install already fails at the starting commit, before the request's change; no repair was tried",
   'common.serverText.baseInstallFailedNext': 'Fix the dependencies in the base and send the request again.',
+  'common.serverText.baseTestsFail':
+    "The same tests already fail at the base commit: the job's change is not what broke them.",
+  'common.serverText.baseTestsFailNext':
+    "Fix those tests in the base or use a test command that leaves them out. The job's work is still on the integration branch.",
   'common.serverText.claudeLogin': 'the Claude login expired',
   'common.serverText.claudeLoginNext': 'Run /login in the Claude CLI to sign in again, then send the request again.',
   'common.serverText.voicePackages': 'narration cannot be made: this machine is missing the Python packages kokoro-onnx and soundfile',

@@ -34,6 +34,9 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns, do
     /// <summary>Weighted runs are fractions of a run: a tiny tolerance keeps "exactly minRuns fresh runs" enough.</summary>
     private const double Epsilon = 0.01;
 
+    /// <summary>How much higher the chance of working must be for another worker to take the place of the planned one.</summary>
+    private const double ClearMargin = 0.2;
+
     public static readonly RepairHistory Empty = new([], int.MaxValue);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -80,6 +83,18 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns, do
     }
 
     /// <summary>
+    /// Both workers have enough runs after this trigger and the candidate's chance of working is higher than the current
+    /// one's by at least <c>ClearMargin</c>: it takes the attempt even though the current one does not credibly fail.
+    /// </summary>
+    public bool ClearlyBetter(string candidate, string current, string trigger, string? repo = null)
+    {
+        bool Judged(string worker) => Find(worker, trigger, repo) is { } arm && arm.WAttempts >= minRuns - Epsilon;
+
+        return Judged(candidate) && Judged(current)
+            && Probability(candidate, trigger, repo) - Probability(current, trigger, repo) >= ClearMargin;
+    }
+
+    /// <summary>
     /// The chance of a repair working: the worker's rate after this trigger (in the repository when it has runs enough),
     /// pulled to its rate over every trigger (worth two runs), itself started at one half.
     /// </summary>
@@ -98,10 +113,10 @@ public sealed class RepairHistory(IReadOnlyList<RepairArm> arms, int minRuns, do
     /// Expected cost of one working repair: the cost of an attempt over its chance of working. The cost is the mean the
     /// worker reported in its repairs, else <paramref name="nominalCostUsd"/> (a subscription reports none).
     /// </summary>
-    public double CostPerSuccess(string worker, string trigger, double nominalCostUsd)
+    public double CostPerSuccess(string worker, string trigger, double nominalCostUsd, string? repo = null)
     {
         var mean = Worker(worker).Cost;
-        return (mean > 0 ? mean : nominalCostUsd) / Probability(worker, trigger);
+        return (mean > 0 ? mean : nominalCostUsd) / Probability(worker, trigger, repo);
     }
 }
 
@@ -173,6 +188,9 @@ public sealed class RepairStats(
 
             var finished = e.GetPayload<RepairFinished>();
             if (!finished.Succeeded && SaysNothingAboutTheWorker(finished.Reason))
+                continue;
+            // It fixed nothing: it said there was nothing to change, and no check confirmed it.
+            if (finished is { Succeeded: true, Said: not null })
                 continue;
             if (triggers.TryGetValue((job, finished.Target, finished.Rung, finished.Attempt), out var trigger))
             {

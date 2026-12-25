@@ -440,6 +440,54 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(["codex", second], started);
     }
 
+    private static WorkerResult SaysNoChange(string why) =>
+        new(0, null, $"Checked the code.\n\nSTATUS: no_change - {why}", false, false, TimeSpan.Zero);
+
+    [Fact]
+    public async Task A_subtask_that_changed_nothing_succeeds_when_the_repairer_says_nothing_needs_to()
+    {
+        var worker = new StubWorker("fixer", (_, _) => Task.FromResult(SaysNoChange("it was already done")));
+
+        var outcome = await Engine(worker, new FakeWorker(Bad("claude"))).RepairAsync(
+            Request("job1", "fixer") with { Kind = RepairKind.SubtaskNoChanges, FailureOutputTail = [] }, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.True(outcome.NoChanges);
+        Assert.Null(outcome.Commit);
+        Assert.Equal(["repair.started", "repair.finished"], await EventTypesAsync("job1"));
+        var finished = (await _store.ReadJobAsync("job1"))[1].GetPayload<RepairFinished>();
+        Assert.True(finished.Succeeded);
+        Assert.Null(finished.Reason);
+        Assert.Equal("it was already done", finished.Said);
+    }
+
+    [Fact]
+    public async Task Two_workers_saying_nothing_needs_changing_end_the_repair_without_the_escalation()
+    {
+        var prompts = new List<string>();
+        IWorker Says(string name, string why) => new StubWorker(name, (_, _) => Task.FromResult(SaysNoChange(why)), prompts.Add);
+        var options = Options.Create(new CapatazOptions());
+        var registry = new WorkerRegistry([Says("dsh", "the test is wrong"), Says("codex", "nothing to fix")]);
+        var catalog = Build.WorkerCatalog(registry, options);
+        var engine = Build.RepairEngine(
+            registry, new FakeWorker(Fixer("claude")), _worktrees, new Verifier(_worktrees), _store, _paths, options,
+            policy: Build.ModelPolicy(_store, options, catalog: catalog), catalog: catalog);
+
+        var outcome = await engine.RepairAsync(Request("job1", "dsh"), null, CancellationToken.None);
+
+        Assert.False(outcome.Succeeded);
+        Assert.Equal("needs_human", outcome.Reason);
+        Assert.Equal(0, outcome.ClaudeCalls);
+        Assert.Contains("two workers said nothing needs changing", outcome.LastReason);
+        var events = await _store.ReadJobAsync("job1");
+        Assert.DoesNotContain(events, e => e.Type == JobEventTypes.EscalationStarted);
+        var finished = events.Where(e => e.Type == JobEventTypes.RepairFinished).Select(e => e.GetPayload<RepairFinished>()).ToList();
+        Assert.Equal(["no changes", "no changes"], finished.Select(f => f.Reason));
+        Assert.Equal(["the test is wrong", "nothing to fix"], finished.Select(f => f.Said));
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("dsh: the test is wrong", prompts[1]);
+    }
+
     [Fact]
     public async Task A_repair_after_a_loop_is_told_that_nothing_of_it_was_kept()
     {

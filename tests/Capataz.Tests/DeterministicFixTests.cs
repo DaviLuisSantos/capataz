@@ -146,8 +146,10 @@ public sealed class DeterministicFixTests : IAsyncLifetime
     [InlineData("Assert.Equal() Failure: Expected 3, Actual 4", false)]
     [InlineData("Foo.cs(3,1): error IDE0005: Using directive is unnecessary", true)]
     [InlineData("Foo.cs(9,1): error SA1028: Code should not contain trailing whitespace", true)]
-    public void Format_runs_only_for_style_diagnostics(string line, bool expected) =>
-        Assert.Equal(expected, FixCommands.LogAsksForFormat([line]));
+    [InlineData("Foo.cs(4,9): warning CA1822: Member 'Bar' does not access instance data", false)]
+    [InlineData("Foo.cs(3,1): error IDE0005: Using directive is unnecessary\nFoo.cs(12,5): error CS0246: 'Bar' could not be found", false)]
+    public void Format_runs_only_for_style_diagnostics(string output, bool expected) =>
+        Assert.Equal(expected, FixCommands.LogAsksForFormat(output.Split('\n')));
 
     [Fact]
     [Trait("Category", "Slow")]

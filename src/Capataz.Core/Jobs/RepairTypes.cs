@@ -67,7 +67,11 @@ public sealed class BranchTrail(string tip)
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
 /// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
 /// <param name="OriginalsChanged">A file of the user's folder changed during the repair (<see cref="Git.LinkedOriginals"/>); the cause names it.</param>
-/// <param name="LastReason">Why a failed repair stopped: what its last attempt failed with and the rungs the policy or the budget refused.</param>
+/// <param name="LastReason">
+/// Why a failed repair stopped: what its last attempt failed with and the rungs the policy or the budget refused. With
+/// <paramref name="NoChanges"/>, why the worker said nothing needed changing.
+/// </param>
+/// <param name="NoChanges">It succeeded without a commit: the worker said the subtask needs no change.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -81,7 +85,8 @@ public sealed record RepairOutcome(
     string? Cause = null,
     bool OriginalsChanged = false,
     string? BestCommit = null,
-    string? LastReason = null);
+    string? LastReason = null,
+    bool NoChanges = false);
 
 public interface IRepairEngine
 {

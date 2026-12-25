@@ -181,6 +181,29 @@ public class TestImpactTests
         Assert.Null(TestImpact.NarrowToFailedTests("cargo test", ["FAILED something"]));
     }
 
+    [Theory]
+    [InlineData("dotnet test", new[] { "  Failed N.C.A [1 ms]", "\u001b[31m  Failed N.C.B [1 ms]\u001b[0m", "Failed!  - Failed:     2, Passed:     1, Skipped:     0, Total:     3" }, "N.C.A,N.C.B", true)]
+    [InlineData("dotnet test", new[] { "  Failed N.C.T(x: 1) [1 ms]", "  Failed N.C.T(x: 2) [1 ms]", "Failed!  - Failed:     2, Passed:     0, Skipped:     0, Total:     2" }, "N.C.T", true)]
+    [InlineData("dotnet test", new[] { "  Failed N.C.A [1 ms]", "Com falha! \u2013 Com falha:    10, Aprovado:     8, Ignorado:     0, Total:    18" }, "N.C.A", false)]
+    [InlineData("dotnet test", new[] { "  Failed N.C.A [1 ms]" }, "N.C.A", false)]
+    [InlineData("dotnet test", new[] { "Foo.cs(3,1): error CS0246: 'Bar' could not be found", "  Failed N.C.A [1 ms]", "Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2" }, "N.C.A", false)]
+    [InlineData("pytest", new[] { "FAILED tests/test_a.py::test_x[a - b] - assert 1 == 2", "===== 1 failed, 2 passed in 0.5s =====" }, "tests/test_a.py::test_x[a - b]", true)]
+    [InlineData("pytest", new[] { "FAILED tests/test_a.py::test_x - assert 1 == 2", "===== 10 failed, 2 passed in 0.5s =====" }, "tests/test_a.py::test_x", false)]
+    [InlineData("vitest run", new[] { "FAIL  src/a.test.ts" }, null, false)]
+    public void FailedTestNames_reads_the_names_and_tells_when_some_are_missing(string command, string[] output, string? names, bool complete)
+    {
+        var failed = TestImpact.FailedTestNames(command, output);
+
+        if (names is null)
+        {
+            Assert.Null(failed);
+            return;
+        }
+        Assert.NotNull(failed);
+        Assert.Equal(names.Split(','), failed.Names);
+        Assert.Equal(complete, failed.Complete);
+    }
+
     [Fact]
     public void Other_runners_and_empty_lists_run_complete()
     {

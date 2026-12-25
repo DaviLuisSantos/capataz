@@ -205,7 +205,8 @@ function swapAndRepairRows(j: JobState, events: JobEvent[], subPos: Map<string, 
         pos: i,
         row: {
           id: `repair:${e.id}`, kind: 'notice', tone, open: false, title: id ? t('session.thread.repairOf', { id }) : t('session.thread.repair'),
-          worker: e.payload.worker || undefined, detail: result,
+          worker: e.payload.worker || undefined,
+          detail: end?.payload.said ? `${result}: ${clip(end.payload.said, 160)}` : result,
           subtaskId: j.subtasks.some((s) => s.id === id) ? id : undefined,
         },
       });

@@ -67,6 +67,17 @@ internal sealed class JobEnder(
     }
 
     /// <summary>
+    /// The integration failed tests that the base commit fails too: nothing in the diff to repair, and no escalation, as in
+    /// <see cref="FailBaseBrokenAsync"/>. The integration branch stays.
+    /// </summary>
+    internal async Task FailBaseTestsAsync(string jobId, IReadOnlyList<string> completed, IReadOnlyList<string> lastOutput)
+    {
+        logger.LogWarning("Job {JobId}: the same tests already fail at the base commit; no repair", jobId);
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
+            new JobFailed(JobRunner.BaseTestsFail, completed, JobRunner.NeedsHuman, lastOutput, FailureCategory.Other)).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// A job that skipped the plan and failed gets one planned retry as a new job. The job.escalated event is written
     /// before the terminal job.failed, so whoever reads the finished job already sees where it went.
     /// </summary>

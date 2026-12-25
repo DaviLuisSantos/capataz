@@ -274,6 +274,32 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
         return result is { Passed: false, InstallFailed: true, Cancelled: false };
     }
 
+    /// <summary>
+    /// True when every test <paramref name="failureOutput"/> reports as failed also fails at <paramref name="commit"/> (the
+    /// job's base): the failure is not the diff's. Runs only those tests, in the worktree <c>job-{id8}-base-tests</c>; writes
+    /// no event. False whenever that cannot be told (names unread or incomplete, command that cannot be narrowed, a base run
+    /// that passes, does not install, times out or does not build).
+    /// </summary>
+    public async Task<bool> TestsFailAtAsync(
+        string jobId, string repoPath, string commit, string command, IReadOnlyList<string> failureOutput, CancellationToken ct)
+    {
+        if (TestImpact.FailedTestNames(command, failureOutput) is not { Complete: true, Names.Count: > 0 } failed)
+            return false;
+
+        // A command that already has a filter is not narrowed again: it runs as it is.
+        var baseCommand = TestImpact.NarrowToFailedTests(command, failureOutput)
+            ?? (command.Contains("--filter", StringComparison.OrdinalIgnoreCase) ? command : null);
+        if (baseCommand is null)
+            return false;
+
+        var result = await VerifyQuietAsync(jobId, repoPath, commit, baseCommand, "base-tests", ct).ConfigureAwait(false);
+        if (result.Passed || result.InstallFailed || result.TimedOut || result.Cancelled)
+            return false;
+
+        var atBase = TestImpact.FailedTestNames(baseCommand, result.OutputTail);
+        return atBase is not null && failed.Names.All(name => atBase.Names.Contains(name, StringComparer.Ordinal));
+    }
+
     /// <summary>Same as <see cref="VerifyAsync"/>, in the worktree <c>job-{id8}-{slot}</c>, writing no event.</summary>
     /// <param name="baseCommit">Optional base commit to compute the diff and enable the docs-only, web-only and focused optimizations.</param>
     /// <param name="focusFiles">

@@ -138,6 +138,25 @@ public class NoChangesTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task Job_whose_repair_finds_nothing_to_change_completes_without_integration()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        h.Repair.Handler = _ => new RepairOutcome(true, null, 1, 0, [], null, 0m, 0m, null, LastReason: "already done", NoChanges: true);
+        var runner = h.CreateJobRunner(new FakeLead());
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["fake-noop"], SkipPlan = true });
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var state = await FoldAsync(h, jobId);
+        Assert.True(state.Status == JobStatus.Completed, state.Reason);
+        Assert.True(state.NoChanges);
+        Assert.Null(state.IntegrationBranch);
+        Assert.Equal($"{WorkerFailures.NoChangesWarning}: already done", Assert.Single(state.Subtasks).Warning);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Job_with_some_changes_is_integrated_as_usual()
     {
         using var repo = await TempGitRepo.CreateAsync();

@@ -603,6 +603,36 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(RepairKind.IntegrationTest, Assert.Single(_repair.Requests).Kind);
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_test_that_fails_at_the_base_too_ends_the_job_with_that_reason_and_no_repair()
+    {
+        const string command = "echo dotnet test && echo   Failed Sample.OldTests.Stays_red [1 ms] && echo Test summary: total: 1, failed: 1 && exit 1";
+
+        var (_, events) = await RunJobAsync(["A"], Files(("A", "a.dat", "a\n")), command);
+
+        var failed = Payload<JobFailed>(events, JobEventTypes.JobFailed);
+        Assert.Equal(JobRunner.BaseTestsFail, failed.Reason);
+        Assert.Equal("needs_human", failed.FailureKind);
+        Assert.Contains(failed.LastTestOutput!, l => l.Contains("Sample.OldTests.Stays_red", StringComparison.Ordinal));
+        Assert.Equal(["A"], failed.CompletedSubtasks);
+        Assert.Empty(_repair.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_test_that_only_fails_with_the_change_still_goes_to_repair()
+    {
+        var command = "echo dotnet test && " + (OperatingSystem.IsWindows()
+            ? "if exist broken.dat (echo   Failed Sample.OldTests.Stays_red [1 ms] && echo Test summary: total: 1, failed: 1 && exit 1) else (exit 0)"
+            : "if test -f broken.dat; then echo '  Failed Sample.OldTests.Stays_red [1 ms]'; echo Test summary: total: 1, failed: 1; exit 1; fi");
+
+        var (_, events) = await RunJobAsync(["A"], Files(("A", "broken.dat", "x\n")), command);
+
+        Assert.Equal("needs_human", Payload<JobFailed>(events, JobEventTypes.JobFailed).Reason);
+        Assert.Equal(RepairKind.IntegrationTest, Assert.Single(_repair.Requests).Kind);
+    }
+
     private sealed class RecordingEscalator(string? newJobId = "next-job") : IJobEscalator
     {
         public List<(string JobId, JobCreated Job, string Reason, IReadOnlyList<string> Output)> Calls { get; } = [];

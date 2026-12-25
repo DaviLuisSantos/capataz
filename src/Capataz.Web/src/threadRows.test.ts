@@ -214,6 +214,14 @@ describe('threadRows: swaps and repairs', () => {
     expect(rows[4].detail).toBe('1 reparo · último com Codex · escalonado para Claude');
   });
 
+  it('a repair that changed nothing shows what the worker said', () => {
+    const rows = threadRows(job, [
+      ev(1, 'repair.started', { target: 'job', worker: 'codex' }),
+      ev(2, 'repair.finished', { target: 'job', succeeded: false, reason: 'no changes', said: 'the test is already broken' }),
+    ]);
+    expect(rows.find((r) => r.id === 'repair:1')?.detail).toBe('não resolveu: the test is already broken');
+  });
+
   it('a failed test run followed by a repair keeps its own row', () => {
     const rows = threadRows(job, [
       ev(1, 'plan.created'), ev(2, 'integration.merged'),

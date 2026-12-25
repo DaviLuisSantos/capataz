@@ -522,6 +522,17 @@ public sealed class ModelPolicy(
                 return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
         }
 
+        // Another worker fixes this kind of failure clearly more often than the planned one: it takes the first attempt.
+        // A rung 1 worker the user configured stays.
+        if (request.Attempt == 1 && repair.CrossModelRung1 && catalog is not null
+            && string.IsNullOrWhiteSpace(repair.Rung1Worker) && !Is(worker, ClaudeName))
+        {
+            var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase) { worker };
+            var alt = await PickCrossModelAsync(request, skip, ct).ConfigureAwait(false);
+            if (alt is not null && history.ClearlyBetter(alt, worker, TriggerOf(request.Kind), repo))
+                return await CheckAndGoAsync(request, alt, RouteReasons.CrossModelRepair, ct, pool: [alt]).ConfigureAwait(false);
+        }
+
         return await CheckAndGoAsync(request, worker, reason, ct, value: value).ConfigureAwait(false);
     }
 
@@ -603,7 +614,7 @@ public sealed class ModelPolicy(
             .OrderBy(e => plannedLast && Is(e.Name, request.PlannedWorker))
             .ThenBy(e => Is(Family(e), failed))
             // With a history, the lowest expected cost per working repair; without one this is the rank's order.
-            .ThenBy(e => history.Arms.Count > 0 ? history.CostPerSuccess(e.Name, trigger, NominalCost(e.Name)) : 0)
+            .ThenBy(e => history.Arms.Count > 0 ? history.CostPerSuccess(e.Name, trigger, NominalCost(e.Name), repo) : 0)
             .ThenBy(e => e.CostRank)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .Select(e => e.Name)
@@ -758,7 +769,7 @@ public sealed class ModelPolicy(
             return $"repairs by {worker} after {trigger} rarely work in the recent history";
         var hand = Current.Repair.HandCostUsd;
         if (hand > 0 && history.Arms.Count > 0
-            && history.CostPerSuccess(worker, trigger, NominalCost(worker)) is var cost && cost > hand)
+            && history.CostPerSuccess(worker, trigger, NominalCost(worker), repo) is var cost && cost > hand)
             return string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"a working repair by {worker} after {trigger} is expected to cost US$ {cost:0.00}, above the US$ {hand:0.00} of solving it by hand");
         return null;

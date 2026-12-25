@@ -33,6 +33,9 @@ namespace Capataz.Core.Jobs;
 /// An attempt sets the worktree up (<c>.capataz.json</c>) before the worker runs, streams the worker's output and activity
 /// and the verification's output live on <paramref name="hub"/> (as a task of the job would), stops a worker that is stuck
 /// or mute, and runs inside a <paramref name="slots"/> slot when one is given.
+/// What a worker said in an attempt that changed nothing goes into the next prompt. It can end the repair: with success when
+/// the subtask itself changed nothing and the worker says nothing needs to, and with failure when it needs a file it may not
+/// edit, or when a second worker says nothing needs changing where the verification decides.
 /// </summary>
 public sealed class RepairEngine(
     WorkerRegistry workers,
@@ -62,6 +65,9 @@ public sealed class RepairEngine(
     private const string NeedsHuman = "needs_human";
     private const string CancelledReason = "cancelled";
     private const int MaxDiagnosticDiffChars = 12_000;
+    private const int MaxSaidChars = 400;
+    /// <summary>A longer final message is the worker talking about its work, not a CLI saying the quota is over.</summary>
+    private const int MaxQuotaNoticeChars = 300;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly IModelPolicy _policy = policy;
@@ -181,6 +187,10 @@ public sealed class RepairEngine(
                 return Succeeded(run, outcome.Commit);
             if (run.Damage is not null)
                 return Damaged(run);
+            if (outcome.NoChanges)
+                return NothingToChange(run, outcome.Said);
+            if (run.Halted)
+                break;
             if (!attemptedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
                 attemptedRung1.Add(rung1Name);
             if (outcome.Reason?.StartsWith(WorkerFailures.Denied, StringComparison.OrdinalIgnoreCase) == true
@@ -195,7 +205,7 @@ public sealed class RepairEngine(
 
         // Rung 2: the escalation worker. Without a login, every other Claude call would be refused the same way.
         var escalated = false;
-        for (var attempt = 1; cause is null; attempt++)
+        for (var attempt = 1; cause is null && !run.Halted; attempt++)
         {
             var choice = await ChooseAsync(2, attempt, escalation.Name).ConfigureAwait(false);
             if (!choice.Proceed)
@@ -219,12 +229,15 @@ public sealed class RepairEngine(
                 return Succeeded(run, outcome.Commit);
             if (run.Damage is not null)
                 return Damaged(run);
+            if (outcome.NoChanges)
+                return NothingToChange(run, outcome.Said);
             if (outcome.Reason == WorkerFailures.ClaudeLoginExpired)
                 cause = outcome.Reason;
         }
 
         // Rung 3, when configured: two workers of different model families race on the subtask.
-        var raced = await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false);
+        var raced = run.Halted ? null
+            : await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false);
         if (run.Damage is not null)
             return Damaged(run);
         if (raced is not null)
@@ -301,7 +314,8 @@ public sealed class RepairEngine(
         var branches = picks.Select((_, i) => $"{request.Branch}-race-{i + 1}").ToList();
         // The contestants read the same earlier job as the ladder: it is recalled once per repair.
         var similarJob = SimilarJobAsync(request, run, ct);
-        var runs = picks.Select(_ => new RunState(run.LastOutput) { SimilarJob = similarJob }).ToList();
+        var runs = picks.Select(_ => new RunState(run.LastOutput) { SimilarJob = similarJob, Racing = true }).ToList();
+        runs.ForEach(r => r.Said.AddRange(run.Said));
         try
         {
             foreach (var branch in branches)
@@ -378,6 +392,10 @@ public sealed class RepairEngine(
 
     private static RepairOutcome Succeeded(RunState run, string commit) =>
         new(true, commit, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null);
+
+    private static RepairOutcome NothingToChange(RunState run, string? why) =>
+        new(true, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null,
+            LastReason: why, NoChanges: true);
 
     /// <summary>
     /// The repair ends there: another attempt would neither bring the user's file back nor be a reason to hide the change.
@@ -540,8 +558,11 @@ public sealed class RepairEngine(
         return commit;
     }
 
-    /// <summary>Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure reason.</summary>
-    private async Task<(string? Commit, string? Reason)> RunAttemptAsync(
+    /// <summary>
+    /// Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure
+    /// reason; <c>NoChanges</c> when it succeeded without one, with what the worker <c>Said</c>.
+    /// </summary>
+    private async Task<(string? Commit, string? Reason, bool NoChanges, string? Said)> RunAttemptAsync(
         RepairRequest request, string target, string trigger, int rung, int attempt,
         RouteResolution route, IWorker? worker, RunState run, CapatazOptions o, ILogger? log, CancellationToken ct,
         RepairValue? value = null)
@@ -558,7 +579,7 @@ public sealed class RepairEngine(
         {
             log?.LogError("Repair of {Target} in job {JobId} with {Worker}: {Damage}", target, request.JobId, workerName, damage);
             run.Damage = damage;
-            result = result with { Commit = null, Reason = damage };
+            result = result with { Commit = null, Reason = damage, NoChanges = false };
         }
 
         var elapsedMs = (long)_clock.GetElapsedTime(started).TotalMilliseconds;
@@ -570,16 +591,61 @@ public sealed class RepairEngine(
             run.CostUsd += result.CostUsd ?? 0m;
         if (result.Output.Count > 0)
             run.LastOutput = result.Output;
-        run.LastReason = result.Reason;
+        run.LastReason = result is { Said: { } why, Reason: not null } ? $"{result.Reason}: {why}" : result.Reason;
+        var succeeded = result.Commit is not null || result.NoChanges;
+        if (!succeeded)
+            Heed(run, workerName, result);
 
         await AppendAsync(request, JobEventTypes.RepairFinished,
-            new RepairFinished(target, rung, attempt, result.Commit is not null, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota, result.Left)).ConfigureAwait(false);
+            new RepairFinished(target, rung, attempt, succeeded, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota, result.Left, result.Said)).ConfigureAwait(false);
         log?.LogInformation("Repair of {Target} rung {Rung} attempt {Attempt} with {Worker}: {Outcome}",
-            target, rung, attempt, workerName, result.Commit is not null ? "succeeded" : result.Reason);
+            target, rung, attempt, workerName, succeeded ? "succeeded" : result.Reason);
         // Only now that the partial usage is in the log may the cancellation go up.
         if (result.Cancelled)
             throw new OperationCanceledException(ct);
-        return (result.Commit, result.Reason);
+        return (result.Commit, result.Reason, result.NoChanges, result.Said);
+    }
+
+    /// <summary>Keeps what a failed attempt said for the next prompt, and ends the ladder when another attempt would not help.</summary>
+    private static void Heed(RunState run, string worker, AttemptResult result)
+    {
+        if (result.Said is { } said)
+            run.Said.Add((worker, said));
+        string? stop = null;
+        if (result.NeedsFiles)
+            stop = "the fix needs files outside the allowed list";
+        else if (result.SaidNoChange && run.SaidNoChange.Add(worker) && run.SaidNoChange.Count == 2)
+            stop = "two workers said nothing needs changing";
+        if (stop is null)
+            return;
+        run.Halted = true;
+        run.Stops.Add(stop);
+    }
+
+    /// <summary>
+    /// An attempt that left no change, with what the worker said about it. A short quota notice is the reason itself: it is
+    /// not the worker doing nothing.
+    /// </summary>
+    private static AttemptResult NothingChanged(string? finalMessage)
+    {
+        if (finalMessage is { Length: <= MaxQuotaNoticeChars }
+            && FailureClassifier.Classify(finalMessage).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited)
+            return AttemptResult.Fail(finalMessage.Trim());
+
+        var report = WorkerStatus.Parse(finalMessage);
+        var needs = report.Handoff?.Needs ?? [];
+        var said = (report.NoChange ?? report.Partial ?? report.Message)?.ReplaceLineEndings(" ").Trim();
+        // The paths go first: they are what is lost last when the text is cut.
+        if (needs.Count > 0)
+            said = $"needs {string.Join(", ", needs.Select(n => n.Subject))}" + (string.IsNullOrEmpty(said) ? "" : $" - {said}");
+        if (said is { Length: > MaxSaidChars })
+            said = said[..MaxSaidChars];
+        return AttemptResult.Fail("no changes") with
+        {
+            Said = string.IsNullOrEmpty(said) ? null : said,
+            SaidNoChange = report.NoChange is not null && !string.IsNullOrWhiteSpace(report.Message),
+            NeedsFiles = needs.Count > 0,
+        };
     }
 
     /// <summary>
@@ -661,6 +727,7 @@ public sealed class RepairEngine(
                 }
             }
             run.Previous = (family, before);
+            run.Start ??= before;
             if (request is { Kind: RepairKind.CheckFindings, SubtaskId: null, FailedCheck: { } failedCheck } && before is not null)
                 run.Best ??= new BestAttempt(before, failedCheck, request.FailureOutputTail, IsStart: true, Improved: false);
             run.BestBefore = run.Best;
@@ -671,7 +738,8 @@ public sealed class RepairEngine(
 
             var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput,
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false),
-                await FailureReasonAsync(request, ct).ConfigureAwait(false));
+                await FailureReasonAsync(request, ct).ConfigureAwait(false),
+                run.Said.Count == 0 ? null : run.Said.Select(s => $"{s.Worker}: {s.Text}").ToList());
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             var (job, subtasks, leftUndone) = await JobAsync(request.JobId, ct).ConfigureAwait(false);
@@ -876,7 +944,18 @@ public sealed class RepairEngine(
                 var committed = await worktrees.CommitAllAsync(worktree, $"capataz: repair {request.Branch}", ct).ConfigureAwait(false)
                     ?? await OwnMergeAsync(request, worktree, before, ct).ConfigureAwait(false);
                 if (committed is null)
-                    return new AttemptResult(null, tokens, cost, quota, [], work.StepLimitHit ? WorkerFailures.MaxSteps : "no changes");
+                {
+                    if (work.StepLimitHit)
+                        return new AttemptResult(null, tokens, cost, quota, [], WorkerFailures.MaxSteps);
+                    var nothing = NothingChanged(work.FinalMessage) with { Tokens = tokens, CostUsd = cost, Quota = quota };
+                    // The rule of the first run, for a subtask that changed nothing. With work on the branch (an earlier
+                    // attempt's, or the worker's own commit), and for every other kind, the verification decides.
+                    if (request.Kind == RepairKind.SubtaskNoChanges && nothing is { SaidNoChange: true, NeedsFiles: false }
+                        && work.ExitCode == 0 && !run.Racing
+                        && await worktrees.ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) == run.Start)
+                        return nothing with { Reason = null, NoChanges = true };
+                    return nothing;
+                }
                 if (contract.Count > 0 && before is not null)
                 {
                     (committed, var tamper) = await GuardContractAsync(request, worktree, before, committed, contract, ct).ConfigureAwait(false);
@@ -1230,7 +1309,8 @@ public sealed class RepairEngine(
 
     private sealed record AttemptResult(
         string? Commit, TokenUsage? Tokens, decimal? CostUsd, QuotaDelta? Quota, IReadOnlyList<string> Output, string? Reason,
-        bool Cancelled = false, string? Left = null)
+        bool Cancelled = false, string? Left = null, string? Said = null, bool SaidNoChange = false, bool NeedsFiles = false,
+        bool NoChanges = false)
     {
         public static AttemptResult Fail(string reason) => new(null, null, null, null, [], reason);
     }
@@ -1250,6 +1330,15 @@ public sealed class RepairEngine(
         /// <summary>What the last attempt failed with, and why the policy refused a rung.</summary>
         public string? LastReason;
         public readonly List<string> Stops = [];
+        /// <summary>What the attempts that changed nothing said, and who said nothing needs changing.</summary>
+        public readonly List<(string Worker, string Text)> Said = [];
+        public readonly HashSet<string> SaidNoChange = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>No further attempt would help.</summary>
+        public bool Halted;
+        /// <summary>A contestant of the race: it only wins with a commit.</summary>
+        public bool Racing;
+        /// <summary>The branch's commit when the first attempt started.</summary>
+        public string? Start;
         /// <summary>Model family of the last attempt and the branch's commit when it started.</summary>
         public (string Family, string? Base)? Previous;
         /// <summary>With <see cref="RepairRequest.FailedCheck"/>, the commit on the branch and what the check said of it.</summary>

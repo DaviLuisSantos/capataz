@@ -95,6 +95,10 @@ export default {
   'common.serverText.baseInstallFailed':
     'a instalação das dependências já falha no commit de partida, antes da mudança do pedido; nenhum reparo foi tentado',
   'common.serverText.baseInstallFailedNext': 'Corrija as dependências na base e refaça o pedido.',
+  'common.serverText.baseTestsFail':
+    'Os mesmos testes já falham no commit base: não foi a mudança do job que os quebrou.',
+  'common.serverText.baseTestsFailNext':
+    'Corrija esses testes na base ou use um comando de teste que não os inclua. O trabalho do job continua na branch de integração.',
   'common.serverText.claudeLogin': 'o login do Claude expirou',
   'common.serverText.claudeLoginNext': 'Rode /login no CLI do Claude para entrar de novo e refaça o pedido.',
   'common.serverText.voicePackages': 'a narração não pode ser feita: esta máquina não tem os pacotes Python kokoro-onnx e soundfile',

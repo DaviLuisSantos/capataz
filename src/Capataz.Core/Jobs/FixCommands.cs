@@ -14,11 +14,19 @@ public static partial class FixCommands
 
     public static readonly IReadOnlyDictionary<string, string?> Environment = ToolEnvironment.Clean;
 
-    [GeneratedRegex(@"\b(IDE|SA|CA)\d{4}\b|\bwhitespace\b|\bformatting\b|dotnet\s+format", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\berror\s+((IDE|SA|CA)\d{4}|WHITESPACE)\b|\bdotnet\s+format\b", RegexOptions.IgnoreCase)]
     private static partial Regex FormatDiagnostic();
 
-    /// <summary>Whether the failure output is of a kind <c>dotnet format</c> can fix: style or analyzer diagnostics.</summary>
-    public static bool LogAsksForFormat(IReadOnlyList<string> failureTail) => failureTail.Any(FormatDiagnostic().IsMatch);
+    // Compile, project and restore errors, and failed tests (VSTest and xUnit): nothing a formatter fixes.
+    [GeneratedRegex(@"\berror\s+(CS|MSB|NU)\d+|^\s*Failed\s+[\w+`]+\.[\w+`]+|\[FAIL\]", RegexOptions.IgnoreCase)]
+    private static partial Regex BeyondFormat();
+
+    /// <summary>
+    /// Whether the failure is one <c>dotnet format</c> can fix: a style or analyzer diagnostic reported as an error,
+    /// with no compile, project, restore or test failure next to it.
+    /// </summary>
+    public static bool LogAsksForFormat(IReadOnlyList<string> failureTail) =>
+        failureTail.Any(FormatDiagnostic().IsMatch) && !failureTail.Any(BeyondFormat().IsMatch);
 
     /// <summary>
     /// <c>fixCommand</c> of <c>.capataz.json</c>; without one and with <see cref="RepairOptions.AutoDetectFix"/>,

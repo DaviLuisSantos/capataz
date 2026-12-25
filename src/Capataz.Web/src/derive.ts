@@ -430,7 +430,7 @@ export function describeEvent(e: JobEvent): LogLine | null {
     case 'repair.started': return mk(t('session.tag.repair'), 'warn',
       t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
     case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired')
-      : `${t('session.event.notFixed')}${p.reason ? `: ${clip(serverLine(p.reason), 120)}` : ''}`);
+      : `${t('session.event.notFixed')}${p.reason ? `: ${clip(serverLine(p.reason), 120)}` : ''}${p.said ? ` (${clip(p.said, 160)})` : ''}`);
     case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));
     case 'budget.warning': return mk(t('session.tag.budget'), 'warn', t('session.event.budgetWarning', { kind: p.kind }));
     case 'budget.blocked': return mk(t('session.tag.budget'), 'bad', `${p.action} (${p.kind})`);

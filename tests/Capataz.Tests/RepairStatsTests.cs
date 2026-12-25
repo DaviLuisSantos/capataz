@@ -110,6 +110,10 @@ public sealed class RepairStatsTests : IAsyncLifetime
         // Says nothing about the worker: left out.
         await RepairsAsync("codex", "test_failed", ok: 0, failed: 3, failReason: "QUOTA (402): Insufficient Balance");
         await RepairsAsync("codex", "test_failed", ok: 0, failed: 1, failReason: "cancelled");
+        // Said there was nothing to change: it fixed nothing.
+        await _store.AppendAsync("said", JobEventTypes.RepairStarted, new RepairStarted("subtask:A", 1, 1, "codex", "test_failed"), new EventScope("said", null));
+        await _store.AppendAsync("said", JobEventTypes.RepairFinished,
+            new RepairFinished("subtask:A", 1, 1, true, "codex", null, 0, 1000, null, Said: "already done"), new EventScope("said", null));
 
         var history = await Stats().GetAsync(CancellationToken.None);
 
@@ -240,6 +244,31 @@ public sealed class RepairStatsTests : IAsyncLifetime
             Repair(1, "dsh", RepairKind.SubtaskBuild, attempt: 2) with { ExcludedWorkers = ["dsh"] }, CancellationToken.None);
 
         Assert.Equal("codex", cross.Route.Worker);
+    }
+
+    [Fact]
+    public async Task A_worker_that_works_clearly_more_often_takes_the_attempt_of_the_planned_one()
+    {
+        // dsh works one time in five: poor, but not enough to say it credibly fails.
+        await RepairsAsync("dsh", "build_failed", ok: 1, failed: 4);
+        await RepairsAsync("codex", "build_failed", ok: 5, failed: 0, cost: 0.001m);
+
+        var choice = await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None);
+
+        Assert.False((await Stats().GetAsync(CancellationToken.None)).CrediblyFails("dsh", "build_failed"));
+        Assert.Equal("codex", choice.Route.Worker);
+        Assert.Equal(RouteReasons.CrossModelRepair, choice.Route.Reason);
+    }
+
+    [Fact]
+    public async Task A_small_sample_of_another_worker_does_not_replace_the_planned_one()
+    {
+        await RepairsAsync("dsh", "build_failed", ok: 1, failed: 4);
+        await RepairsAsync("codex", "build_failed", ok: 3, failed: 0, cost: 0.001m);
+
+        var choice = await Policy().ChooseAsync(Repair(1, "dsh", RepairKind.SubtaskBuild), CancellationToken.None);
+
+        Assert.Equal("dsh", choice.Route.Worker);
     }
 
     [Fact]

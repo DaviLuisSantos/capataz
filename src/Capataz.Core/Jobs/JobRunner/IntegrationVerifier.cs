@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Capataz.Core.Events;
 using Capataz.Core.Verification;
 
@@ -120,6 +121,24 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             }
         }
 
+        // Tests that fail at the base too are not the diff's either, unless making them pass is what was asked.
+        if (tamper is null && verification is { Passed: false, TimedOut: false, InstallFailed: false } && !string.IsNullOrWhiteSpace(job.GuardBase)
+            && !AsksToFix(delivery.OriginalPrompt, verifyCommand, verification.OutputTail))
+        {
+            var baseFails = await verifier.TestsFailAtAsync(jobId, job.RepoPath, job.GuardBase, verifyCommand, verification.OutputTail, ct)
+                .ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
+                return null;
+            }
+            if (baseFails)
+            {
+                await ender.FailBaseTestsAsync(jobId, delivery.Completed, verification.OutputTail).ConfigureAwait(false);
+                return null;
+            }
+        }
+
         if (tamper is not null || verification is { Passed: false })
         {
             IReadOnlyList<string> failureTail = tamper is not null ? [tamper] : verification!.OutputTail;
@@ -196,6 +215,27 @@ internal sealed class IntegrationVerifier(JobVerifier verifier, TestProtection p
             if (ownRun is not null)
                 await ownRun.DiscardAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>A request for a bug fix, or one that names the class or the method of a failed test.</summary>
+    private static bool AsksToFix(string prompt, string command, IReadOnlyList<string> output)
+    {
+        if (BugFixDetector.IsBugFix(prompt, null))
+            return true;
+
+        var names = TestImpact.FailedTestNames(command, output)?.Names ?? [];
+        return names.SelectMany(ClassAndMethod).Any(part => Regex.IsMatch(
+            prompt, $@"(?<!\w){Regex.Escape(part)}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+    }
+
+    /// <summary>The last two segments of a test name ("Namespace.Class.Method", or pytest's "file.py::Class::method[param]").</summary>
+    private static IEnumerable<string> ClassAndMethod(string name)
+    {
+        var id = name.Split('[')[0];
+        var parts = id.Split(id.Contains("::", StringComparison.Ordinal) ? "::" : ".");
+        return parts.TakeLast(2)
+            .Select(p => p.EndsWith(".py", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(p) : p)
+            .Where(p => p.Length > 0);
     }
 
     /// <summary>Why a repair whose tests passed is refused.</summary>

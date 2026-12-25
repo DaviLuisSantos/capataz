@@ -314,7 +314,9 @@ review anything: **the tests are the judge**.
    (`job.verify.started` / `job.verify.finished`). When it fails at the dependency install (npm/pnpm/yarn install or the
    `dotnet restore` it runs first), the same install is tried at `baseCommit`, install only: if the base fails too, the
    job ends with reason `the base commit already fails the dependency install` (`failureKind: "needs_human"`), with no
-   repair and no replan. The critic's review and the repro check, when the job has them, start at the same time on the same
+   repair and no replan. Tests are checked the same way (`dotnet test` and pytest only): when every failing test
+   also fails at `baseCommit`, the job ends with reason `the same tests already fail at the base commit`
+   (`needs_human`, no repair). Not for a bug-fix request or one that names the test. The critic's review and the repro check, when the job has them, start at the same time on the same
    commit (`Capataz:SpeculativeReview`, default `true`; the repro check waits when `MaxConcurrentVerifications` is `1`).
    If the commit is not accepted they are cancelled before the repair or the end of the job (`critic.finished` with
    `skipped: "cancelled"`) and run again on the repaired commit. A repair of what the critic blocks still happens only
@@ -325,7 +327,11 @@ review anything: **the tests are the judge**.
    subtask that changed nothing, looped or hit the step limit goes to another worker instead, `claude`'s too; it stays
    within `allowedWorkers` when the request named them. Rung 2 is the `ClaudeWorker` (`claude -p`, file tools confined to the worktree, no
    shell) for `Rung2Attempts` tries, at most `MaxClaudeCalls` per job. The backend commits and re-runs the same
-   check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`).
+   check; the worker only edits (`repair.started`, `repair.finished`, `escalation.started`). The history may swap the
+   first rung-1 worker for one that clearly succeeds more often. What a worker said in an attempt that changed nothing
+   is `said` in `repair.finished` and is given to the next one. The ladder stops early (`needs_human`) when an attempt
+   asks for files outside the allowed list, or two different workers say nothing needs changing. In the repair of a
+   subtask that changed nothing, a declared `no_change` completes it.
    When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
    (category `auth`, `failureKind: "needs_human"`); the worker's circuit stays open for 5 minutes, then one call tries again.
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise

@@ -40,6 +40,10 @@ describe('serverText', () => {
     expect(serverText('job failed; completed: []')).toEqual({ text: 'o pedido falhou' });
     expect(serverText('the base commit already fails the dependency install').next)
       .toBe('Corrija as dependências na base e refaça o pedido.');
+    expect(serverText('the same tests already fail at the base commit')).toEqual({
+      text: 'Os mesmos testes já falham no commit base: não foi a mudança do job que os quebrou.',
+      next: 'Corrija esses testes na base ou use um comando de teste que não os inclua. O trabalho do job continua na branch de integração.',
+    });
   });
 
   it('says the Claude login expired and what to do', () => {
