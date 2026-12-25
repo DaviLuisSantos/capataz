@@ -223,6 +223,46 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task A_question_about_a_change_does_not_decide_its_outcome()
+    {
+        var at = UsageEnv.Utc(2026, 3, 9);
+        using var env = await UsageEnv.CreateAsync(at);
+        env.Time.Now = at;
+
+        async Task JobAsync(string job, decimal cost, string? continues = null, bool question = false)
+        {
+            await env.Store.AppendAsync(job, JobEventTypes.JobCreated, new JobCreated("repo", "prompt", null, null, ["dsh"], "main",
+                "abc", false, Question: question, ContinuesFrom: continues), new EventScope(job, null));
+            await env.WorkerAsync(job, job + "-t", "dsh", 10, 5, cost, 100, at);
+            await env.JobCompletedAsync(job, false, at);
+        }
+        Task MergeAsync(string job) =>
+            env.Store.AppendAsync(job, JobEventTypes.JobMerged, new JobMerged("c", "cli"), new EventScope(job, null));
+
+        await JobAsync("waiting", 0.01m);
+        await JobAsync("why", 0.02m, continues: "waiting", question: true);
+
+        // The question comes between the change and the one that was merged.
+        await JobAsync("draft", 0.04m);
+        await JobAsync("how", 0.08m, continues: "draft", question: true);
+        await JobAsync("final", 0.16m, continues: "how");
+        await MergeAsync("final");
+
+        // The question is asked after another job already continued the change.
+        await JobAsync("base", 0.32m);
+        await JobAsync("next", 0.64m, continues: "base");
+        await MergeAsync("next");
+        await JobAsync("late", 1.28m, continues: "base", question: true);
+
+        var r = await new StatsService(env.Store, Options.Create(new CapatazOptions()))
+            .GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        Assert.Equal(
+            [(JobOutcomes.Used, 5, 1.24m), (JobOutcomes.Answered, 2, 1.30m), (JobOutcomes.Pending, 1, 0.01m)],
+            r.ByOutcome!.Select(o => (o.Outcome, o.Jobs, o.Totals.Cost.MoneyUsd)));
+    }
+
+    [Fact]
     public async Task A_dsh_lead_is_reported_as_money()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));

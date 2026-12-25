@@ -415,6 +415,8 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         public string? End;
         public bool PlanOnly;
         public string? ContinuedBy;
+        /// <summary>It had nothing to merge.</summary>
+        public bool Answers => PlanOnly || Created is { Question: true } or { Chat: true } or { GitSync: not null };
     }
 
     /// <summary>The spend of the period by what became of its job up to now. Null when nothing was spent.</summary>
@@ -435,8 +437,9 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             {
                 case JobEventTypes.JobCreated:
                     job.Created = e.GetPayload<JobCreated>();
-                    // In log order: the last continuation wins.
-                    if (job.Created.ContinuesFrom is { } previous)
+                    // In log order: the last continuation wins, but a question does not take the place of a change.
+                    if (job.Created.ContinuesFrom is { } previous
+                        && (!job.Answers || Of(previous).ContinuedBy is not { } other || Of(other).Answers))
                         Of(previous).ContinuedBy = id;
                     break;
                 case JobEventTypes.JobCompleted:
@@ -465,16 +468,20 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
                 return JobOutcomes.Experiment;
             // A job nobody merged or discarded ends as the last of those that continued it; a cycle stops the walk.
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            while (!job.Merged && !job.Discarded && job.ContinuedBy is { } next && seen.Add(id))
-                job = Of(id = next);
+            // One with nothing to merge is walked through, but does not speak for the change it continued.
+            for (var last = job; !job.Merged && !job.Discarded && last.ContinuedBy is { } next && seen.Add(id);)
+            {
+                last = Of(id = next);
+                if (last.Merged || !last.Answers || job.Answers)
+                    job = last;
+            }
 
             if (job.Created?.Paired is not null) return JobOutcomes.Experiment;
             if (job.Merged) return JobOutcomes.Used;
             if (job.Discarded) return JobOutcomes.Discarded;
             if (job.End is null) return JobOutcomes.Pending;
             if (job.End != JobEventTypes.JobCompleted) return JobOutcomes.Failed;
-            var answered = job.PlanOnly || job.Created is { Question: true } or { Chat: true } or { GitSync: not null };
-            return answered ? JobOutcomes.Answered : JobOutcomes.Pending;
+            return job.Answers ? JobOutcomes.Answered : JobOutcomes.Pending;
         }
 
         return usage

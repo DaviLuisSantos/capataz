@@ -74,8 +74,9 @@ may come after the period). `capataz stats` and the Statistics screen show it to
 | `experiment` | is an arm of a paired set |
 | `none` | no job: spend outside of one |
 
-A job that was neither merged nor discarded takes the outcome of the job that continued it. A merge made by hand,
-outside Capataz, writes no event, so the job stays `pending`.
+A job that was neither merged nor discarded takes the outcome of the job that continued it; a question asked about a
+change does not decide the outcome of the change. A merge made by hand, outside Capataz, writes no event, so the job
+stays `pending`.
 
 **OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
 from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no
