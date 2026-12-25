@@ -41,6 +41,13 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
   ganha um segundo ao lado depois de 45 s. Uma execução só: as 5 partes integraram e os 35 testes passaram, mas a aceitação externa achou uma falha
   (`parse_duration("1h\n")` aceito). Sem o modelo leve, o OpenRouter falhou num job (321 s) e, em outro, levou 149 s para um plano recusado.
   Nesta conta o `nemotron-3-ultra:free` responde 404 e o `muse-ember:free` deixou de ser gratuito (saiu do `base.json`).
+- Qualidade do plano do modelo leve (`gemini-3.5-flash-lite`), 25/12/2026, 3 pedidos seguidos com os modelos cheios bloqueados: partes
+  independentes, partes dependentes e mudança em código existente. Os 3 planos foram aceitos de primeira; partes em 50 a 71 s, fim em 130 a 197 s.
+  Aceitação externa: nenhum erro claro de código; uma função (`percent_off`) devolve o desconto em vez do total, e o pedido não dizia qual. Erros
+  do plano: uma parte a mais que mudou `kit/__init__.py` contra "não mude arquivos existentes", e uma dependência sem necessidade (README depois
+  do relatório). Uma das verificações falhou antes por um teste errado do worker, e o reparo resolveu.
+- Achado na medição: com os outros modelos sem cota do dia, um 503 do modelo que sobrava era relatado como cota esgotada e fechava o Gemini
+  inteiro por horas; agora o worker relata a falha real.
 - Trocar de modelo no meio de uma parte recomeça a conversa do opencode (os arquivos ficam). Os limites do OpenCode Zen não são conhecidos: lá o Capataz só reage à recusa.
 
 - Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.

@@ -165,6 +165,27 @@ public class FreeModelPacingTests
     }
 
     [Fact]
+    public async Task A_gemini_model_that_is_down_is_not_reported_as_the_quota_of_the_others()
+    {
+        var options = Options.Create(new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true, FreeTierOnly = true, FreeModels = ["gemini-a", "gemini-b"], Model = "gemini-a",
+                FreeLimits = { ["gemini-a"] = new() { RequestsPerDay = 0 } },
+            },
+        });
+        using var http = new HttpClient(new Answers((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("overloaded") })));
+        var worker = new GeminiWorker(options, http, environment: _ => "key", freeQuota: Build.FreeQuotaTracker(options));
+
+        var result = await worker.RunAsync(".", "hi", TimeSpan.FromMinutes(1), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        // A quota failure would keep every Gemini model out for hours.
+        Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(result.FailureReason).Class);
+    }
+
+    [Fact]
     public async Task A_plan_does_not_wait_for_a_slow_model_alone()
     {
         var clock = new ManualTimers();

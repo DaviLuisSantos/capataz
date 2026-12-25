@@ -26,6 +26,7 @@ All notable changes to Capataz will be documented in this file.
 
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
   the light one too when the reserve is OpenRouter with free models only.
+- A free Gemini model that is down no longer closes the whole provider for hours when the other models are out of daily quota.
 - `meta/muse-ember-1.1:free` left the default lists: OpenRouter no longer offers it for free.
 - Plans on free models wait less: a slow OpenRouter model gets a second free one beside it after 45 seconds and the first
   complete answer is used, and one explorer that ended is enough to shorten the wait for the others.

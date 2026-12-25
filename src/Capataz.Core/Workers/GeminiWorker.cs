@@ -165,6 +165,8 @@ public sealed class GeminiWorker(
         long totalIn = 0;
         long totalOut = 0;
         string? finalMessage = null;
+        // Why a model with quota left the rotation: with the others out for the day, this ended the run, not the account's quota.
+        string? down = null;
 
         try
         {
@@ -225,6 +227,9 @@ public sealed class GeminiWorker(
                         turn--;
                         continue;
                     }
+                    if (skipped >= modelCandidates.Count && down is not null
+                        && blocked?.Contains("daily", StringComparison.OrdinalIgnoreCase) == true)
+                        return Fail(down, Elapsed(started), totalIn, totalOut);
                     if (skipped >= modelCandidates.Count)
                         return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
                             Elapsed(started), totalIn, totalOut);
@@ -292,6 +297,7 @@ public sealed class GeminiWorker(
 
                 if (unreachable is not null || resp is null)
                 {
+                    down = unreachable ?? down;
                     if (await TryNextModelAsync(why).ConfigureAwait(false))
                         continue;
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
@@ -310,6 +316,8 @@ public sealed class GeminiWorker(
                     }
                     var overTheMinute = paced && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
                         && (shortLimits[model] = shortLimits.GetValueOrDefault(model) + 1) < MaxShortLimits;
+                    if (status >= 500)
+                        down = $"Gemini API HTTP {status} ({resp.StatusCode}): {Truncate(body, 500)}";
                     if (Rotates(status) && await TryNextModelAsync($"HTTP {status}", keep: overTheMinute).ConfigureAwait(false))
                         continue;
                     var hint = status == 429 && !daily && !WorkerFailures.SaysShortLimit(body) && !GeminiClient.SaysAccountMoney(body)
