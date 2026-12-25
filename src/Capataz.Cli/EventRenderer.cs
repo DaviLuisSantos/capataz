@@ -290,6 +290,11 @@ public sealed class EventRenderer(TextWriter output)
                     : Event("questionAnswered", ("id", Str(p, "subtaskId")), ("answer", Clip(Str(p, "answer").ReplaceLineEndings(" "))));
             case JobEventTypes.TestsUpdated:
                 return Event("testsUpdated", ("files", string.Join(", ", Strings(p, "files"))));
+            case EventTypes.CheckoutChanged:
+                // The payload carries at most 20 files; "total" counts all of them.
+                var listed = Strings(p, "files");
+                return Event("checkoutChanged", ("worker", Str(p, "worker")), ("files", string.Join(", ", listed)),
+                    ("more", Int(p, "total") - listed.Count is > 0 and var rest ? " " + Event("checkoutMore", ("n", rest)) : ""));
             case JobEventTypes.McpSkipped:
                 return Event("mcpSkipped", ("worker", Str(p, "worker")), ("servers", string.Join(", ", Strings(p, "servers"))));
             case JobEventTypes.SubtaskSteered:

@@ -6,6 +6,11 @@ const BANDIT = 'Bandit';
 const CONTEXT = 'Context';
 const DUELS = 'Duels';
 
+export const EN_KEEP_VARIABLES = {
+  label: 'Kept variables',
+  description: "Provider keys this worker may inherit from the server's environment; the others are removed.",
+};
+
 export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
   // Router
   'Router.Enabled': { group: ROUTER, label: 'Enable automatic router', description: 'The router analyzes each request and decides how it will be handled and by which worker.' },

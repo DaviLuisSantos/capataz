@@ -283,6 +283,19 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   if (j.behind) add(notice('behind', 'warn', t('session.shared.behind', { upstream: upstreamLabel(j.behind) })), -1);
   if (j.contextCut) add(notice('contextCut', 'warn', t('session.thread.contextCut')), -1);
 
+  // One warning per job, however many workers ran while the files changed.
+  const changed = events.filter((e) => e.type === 'checkout.changed');
+  if (changed.length) {
+    const files = [...new Set(changed.flatMap((e): string[] => e.payload.files ?? []))];
+    // An event lists at most 20 files; its total may be larger than the union.
+    const total = Math.max(files.length, ...changed.map((e) => Number(e.payload.total) || 0));
+    const workers = [...new Set(changed.map((e) => workerShort(String(e.payload.worker || ''))))];
+    const shown = files.slice(0, 5).join(', ');
+    add(notice('checkoutChanged', 'warn', t('session.thread.checkoutChanged', { worker: workers.join(', ') }),
+      total > 5 ? t('session.thread.checkoutMore', { files: shown, n: total - Math.min(files.length, 5) }) : shown),
+      lastIndex(events, (e) => e.type === 'checkout.changed'));
+  }
+
   const planAt = lastIndex(events, (e) => e.type.startsWith('plan.'));
   const planPos = planAt >= 0 ? planAt : 0;
   add(planRow(j, events), planPos);

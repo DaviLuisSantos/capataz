@@ -28,6 +28,22 @@ describe('monthSummary', () => {
     expect(md).toContain('| Codex (codex) · assinatura | 5 |');
   });
 
+  it('writes the destinations that have something, and none when the server sends none', () => {
+    const md = monthSummary({
+      ...report,
+      byOutcome: [
+        { outcome: 'used', jobs: 3, totals: totals(2, 6) },
+        { outcome: 'failed', jobs: 0, totals: totals(0, 0) },
+        { outcome: 'none', jobs: 0, totals: totals(1, 1) },
+      ],
+    }, 'Novembro de 2026');
+    expect(md).toContain('## Por destino');
+    expect(md).toContain('| usado · pedidos: 3 | 6 |');
+    expect(md).toContain('| sem pedido | 1 |');
+    expect(md).not.toContain('| falhou');
+    expect(monthSummary(report, 'Novembro de 2026')).not.toContain('## Por destino');
+  });
+
   it('does not divide by zero in a month without requests', () => {
     const md = monthSummary({ ...report, jobs: 0, approved: 0, approvalRate: 0, byWorker: [] }, 'Outubro de 2026');
     expect(md).toContain('- Aprovados: 0\n');

@@ -137,6 +137,8 @@
   "cli-events.event.questionAnswered": "pergunta de {id} respondida: {answer}",
   "cli-events.event.questionTimedOut": "pergunta de {id} sem resposta no prazo",
   "cli-events.event.testsUpdated": "testes existentes atualizados: {files}",
+  "cli-events.event.checkoutChanged": "o seu checkout mudou durante a execução de {worker}: {files}{more}",
+  "cli-events.event.checkoutMore": "(e mais {n})",
   "cli-events.event.mcpSkipped": "servidores MCP não entregues a {worker}: {servers}",
   "cli-events.event.steered": "correção enviada para {id}",
   "cli-events.event.turnInterrupted": "(turno interrompido)",

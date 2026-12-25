@@ -12,7 +12,7 @@ import { EN as enOrcamento } from './en/orcamento';
 import { EN as enOrquestracao } from './en/orquestracao';
 import { EN as enProvedores } from './en/provedores';
 import { EN as enReparo } from './en/reparo';
-import { EN as enRoteamento } from './en/roteamento';
+import { EN as enRoteamento, EN_KEEP_VARIABLES } from './en/roteamento';
 import { EN as enSistema } from './en/sistema';
 import { META as execucao } from './execucao';
 import { META as geral } from './geral';
@@ -22,7 +22,7 @@ import { META as orcamento } from './orcamento';
 import { META as orquestracao } from './orquestracao';
 import { META as provedores } from './provedores';
 import { META as reparo } from './reparo';
-import { META as roteamento } from './roteamento';
+import { KEEP_VARIABLES, META as roteamento } from './roteamento';
 import { META as sistema } from './sistema';
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
@@ -270,12 +270,16 @@ function humanizePath(path: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
 
+const KEEP_VARIABLES_PATH = /^(Workers\.[^.]+\.Command|AcpWorkers\.[^.]+)\.KeepVariables$/i;
+
 export function metaFor(f: ConfigField): SettingMeta {
   const inferred = inferCategoryAndGroup(f.path);
   const autoControl = inferControl(f);
   const curated = EXACT.get(f.path);
-  const exact = curated?.entry;
-  const english = lang === 'en' ? ENGLISH.get(f.path) : undefined;
+  const keep = KEEP_VARIABLES_PATH.test(f.path);
+  const exact = curated?.entry ?? (keep ? KEEP_VARIABLES : undefined);
+  const english: { label?: string; description?: string; group?: string } | undefined =
+    lang === 'en' ? ENGLISH.get(f.path) ?? (keep ? EN_KEEP_VARIABLES : undefined) : undefined;
   const structured = STRUCTURED_PATTERNS.find((s) => s.match(f.path));
   const catalog = isProvidersCatalog(f.path);
   const category = curated?.category ?? structured?.category ?? inferred.category;

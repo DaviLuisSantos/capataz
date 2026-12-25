@@ -184,6 +184,17 @@ public class LiveRendererTests
     }
 
     [Fact]
+    public void A_checkout_that_changed_during_a_run_lists_the_files()
+    {
+        using var doc = JsonDocument.Parse("""{"subtaskId":"s1","type":"checkout.changed","payload":{"worker":"codex","files":["a.cs","src/b.cs"],"total":5,"subtaskId":"s1"}}""");
+        var output = new StringWriter();
+
+        new LiveRenderer(output, live: false).Render(new SseFrame("1", EventTypes.CheckoutChanged, doc.RootElement.Clone()));
+
+        Assert.Equal("[s1] your checkout changed while codex was running: a.cs, src/b.cs (and 3 more)", output.ToString().TrimEnd());
+    }
+
+    [Fact]
     public void Worker_output_is_ignored() =>
         Assert.Empty(Render(EventTypes.WorkerOutput, """{"stream":"stdout","line":"x"}"""));
 

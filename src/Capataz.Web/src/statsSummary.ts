@@ -22,7 +22,28 @@ function table(first: string, rows: { name: string; totals: Totals }[]): string[
   ];
 }
 
+const OUTCOME_KEYS = {
+  used: 'boards.stats.outcomeUsed',
+  answered: 'boards.stats.outcomeAnswered',
+  pending: 'boards.stats.outcomePending',
+  discarded: 'boards.stats.outcomeDiscarded',
+  failed: 'boards.stats.outcomeFailed',
+  experiment: 'boards.stats.outcomeExperiment',
+  none: 'boards.stats.outcomeNone',
+} as const;
+
+/** The destinations with something in them, named for reading; an older server sends none. */
+export function outcomeRows(r: StatsReport): { key: string; name: string; jobs: number; totals: Totals }[] {
+  return (r.byOutcome ?? [])
+    .filter((o) => o.jobs > 0 || o.totals.calls > 0)
+    .map((o) => {
+      const key = OUTCOME_KEYS[o.outcome as keyof typeof OUTCOME_KEYS];
+      return { key: o.outcome, name: key ? t(key) : o.outcome, jobs: o.jobs, totals: o.totals };
+    });
+}
+
 export function monthSummary(r: StatsReport, title: string): string {
+  const outcomes = outcomeRows(r);
   const total = r.total;
   const rate = r.jobs ? ` (${nf0.format(r.approvalRate * 100)}%)` : '';
   const perApproved = r.approved
@@ -55,5 +76,15 @@ export function monthSummary(r: StatsReport, title: string): string {
       name: `${workerFull(w.worker)} · ${w.paid ? t('boards.summary.paid') : t('boards.summary.plan')}`, totals: w.totals,
     }))),
     '',
+    ...(outcomes.length === 0 ? [] : [
+      t('boards.summary.byOutcome'),
+      '',
+      ...table(t('boards.summary.outcome'), outcomes.map((o) => ({
+        name: o.jobs ? t('boards.summary.outcomeJobs', { outcome: o.name, n: nf0.format(o.jobs) }) : o.name, totals: o.totals,
+      }))),
+      '',
+      t('boards.stats.pendingHelp'),
+      '',
+    ]),
   ].join('\n');
 }

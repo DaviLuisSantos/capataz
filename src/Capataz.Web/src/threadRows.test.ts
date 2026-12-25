@@ -53,6 +53,17 @@ describe('threadRows: every final', () => {
 });
 
 describe('threadRows: what the cards show', () => {
+  it('checkout changed: one notice for the job, with the union of files', () => {
+    const { job, events } = FINALS.approved;
+    const changed = (id: number, files: string[]): JobEvent =>
+      ({ ...events[0], id, type: 'checkout.changed', payload: { worker: 'codex', files, total: files.length } });
+    const rows = threadRows(job, [...events, changed(9001, ['a', 'b', 'c', 'd']), changed(9002, ['d', 'e', 'f', 'g'])])
+      .filter((r) => r.id === 'checkoutChanged');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'notice', tone: 'warn', detail: 'a, b, c, d, e e mais 2' });
+    expect(rows[0].title).toContain('durante a execução de');
+  });
+
   it('plan: count and lead', () => {
     expect(row('approved', 'plan')).toMatchObject({ kind: 'plan', tone: 'ok', title: 'Planejou 2 subtarefas', worker: 'claude', detail: 'opus' });
     expect(row('escalated', 'plan')).toMatchObject({ title: 'Sem plano', detail: 'execução direta pelo executor' });

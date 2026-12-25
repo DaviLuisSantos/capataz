@@ -378,6 +378,8 @@ export function describeEvent(e: JobEvent): LogLine | null {
         : t('session.event.questionAnswered', { sub: p.subtaskId, answer: clip(p.answer, 120) }));
     case 'tests.updated': return mk(t('session.tag.tests'), 'warn',
       t('session.event.testsUpdated', { files: (p.files || []).join(', ') }));
+    case 'checkout.changed': return mk(t('session.tag.checkout'), 'warn',
+      t('session.event.checkoutChanged', { sub, worker: workerShort(p.worker), files: (p.files || []).join(', ') }).trim());
     case 'mcp.skipped': return mk(t('session.tag.mcp'), 'warn',
       t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') }));
     case 'subtask.steered': {

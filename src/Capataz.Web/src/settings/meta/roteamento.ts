@@ -13,6 +13,12 @@ const knn = { path: 'Router.Bandit.KnnPrior' };
 const context = { path: 'ContextRouting.Enabled' };
 const duel = { path: 'Duel.Enabled' };
 
+/** `KeepVariables` of a `Command` or ACP worker: the worker name is part of the path, so index.ts matches it. */
+export const KEEP_VARIABLES: PartialMeta = {
+  label: 'Variáveis mantidas',
+  description: 'Chaves de provedor que este worker pode herdar do ambiente do servidor; as demais são retiradas.',
+};
+
 export const META: Record<string, PartialMeta> = {
   // Roteador
   'Router.Enabled': { group: ROUTER, tier: 'essential', control: 'switch', label: 'Ativar roteador automático', description: 'O roteador analisa cada pedido e decide como ele será atendido e por qual worker.' },

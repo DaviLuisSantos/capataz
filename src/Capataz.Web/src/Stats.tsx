@@ -7,7 +7,7 @@ import { locale, t, tn } from './i18n';
 import { ROLE_LABEL } from './labels';
 import { monthTitle } from './quotaHistory';
 import { hasNormal, QuotaCards } from './Quotas';
-import { monthSummary } from './statsSummary';
+import { monthSummary, outcomeRows } from './statsSummary';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
 import type { AdvisorReport, StatsReport, Totals } from './types';
 import { Chip } from './ui';
@@ -150,6 +150,7 @@ function sumTotals(list: Totals[]): Totals {
 
 function Report({ r }: { r: StatsReport }) {
   const total = r.total;
+  const outcomes = outcomeRows(r);
   const paidProviders = (r.byProvider ?? []).filter((p) => p.paid);
   const providerRows: Row[] = paidProviders.map((p) => ({
     key: p.provider,
@@ -202,6 +203,14 @@ function Report({ r }: { r: StatsReport }) {
           key: `${w.worker}:${w.paid}`, name: `${workerFull(w.worker)} · ${w.paid ? t('boards.stats.paid') : t('boards.stats.plan')}`, totals: w.totals,
         }))} />
       </section>
+
+      {outcomes.length > 0 && (
+        <section>
+          <h2>{t('boards.stats.byOutcome')}</h2>
+          <TotalsTable first={t('boards.stats.outcome')} withJobs rows={outcomes} />
+          <p class="muted">{t('boards.stats.pendingHelp')}</p>
+        </section>
+      )}
 
       {providerRows.length > 0 && (
         <section>

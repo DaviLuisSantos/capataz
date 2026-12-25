@@ -137,6 +137,8 @@
   "cli-events.event.questionAnswered": "question of {id} answered: {answer}",
   "cli-events.event.questionTimedOut": "question of {id} got no answer in time",
   "cli-events.event.testsUpdated": "existing tests updated: {files}",
+  "cli-events.event.checkoutChanged": "your checkout changed while {worker} was running: {files}{more}",
+  "cli-events.event.checkoutMore": "(and {n} more)",
   "cli-events.event.mcpSkipped": "MCP servers not given to {worker}: {servers}",
   "cli-events.event.steered": "correction sent to {id}",
   "cli-events.event.turnInterrupted": "(turn interrupted)",

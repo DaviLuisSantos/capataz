@@ -5,6 +5,7 @@ import { whenAhead, whenLong, workerShort } from './fmt';
 import { locale, t, tn } from './i18n';
 import { hasReading, iconPrefs, iconStates, looseWorkers, type IconState } from './usageIcons';
 import { ProviderMark } from './ProviderMark';
+import { CopyButton } from './job/Answer';
 import { deltaShort, deltaText, normalDelta, normalMark } from './quotaHistory';
 import type { UsageAmount, UsageEntry, UsageWindow, WorkerInfo } from './types';
 
@@ -132,6 +133,13 @@ function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
       {compact && q.paused
         ? <path class="ring-pause" d="M18 15v14M26 15v14" />
         : <ProviderMark mark={q.mark} letter={q.short} size={16} x={14} y={14} />}
+      {/* Attention mark: what it means is in the button's label and in the details. */}
+      {q.entry?.loginCommand && (
+        <g class="ring-alert">
+          <circle cx="36" cy="8" r="7.5" />
+          <path d="M36 4v4.5M36 11.8v.2" />
+        </g>
+      )}
     </svg>
   );
 }
@@ -139,7 +147,8 @@ function Ring({ q, compact }: { q: Quota; compact?: boolean }) {
 /** Said when the entry has neither a window nor a balance; null when the pauses already say it. */
 function emptyText(q: Quota): string | null {
   const e = q.entry;
-  if (!e || hasReading(e)) return null;
+  // An expired login has its own block, in place of the generic error.
+  if (!e || e.loginCommand || hasReading(e)) return null;
   if (q.cooldowns.length > 0) return e.note || null;
   return e.error || e.note || (e.checking ? t('boards.quotas.checking') : t('boards.quotas.unavailable'));
 }
@@ -151,6 +160,12 @@ function Details({ q, stats }: { q: Quota; stats?: boolean }) {
     <>
       <strong>{q.name}</strong>
       {q.forced && <small>{FORCED_NOTE}</small>}
+      {e?.loginCommand && (
+        <div class="quota-login">
+          <span>{t('boards.quotas.loginExpired')} <code>{e.loginCommand}</code></span>
+          <CopyButton text={e.loginCommand} label={t('boards.quotas.copyCommand')} spoken={t('boards.quotas.commandCopied')} />
+        </div>
+      )}
       {empty && <small>{empty}</small>}
       {q.cooldowns.map((c) => <small key={c} class="left-bad">{c}</small>)}
       {e?.windows.map((w, i) => (
@@ -183,7 +198,7 @@ function Details({ q, stats }: { q: Quota; stats?: boolean }) {
         </div>
       )}
       {e?.note && (hasReading(e) || (e.error && q.cooldowns.length === 0)) && <small>{e.note}</small>}
-      {e?.error && hasReading(e) && <small>{e.fetchedAt ? t('boards.quotas.lastReading', { when: whenLong(e.fetchedAt) }) : ''}{e.error}</small>}
+      {e?.error && hasReading(e) && <small>{e.fetchedAt ? t('boards.quotas.lastReading', { when: whenLong(e.fetchedAt) }) : ''}{e.loginCommand ? '' : e.error}</small>}
     </>
   );
 }
@@ -198,6 +213,7 @@ function windowSummary(w: UsageWindow): string {
 function summary(q: Quota): string {
   const e = q.entry;
   const parts = (e?.windows ?? []).map(windowSummary);
+  if (e?.loginCommand) parts.unshift(t('boards.quotas.loginSummary', { command: e.loginCommand }));
   if (e?.balance) parts.push(`${e.balance.label} ${amountText(e.balance)}`);
   const empty = emptyText(q);
   if (empty) parts.push(empty);
@@ -306,6 +322,12 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
       class="quota"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      // On the wrapper, so tabbing from the ring to a button of the popover does not close it.
+      onFocusOut={(e) => {
+        if (wrapRef.current?.contains(e.relatedTarget as Node | null)) return;
+        setFocused(false);
+        setPinned(false);
+      }}
     >
       <button
         ref={triggerRef}
@@ -314,7 +336,6 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
         aria-label={summary(q)}
         title={compact ? summary(q) : undefined}
         onFocus={() => setFocused(true)}
-        onBlur={() => { setFocused(false); setPinned(false); }}
         onClick={() => setPinned(true)}
       >
         <Ring q={q} compact={compact} />
@@ -332,7 +353,8 @@ function QuotaItem({ q, compact }: { q: Quota; compact?: boolean }) {
         <div
           ref={popRef}
           class="quota-pop"
-          role="tooltip"
+          role={q.entry?.loginCommand ? 'group' : 'tooltip'}
+          aria-label={q.entry?.loginCommand ? q.name : undefined}
           style={{
             position: 'fixed',
             top: `${pos?.top ?? 0}px`,
