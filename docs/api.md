@@ -284,6 +284,16 @@ event: worker.output
 data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream":"stdout","line":"{…codex JSONL…}"}}
 ```
 
+## Usage and statistics
+
+- `GET /claude/usage`: the Claude quota windows. `loginRequired: true` when the reading failed because Claude Code is
+  not logged in.
+- `GET /usage`: the usage entries of the Web UI sidebar. `loginCommand` is the command that logs in again
+  (`claude auth login`, on the Claude entry), or `null` when no login is needed.
+- `GET /stats?from=&to=`: `byOutcome` is a list of `{ outcome, jobs, totals }` with the spend of the period by what
+  became of its job: `used`, `answered`, `pending`, `discarded`, `failed`, `experiment` or `none`
+  ([telemetry.md](telemetry.md)). `null` when nothing was spent.
+
 ## Event model
 
 The SQLite table `events` (`id, taskId, seq, type, occurredAt, payload`) is the single source of truth.
@@ -303,6 +313,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 | `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |
+| `checkout.changed` | `worker, files, total, subtaskId?`: files of your checkout changed while the worker ran; `files` has at most 20 relative paths and `total` counts them all. A warning only ([jobs.md](jobs.md)) |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
 `rejected` (tests failed), `failed`, `cancelled`.

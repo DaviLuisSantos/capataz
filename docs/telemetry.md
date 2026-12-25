@@ -61,6 +61,22 @@ questions apart). It comes from the events alone, so older jobs count too:
 
 A job is the baseline of another only when both have the same kind of work: compare periods, not single jobs.
 
+**Spend by outcome.** `/stats` has `byOutcome`, the spend of the period by what became of each job up to now (the merge
+may come after the period). `capataz stats` and the Statistics screen show it too.
+
+| `outcome` | The job |
+|---|---|
+| `used` | was merged |
+| `answered` | completed and had nothing to merge: a question, a chat, a plan only or a git sync |
+| `pending` | is still running, or completed and was neither merged nor discarded |
+| `discarded` | was discarded |
+| `failed` | failed or was cancelled |
+| `experiment` | is an arm of a paired set |
+| `none` | no job: spend outside of one |
+
+A job that was neither merged nor discarded takes the outcome of the job that continued it. A merge made by hand,
+outside Capataz, writes no event, so the job stays `pending`.
+
 **OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
 from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no
 exporter is registered, until you set an OTLP endpoint, for example a local Jaeger or Tempo:

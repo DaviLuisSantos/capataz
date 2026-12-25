@@ -369,6 +369,35 @@ Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory w
 | `HoldoutPercent` | `0` | Percentage of jobs left without memory, for comparison |
 | `LocalOnlyRepos` | empty | Repositories (full path or folder name) whose lessons and project instructions only `ollama` may write; see [privacy.md](privacy.md) |
 
+## Provider keys of workers (`KeepVariables`)
+
+Agent processes (workers, and the leads and completions that run a CLI) do not inherit the API keys of AI providers from
+the server's environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`,
+`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `CEREBRAS_API_KEY`, `GROQ_API_KEY`,
+`CAPATAZ_TOKEN`, plus the key variables configured for Gemini, OpenRouter, dsh, the `OpenAiCompatible` providers and the
+usage meters. Each built-in worker keeps the key it needs (`codex`: `OPENAI_API_KEY` and `CODEX_API_KEY`; `dsh` and
+`opencode`: their own). The project's variables (`GITHUB_TOKEN`, `DB_PASSWORD`...) stay, and setup, check and git
+commands are not changed. Every agent process also gets `CAPATAZ_WORKER=1`.
+
+A worker you declare yourself that reads one of these keys from the environment must list it:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Capataz:Workers:<name>:Command:KeepVariables` | `[]` | Provider keys this CLI may inherit. |
+| `Capataz:AcpWorkers:<name>:KeepVariables` | `[]` | Provider keys this agent may inherit. A value set in its `Environment` is passed anyway. |
+
+```json
+{
+  "Capataz": {
+    "AcpWorkers": {
+      "my-agent": { "Executable": "my-agent", "Arguments": ["acp"], "KeepVariables": ["OPENAI_API_KEY"] }
+    }
+  }
+}
+```
+
+These two settings exist only in the configuration file: the workers screen of the Web UI has no editor for them.
+
 ## Usage meters
 
 A usage meter shows the usage or balance of any other provider as an icon in the sidebar and a row in the statistics

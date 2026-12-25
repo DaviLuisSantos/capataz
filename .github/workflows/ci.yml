@@ -86,6 +86,10 @@ jobs:
 
       - run: npm test
 
+      - name: Modo passivo do plugin
+        working-directory: .
+        run: node --test tests/plugin/passive.test.mjs
+
       # "build" já roda o typecheck.
       - run: npm run build
 

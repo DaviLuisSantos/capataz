@@ -180,6 +180,13 @@ so the question is how much of the other two it has:
 | `copilot` | yes (each command goes through the ACP permission answer: allowed unless it names a path outside the worktree or is plainly destructive) | its web tools, after the same permission answer | anything your user can read; its GitHub login | pay-per-use and a shell, like `dsh`; read-only runs get `--deny-tool write` and edit requests are rejected |
 | ACP workers (Antigravity, others) | as the agent decides | as the agent decides | as the agent decides | configure them with the narrowest permissions the agent offers |
 
+For every worker, Capataz also does this:
+
+| Measure | What it does | What it does not do |
+|---|---|---|
+| Provider keys removed | API keys of AI providers are not inherited from the server's environment, except the one each built-in worker needs and those listed in `KeepVariables` ([config.md](config.md#provider-keys-of-workers-keepvariables)) | the project's variables stay, and a shell can still read files that hold secrets |
+| Checkout watch | compares the files with uncommitted changes in your checkout before and after each worker that writes, repairs included, and records `checkout.changed` ([jobs.md](jobs.md)) | it only warns: nothing is blocked or reverted, and it cannot tell who made the change |
+
 What follows from it: do not give Capataz repositories or issues you do not trust while `dsh` (or an ACP agent with
 a shell) is allowed; keep secrets out of the repository and the environment the server starts in; Capataz verifies
 every change itself (build, tests, the test-tamper guard), so a worker cannot claim success it did not earn, but that

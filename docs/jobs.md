@@ -113,6 +113,13 @@ Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`)
 `silentSince` on the subtask). At `Capataz:StuckDetection:MaxIdleSeconds` (default `600`) it is stopped, the partial
 work is committed and another worker goes on from there; when there is no other, the same one gets one more try.
 
+**Checkout changed.** Workers edit in their own worktree, so your checkout should not change while they run. Capataz
+compares its files with uncommitted changes before and after each worker that writes (repairs included, also when it
+fails or times out, not when it is cancelled) and, when some became dirty or changed, writes `checkout.changed`
+(`worker, files, total, subtaskId?`; at most 20 paths in `files`). You may have edited them yourself, so this is only a
+warning: the job goes on and nothing is reverted. Commits and merges (a change of HEAD) are ignored. Nothing is checked
+when git does not answer within 10 seconds or more than 2000 files are dirty.
+
 **Worker questions.** A running worker may ask whoever created the job, from any origin (except a deferrable job and a
 round of a paired set). Answer on the question card of the Web UI, with `capataz reply <jobId> "<answer>"
 [--question <id>]`, with `/reply [@id] <answer>` in `capataz chat`, over MCP (`capataz_reply_question`) or with

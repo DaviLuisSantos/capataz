@@ -13,12 +13,28 @@ All notable changes to Capataz will be documented in this file.
   the key field.
 - Team page: two new rows, Route (`Router.Providers`) and Titles and memory (`Memory.Providers`), where Groq, Cerebras
   and the other `OpenAiCompatible` entries can be chosen once connected.
+- Checkout watch: when files of your checkout change while a worker runs, the job records `checkout.changed` and the Web
+  UI and the CLI warn you. Nothing is reverted and the job does not fail.
+- Expired Claude login: the quota panel says so and offers the command to log in again (`loginRequired` in
+  `/claude/usage`, `loginCommand` in `/usage`).
+- Spend by outcome: statistics say how much went to jobs that were used, answered, discarded, failed or are still
+  pending (`byOutcome` in `/stats`, also in `capataz stats` and the Statistics screen).
+- Passive mode in the Claude Code plugin (0.2.0): when a session's Claude spend or quota runs high, it suggests
+  delegating to a worker with headroom. It is on by default; `/capataz:passive off` turns it off.
+
+### Changed
+
+- **Behavior change:** agent processes no longer inherit the API keys of AI providers from the server's environment.
+  A `Command` or ACP worker that relied on an inherited key must now list it in `KeepVariables` (configuration file only,
+  see "Provider keys of workers" in `docs/config.md`). The project's own variables are still inherited.
 
 ### Fixed
 
 - Parallel subtasks on free models no longer pile up on one model or go over the limit per minute: OpenCode runs spread
   over `OpenCode.Models`, their requests to OpenRouter are counted and wait for a slot, and Gemini is limited per model
   instead of over all of them. See "Free-tier routing" in `docs/config.md`.
+- The cost of a Claude run that resumes a session no longer counts again what the session had already cost (while the
+  server has not been restarted since).
 
 ## [0.1.0-beta.4] - 2026-12-21
 
