@@ -12,7 +12,7 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 | Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Emenda vista num job real |
 | Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode`. Conflito resolvido num job real |
 | Tarefa 6.2 | Feita (`3bc7815`): grafo, MCP e "Emendas úteis" em `/stats` |
-| Tarefa 6.3 | Rodando desde 25/12/2026, 17:23 UTC, um job de cada vez (`docs/B5-swarm/relatorio.md`) |
+| Tarefa 6.3 | Pausada em 25/12/2026 a pedido do dono, para poupar a cota do Antigravity: 30 dos 108 jobs terminaram e 78 estão pausados (`docs/B5-swarm/relatorio.md`) |
 
 **Próximos passos, nesta ordem**
 

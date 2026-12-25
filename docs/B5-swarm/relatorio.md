@@ -9,6 +9,9 @@ Os resultados ainda não existem. Os 108 jobs entraram na fila em 24/12/2026 e s
 cada vez: até ali um defeito dava o `agy-gemini` como esgotado porque a cota de Claude e GPT da mesma conta tinha acabado (`dcb09f92`).
 Nas 12 tarefas, o teste de aceitação falhou no commit de partida (não compila) e passou na solução real, dentro das cópias isoladas.
 
+**Pausada em 25/12/2026**, com 30 jobs terminados (22 aceitos, 8 não) e 78 pausados: 29 jobs tinham levado a semana do Gemini no
+Antigravity de 6% para 31%. Só retomar com o aval do dono; `capataz paired run` repete os pausados.
+
 ## Método
 
 - **Tarefas:** 12, em `tarefas/`, cada uma tirada de um commit real: 4 separáveis (`s`), 4 acopladas (`a`) e 4 com trabalho
