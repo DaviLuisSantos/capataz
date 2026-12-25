@@ -253,6 +253,10 @@ internal sealed class UsageWarmUpHostedService(ClaudeUsageReader claude, CodexUs
 /// service stops: the web server, the first to, waits for its open connections, and one that follows a job stays open until the
 /// job ends. Meanwhile the port would be free for the next server, with the jobs of this one still running.
 /// </summary>
+/// <summary>
+/// Puts back the jobs the previous run left waiting. Each one runs git, so a long queue takes a while: it is done in the
+/// background, once the server already answers.
+/// </summary>
 internal sealed class JobRunnerHostedService(
     JobRunnerHost host,
     CapatazInitializer initializer,
@@ -260,44 +264,73 @@ internal sealed class JobRunnerHostedService(
     IOptions<CapatazOptions> options,
     ILogger<JobRunnerHostedService> logger) : IHostedLifecycleService
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
-    {
-        foreach (var jobId in initializer.DeferredJobIds)
-        {
-            try
-            {
-                if (await jobService.ReadmitAsync(jobId, cancellationToken).ConfigureAwait(false))
-                    logger.LogInformation("Deferred job {JobId} is waiting for idle quota again", jobId);
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Could not put deferred job {JobId} back in the wait", jobId);
-            }
-        }
+    private readonly CancellationTokenSource _stopping = new();
+    private Task _recovery = Task.CompletedTask;
 
-        // A job that only waited for quota goes back to the wait, whatever the option says.
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Called after the web server bound its port: a server that could not do it never touches the jobs.</summary>
+    public Task StartedAsync(CancellationToken cancellationToken)
+    {
+        _recovery = Task.Run(() => RecoverAsync(_stopping.Token), CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    private async Task RecoverAsync(CancellationToken ct)
+    {
+        // The interrupted ones first: they had already started. A job that only waited for quota goes back to the wait,
+        // whatever the option says.
         var resumable = options.Value.AutoResumeInterrupted
             ? initializer.WaitingJobIds.Union(initializer.InterruptedJobIds).Union(initializer.StoppedJobIds)
             : initializer.WaitingJobIds;
         foreach (var jobId in resumable)
         {
+            if (ct.IsCancellationRequested)
+                return;
             try
             {
-                var resumed = await jobService.ResumeAsync(jobId, cancellationToken).ConfigureAwait(false);
+                var resumed = await jobService.ResumeAsync(jobId, ct).ConfigureAwait(false);
                 logger.LogInformation("Auto-resumed interrupted job {JobId}: {Status}", jobId, resumed.Status);
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Could not auto-resume interrupted job {JobId}", jobId);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        foreach (var jobId in initializer.DeferredJobIds)
+        {
+            if (ct.IsCancellationRequested)
+                return;
+            try
+            {
+                if (await jobService.ReadmitAsync(jobId, ct).ConfigureAwait(false))
+                    logger.LogInformation("Deferred job {JobId} is waiting for idle quota again", jobId);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not put deferred job {JobId} back in the wait", jobId);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
         }
     }
 
-    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StoppingAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);
+    public async Task StoppingAsync(CancellationToken cancellationToken)
+    {
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        // Before the host stops: a job put back after that would not be waited for.
+        await _recovery.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await host.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>A request the web server was still answering may have started another job, already cancelled.</summary>
     public Task StopAsync(CancellationToken cancellationToken) => host.StopAsync(cancellationToken);

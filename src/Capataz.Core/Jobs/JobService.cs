@@ -239,15 +239,23 @@ public sealed class JobService
         try
         {
             var validated = await validator.ValidateAsync(events[0].GetPayload<JobAccepted>().Request, ct).ConfigureAwait(false);
+            // The server already answers while the queue is put back: the job may have been cancelled during the validation.
+            if (await EndedAsync().ConfigureAwait(false))
+                return false;
             StartDeferred(jobId, validated, events[0].OccurredAt, alreadyDeferred: true);
             return true;
         }
         catch (JobValidationException ex)
         {
+            if (await EndedAsync().ConfigureAwait(false))
+                return false;
             await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), [], null, null, FailureCategoryClassifier.Classify(ReasonOf(ex))),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
             return false;
         }
+
+        async Task<bool> EndedAsync() =>
+            JobProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false), DateTimeOffset.UtcNow).IsTerminal;
     }
 
     /// <summary>

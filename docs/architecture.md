@@ -74,3 +74,12 @@ Continuam opcionais (`= null`) só os parâmetros que o container não fornece:
 - Pontos de troca para teste (funções, `HttpClient`, caminhos, limites), com o padrão de produção dentro da classe.
 
 Os testes criam essas classes por `tests/Capataz.Tests/Support/Build.cs`, que mantém os padrões antigos.
+
+# Subida do servidor
+
+Os serviços registrados com `AddHostedService` sobem antes de a porta abrir. Por isso:
+
+- O que demora com o tamanho dos dados não vai em `StartAsync`: `JobRunnerHostedService` recoloca os jobs da execução anterior
+  em `StartedAsync`, em segundo plano, com o servidor já respondendo. Quem mexe nesse caminho conta com cancelamentos no meio.
+- `PortGuard` só vê um servidor que já abriu a porta. O que ainda está subindo é visto por `DataDirectoryLock` (`server.lock` na
+  pasta de dados): o segundo servidor sai antes de abrir o banco.

@@ -147,11 +147,22 @@ var app = builder.Build();
 
 // The hosted services open and migrate the database before Kestrel binds the port, so a second server would touch the
 // files of the running one before failing on "address in use". Test hosts bind no port.
-if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().GetType().Namespace
-        ?.StartsWith("Microsoft.AspNetCore.Server.Kestrel", StringComparison.Ordinal) == true
-    && PortGuard.FirstInUse(endpoints) is { } busy)
+var bindsPort = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().GetType().Namespace
+    ?.StartsWith("Microsoft.AspNetCore.Server.Kestrel", StringComparison.Ordinal) == true;
+if (bindsPort && PortGuard.FirstInUse(endpoints) is { } busy)
 {
     Console.Error.WriteLine($"Not starting: {busy} is already in use, probably by another Capataz server.");
+    await app.DisposeAsync();
+    return 1;
+}
+
+// A server that is still starting has not bound the port yet, but it already holds its data directory.
+using var dataLock = bindsPort
+    ? await DataDirectoryLock.TryAcquireAsync(app.Services.GetRequiredService<DataPaths>().Root, TimeSpan.FromSeconds(10))
+    : null;
+if (dataLock is null && bindsPort)
+{
+    Console.Error.WriteLine($"Not starting: another Capataz server is using {app.Services.GetRequiredService<DataPaths>().Root}.");
     await app.DisposeAsync();
     return 1;
 }
