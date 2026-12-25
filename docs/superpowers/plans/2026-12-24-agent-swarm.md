@@ -26,6 +26,10 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 - Defeitos achados nesses jobs e corrigidos: braço pareado trocava de worker quando o provedor falhava (contaminaria a 6.3); três `opencode` abrindo juntos um banco novo derrubavam dois; `opencode` não passava ao modelo seguinte quando o provedor tirava o modelo do ar.
 
 - Swarm só com modelos gratuitos, 25/12/2026, 5 partes independentes, plano escrito por quem chamou: antes, as 5 partes rodavam no mesmo modelo e o Capataz contava 0 requisições do opencode. Agora cada parte começa num modelo diferente, e cada requisição ao OpenRouter passa por um endereço local (`OpenRouterGateway`) que conta e espera a vaga do minuto. A cota do Gemini por minuto é por modelo. `openrouter/free` sorteia até modelo de 1,7B: só entra quando nenhum outro da lista serve.
+- Swarm gratuito do plano à verificação, 25/12/2026, `swarm: on`, as mesmas 5 partes, agora planejadas pelo lead Gemini
+  (`gemini-4-hydrogen`): plano aceito na primeira tentativa, 62 s até começar as partes (31 s deles à espera do terceiro explorador, um
+  opencode que foi cortado), job inteiro em 217 s, 28 testes passando e aceitação externa sem falha. 30 requisições contadas, dois 429.
+  As 5 partes foram para o worker `gemini`: o rodízio foi entre modelos, não entre provedores. Uma parte perdeu 120 s num modelo que não respondeu.
 - Trocar de modelo no meio de uma parte recomeça a conversa do opencode (os arquivos ficam). Os limites do OpenCode Zen não são conhecidos: lá o Capataz só reage à recusa.
 
 - Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.
