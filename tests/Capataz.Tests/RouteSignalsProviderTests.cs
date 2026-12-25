@@ -93,6 +93,31 @@ public class RouteSignalsProviderTests
         new ClaudeUsageWindow("session", "Claude and GPT", 100, now.AddHours(2), null),
     ], now);
 
+    private sealed class TwoAllowances : IUsageSource
+    {
+        public ClaudeUsageStatus? Peek()
+        {
+            var (now, week) = (DateTimeOffset.UtcNow, TimeSpan.FromDays(7));
+            return new([
+                new ClaudeUsageWindow("week", "Gemini", 6, now.AddDays(3), null, week),
+                new ClaudeUsageWindow("week", "Claude and GPT", 100, now.AddDays(3), null, week),
+            ], now);
+        }
+    }
+
+    [Fact]
+    public async Task An_antigravity_profile_without_a_scope_reads_only_the_allowance_of_its_model()
+    {
+        var options = new CapatazOptions();
+        options.Antigravity.Profiles["agy-gemini"] = new() { Model = "gemini-4-hydrogen-medium" };
+        options.Antigravity.Profiles["agy-sonnet"] = new() { Model = "claude-sonnet-5-5-low" };
+
+        var quotas = (await Provider(new TwoAllowances(), options).GetAsync("repo", CancellationToken.None)).Quotas;
+
+        Assert.True(quotas.Single(q => q.Worker == "agy-gemini").UnderPace);
+        Assert.Equal(100, quotas.Single(q => q.Worker == "agy-sonnet").UsedPercent);
+    }
+
     private static RouteSignalsProvider Provider(IUsageSource source, CapatazOptions options) =>
         Build.RouteSignalsProvider(new Dictionary<string, IUsageSource> { ["antigravity"] = source }, new EmptyHistory(), options);
 

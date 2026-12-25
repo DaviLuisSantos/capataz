@@ -106,6 +106,20 @@ public static class WorkerDefaults
             Mcp: McpSupport.Gated),
     ];
 
+    /// <summary>
+    /// The allowance a model of Antigravity draws from: its account has one for Gemini and another for Claude and GPT, and
+    /// one that ran out says nothing about the other. Null when the family of the model is not known.
+    /// </summary>
+    private static string? AntigravityScope(AntigravityProfileOptions profile) =>
+        !string.Equals(profile.QuotaSource, "antigravity", StringComparison.OrdinalIgnoreCase) ? null
+        : (profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model))?.ToLowerInvariant() switch
+        {
+            "google" => "gemini",
+            "anthropic" => "claude",
+            "openai" => "gpt",
+            _ => null,
+        };
+
     public static WorkerEntry Resolve(string name, CapatazOptions options)
     {
         var acp = options.AcpWorkers.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
@@ -117,7 +131,7 @@ public static class WorkerDefaults
                     Shell: true, Network: false, Models: [], Efforts: [],
                     CostRank: profile.CostRank ?? 50, QuotaSource: profile.QuotaSource, NeedsPlan: false, Direct: false,
                     CheapRepair: profile.CheapRepair ?? false, AnswersInPlace: profile.AnswersInPlace ?? false,
-                    QuotaScope: profile.QuotaScope,
+                    QuotaScope: profile.QuotaScope ?? AntigravityScope(profile),
                     ModelFamily: profile.ModelFamily ?? ModelFamilies.FromModel(profile.Model),
                     MaxContextTokens: profile.MaxContextTokens,
                     Enabled: profile.Enabled, Mcp: McpSupport.TrustedOnly)
