@@ -60,7 +60,7 @@ describe('team', () => {
   it('offers the Anthropic API where it can be chosen, and never leaves it behind as a reserve', () => {
     const own = [
       f('Anthropic.Enabled', { type: 'bool' }), f('Anthropic.Model', { default: 'claude-opus-5-6' }),
-      f('Anthropic.ApiKeyVariable', { default: 'ANTHROPIC_API_KEY', description: '(variável ANTHROPIC_API_KEY: definida)' }),
+      f('Anthropic.ApiKeyVariable', { default: 'CAPATAZ_ANTHROPIC_API_KEY', description: '(variável CAPATAZ_ANTHROPIC_API_KEY: definida)' }),
     ];
     const off = ctx({ 'Router.Order.default': ['codex', 'claude'] }, own);
     expect(row(off, 'run').choices.map((x) => x.value)).toEqual(['codex']);

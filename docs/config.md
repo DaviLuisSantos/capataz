@@ -298,7 +298,7 @@ off by default and works only in the roles where it is chosen: as a worker, an a
 | Key | Type | Description |
 | --- | --- | --- |
 | `Capataz:Anthropic:Enabled` | bool | Lets the Anthropic API be used where it is chosen (default: `false`). |
-| `Capataz:Anthropic:ApiKeyVariable` | string | Environment variable of the key (default: `ANTHROPIC_API_KEY`). |
+| `Capataz:Anthropic:ApiKeyVariable` | string | Environment variable of the key (default: `CAPATAZ_ANTHROPIC_API_KEY`). It is not `ANTHROPIC_API_KEY` because Claude Code would bill to that one outside Capataz too. |
 | `Capataz:Anthropic:MonthlyLimitUsd` | number | What the key may spend per calendar month, UTC (default: `10`); null = no limit. |
 | `Capataz:Anthropic:MaxRunUsd` | number | What one code run may spend (default: `2`); null = up to the monthly limit. |
 | `Capataz:Anthropic:Model` | string | Model for plans, reviews and code (default: `claude-opus-5-6`). |

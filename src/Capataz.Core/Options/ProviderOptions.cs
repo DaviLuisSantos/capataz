@@ -312,7 +312,7 @@ public sealed class AnthropicOptions
     public bool Enabled { get; set; }
 
     /// <summary>Environment variable the API key is read from.</summary>
-    public string ApiKeyVariable { get; set; } = "ANTHROPIC_API_KEY";
+    public string ApiKeyVariable { get; set; } = "CAPATAZ_ANTHROPIC_API_KEY";
 
     /// <summary>What the key may spend per month (UTC), in US$; no call starts past it. Empty = no limit.</summary>
     public decimal? MonthlyLimitUsd { get; set; } = 10m;

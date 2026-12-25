@@ -33,7 +33,7 @@ const GAIN: Partial<Record<ProviderId, string>> = {
 };
 
 const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
-  anthropic: 'ANTHROPIC_API_KEY',
+  anthropic: 'CAPATAZ_ANTHROPIC_API_KEY',
   gemini: 'GEMINI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
   opencode: 'OPENROUTER_API_KEY',

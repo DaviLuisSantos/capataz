@@ -16,7 +16,7 @@ public static class WorkerEnvironment
     private static readonly HashSet<string> Keys = new(StringComparer.OrdinalIgnoreCase)
     {
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-        "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "CEREBRAS_API_KEY", "GROQ_API_KEY", "CAPATAZ_TOKEN",
+        "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "CEREBRAS_API_KEY", "GROQ_API_KEY", "CAPATAZ_ANTHROPIC_API_KEY", "CAPATAZ_TOKEN",
     };
 
     /// <summary>The known provider keys plus the registered ones (a snapshot).</summary>
