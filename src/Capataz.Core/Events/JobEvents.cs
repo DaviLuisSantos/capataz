@@ -232,7 +232,9 @@ public sealed record WaveVerified(
     int Wave, IReadOnlyList<string> Subtasks, string Command, string? Commit, bool Passed, int ExitCode, bool TimedOut,
     IReadOnlyList<string> OutputTail, string? Skipped = null);
 
-public sealed record PlanRequested(int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null);
+/// <param name="Model">The model <paramref name="Lead"/> plans with, its own when the route names none; null on older events.</param>
+public sealed record PlanRequested(
+    int Attempt, string Lead, bool Lean, string? PreviousError, RouteResolution? Route = null, string? Model = null);
 
 /// <param name="CacheKey">Identifies the request the plan answers (see <see cref="PlanCache"/>); null on older events.</param>
 /// <param name="ReusedFrom">

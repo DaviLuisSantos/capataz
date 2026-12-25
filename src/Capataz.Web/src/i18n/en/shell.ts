@@ -321,6 +321,8 @@ export default {
   'shell.agentMap.name.critic': 'Review',
   'shell.agentMap.title.lead': 'Plan the request',
   'shell.agentMap.title.tests': 'Run the project tests',
+  'shell.agentMap.title.repair': 'Fix what the tests found',
+  'shell.agentMap.repairing': 'fixing the failure',
   'shell.agentMap.title.critic': 'Review the delivery',
   'shell.agentMap.name.answer': 'Answer',
   'shell.agentMap.title.answer': 'Answer the message',

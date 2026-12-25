@@ -319,6 +319,8 @@ export default {
   'shell.agentMap.name.critic': 'Revisão',
   'shell.agentMap.title.lead': 'Planejar o pedido',
   'shell.agentMap.title.tests': 'Rodar os testes do projeto',
+  'shell.agentMap.title.repair': 'Corrigir o que os testes acusaram',
+  'shell.agentMap.repairing': 'corrigindo a falha',
   'shell.agentMap.title.critic': 'Revisar a entrega',
   'shell.agentMap.name.answer': 'Resposta',
   'shell.agentMap.title.answer': 'Responder a mensagem',

@@ -165,7 +165,8 @@ internal sealed class JobPlanner(
                 return null;
             }
 
-            await eventLog.AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(attempt, active.Name, lean, previousError, choice.Route)).ConfigureAwait(false);
+            await eventLog.AppendAsync(jobId, JobEventTypes.PlanRequested, new PlanRequested(
+                attempt, active.Name, lean, previousError, choice.Route, planModel ?? active.ConfiguredModel(options.Value))).ConfigureAwait(false);
 
             var clock = Stopwatch.StartNew();
             var result = await caller.AskAsync(

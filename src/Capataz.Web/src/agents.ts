@@ -245,10 +245,27 @@ function explorerRows(job: JobState, events: JobEvent[], now: number): AgentRow[
       durationMs: end ? end.durationMs : state === 'running' ? between(startedAt, now) : null,
       dependsOn: [],
       swap: null,
-      detail: state === 'failed' ? serverLine(end?.reason) : '',
+      // A provider may answer with a whole JSON.
+      detail: state === 'failed' ? clip(serverLine(end?.reason).replace(/\s+/g, ' ').trim(), 160) : '',
       focus,
     };
   });
+}
+
+/** The lead that took the plan over from another one, told by the requests of the plan. */
+function leadSwap(events: JobEvent[]): AgentSwap | null {
+  const asked = events.filter((e) => e.type === 'plan.requested');
+  const last = asked[asked.length - 1]?.payload;
+  const before = asked.filter((e) => !same(e.payload.lead, last?.lead)).pop()?.payload;
+  if (!last || !before) return null;
+  // The first request to who has the plan now carries why the one before lost it.
+  const error = String(asked[asked.findIndex((e) => e.payload === before) + 1].payload.previousError ?? '');
+  return {
+    from: { provider: before.lead, model: before.model ?? null },
+    to: { provider: last.lead, model: last.model ?? null },
+    reason: 'lead_fallback',
+    cause: /quota|rate.?limit|\b429\b/i.test(error) ? CAUSE_BY_CATEGORY.quota : t('shell.swapCause.failed'),
+  };
 }
 
 function leadRow(
@@ -256,7 +273,8 @@ function leadRow(
 ): AgentRow | null {
   const requested = lastEvent(events, 'plan.requested');
   const route = routeFor(job.routes, 'lead');
-  const provider = job.waiting?.lead ?? route?.worker ?? requested?.payload.lead ?? job.planAttempts[job.planAttempts.length - 1]?.provider ?? null;
+  // The route says who the policy chose; the request, who was asked.
+  const provider = job.waiting?.lead ?? requested?.payload.lead ?? route?.worker ?? job.planAttempts[job.planAttempts.length - 1]?.provider ?? null;
   // A direct request, or a plan that came with it, has no lead.
   if (!provider && !requested && (job.skipPlan || job.plan)) return null;
 
@@ -265,7 +283,9 @@ function leadRow(
       : job.waiting || !requested ? 'waiting'
         : 'running';
   const routes = (job.routes ?? []).filter((r) => r.target === 'lead').map((r) => r.route);
-  const swap = !job.waiting && routes.length > 0 ? swapOf(routes, null) : null;
+  const swap = job.waiting ? null : leadSwap(events) ?? (routes.length > 0 ? swapOf(routes, null) : null);
+  const model = same(requested?.payload.lead, provider) && requested?.payload.model
+    || job.planAttempts.filter((a) => same(a.provider, provider) && a.model).pop()?.model;
   const startedAt = requested?.at ?? null;
   const wait = state === 'waiting' ? job.waiting : null;
   const needsYou = job.status === 'planned';
@@ -274,7 +294,7 @@ function leadRow(
     role: 'lead',
     title: t('shell.agentMap.title.lead'),
     provider,
-    model: route && same(route.worker, provider) ? modelEffortLabel(route.model, route.effort) || null : null,
+    model: modelEffortLabel(route && same(route.worker, provider) && route.model || model, route && same(route.worker, provider) ? route.effort : null) || null,
     state: swapped(state, swap),
     active: state === 'running',
     needsYou,
@@ -363,13 +383,13 @@ function testsRow(job: JobState, events: JobEvent[], calls: Record<string, ToolC
   return {
     id: 'tests',
     role: 'tests',
-    title: t('shell.agentMap.title.tests'),
+    title: t(repair ? 'shell.agentMap.title.repair' : 'shell.agentMap.title.tests'),
     provider: repair ? route?.worker ?? repair.payload.worker ?? null : null,
     model: route ? modelEffortLabel(route.model, route.effort) || null : null,
     state,
     active: state === 'running',
     needsYou: false,
-    action: state !== 'running' ? '' : repair ? currentAction(calls.job) : job.testCommand ?? started?.payload.command ?? '',
+    action: state !== 'running' ? '' : repair ? currentAction(calls.job) || t('shell.agentMap.repairing') : job.testCommand ?? started?.payload.command ?? '',
     startedAt,
     durationMs: state === 'running' ? between(startedAt, now) : between(startedAt, lastEvent(events, 'job.verify.finished')?.at),
     dependsOn,
@@ -383,9 +403,11 @@ function criticRow(job: JobState, events: JobEvent[], now: number, dependsOn: st
   if (!started && !job.reviewResult && (job.reviewOff || (!job.review && !job.reviewSkipped))) return null;
   const reviewing = !!started && (!finished || finished.id < started.id);
   const state: AgentState = reviewing && !job.isTerminal ? 'running'
-    : job.reviewResult ? (job.reviewResult.approved ? 'done' : 'failed')
-      : job.reviewSkipped || isOver(job) ? 'skipped' : 'waiting';
-  const startedAt = started?.at ?? null;
+    // Cut by failing tests, it comes back after the repair; and a skipped one still carries an approved result.
+    : job.reviewSkipped ? (job.reviewSkipped === 'cancelled' && !isOver(job) ? 'waiting' : 'skipped')
+      : job.reviewResult ? (job.reviewResult.approved ? 'done' : 'failed')
+        : isOver(job) ? 'skipped' : 'waiting';
+  const startedAt = state === 'waiting' ? null : started?.at ?? null;
   return {
     id: 'critic',
     role: 'critic',

@@ -95,6 +95,24 @@ describe('agentRows', () => {
     expect(speaks(lead)).toBe(true);
   });
 
+  it('tells the lead that took the plan over, with its model and why', () => {
+    const job = baseJob({ routes: [route('lead', 'gemini'), route('lead', 'gemini')] });
+    const events = [
+      ev('plan.requested', 1, { lead: 'gemini', model: 'gemini-4' }),
+      ev('plan.requested', 2, { lead: 'agy-gemini', model: 'gemini-4-medium', previousError: 'gemini free quota blocked' }),
+    ];
+    const [lead] = agentRows(job, events, {}, at(9));
+    expect([lead.provider, lead.model, swapText(lead.swap!)])
+      .toEqual(['agy-gemini', 'gemini-4-medium', 'Gemini trocado por agy-gemini: sem cota']);
+  });
+
+  it('does not show a review cut by failing tests as done', () => {
+    const cut = { review: true, reviewSkipped: 'cancelled', reviewResult: { approved: true, summary: '', findings: [], provider: 'gemini', durationMs: 7 } };
+    const events = [ev('critic.started', 1, { provider: 'gemini' }), ev('critic.finished', 2)];
+    const stateOf = (over: Partial<JobState>) => agentRows(baseJob({ ...cut, ...over }), events, {}, at(9)).find((r) => r.role === 'critic')!.state;
+    expect([stateOf({}), stateOf({ isTerminal: true, status: 'failed' })]).toEqual(['waiting', 'skipped']);
+  });
+
   it('shows a subtask out of quota as waiting, and forgets the wait once the request has ended', () => {
     const until = iso(3600);
     const subtasks = [{ ...sub('T1', 'codex', 'queued'), waiting: { worker: 'codex', reason: 'usage limit reached', until } }];

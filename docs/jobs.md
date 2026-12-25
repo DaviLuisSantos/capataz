@@ -213,7 +213,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 
 **Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is
 used only for retries. With `Provider = claude`, `Fallback = codex` keeps jobs planning when the Claude budget refuses
-the call (`plan.requested` records which lead ran). With the router disabled, the classifier (`AutoSkipPlan`) skips the
+the call (`plan.requested` records which lead ran and its model). With the router disabled, the classifier (`AutoSkipPlan`) skips the
 plan for short, single-action requests (up to 300 characters, no list markers, no broad-change words such as rename, refactor,
 migrate, "whole project", "and then", at most 2 files cited). With `PlanSkipSignals` on, it also needs a known
 project (enough approved jobs in the repository, counted from the event log and cached for 5 minutes) and a request that
