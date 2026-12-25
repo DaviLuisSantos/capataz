@@ -5,8 +5,9 @@ Decide se `Capataz:Swarm:Mode` passa de `off` a `auto` por padrão (tarefa 6.3 d
 
 ## Situação
 
-Os resultados ainda não existem. Em 24/12/2026 os 108 jobs entraram na fila e esperam cota ociosa do agy, um de cada vez. Nas 12
-tarefas, o teste de aceitação falhou no commit de partida (não compila) e passou na solução real, dentro das cópias isoladas.
+Os resultados ainda não existem. Os 108 jobs entraram na fila em 24/12/2026 e só começaram a rodar em 25/12/2026, às 17:23 UTC, um de
+cada vez: até ali um defeito dava o `agy-gemini` como esgotado porque a cota de Claude e GPT da mesma conta tinha acabado (`dcb09f92`).
+Nas 12 tarefas, o teste de aceitação falhou no commit de partida (não compila) e passou na solução real, dentro das cópias isoladas.
 
 ## Método
 
@@ -19,7 +20,10 @@ tarefas, o teste de aceitação falhou no commit de partida (não compila) e pas
 - **Braços:** `um-worker` (sem plano), `hoje` (com plano, swarm `off`) e `swarm` (com plano, swarm `auto`). O worker é sempre
   `agy-gemini`, o único com cota de assinatura que a fila sabe esperar.
 - **Rodadas:** três, uma por conjunto (`rodada-1.json` a `rodada-3.json`), porque execuções iguais variam. São 108 jobs.
-- **Fila:** `deferrable`, com `Admission:MaxWaitHours` em 0, para nenhum job rodar só por ter esperado muito.
+- **Fila:** `deferrable`. `Admission:MaxWaitHours` começou em 0 e passou a 1 em 25/12/2026, a pedido do dono: a fila roda mesmo sem cota
+  ociosa e só para perto do limite do agy.
+- **Carga:** parte dos jobs rodou ao lado da medição B6 (`docs/B6-claude-direto`), que também compila e testa. Conferir os tempos com isso
+  em vista.
 - **Sem mistura entre jobs:** um job pareado não reaproveita plano, não recebe nem deixa memória e não é reparado por worker de
   fora do braço.
 

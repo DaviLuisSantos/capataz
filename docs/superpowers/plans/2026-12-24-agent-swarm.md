@@ -12,7 +12,7 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
 | Fase 3 (3.1 a 3.4) | Feita, atrás de `Swarm:Mode`. Emenda vista num job real |
 | Fase 4 (4.1 a 4.3) | Feita (`e98f8a8`), atrás de `Swarm:Mode`. Conflito resolvido num job real |
 | Tarefa 6.2 | Feita (`3bc7815`): grafo, MCP e "Emendas úteis" em `/stats` |
-| Tarefa 6.3 | Em andamento: 108 jobs na fila desde 24/12/2026, esperando cota ociosa do agy (`docs/B5-swarm/relatorio.md`) |
+| Tarefa 6.3 | Rodando desde 25/12/2026, 17:23 UTC, um job de cada vez (`docs/B5-swarm/relatorio.md`) |
 
 **Próximos passos, nesta ordem**
 
@@ -50,7 +50,7 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
   inteiro por horas; agora o worker relata a falha real.
 - Trocar de modelo no meio de uma parte recomeça a conversa do opencode (os arquivos ficam). Os limites do OpenCode Zen não são conhecidos: lá o Capataz só reage à recusa.
 
-- Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.
+- Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 1 nessa máquina desde 25/12/2026: a fila não espera mais cota ociosa, só para perto do limite do agy.
 
 - Primeiro job real dividido (24/12/2026, 4 partes independentes, workers opencode): `split: true`, 4 ao mesmo tempo, todas prontas, 913 s de trabalho em 340 s (2,7x de 4x possível), 11 minutos do pedido ao fim. Planejado pelo agy, porque a cota diária do Gemini tinha acabado. Um explorador lento segurou o plano até os 240 s; agora, quando a maioria já respondeu, os outros têm só mais metade daquele tempo (mínimo de 30 s).
 - Segundo job real (4 partes, uma dependente, já com a Fase 4): as 4 partes integradas durante o job, a dependente só começou depois do merge da que esperava e partiu dele, sem conflito nem emenda. 593 s de trabalho em 480 s (1,2x de 2x possível): uma parte pequena levou 416 s num worker gratuito.
