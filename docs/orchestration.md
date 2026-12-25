@@ -204,7 +204,7 @@ processes of `dsh`, `copilot` and the ACP workers (Antigravity included). `claud
 
 | System | What `os` does | What it does NOT do |
 |---|---|---|
-| Linux | runs the worker under `bwrap`: the filesystem is read-only except the worktree and `WritablePaths` (read-only runs cannot write the worktree either), `/tmp` is private, `HiddenPaths` are hidden; removes secret variables | does not restrict the network; anything outside `HiddenPaths` stays readable; without `bwrap` the run fails instead of running open |
+| Linux | runs the worker under `bwrap`: the filesystem is read-only except the worktree and `WritablePaths` (read-only runs cannot write the worktree either), `/tmp` is private, `HiddenPaths` are hidden; the worker sees only its own processes, and what it leaves running dies with it; removes secret variables | does not restrict the network; anything outside `HiddenPaths` stays readable; without `bwrap` the run fails instead of running open |
 | Windows | puts the process in a Job Object, which kills its whole tree; removes secret variables | **does not confine files or the network**: the worker reads and writes whatever your user can |
 | Others | not supported: the run fails | |
 

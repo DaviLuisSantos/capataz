@@ -77,9 +77,10 @@ public static class OsSandbox
             : path.StartsWith("~/", StringComparison.Ordinal) ? home.TrimEnd('/') + path[1..]
             : path;
 
+        // With processes of its own, what the command leaves running dies with it, also a child that left its session.
         List<string> result =
         [
-            "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+            "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             policy.ReadOnly ? "--ro-bind" : "--bind", worktree, worktree,
         ];
         foreach (var path in policy.WritablePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Expand))

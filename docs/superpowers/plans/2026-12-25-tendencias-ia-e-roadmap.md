@@ -8,7 +8,7 @@
 - **Fases 1 a 6:** implementadas, tudo desligado por padrão (`RepoStandards`, `Hooks`, `GitHubLoop`, `BrowserChecks`, `Sandbox`, `A2A`; ver `docs/config.md`).
 - **Fase 0:** pendente (depende de cota ociosa, não de código).
 - **Responder perguntas na UI (Fase 1):** já existia na web e na CLI.
-- **A conferir:** PR real no GitHub e `bwrap` num Linux.
+- **Conferido de verdade:** PR real no GitHub (abrir, corrigir CI, atender revisão, PR novo depois do merge) e `bwrap` num Ubuntu do GitHub Actions.
 - **Correções aplicadas a este relatório** (o texto abaixo não foi reescrito):
   - A2A 1.0: o card é `/.well-known/agent-card.json` (`agent.json` também é servido) e as operações são `POST message:send`, `GET tasks/{id}` e `POST tasks/{id}:cancel`.
   - OTel: `gen_ai.system` passou a `gen_ai.provider.name`; os dois são emitidos.

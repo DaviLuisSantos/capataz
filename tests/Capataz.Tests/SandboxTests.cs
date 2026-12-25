@@ -24,7 +24,7 @@ public class SandboxTests
 
         Assert.Equal(
             [
-                "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+                "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
                 "--bind", "/work/tree", "/work/tree",
                 "--bind-try", "/home/dev/.dsh", "/home/dev/.dsh",
                 "--tmpfs", "/home/dev/.ssh",
@@ -32,7 +32,7 @@ public class SandboxTests
                 "--chdir", "/work/tree", "--", "/usr/bin/dsh", "--json",
             ],
             change);
-        Assert.Equal("--ro-bind", Arguments(policy with { ReadOnly = true })[10]);
+        Assert.Equal("--ro-bind", Arguments(policy with { ReadOnly = true })[11]);
     }
 
     [Fact]
