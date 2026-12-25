@@ -20,7 +20,7 @@ public static class UserEnvironment
         return Import(
             // The opencode CLI always reads OPENROUTER_API_KEY, whatever the name configured for the client.
             [Named("OpenRouter", new OpenRouterOptions().ApiKeyVariable), new OpenRouterOptions().ApiKeyVariable,
-                Named("Gemini", new GeminiOptions().ApiKeyVariable), .. CompatibleVariables(layers)],
+                Named("Gemini", new GeminiOptions().ApiKeyVariable), Named("Anthropic", new AnthropicOptions().ApiKeyVariable), .. CompatibleVariables(layers)],
             Environment.GetEnvironmentVariable,
             name => Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User),
             Environment.SetEnvironmentVariable);

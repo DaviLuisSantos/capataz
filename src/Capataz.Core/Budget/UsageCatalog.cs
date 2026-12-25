@@ -33,6 +33,7 @@ public sealed class UsageCatalog
         ["gemini"] = "Gemini",
         ["codex"] = "Codex",
         ["claude"] = "Claude",
+        ["anthropic"] = "Anthropic API",
         ["antigravity"] = "Antigravity",
         ["copilot"] = "Copilot",
         ["opencode"] = "OpenCode",
@@ -50,6 +51,7 @@ public sealed class UsageCatalog
     private readonly LazyReading<Reading<KeySpendDto>> _openRouterKey;
     private readonly LazyReading<Reading<IReadOnlyList<UsageAmount>>> _deepSeek;
     private readonly QuotaHistory? _history;
+    private readonly AnthropicSpend _anthropic;
     private readonly Dictionary<(string Source, string Kind, string Scope), (DateTimeOffset ResetsAt, LazyReading<Normal> Reading)> _normals = [];
 
     private sealed record Normal(double? Percent);
@@ -70,9 +72,11 @@ public sealed class UsageCatalog
         Func<CancellationToken, Task<IReadOnlyList<UsageAmount>?>> deepSeekAmounts,
         TimeProvider time,
         QuotaHistory history,
+        AnthropicSpend anthropic,
         Func<string, string?>? environment = null)
     {
         _history = history;
+        _anthropic = anthropic;
         _options = options;
         _workers = workers;
         _claude = claude;
@@ -129,6 +133,7 @@ public sealed class UsageCatalog
         entries.Add(Guard(() => Gemini(workers), () => Empty("gemini", "Gemini", "Gemini", "gemini", "free")));
         entries.Add(Guard(() => OpenRouter(workers), () => Empty("openrouter", "OpenRouter", "OpenRtr", "openrouter", "free")));
         entries.Add(Guard(() => DeepSeek(workers), () => Empty("deepseek", "DeepSeek", "DeepSeek", "deepseek", "api")));
+        entries.Add(Guard(() => AnthropicApi(workers), () => Empty("anthropic", "Anthropic API", "API", "claude", "api")));
         try
         {
             entries.AddRange(_meters.Peek());
@@ -377,6 +382,29 @@ public sealed class UsageCatalog
             FetchedAt = reading?.FetchedAt,
             Error = reading?.Error,
         };
+    }
+
+    /// <summary>What the key spent this month, as Capataz counted it, against its limit.</summary>
+    private UsageEntry AnthropicApi(IReadOnlyList<WorkerEntry> workers)
+    {
+        var active = _options.Anthropic.Enabled && HasKey(_options.Anthropic.ApiKeyVariable);
+        var entry = Empty("anthropic", "Anthropic API", "API", "claude", "api") with
+        {
+            Active = active,
+            Workers = active ? [AnthropicOptions.ProviderName] : [],
+            FetchedAt = active ? _time.GetUtcNow() : null,
+        };
+        if (!active)
+            return entry;
+        var spent = _anthropic.SpentUsd;
+        return _anthropic.LimitUsd is { } limit
+            ? entry with
+            {
+                Blocked = _anthropic.Refusal is not null,
+                Windows = [new UsageWindow("Orçamento do mês", limit > 0 ? Percent(spent, limit) : 100, _anthropic.ResetsAt,
+                    $"{Usd(spent)} de {Usd(limit)}")],
+            }
+            : entry with { Balance = new UsageAmount("Gasto no mês", spent, "USD") };
     }
 
     private async Task<IReadOnlyList<UsageEntry>> MoneyAsync(IReadOnlyList<WorkerEntry> workers, CancellationToken ct)

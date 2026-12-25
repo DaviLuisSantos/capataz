@@ -270,6 +270,7 @@ public static partial class ServiceCollectionExtensions
             gemini: sp.GetRequiredService<IGeminiClient>(),
             completions: sp.GetRequiredService<Capataz.Core.Completions.TextCompletionRegistry>(),
             openRouterModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.RouterModel,
+            anthropicModel: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Anthropic.EffectiveTextModel(),
             compatible: name => sp.GetRequiredService<IOptions<CapatazOptions>>().Value.CompatibleProvider(name),
             hedge: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Hedge,
             isPaid: name => Capataz.Core.Completions.Hedge.IsPaid(name, sp.GetRequiredService<IOptions<CapatazOptions>>().Value)));

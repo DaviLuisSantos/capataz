@@ -252,6 +252,8 @@ public sealed class RepairEngine(
     /// created event (not necessarily its first: a job starts with its accepted event); without one (a repair outside a
     /// job stream), every registered worker is a candidate.
     /// </summary>
+    private IEnumerable<string> AutomaticWorkers() => workers.Names.Where(n => WorkerDefaults.IsAutomatic(n, options.Value));
+
     private async Task<(IReadOnlyList<string> Allowed, bool Force)> JobBudgetContextAsync(RepairRequest request)
     {
         if (request.AllowedWorkers is { } known)
@@ -264,7 +266,7 @@ public sealed class RepairEngine(
             var created = createdEvent.GetPayload<JobCreated>();
             return (created.AllowedWorkers, request.ForceClaude ?? created.ForceClaude);
         }
-        return ([.. workers.Names], request.ForceClaude ?? false);
+        return ([.. AutomaticWorkers()], request.ForceClaude ?? false);
     }
 
     /// <summary>
@@ -282,7 +284,7 @@ public sealed class RepairEngine(
         if (!o.Repair.RaceAfterRung2 || request.SubtaskId is null || catalog is null)
             return null;
 
-        IReadOnlyList<string> pool = allowed.Count > 0 ? allowed : [.. workers.Names];
+        IReadOnlyList<string> pool = allowed.Count > 0 ? allowed : [.. AutomaticWorkers()];
         var (eligible, _) = await catalog.EligibleAsync(pool, force, ct).ConfigureAwait(false);
         var picks = RaceRoster.Pick(eligible
             .Where(e => !e.Direct && !string.Equals(e.Name, escalation.Name, StringComparison.OrdinalIgnoreCase)

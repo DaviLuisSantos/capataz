@@ -26,7 +26,7 @@ public sealed partial class RepoMemoryConsolidator(
     TextCompletionRegistry completions)
 {
     /// <summary>The providers that synthesize a memory; the others of <c>Memory:Providers</c> are skipped.</summary>
-    private static readonly string[] Synthesizers = ["openrouter", "ollama"];
+    private static readonly string[] Synthesizers = ["openrouter", "ollama", AnthropicOptions.ProviderName];
 
     /// <summary>The only one for the repositories of <c>Memory:LocalOnlyRepos</c>.</summary>
     private const string LocalSynthesizer = "ollama";
@@ -320,7 +320,8 @@ public sealed partial class RepoMemoryConsolidator(
                 : options.Value.CompatibleProvider(completion.Name) is { } compatible ? compatible.TimeoutSeconds
                 : options.Value.Ollama.TimeoutSeconds));
             var result = await completion.CompleteAsync(
-                new TextCompletionRequest(sb.ToString(), MemorySchema, timeout, Think: false), ct).ConfigureAwait(false);
+                new TextCompletionRequest(sb.ToString(), MemorySchema, timeout, Model: completion.Name == AnthropicOptions.ProviderName ? options.Value.Anthropic.EffectiveTextModel() : null,
+                    Think: false), ct).ConfigureAwait(false);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
                 return null;
 

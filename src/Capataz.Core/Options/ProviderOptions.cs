@@ -300,6 +300,36 @@ public sealed class CommandWorkerOptions
     public string? FailOnOutput { get; set; }
 }
 
+/// <summary>
+/// The Anthropic API, billed per token to a key of its own; apart from the <c>claude</c> provider, which is the
+/// subscription. Off by default and never a reserve by itself: it works only where it is chosen.
+/// </summary>
+public sealed class AnthropicOptions
+{
+    public const string ProviderName = "anthropic";
+
+    /// <summary>Lets the Anthropic API be used where it is chosen.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Environment variable the API key is read from.</summary>
+    public string ApiKeyVariable { get; set; } = "ANTHROPIC_API_KEY";
+
+    /// <summary>What the key may spend per month (UTC), in US$; no call starts past it. Empty = no limit.</summary>
+    public decimal? MonthlyLimitUsd { get; set; } = 10m;
+
+    /// <summary>What one code run may spend, in US$; the run ends when it gets there. Empty = up to the monthly limit.</summary>
+    public decimal? MaxRunUsd { get; set; } = 2m;
+
+    /// <summary>Model for plans, reviews and code.</summary>
+    public string Model { get; set; } = "claude-opus-5-6";
+
+    /// <summary>Model for the short text calls (router, titles, memory, instructions); empty = the main one.</summary>
+    public string TextModel { get; set; } = "";
+
+    /// <summary>The model of the short text calls.</summary>
+    public string EffectiveTextModel() => string.IsNullOrWhiteSpace(TextModel) ? Model : TextModel.Trim();
+}
+
 public sealed class ClaudeWorkerOptions
 {
     public string Executable { get; set; } = "claude";

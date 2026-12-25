@@ -105,6 +105,7 @@ Use os agentes que você já tem, sozinhos ou juntos:
 | Claude | Claude Code CLI (`claude`) |
 | Codex | Codex CLI (`codex`) |
 | DeepSeek | CLI `dsh` |
+| Claude, pago por uso | API da Anthropic, com chave e limite de gasto próprios |
 | Gemini | API do Gemini |
 | GitHub Copilot | Copilot CLI (`copilot`) |
 | OpenCode | CLI `opencode`, com modelos do OpenRouter |

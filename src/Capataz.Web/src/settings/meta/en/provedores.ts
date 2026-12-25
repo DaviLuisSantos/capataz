@@ -107,6 +107,37 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Peak days',
     description: 'Days of the week on which the peak windows apply.',
   },
+  // Anthropic (API billed per use)
+  'Anthropic.Enabled': {
+    group: 'Access',
+    label: 'Enable the Anthropic API',
+    description: 'Allows Claude billed per use, with a key of its own, in the roles you choose it for. It does not use the subscription.',
+  },
+  'Anthropic.ApiKeyVariable': {
+    group: 'Access',
+    label: 'Key environment variable',
+    description: 'Name of the environment variable the API key is read from.',
+  },
+  'Anthropic.MonthlyLimitUsd': {
+    group: 'Limits',
+    label: 'Monthly spend limit (US$)',
+    description: 'Once reached, no new call starts until the month turns (UTC). Empty = no limit.',
+  },
+  'Anthropic.MaxRunUsd': {
+    group: 'Limits',
+    label: 'Limit per code run (US$)',
+    description: 'The run stops when it reaches this amount. Empty = up to the monthly limit.',
+  },
+  'Anthropic.Model': {
+    group: 'Models',
+    label: 'Main model',
+    description: 'Model for plans, reviews and code.',
+  },
+  'Anthropic.TextModel': {
+    group: 'Models',
+    label: 'Model for short texts',
+    description: 'Model for the router, titles, memory and instructions; empty = the main model.',
+  },
   // Google Gemini (REST API)
   'Gemini.Enabled': {
     group: 'Access',

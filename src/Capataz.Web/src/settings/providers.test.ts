@@ -26,7 +26,7 @@ const status = (
 describe('PROVIDERS', () => {
   it('lists the providers once', () => {
     expect(PROVIDERS.map((p) => p.id).sort()).toEqual(
-      ['antigravity', 'cerebras', 'claude', 'codex', 'copilot', 'dsh', 'gemini', 'groq', 'ollama', 'opencode', 'openrouter'],
+      ['anthropic', 'antigravity', 'cerebras', 'claude', 'codex', 'copilot', 'dsh', 'gemini', 'groq', 'ollama', 'opencode', 'openrouter'],
     );
   });
 
@@ -36,6 +36,7 @@ describe('PROVIDERS', () => {
       claude: 'Workers.claude.Enabled',
       codex: 'Workers.codex.Enabled',
       dsh: 'Workers.dsh.Enabled',
+      anthropic: 'Anthropic.Enabled',
       gemini: 'Gemini.Enabled',
       openrouter: 'OpenRouter.Enabled',
       ollama: 'Ollama.Enabled',
@@ -53,7 +54,7 @@ describe('PROVIDERS', () => {
 
   it('reads usage only for the providers that report one', () => {
     expect(Object.fromEntries(PROVIDERS.map((p) => [p.id, p.usageId]))).toEqual({
-      claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy', openrouter: 'openrouter',
+      anthropic: 'anthropic', claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy', openrouter: 'openrouter',
       ollama: null, opencode: null, copilot: null, dsh: 'deepseek', groq: null, cerebras: null,
     });
   });

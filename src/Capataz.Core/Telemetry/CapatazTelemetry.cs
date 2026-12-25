@@ -161,7 +161,7 @@ public static class CapatazTelemetry
     {
         var provider = worker.ToLowerInvariant() switch
         {
-            "claude" => "anthropic",
+            "claude" or "anthropic" => "anthropic",
             "codex" => "openai",
             "gemini" or "agy" or "antigravity" => "gcp.gemini",
             "dsh" => "deepseek",

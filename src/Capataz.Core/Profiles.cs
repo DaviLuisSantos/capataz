@@ -29,7 +29,7 @@ public static class Profiles
             return false;
         }
         var enabled = WorkerDefaults.KnownNames(o)
-            .Where(n => WorkerDefaults.IsEnabled(n, o)
+            .Where(n => WorkerDefaults.IsEnabled(n, o) && WorkerDefaults.IsAutomatic(n, o)
                         && !(string.Equals(n, "gemini", StringComparison.OrdinalIgnoreCase) && !o.Gemini.Enabled))
             .ToList();
         if (enabled.Count == 1)

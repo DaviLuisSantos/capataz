@@ -12,7 +12,7 @@ public sealed class ThreadTitleGenerator(
     TextCompletionRegistry completions)
 {
     /// <summary>The providers that write titles; the others of <c>Memory:Providers</c> are skipped.</summary>
-    private static readonly string[] Writers = ["openrouter", "ollama"];
+    private static readonly string[] Writers = ["openrouter", "ollama", AnthropicOptions.ProviderName];
 
     private const int MaxTitleLength = 60;
     private const int MinPromptLengthForLlm = 50;
@@ -65,7 +65,8 @@ public sealed class ThreadTitleGenerator(
         sb.AppendLine($"Tarefa: {prompt}");
 
         var result = await completion.CompleteAsync(
-            new TextCompletionRequest(sb.ToString(), TitleSchema, timeout, Think: false), ct).ConfigureAwait(false);
+            new TextCompletionRequest(sb.ToString(), TitleSchema, timeout, Model: completion.Name == AnthropicOptions.ProviderName ? options.Value.Anthropic.EffectiveTextModel() : null,
+                    Think: false), ct).ConfigureAwait(false);
         if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
             return null;
 
@@ -109,4 +110,4 @@ public sealed class ThreadTitleGenerator(
             return text ?? "";
         return text[..(max - 1)].TrimEnd() + "…";
     }
-}
+}

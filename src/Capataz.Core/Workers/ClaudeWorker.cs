@@ -54,6 +54,9 @@ public sealed class ClaudeWorker(
 
     public string Name => "claude";
 
+    /// <summary>Bills the runs to this Anthropic API key instead of the subscription (<see cref="AnthropicWorker"/>).</summary>
+    internal string? ApiKey { get; init; }
+
     public string Executable => options.Executable;
 
     /// <summary>Builds the argument list. The prompt is sent on stdin, never as an argument.</summary>
@@ -191,7 +194,7 @@ public sealed class ClaudeWorker(
                 WorkingDirectory = workingDirectory,
                 StandardInput = chatMode ? prompt : WorkerPrompts.EnsureEditOnly(prompt),
                 // Force the subscription login; an API key in the environment would bill the API instead.
-                Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix),
+                Environment = ClaudeEnvironment.Overrides(stablePrefix: options.StablePrefix, apiKey: ApiKey),
             };
 
             var stdout = new System.Text.StringBuilder();

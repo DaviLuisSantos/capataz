@@ -24,7 +24,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
     TextCompletionRegistry completions)
 {
     /// <summary>The providers that synthesize; the others of <c>Memory:Providers</c> are skipped.</summary>
-    private static readonly string[] Synthesizers = ["openrouter", "gemini", "ollama"];
+    private static readonly string[] Synthesizers = ["openrouter", "gemini", "ollama", AnthropicOptions.ProviderName];
 
     private const int MaxFiles = 10;
     private const int MaxFindings = 3;
@@ -213,7 +213,8 @@ public sealed class WorkspaceInstructionsSynthesizer(
                 options.Value.Ollama.TimeoutSeconds));
 
             var result = await completion.CompleteAsync(
-                new TextCompletionRequest(sb.ToString(), InstructionsSchema, timeout, Think: false), ct).ConfigureAwait(false);
+                new TextCompletionRequest(sb.ToString(), InstructionsSchema, timeout, Model: completion.Name == AnthropicOptions.ProviderName ? options.Value.Anthropic.EffectiveTextModel() : null,
+                    Think: false), ct).ConfigureAwait(false);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Json))
                 return null;
 
@@ -325,4 +326,4 @@ public sealed class WorkspaceInstructionsSynthesizer(
             return text ?? "";
         return text[..(max - 1)].TrimEnd() + "…";
     }
-}
+}

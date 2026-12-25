@@ -57,6 +57,21 @@ describe('team', () => {
     expect(two.get('Router.Order.simple')).toEqual(['opencode']);
   });
 
+  it('offers the Anthropic API where it can be chosen, and never leaves it behind as a reserve', () => {
+    const own = [
+      f('Anthropic.Enabled', { type: 'bool' }), f('Anthropic.Model', { default: 'claude-opus-5-6' }),
+      f('Anthropic.ApiKeyVariable', { default: 'ANTHROPIC_API_KEY', description: '(variável ANTHROPIC_API_KEY: definida)' }),
+    ];
+    const off = ctx({ 'Router.Order.default': ['codex', 'claude'] }, own);
+    expect(row(off, 'run').choices.map((x) => x.value)).toEqual(['codex']);
+    const on = ctx({ 'Router.Order.default': ['codex', 'claude'], 'Anthropic.Enabled': true }, own);
+    expect(row(on, 'run').choices.map((x) => x.value)).toContain('anthropic');
+    expect(row(on, 'texts').choices.map((x) => x.value)).toContain('anthropic');
+    expect(chooseModel(on, 'run', 'anthropic')).toEqual([{ path: 'Router.Order.default', value: ['anthropic', 'codex', 'claude'] }]);
+    const chosen = ctx({ 'Router.Order.default': ['anthropic', 'codex', 'claude'], 'Anthropic.Enabled': true }, own);
+    expect(chooseModel(chosen, 'run', 'codex')).toEqual([{ path: 'Router.Order.default', value: ['codex', 'claude'] }]);
+  });
+
   it('repair switches between the normal and the Claude-only profile', () => {
     const normal = ctx({ Profile: 'auto', 'Workers.codex.Enabled': true });
     expect(row(normal, 'repair').choices.map((x) => x.value)).toEqual(['same', 'codex']);

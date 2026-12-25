@@ -48,7 +48,7 @@ public static class ProjectEndpoints
     }
 
     private static IResult GetWorkers(IWorkerCatalog catalog, IWorkerHealth? health = null) => Results.Ok(
-        catalog.All.Select(w =>
+        catalog.Named.Select(w =>
         {
             var status = health?.GetStatus(w.Name);
             return new WorkerUiInfo(

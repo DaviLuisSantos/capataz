@@ -118,6 +118,37 @@ export const META: Record<string, PartialMeta> = {
     description: 'Dias da semana em que as janelas de pico valem.',
   },
   // Google Gemini (REST API)
+  // Anthropic (API paga por uso)
+  'Anthropic.Enabled': {
+    group: 'Acesso', tier: 'essential', control: 'switch',
+    label: 'Ativar a API da Anthropic',
+    description: 'Libera o Claude pago por uso, com uma chave própria, nas funções em que você o escolher. Não usa a assinatura.',
+  },
+  'Anthropic.ApiKeyVariable': {
+    group: 'Acesso', tier: 'essential', control: 'env-var',
+    label: 'Variável de ambiente da chave',
+    description: 'Nome da variável de ambiente de onde a chave da API é lida.',
+  },
+  'Anthropic.MonthlyLimitUsd': {
+    group: 'Limites', tier: 'essential', control: 'currency', min: 0, step: 5,
+    label: 'Limite de gasto por mês (US$)',
+    description: 'Ao chegar nele, nenhuma chamada nova começa até o mês virar (UTC). Vazio = sem limite.',
+  },
+  'Anthropic.MaxRunUsd': {
+    group: 'Limites', tier: 'essential', control: 'currency', min: 0, step: 1,
+    label: 'Limite por execução de código (US$)',
+    description: 'A execução para ao chegar neste valor. Vazio = até o limite do mês.',
+  },
+  'Anthropic.Model': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo principal',
+    description: 'Modelo dos planos, das revisões e do código.',
+  },
+  'Anthropic.TextModel': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Modelo dos textos curtos',
+    description: 'Modelo do roteador, dos títulos, da memória e das instruções; vazio = o modelo principal.',
+  },
   'Gemini.Enabled': {
     group: 'Acesso', tier: 'essential', control: 'switch',
     label: 'Ativar Google Gemini',

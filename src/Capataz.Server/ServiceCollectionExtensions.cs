@@ -107,7 +107,7 @@ public static partial class ServiceCollectionExtensions
     /// <summary>The configured variables that hold provider keys: agent processes do not inherit them.</summary>
     private static void RegisterKeyVariables(CapatazOptions o)
     {
-        string[] providers = ["gemini", "openrouter", "dsh", .. o.OpenAiCompatible.Keys];
+        string[] providers = ["gemini", "openrouter", "dsh", "anthropic", .. o.OpenAiCompatible.Keys];
         WorkerEnvironment.Register(providers.SelectMany(p => ProviderKeys.Variables(p, o)));
         WorkerEnvironment.Register(o.Usage.Meters.Values.Select(m => m.ApiKeyVariable ?? ""));
         DshWorker.ConfiguredKeyVariable = ProviderKeys.Variables("dsh", o)[0];

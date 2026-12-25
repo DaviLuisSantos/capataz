@@ -54,7 +54,7 @@ export function tokensLabel(n: number): string {
 }
 
 const WORKERS: Record<string, string> = {
-  dsh: 'DeepSeek', deepseek: 'DeepSeek', gemini: 'Gemini', codex: 'Codex', claude: 'Claude',
+  dsh: 'DeepSeek', deepseek: 'DeepSeek', gemini: 'Gemini', codex: 'Codex', claude: 'Claude', anthropic: 'Anthropic API',
   antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode', openrouter: 'OpenRouter',
 };
 export const workerShort = (w: string) => WORKERS[w] || w;

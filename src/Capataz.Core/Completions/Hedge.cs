@@ -18,7 +18,7 @@ public static class Hedge
     /// </summary>
     public static bool IsPaid(string provider, CapatazOptions options) => provider.Trim().ToLowerInvariant() switch
     {
-        "claude" or "codex" or "dsh" => true,
+        "claude" or "codex" or "dsh" or AnthropicOptions.ProviderName => true,
         "gemini" => !options.Gemini.FreeTierOnly,
         "openrouter" => options.OpenRouter.Models
             .Append(options.OpenRouter.RouterModel)

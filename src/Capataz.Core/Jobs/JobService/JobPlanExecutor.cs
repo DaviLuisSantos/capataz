@@ -64,7 +64,7 @@ internal sealed class JobPlanExecutor(IEventStore store, WorktreeManager worktre
             if (string.IsNullOrWhiteSpace(subtaskId) || string.IsNullOrWhiteSpace(name))
                 continue;
             var subtask = plan.Subtasks.FirstOrDefault(s => s.Id == subtaskId.Trim());
-            var known = catalog.All.FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+            var known = catalog.Named.FirstOrDefault(e => string.Equals(e.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
             if (subtask is null || known is null || string.Equals(subtask.Worker, known.Name, StringComparison.OrdinalIgnoreCase))
                 continue;
             swaps[subtask.Id] = known.Name;

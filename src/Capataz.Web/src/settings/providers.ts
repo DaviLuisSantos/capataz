@@ -1,4 +1,4 @@
-// The nine providers of the settings screen and what can be said about each one from the configuration and the machine probe.
+// The providers of the settings screen and what can be said about each one from the configuration and the machine probe.
 import { t, tn } from '../i18n';
 import type { ConfigField, MachineCapabilities, UsageEntry } from '../types';
 import { metaFor } from './meta';
@@ -23,6 +23,8 @@ const LOCAL = t('settings.providers.kindLocal');
 export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'claude', name: 'Claude', kind: SUBSCRIPTION, enabledPath: 'Workers.claude.Enabled', modelPath: 'ClaudeWorker.Model', usageId: 'claude' },
   { id: 'codex', name: 'Codex', kind: SUBSCRIPTION, enabledPath: 'Workers.codex.Enabled', modelPath: 'Workers.codex.Models', usageId: 'codex' },
+  // Billed per token to a key; `claude` is the subscription.
+  { id: 'anthropic', name: 'Anthropic API', kind: API, enabledPath: 'Anthropic.Enabled', modelPath: 'Anthropic.Model', usageId: 'anthropic' },
   { id: 'gemini', name: 'Gemini', kind: API, enabledPath: 'Gemini.Enabled', modelPath: 'Gemini.Model', usageId: 'gemini' },
   { id: 'antigravity', name: 'Antigravity', kind: SUBSCRIPTION, enabledPath: null, modelPath: null, usageId: 'agy' },
   { id: 'openrouter', name: 'OpenRouter', kind: API, enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', usageId: 'openrouter' },
@@ -42,12 +44,13 @@ export interface ProviderLinks {
   keyAccount?: string;
   install?: string;
   /** The server endpoint that takes the pasted key (`POST /config/keys/<id>`), when it can be given on the screen. */
-  keyTarget?: 'gemini' | 'openrouter' | 'dsh' | 'groq' | 'cerebras';
+  keyTarget?: 'gemini' | 'openrouter' | 'dsh' | 'groq' | 'cerebras' | 'anthropic';
 }
 
 export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
   claude: { install: 'https://code.claude.com/docs/en/setup' },
   codex: { install: 'https://developers.openai.com/codex/cli' },
+  anthropic: { key: 'https://platform.claude.com/settings/keys', keyTarget: 'anthropic' },
   gemini: { key: 'https://aistudio.google.com/apikey', keyTarget: 'gemini' },
   antigravity: { install: 'https://antigravity.google/download' },
   openrouter: { key: 'https://openrouter.ai/settings/keys', keyTarget: 'openrouter' },
@@ -67,6 +70,7 @@ export const OPENROUTER_CONNECT_URL = '/config/openrouter/connect';
 export const connectsWithOpenRouter = (id: ProviderId): boolean => PROVIDER_LINKS[id].keyTarget === 'openrouter';
 
 const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
+  anthropic: 'Anthropic.ApiKeyVariable',
   gemini: 'Gemini.ApiKeyVariable',
   openrouter: 'OpenRouter.ApiKeyVariable',
   dsh: 'Dsh.ApiKeyVariable',
@@ -196,6 +200,7 @@ export function providerStatus(
       const text = tn('settings.providers.activeProfiles', names.length, { active });
       return { tone: active > 0 ? 'ok' : 'off', text };
     }
+    case 'anthropic':
     case 'gemini':
     case 'openrouter':
     case 'groq':

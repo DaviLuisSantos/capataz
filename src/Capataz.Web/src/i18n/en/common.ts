@@ -159,7 +159,7 @@ export default {
   'common.meta.category.team': 'Team',
   'common.meta.category.teamSubtitle': 'Planning, critic reviewing diffs, scout, repro and race',
   'common.meta.category.providers': 'Providers',
-  'common.meta.category.providersSubtitle': 'Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot and Antigravity',
+  'common.meta.category.providersSubtitle': 'Anthropic, Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot and Antigravity',
   'common.meta.category.routing': 'Routing',
   'common.meta.category.routingSubtitle': 'Preference order, advisor, overrides and ACP workers',
   'common.meta.category.budget': 'Limits and quotas',

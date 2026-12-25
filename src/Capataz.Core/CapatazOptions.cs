@@ -215,6 +215,8 @@ public sealed class CapatazOptions
 
     public OpenRouterOptions OpenRouter { get; set; } = new();
 
+    public AnthropicOptions Anthropic { get; set; } = new();
+
     /// <summary>Providers with the OpenAI chat API by name; the presets are off until <c>Enabled</c> is set.</summary>
     public Dictionary<string, OpenAiCompatibleOptions> OpenAiCompatible { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -20,6 +20,7 @@ internal static class WorkerFamily
         ?? o.AcpWorkers.GetValueOrDefault(worker)?.Model
         ?? (string.Equals(worker, "dsh", StringComparison.OrdinalIgnoreCase) ? o.Dsh.Model
             : string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase) ? o.ClaudeWorker.Model
+            : string.Equals(worker, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase) ? o.Anthropic.Model
             : string.Equals(worker, "opencode", StringComparison.OrdinalIgnoreCase) ? o.OpenCode.Models.FirstOrDefault()
             : null);
 }

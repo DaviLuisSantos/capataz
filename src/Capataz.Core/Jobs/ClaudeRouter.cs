@@ -24,7 +24,8 @@ public sealed class ClaudeRouter(
     string? openRouterModel = null,
     Func<string, OpenAiCompatibleOptions?>? compatible = null,
     HedgeOptions? hedge = null /* null = one provider at a time */,
-    Func<string, bool>? isPaid = null /* null = by the default options */) : IRouter
+    Func<string, bool>? isPaid = null /* null = by the default options */,
+    string? anthropicModel = null) : IRouter
 {
     public const string Source = "haiku";
     public const string OllamaSource = "ollama";
@@ -160,7 +161,7 @@ public sealed class ClaudeRouter(
             : $"{attempt.Provider}: {attempt.Error}";
 
     // `agy -p` is not a supported way to wrap Antigravity (see the ACP workers), so it is no router provider.
-    private static readonly string[] Supported = ["claude", "codex", "dsh", OllamaSource, GeminiSource, OpenRouterSource];
+    private static readonly string[] Supported = ["claude", "codex", "dsh", OllamaSource, GeminiSource, OpenRouterSource, AnthropicOptions.ProviderName];
 
     private async Task<(RouteDecision? Decision, LeadUsage? Usage, string Error)> RunProviderAsync(
         string provider, int position, RouteRequest request, string prompt, IReadOnlyList<WorkerEntry> candidates,
@@ -169,7 +170,7 @@ public sealed class ClaudeRouter(
         var named = compatible?.Invoke(provider);
         if (!Supported.Contains(provider) && named is null)
             return (null, null,
-                $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter, claude or an enabled OpenAiCompatible provider)");
+                $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter, claude, anthropic or an enabled OpenAiCompatible provider)");
 
         var cli = provider is "claude" or "codex" or "dsh";
         if (provider == "claude")
@@ -220,6 +221,7 @@ public sealed class ClaudeRouter(
         "claude" => options.Model,
         GeminiSource => gemini?.RouterModel,
         OpenRouterSource => openRouterModel,
+        AnthropicOptions.ProviderName => anthropicModel,
         _ => named?.RouterModel,
     };
 

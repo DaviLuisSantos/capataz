@@ -929,7 +929,7 @@ internal static class Build
         Func<CancellationToken, Task<IReadOnlyList<UsageAmount>?>> deepSeekAmounts,
         TimeProvider time, Func<string, string?>? environment = null, QuotaHistory? history = null) =>
         new(options, workers, claude, codex, antigravity, freeQuota, budget, meters, openRouterKey, deepSeekAmounts,
-            time, history!, environment);
+            time, history!, new AnthropicSpend(() => options.Anthropic.MonthlyLimitUsd, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), time), environment);
 
     public static DeepSeekBalance DeepSeekBalance(DshOptions options, HttpClient? http = null, TimeProvider? time = null,
         Func<string, string?>? environment = null) =>

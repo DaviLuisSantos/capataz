@@ -110,7 +110,15 @@ public static partial class ServiceCollectionExtensions
         // One instance: the worker check and the usage icons share its cached reading.
         services.AddSingleton(sp =>
             new DeepSeekBalance(options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Dsh, time: sp.GetRequiredService<TimeProvider>()));
-        services.AddSingleton<IWorkerBalance>(sp => sp.GetRequiredService<DeepSeekBalance>());
+        // What the Anthropic key spent this month survives a restart, in a file next to the database.
+        services.AddSingleton(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>();
+            return new AnthropicSpend(() => o.Value.Anthropic.MonthlyLimitUsd,
+                Path.Combine(sp.GetRequiredService<DataPaths>().Root, "anthropic-spend.json"), sp.GetRequiredService<TimeProvider>());
+        });
+        services.AddSingleton<IWorkerBalance>(sp =>
+            new ProviderBalances(sp.GetRequiredService<DeepSeekBalance>(), sp.GetRequiredService<AnthropicSpend>()));
         // Singletons: both keep the cache of their background readings.
         services.AddSingleton(sp => new UsageMeters(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Usage, sp.GetRequiredService<DataPaths>().Root,
@@ -126,7 +134,8 @@ public static partial class ServiceCollectionExtensions
                 antigravity: sp.GetRequiredService<AntigravityUsageReader>(), freeQuota: sp.GetRequiredService<IFreeQuotaTracker>(),
                 budget: sp.GetRequiredService<IBudgetGuard>(), meters: sp.GetRequiredService<UsageMeters>(),
                 openRouterKey: async ct => openRouter is null ? null : await openRouter.GetKeyUsageAsync(ct).ConfigureAwait(false),
-                deepSeekAmounts: deepSeek.AmountsAsync, time: sp.GetRequiredService<TimeProvider>(), history: sp.GetRequiredService<QuotaHistory>());
+                deepSeekAmounts: deepSeek.AmountsAsync, time: sp.GetRequiredService<TimeProvider>(), history: sp.GetRequiredService<QuotaHistory>(),
+                anthropic: sp.GetRequiredService<AnthropicSpend>());
         });
         // One instance: it holds the Claude call reservations of the running repairs.
         services.AddSingleton<Capataz.Core.Stats.IRepairStats, Capataz.Core.Stats.RepairStats>();

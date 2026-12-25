@@ -375,6 +375,8 @@ public sealed class DiffCritic(
             return false;
         if (provider is "ollama" or "gemini" or "openrouter")
             return completions.Find(provider) is { IsAvailable: true };
+        if (provider == AnthropicOptions.ProviderName && completions.Find(provider) is not { IsAvailable: true })
+            return false;
         if (budget is null)
             return true;
         return await CriticProviders.BudgetAsync(budget, provider, "critic", logger, ct).ConfigureAwait(false)

@@ -107,7 +107,7 @@ public sealed class SubtaskSteerer(
             var (_, excluded) = await catalog.EligibleAsync([name], forceClaude: false, ct).ConfigureAwait(false);
             if (excluded.FirstOrDefault(x => WorkerExclusions.CannotRun(x.Reason)) is { } refused)
                 return new RetryResult(RetryStatus.UnknownWorker, $"Worker '{name}' cannot run ({refused.Reason}).");
-            asked = asked with { Worker = catalog.All.FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name };
+            asked = asked with { Worker = catalog.Named.FirstOrDefault(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase))?.Name ?? name };
         }
 
         await store.AppendAsync(jobId, JobEventTypes.SubtaskRetryRequested,

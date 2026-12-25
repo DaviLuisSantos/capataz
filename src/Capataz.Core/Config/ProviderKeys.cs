@@ -21,6 +21,7 @@ public static class ProviderKeys
             // The opencode CLI always reads OPENROUTER_API_KEY, whatever the name configured for the client.
             "openrouter" => new[] { Or(options.OpenRouter.ApiKeyVariable, new OpenRouterOptions().ApiKeyVariable), new OpenRouterOptions().ApiKeyVariable }
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            "anthropic" => [Or(options.Anthropic.ApiKeyVariable, new AnthropicOptions().ApiKeyVariable)],
             "dsh" => [Or(options.Dsh.ApiKeyVariable, new DshOptions().ApiKeyVariable)],
             // Groq, Cerebras and the other entries of OpenAiCompatible, by their own variable.
             _ => options.OpenAiCompatible.TryGetValue(provider, out var compatible) && !string.IsNullOrWhiteSpace(compatible.ApiKeyVariable)

@@ -7,7 +7,7 @@ export type MarkKind = UsageEntry['mark'] | 'opencode' | 'copilot' | 'unknown';
 /** The mark of a worker or lead by its name; a profile name holds its provider's ("agy-claude"). */
 export function markOf(worker: string | null | undefined): MarkKind {
   const n = (worker ?? '').toLowerCase();
-  if (n.includes('claude')) return 'claude';
+  if (n.includes('claude') || n === 'anthropic') return 'claude';
   if (n.includes('codex')) return 'codex';
   if (n.includes('gemini') || n.includes('agy') || n.includes('antigravity')) return 'gemini';
   if (n.includes('dsh') || n.includes('deepseek')) return 'deepseek';

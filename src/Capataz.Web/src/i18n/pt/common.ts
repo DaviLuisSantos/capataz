@@ -157,7 +157,7 @@ export default {
   'common.meta.category.team': 'Equipe',
   'common.meta.category.teamSubtitle': 'Planejamento, crítico revisando diffs, scout, repro e corrida',
   'common.meta.category.providers': 'Provedores',
-  'common.meta.category.providersSubtitle': 'Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot e Antigravity',
+  'common.meta.category.providersSubtitle': 'Anthropic, Gemini, OpenRouter, Ollama, OpenCode, Claude, Codex, Dsh, Copilot e Antigravity',
   'common.meta.category.routing': 'Roteamento',
   'common.meta.category.routingSubtitle': 'Ordem de preferência, advisor, overrides e workers ACP',
   'common.meta.category.budget': 'Limites e cotas',

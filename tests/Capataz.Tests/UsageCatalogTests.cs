@@ -123,7 +123,7 @@ public class UsageCatalogTests
         var ids = (await rig.GetAsync()).Select(e => e.Id).ToList();
 
         Assert.Equal(
-            ["claude", "codex", "agy-gemini", "agy-claude-e-gpt-versao", "gemini", "openrouter", "deepseek", "meter-meu-plano", "money", "money-deepseek"],
+            ["claude", "codex", "agy-gemini", "agy-claude-e-gpt-versao", "gemini", "openrouter", "deepseek", "anthropic", "meter-meu-plano", "money", "money-deepseek"],
             ids);
         Assert.All(ids, id => Assert.Matches("^[a-z0-9-]+$", id));
     }
@@ -463,7 +463,7 @@ public class UsageCatalogTests
 
         var entries = await rig.GetAsync();
 
-        Assert.Equal(["claude", "codex", "agy", "gemini", "openrouter", "deepseek", "money"], entries.Select(e => e.Id));
+        Assert.Equal(["claude", "codex", "agy", "gemini", "openrouter", "deepseek", "anthropic", "money"], entries.Select(e => e.Id));
         Assert.All(entries.Where(e => e.Id is "claude" or "agy" or "money"), e => Assert.NotNull(e.Error));
         Assert.DoesNotContain(entries, e => e.Error?.Contains("boom", StringComparison.Ordinal) == true);
     }

@@ -81,6 +81,13 @@ public static partial class ServiceCollectionExtensions
             services.AddSingleton<IWorker>(new FakeWorker());
         // Claude as a subtask worker: only a routed or explicit choice puts it in a job's allowed workers.
         services.AddSingleton<IWorker>(sp => sp.GetRequiredService<ClaudeWorker>());
+        // The same CLI billed to the Anthropic API key; the registry leaves it out while it is off.
+        services.AddSingleton<IWorker>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new AnthropicWorker(o.Anthropic, o.ClaudeWorker, sp.GetRequiredService<AnthropicSpend>(),
+                sp.GetRequiredService<TimeProvider>(), Environment.GetEnvironmentVariable);
+        });
         services.AddSingleton<IWorkerCatalog, WorkerCatalog>();
         services.AddSingleton<LeadRegistry>();
         services.AddSingleton<ILead>(sp =>
@@ -149,6 +156,10 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<ITextCompletion, OllamaCompletion>();
         services.AddSingleton<ITextCompletion, GeminiCompletion>();
         services.AddSingleton<ITextCompletion, OpenRouterCompletion>();
+        services.AddSingleton(sp => new AnthropicCompletion(
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Anthropic, sp.GetRequiredService<AnthropicSpend>(),
+            Environment.GetEnvironmentVariable));
+        services.AddSingleton<ITextCompletion>(sp => sp.GetRequiredService<AnthropicCompletion>());
         services.AddSingleton(sp =>
         {
             var workers = sp.GetRequiredService<WorkerRegistry>();

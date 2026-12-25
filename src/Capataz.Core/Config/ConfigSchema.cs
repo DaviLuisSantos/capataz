@@ -40,18 +40,18 @@ public sealed record ConfigPatch(Dictionary<string, JsonNode?> Set, List<string>
 public static class ConfigSchema
 {
     /// <summary>The provider names a provider list accepts.</summary>
-    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "cerebras", "groq", "opencode", "copilot", "antigravity", "custom"];
+    public static readonly IReadOnlyList<string> ProviderChoices = ["claude", "codex", "dsh", "ollama", "gemini", "openrouter", "cerebras", "groq", "opencode", "copilot", "antigravity", "anthropic", "custom"];
 
     /// <summary>Paths of the lists whose items must be one of <see cref="ProviderChoices"/>.</summary>
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];
 
     private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
-    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity"];
-    private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter"];
-    private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh"];
+    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity", "anthropic"];
+    private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter", "anthropic"];
+    private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh", "anthropic"];
     // The providers that can be given images; the OpenAI-compatible ones are added by name.
-    private static readonly string[] VisualCriticProviderChoices = ["gemini", "openrouter", "codex", "claude"];
-    private static readonly string[] TextCriticProviderChoices = ["gemini", "openrouter", "codex", "claude", "ollama", "dsh"];
+    private static readonly string[] VisualCriticProviderChoices = ["gemini", "openrouter", "codex", "claude", "anthropic"];
+    private static readonly string[] TextCriticProviderChoices = ["gemini", "openrouter", "codex", "claude", "ollama", "dsh", "anthropic"];
     private static readonly string[] EffortChoices = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     private static readonly string[] GeminiEffortChoices = ["low", "medium", "high"];
     private static readonly string[] ProfileChoices = [Profiles.Auto, Profiles.Multi, Profiles.ClaudeOnly];

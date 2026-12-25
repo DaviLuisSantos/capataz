@@ -59,6 +59,9 @@ public interface IWorkerCatalog
     /// <summary>A registered worker outside the catalog gets a synthetic entry (Subscription, CostRank 50, no flags).</summary>
     WorkerEntry Get(string name);
 
+    /// <summary><see cref="All"/> and the enabled workers that only run when named (<see cref="WorkerDefaults.IsAutomatic"/>).</summary>
+    IReadOnlyList<WorkerEntry> Named => All;
+
     Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null);
 }
 
@@ -104,7 +107,20 @@ public static class WorkerDefaults
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 90, QuotaSource: "claude",
             NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000,
             Mcp: McpSupport.Gated),
+        // The same CLI billed to an API key. Enablement follows Capataz:Anthropic (see Resolve).
+        new(AnthropicOptions.ProviderName, "Claude Code billed per token to an Anthropic API key. Only when asked for by name. Has no shell and no network access.",
+            WorkerBilling.Money, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 95, QuotaSource: null,
+            NeedsPlan: false, Direct: false, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000,
+            Mcp: McpSupport.Gated),
     ];
+
+    /// <summary>
+    /// Whether an automatic choice may take the worker. The Anthropic API spends money of its own, so it only enters when
+    /// the user put it in the order of the workers; a request may always name it.
+    /// </summary>
+    public static bool IsAutomatic(string name, CapatazOptions options) =>
+        !string.Equals(name, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase)
+        || options.Router.Order?.Values.Any(l => l?.Contains(name, StringComparer.OrdinalIgnoreCase) == true) == true;
 
     /// <summary>
     /// The allowance a model of Antigravity draws from: its account has one for Gemini and another for Claude and GPT, and
@@ -142,6 +158,8 @@ public static class WorkerDefaults
                     Mcp: McpSupport.TrustedOnly)
                 : new WorkerEntry(name, "another worker.", WorkerBilling.Subscription, false, false, [], [], 50, null,
                     false, false, false, false, Mcp: McpSupport.TrustedOnly));
+        if (string.Equals(entry.Name, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase))
+            entry = entry with { Enabled = options.Anthropic.Enabled, ModelFamily = ModelFamilies.FromModel(options.Anthropic.Model) ?? "anthropic" };
         if (string.Equals(entry.Name, CopilotWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
             entry = entry with { ModelFamily = ModelFamilies.FromModel(options.Copilot.Model) };
         if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
@@ -236,8 +254,11 @@ public sealed class WorkerCatalog(
     private readonly Func<string, string?> readEnv = env ?? Environment.GetEnvironmentVariable;
 
     public IReadOnlyList<WorkerEntry> All => ProviderRanking.Rank(
-        registry.Names.Select(Get).Where(e => e.Enabled),
+        registry.Names.Select(Get).Where(e => e.Enabled && WorkerDefaults.IsAutomatic(e.Name, options.Value)),
         new RankContext(PreferNonDirect: false, PlanSkipSignals: true, Order: options.Value.Router.OrderFor(null)));
+
+    public IReadOnlyList<WorkerEntry> Named =>
+        [.. All, .. registry.Names.Select(Get).Where(e => e.Enabled && !WorkerDefaults.IsAutomatic(e.Name, options.Value))];
 
     public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
 
@@ -273,6 +294,13 @@ public sealed class WorkerCatalog(
 
             if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
                 && (!options.Value.Gemini.Enabled || string.IsNullOrWhiteSpace(readEnv(options.Value.Gemini.ApiKeyVariable))))
+            {
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
+                continue;
+            }
+
+            if (string.Equals(entry.Name, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(readEnv(options.Value.Anthropic.ApiKeyVariable)))
             {
                 steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;

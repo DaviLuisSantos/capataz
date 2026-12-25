@@ -220,7 +220,7 @@ The review of what a delivery looks like, on jobs that render something: a model
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `Capataz:VisualCritic:Enabled` | bool | Turns the visual review on (default: `true`). |
-| `Capataz:VisualCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude` or an OpenAI-compatible provider (default: `gemini`). |
+| `Capataz:VisualCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude`, `anthropic` or an OpenAI-compatible provider (default: `gemini`). |
 | `Capataz:VisualCritic:FallbackProvider` | string | Used when the provider cannot serve (default: `claude`). |
 | `Capataz:VisualCritic:Model` | string | Model of the review; empty = the provider's default. |
 | `Capataz:VisualCritic:MaxImagePx` | int | Largest side of the image sent to the model, in pixels (default: `1568`). |
@@ -237,7 +237,7 @@ follows `outputs` in `.capataz.json` and the request ([kinds.md](kinds.md#where-
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `Capataz:TextCritic:Enabled` | bool | Turns the text review on (default: `true`). |
-| `Capataz:TextCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude`, `ollama`, `dsh` or an OpenAI-compatible provider (default: `gemini`). |
+| `Capataz:TextCritic:Provider` | string | `gemini`, `openrouter`, `codex`, `claude`, `ollama`, `dsh`, `anthropic` or an OpenAI-compatible provider (default: `gemini`). |
 | `Capataz:TextCritic:FallbackProvider` | string | Used when the provider cannot serve (default: `claude`). |
 | `Capataz:TextCritic:Model` | string | Model of the review; empty = the provider's default. |
 | `Capataz:TextCritic:MaxInputChars` | int | Most characters of the request, the files and the sources sent to the model; above it, the longest are cut (default: `80000`). |
@@ -276,7 +276,7 @@ servers were left out and why.
 | `Capataz:Repair:WarmCompileCheck` | bool | Compiles a subtask in its live worktree to decide on a warm repair round (default: `true`). |
 | `Capataz:OpenRouter:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
 | `Capataz:Gemini:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
-| `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). A paid provider (`claude`, `codex`, `dsh`, `gemini` without `FreeTierOnly`, `openrouter` with a model that is not free) never starts beside a free one. |
+| `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). A paid provider (`claude`, `codex`, `dsh`, `anthropic`, `gemini` without `FreeTierOnly`, `openrouter` with a model that is not free) never starts beside a free one. |
 | `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |
 | `Capataz:Swarm:Mode` | string | `off`: the plan runs as the lead wrote it. `on`: the lead gets the central files of the repository, and subtasks whose files always change together run one after the other. `auto`: the same, and a plan that gains little from the split runs in sequence (default: `off`). See "Split of the plan" in [jobs.md](jobs.md). |
 | `Capataz:Swarm:MaxImplementers` | int | Most subtasks of one job that run at the same time, with `Mode` `auto` or `on` (default: `4`). |
@@ -288,6 +288,26 @@ servers were left out and why.
 | `Capataz:Lead:LexicalSingleShot` | bool | Plans in one call without tools, with the files a lexical search of the request points to (default: `false`). |
 | `Capataz:Lead:WebResearch` | bool | Web research with Gemini Google Search before planning (default: `false`). It only runs when the request asks for it and the Gemini search (`Lead:GeminiGoogleSearch`) is on. |
 | `Capataz:Lead:GeminiGoogleSearch` | bool | Google Search for the Gemini lead (default: `true`; off in `base.json`). The pre-plan research of `Lead:WebResearch` also needs it on, and only runs when the request asks for it. |
+
+## Anthropic API
+
+The `anthropic` provider is Claude billed per token to an API key; `claude` is the subscription and never uses the key. It is
+off by default and works only in the roles where it is chosen: as a worker, an automatic choice takes it only when it is in
+`Router:Order`. The settings screen (Providers) has its switch, key and limits.
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `Capataz:Anthropic:Enabled` | bool | Lets the Anthropic API be used where it is chosen (default: `false`). |
+| `Capataz:Anthropic:ApiKeyVariable` | string | Environment variable of the key (default: `ANTHROPIC_API_KEY`). |
+| `Capataz:Anthropic:MonthlyLimitUsd` | number | What the key may spend per calendar month, UTC (default: `10`); null = no limit. |
+| `Capataz:Anthropic:MaxRunUsd` | number | What one code run may spend (default: `2`); null = up to the monthly limit. |
+| `Capataz:Anthropic:Model` | string | Model for plans, reviews and code (default: `claude-opus-5-6`). |
+| `Capataz:Anthropic:TextModel` | string | Model for the router, titles, memory and instructions; empty = `Model`. |
+
+Each call holds the most it can cost before it starts and settles for its real cost, so calls in parallel share what is left.
+A call that does not fit is not sent. A code run is stopped by the CLI after the request that reaches its cap, so it can pass
+the cap by up to one request. The total is Capataz's own count at list prices, in `anthropic-spend.json` in the data folder:
+it does not see other uses of the same key. For a hard limit, also set one in the Claude Console.
 
 ## Free-tier routing (Free-First)
 
@@ -374,7 +394,7 @@ Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory w
 Agent processes (workers, and the leads and completions that run a CLI) do not inherit the API keys of AI providers from
 the server's environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`,
 `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `CEREBRAS_API_KEY`, `GROQ_API_KEY`,
-`CAPATAZ_TOKEN`, plus the key variables configured for Gemini, OpenRouter, dsh, the `OpenAiCompatible` providers and the
+`CAPATAZ_TOKEN`, plus the key variables configured for Anthropic, Gemini, OpenRouter, dsh, the `OpenAiCompatible` providers and the
 usage meters. Each built-in worker keeps the key it needs (`codex`: `OPENAI_API_KEY` and `CODEX_API_KEY`; `dsh` and
 `opencode`: their own). The project's variables (`GITHUB_TOKEN`, `DB_PASSWORD`...) stay, and setup, check and git
 commands are not changed. Every agent process also gets `CAPATAZ_WORKER=1`.

@@ -2,7 +2,7 @@
 import { t } from '../i18n';
 import type { ConfigField, MachineCapabilities } from '../types';
 import { fallbackOf, isLocked, isSameValue } from './logic';
-import { PROVIDERS, modelLabel, providerInUse, providerStatus } from './providers';
+import { PROVIDERS, modelLabel, providerEnabled, providerInUse, providerStatus } from './providers';
 import type { ProviderId, SettingsCategoryId } from './types';
 
 export type TeamRole = 'plan' | 'run' | 'review' | 'repair' | 'route' | 'texts';
@@ -118,6 +118,7 @@ function leadModelLabel(ctx: TeamContext, provider: string): string {
     case 'codex': return text(read(ctx, 'Lead.CodexModel'));
     case 'gemini': return text(read(ctx, 'Lead.GeminiModel'));
     case 'dsh': return text(read(ctx, 'Lead.DshModel'));
+    case 'anthropic': return modelLabel(read(ctx, 'Anthropic.Model'));
     case 'openrouter': {
       const models = read(ctx, 'OpenRouter.Models');
       return modelLabel(Array.isArray(models) ? models.filter((m) => text(m)).slice(0, 1) : models);
@@ -168,8 +169,12 @@ function planRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; res
   };
 }
 
+/** Works only where it is chosen, so no choice here leaves it behind as a reserve. */
+const PAID_API = 'anthropic';
+
 function swapReserve(ctx: TeamContext, edits: TeamEdit[], pathFb: string, oldProvider: string, next: string) {
-  if (lower(read(ctx, pathFb)) === lower(next) && oldProvider) edits.push(set(ctx, pathFb, oldProvider));
+  // The paid API never becomes a reserve by itself: replaced, it leaves the role.
+  if (lower(read(ctx, pathFb)) === lower(next) && oldProvider) edits.push(set(ctx, pathFb, lower(oldProvider) === PAID_API ? null : oldProvider));
 }
 
 function planModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
@@ -226,6 +231,10 @@ function runRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; rese
   const options = plain.length > 0 ? plain : ['claude'];
   const choice = names[0] ?? 'claude';
   const choices = options.map((n) => ({ value: n, label: withModel(ctx, n) }));
+  // Outside the order until it is chosen here.
+  if (!names.some((n) => lower(n) === PAID_API) && providerEnabled(PAID_API, ctx.get) && available(ctx, PAID_API)) {
+    choices.push({ value: PAID_API, label: withModel(ctx, PAID_API) });
+  }
   if (!choices.some((c) => lower(c.value) === lower(choice))) choices.push({ value: choice, label: withModel(ctx, choice) });
   const second = names[1];
   return {
@@ -238,7 +247,7 @@ function runRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; rese
 
 function runModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
   if (!available(ctx, value)) return [];
-  const rest = orderList(ctx).filter((n) => lower(n) !== lower(value));
+  const rest = orderList(ctx).filter((n) => lower(n) !== lower(value) && lower(n) !== PAID_API);
   return [set(ctx, 'Router.Order.default', [value, ...rest])];
 }
 
@@ -251,6 +260,7 @@ function criticModel(ctx: TeamContext, provider: string): string {
     case 'claude': return text(read(ctx, 'Critic.Model')) || text(read(ctx, 'Lead.Model'));
     case 'gemini': return text(read(ctx, 'Gemini.CriticModel'));
     case 'openrouter': return text(read(ctx, 'OpenRouter.CriticModel'));
+    case 'anthropic': return text(read(ctx, 'Critic.Model')) || text(read(ctx, 'Anthropic.Model'));
     default: return text(read(ctx, 'Critic.Model'));
   }
 }
@@ -338,8 +348,8 @@ function repairModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
 const ROUTE_PATHS = ['Router.Providers', 'Router.Provider', 'Router.Fallback'];
 const TEXT_PATHS = ['Memory.Providers', 'Memory.UseOpenRouter', 'Memory.UseOllama'];
 /** Mirrors ClaudeRouter.Supported and the writers of ThreadTitleGenerator and RepoMemoryConsolidator, on the server. */
-const ROUTE_SUPPORTED = ['claude', 'codex', 'dsh', 'ollama', 'gemini', 'openrouter'];
-const TEXT_SUPPORTED = ['openrouter', 'ollama'];
+const ROUTE_SUPPORTED = ['claude', 'codex', 'dsh', 'ollama', 'gemini', 'openrouter', PAID_API];
+const TEXT_SUPPORTED = ['openrouter', 'ollama', PAID_API];
 
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => lower(x)) : [];
@@ -368,7 +378,8 @@ function textRow(ctx: TeamContext, role: 'route' | 'texts'): TeamRow & { choiceI
   const choice = list[0] ?? 'off';
   const choices: TeamChoice[] = list.length === 0 ? [{ value: 'off', label: t('settings.team.noText') }] : [];
   for (const n of unique([...supported.filter((n) => available(ctx, n)), ...(list[0] ? [list[0]] : [])])) {
-    choices.push({ value: n, label: orUnavailable(withModel(ctx, n), available(ctx, n)) });
+    const model = n === PAID_API ? text(read(ctx, 'Anthropic.TextModel')) || undefined : undefined;
+    choices.push({ value: n, label: orUnavailable(withModel(ctx, n, model), available(ctx, n)) });
   }
   const second = list[1];
   const paths = role === 'route' ? ROUTE_PATHS : TEXT_PATHS;
@@ -385,7 +396,7 @@ function textRow(ctx: TeamContext, role: 'route' | 'texts'): TeamRow & { choiceI
 /** The chosen provider goes first; the others keep their order behind it. */
 function textModelEdits(ctx: TeamContext, role: 'route' | 'texts', value: string): TeamEdit[] {
   if (value === 'off' || !available(ctx, value)) return [];
-  const rest = textList(ctx, role).filter((n) => n !== lower(value));
+  const rest = textList(ctx, role).filter((n) => n !== lower(value) && n !== PAID_API);
   return [set(ctx, role === 'route' ? 'Router.Providers' : 'Memory.Providers', [lower(value), ...rest])];
 }
 

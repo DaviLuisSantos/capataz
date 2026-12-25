@@ -128,6 +128,7 @@ const STRUCTURED_PATTERNS: Array<{ match: (path: string) => boolean; category: S
 const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [
   [/^ClaudeWorker\./i, 'claude'],
   [/^Codex/i, 'codex'],
+  [/^Anthropic\./i, 'anthropic'],
   [/^Gemini\./i, 'gemini'],
   [/^Antigravity\./i, 'antigravity'],
   [/^OpenRouter\./i, 'openrouter'],
@@ -180,6 +181,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'BrowserChecks':
     case 'Sandbox':
       return { category: 'execucao', group: root === 'ProtectedFiles' ? t('common.meta.group.codeSafety') : t('common.meta.group.execution'), defaultTier: 'advanced' };
+    case 'Anthropic':
     case 'Gemini':
     case 'OpenRouter':
     case 'Ollama':

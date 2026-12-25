@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Capataz.Core;
+using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
@@ -12,7 +13,8 @@ namespace Capataz.Server;
 /// and the extra ones the router picks. A new lead needs its class, its options and one line in the factory table.
 /// </summary>
 internal sealed class LeadRegistry(
-    IOptions<CapatazOptions> options, RateLimitTelemetry telemetry, IGeminiClient gemini, IOpenRouterClient openRouter, WorkerRegistry workers)
+    IOptions<CapatazOptions> options, RateLimitTelemetry telemetry, IGeminiClient gemini, IOpenRouterClient openRouter, WorkerRegistry workers,
+    AnthropicCompletion anthropic)
 {
     private readonly ConcurrentDictionary<string, ILead?> _leads = new(StringComparer.OrdinalIgnoreCase);
 
@@ -35,13 +37,18 @@ internal sealed class LeadRegistry(
             Price = o.Lead.DshPrice,
         }),
         ["openrouter"] = _ => new OpenRouterLead(openRouter, options),
+        [AnthropicOptions.ProviderName] = o => o.Anthropic.Enabled ? new AnthropicLead(anthropic, o) : null,
     };
 
-    /// <summary>The names <see cref="Get"/> knows: the built-in leads, then the ACP agents; a disabled one still gives no lead.</summary>
+    /// <summary>
+    /// The leads a job may turn to when the configured ones fail: the built-in leads, then the ACP agents; a disabled one
+    /// still gives no lead. The Anthropic API is left out unless the user put it in the order (<see cref="WorkerDefaults.IsAutomatic"/>).
+    /// </summary>
     public IReadOnlyList<string> Names =>
-        [.. _factories.Keys, "gemini", .. workers.Names.Where(name => workers.Find(name) is AcpWorker)];
+        [.. _factories.Keys.Where(name => WorkerDefaults.IsAutomatic(name, options.Value)), "gemini",
+            .. workers.Names.Where(name => workers.Find(name) is AcpWorker)];
 
-    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini", "openrouter", or an ACP/Antigravity profile); null for an unknown or disabled one.</summary>
+    /// <summary>The lead for a provider name ("claude", "codex", "dsh", "gemini", "openrouter", "anthropic", or an ACP/Antigravity profile); null for an unknown or disabled one.</summary>
     public ILead? Get(string? provider) => _leads.GetOrAdd(provider?.Trim() ?? "", Create);
 
     private ILead? Create(string provider)

@@ -40,7 +40,7 @@ export function setEnabled(path: string, next: boolean): void {
   setPath(path, next);
 }
 
-function ProviderSwitch({ provider, on }: { provider: ProviderInfo; on: boolean }) {
+export function ProviderSwitch({ provider, on }: { provider: ProviderInfo; on: boolean }) {
   const path = provider.enabledPath;
   if (!path) return null;
   const f = fieldAt(path);
