@@ -1,0 +1,13 @@
+# Read by ripgrep, not by git: these files stay tracked but are skipped in searches.
+# Same syntax as .gitignore. To search them anyway, use `rg --no-ignore`.
+
+# Files with lines over 64 KB, which fail with "Ripgrep JSON record exceeded 65536 bytes"
+src/Capataz.Server/wwwroot/app.js
+src/Capataz.Server/wwwroot/app.css
+docs/arquivo/config-basico/mockups/fields.json
+
+# Copies of the repository
+.claude/worktrees/
+
+# Binary files
+*.ico
