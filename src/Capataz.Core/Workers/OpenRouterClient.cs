@@ -58,6 +58,9 @@ public sealed partial class OpenRouterClient(
 {
     private const string FallbackModel = "openrouter/free";
 
+    /// <summary>In a long call (a plan), a model that took this long without ending gets a second free one beside it.</summary>
+    public static readonly TimeSpan SecondModelAfter = TimeSpan.FromSeconds(45);
+
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
@@ -134,70 +137,134 @@ public sealed partial class OpenRouterClient(
         // The soonest a model held back only for a minute is free again; null once one was called.
         TimeSpan? soonest = null;
         var called = false;
-        for (var i = 0; ; i++)
+        var next = 0;
+        var running = new List<(Task<Attempt> Answer, string Model, long Since)>();
+        var mayAddSecond = total >= SecondModelAfter * 2;
+        using var calls = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        // Calls the next model that may be called. False with a response: the whole call ends with it. A second model, called while
+        // another one still answers, is always a free one.
+        bool TryCallNext(bool second, out OpenRouterResponse? end)
+        {
+            end = null;
+            for (; next < candidates.Count; next++)
+            {
+                var candidate = candidates[next];
+                // Per-model gate: a cooled-down/exhausted free model is skipped, the
+                // next candidate (possibly another free model) is still tried. A
+                // provider-wide daily exhaustion blocks every free model via the
+                // tracker, while a paid candidate is not gated here.
+                var free = OpenRouterLimits.IsFreeModel(candidate);
+                if (second && !free)
+                    return false;
+                var tracked = freeQuota is not null && free;
+                if (tracked)
+                {
+                    var gate = freeQuota!.TryStart("openrouter", candidate);
+                    if (!gate.Allowed)
+                    {
+                        if (FreeQuotaPacing.WaitOf(gate, _time) is { } back && (soonest is null || back < soonest))
+                            soonest = back;
+                        lastError = gate.Reason ?? "openrouter free quota exhausted";
+                        lastModel = candidate;
+                        continue;
+                    }
+                }
+
+                var remaining = total - _time.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    end = Failure($"openrouter timed out after {(int)total.TotalSeconds}s", lastModel, started);
+                    return false;
+                }
+
+                // The free models share the window of the tracker, which the opencode runs count in too.
+                if (!tracked && !_rate.TryTake(o.MaxRequestsPerMinute))
+                {
+                    end = Failure(
+                        $"openrouter limit of {o.MaxRequestsPerMinute} requests per minute reached",
+                        lastModel, started, exhausted: true);
+                    return false;
+                }
+
+                lastModel = candidate;
+                called = true;
+                Func<string, ValueTask>? forward = onDelta is null || passedOn || running.Count > 0
+                    ? null
+                    : piece =>
+                    {
+                        passedOn = true;
+                        return onDelta(piece);
+                    };
+                running.Add((SendAsync(
+                    $"{baseUrl}/chat/completions", apiKey, candidate, prompt, inline, jsonSchema,
+                    remaining < perAttempt ? remaining : perAttempt, forward, calls.Token), candidate, _time.GetTimestamp()));
+                next++;
+                return true;
+            }
+            return false;
+        }
+
+        // A call given up on (another model or provider answered first) was sent, and counts like the others.
+        async Task GiveUpAsync()
+        {
+            await calls.CancelAsync().ConfigureAwait(false);
+            foreach (var (answer, model, _) in running)
+            {
+                await ((Task)answer).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                if (freeQuota is not null && OpenRouterLimits.IsFreeModel(model))
+                    freeQuota.RecordAttempt("openrouter", model, 0, rateLimited: false, dailyExhausted: false);
+            }
+            running.Clear();
+        }
+
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (i == candidates.Count)
+            if (running.Count == 0 && !TryCallNext(second: false, out var end))
             {
+                if (end is not null)
+                    return end;
                 // Every model is held back for a moment: a long call (a plan) waits, a short one goes to another provider.
                 if (called || soonest is not { } wait || wait > (total - _time.GetElapsedTime(started)) / 2)
                     break;
                 await Task.Delay(wait, _time, ct).ConfigureAwait(false);
                 soonest = null;
-                i = 0;
+                next = 0;
+                continue;
             }
-            var candidate = candidates[i];
 
-            // Per-model gate: a cooled-down/exhausted free model is skipped, the
-            // next candidate (possibly another free model) is still tried. A
-            // provider-wide daily exhaustion blocks every free model via the
-            // tracker, while a paid candidate is not gated here.
-            var tracked = freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate);
-            if (tracked)
+            var first = Task.WhenAny(running.Select(r => r.Answer));
+            if (mayAddSecond && running.Count == 1)
             {
-                var gate = freeQuota!.TryStart("openrouter", candidate);
-                if (!gate.Allowed)
+                var left = SecondModelAfter - _time.GetElapsedTime(running[0].Since);
+                if (left > TimeSpan.Zero)
                 {
-                    if (FreeQuotaPacing.WaitOf(gate, _time) is { } back && (soonest is null || back < soonest))
-                        soonest = back;
-                    lastError = gate.Reason ?? "openrouter free quota exhausted";
-                    lastModel = candidate;
+                    using var timer = CancellationTokenSource.CreateLinkedTokenSource(calls.Token);
+                    await Task.WhenAny(first, Task.Delay(left, _time, timer.Token)).ConfigureAwait(false);
+                    await timer.CancelAsync().ConfigureAwait(false);
+                }
+                // Slow is not refused: the first one goes on, and the first complete answer is used.
+                if (!first.IsCompleted && !ct.IsCancellationRequested)
+                {
+                    mayAddSecond = TryCallNext(second: true, out _);
                     continue;
                 }
             }
 
-            var remaining = total - _time.GetElapsedTime(started);
-            if (remaining <= TimeSpan.Zero)
-                return Failure($"openrouter timed out after {(int)total.TotalSeconds}s", lastModel, started);
-
-            // The free models share the window of the tracker, which the opencode runs count in too.
-            if (!tracked && !_rate.TryTake(o.MaxRequestsPerMinute))
-                return Failure(
-                    $"openrouter limit of {o.MaxRequestsPerMinute} requests per minute reached",
-                    lastModel, started, exhausted: true);
-
-            lastModel = candidate;
-            called = true;
+            var ended = await first.ConfigureAwait(false);
+            var candidate = running.First(r => r.Answer == ended).Model;
             Attempt attempt;
-            Func<string, ValueTask>? forward = onDelta is null || passedOn
-                ? null
-                : piece =>
-                {
-                    passedOn = true;
-                    return onDelta(piece);
-                };
             try
             {
-                attempt = await SendAsync(
-                    $"{baseUrl}/chat/completions", apiKey, candidate, prompt, inline, jsonSchema,
-                    remaining < perAttempt ? remaining : perAttempt, forward, ct).ConfigureAwait(false);
+                attempt = await ended.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+            catch (OperationCanceledException)
             {
-                // A call given up on (another provider answered first) was sent, and counts like the others.
-                freeQuota.RecordAttempt("openrouter", candidate, 0, rateLimited: false, dailyExhausted: false);
+                await GiveUpAsync().ConfigureAwait(false);
                 throw;
             }
+            running.RemoveAll(r => r.Answer == ended);
 
             // Every free-model attempt counts toward the account's daily allowance, including 429s.
             if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
@@ -207,10 +274,13 @@ public sealed partial class OpenRouterClient(
                     cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? 60 : null);
 
             if (attempt.Error is null)
+            {
+                await GiveUpAsync().ConfigureAwait(false);
                 return new OpenRouterResponse(
                     attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
+            }
 
-            if (!attempt.TryNext)
+            if (!attempt.TryNext && running.Count == 0)
                 return Failure(attempt.Error, candidate, started);
 
             lastError = attempt.Error;

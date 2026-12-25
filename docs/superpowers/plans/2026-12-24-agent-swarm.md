@@ -35,6 +35,12 @@ Atualizado em 24/12/2026. Ao retomar, leia esta seção, faça o próximo passo 
   o lead pediu 5 no `opencode`, rodaram 3 nele e 2 no `gemini`; partes prontas em 130 s (antes 155 s), 30 testes e aceitação externa sem falha.
   O job levou 602 s, porque o plano só saiu aos 470 s: a cota diária do `gemini-4-hydrogen` tinha acabado, os exploradores foram até o corte de
   240 s e o plano veio do OpenRouter em mais 229 s. O gargalo do swarm gratuito é o que vem antes das partes.
+- Espera antes das partes, 25/12/2026, mesmo pedido, com a cota diária dos modelos Gemini cheios esgotada: de cerca de 470 s para 50 s (job em
+  117 s, antes 602 s). Um explorador que termina já encurta a espera dos outros (`ExplorerPace`); sem cota no modelo principal, o lead Gemini tenta
+  os outros modelos cheios e, só quando o reserva é o OpenRouter gratuito, também o leve, que planejou em 7 s; no OpenRouter, um modelo lento
+  ganha um segundo ao lado depois de 45 s. Uma execução só: as 5 partes integraram e os 35 testes passaram, mas a aceitação externa achou uma falha
+  (`parse_duration("1h\n")` aceito). Sem o modelo leve, o OpenRouter falhou num job (321 s) e, em outro, levou 149 s para um plano recusado.
+  Nesta conta o `nemotron-3-ultra:free` responde 404 e o `muse-ember:free` deixou de ser gratuito (saiu do `base.json`).
 - Trocar de modelo no meio de uma parte recomeça a conversa do opencode (os arquivos ficam). Os limites do OpenCode Zen não são conhecidos: lá o Capataz só reage à recusa.
 
 - Os jobs da 6.3 só existem no computador onde foram criados. Enquanto houver algum na fila, não mover nem apagar `D:/Projetos/_b5-swarm` nem `docs/B5-swarm`: o teste de aceitação roda dali. `Admission.MaxWaitHours` está em 0 nessa máquina, então todo job adiável espera cota ociosa sem prazo.

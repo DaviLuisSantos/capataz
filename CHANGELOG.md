@@ -24,6 +24,11 @@ All notable changes to Capataz will be documented in this file.
 
 ### Changed
 
+- Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
+  the light one too when the reserve is OpenRouter with free models only.
+- `meta/muse-ember-1.1:free` left the default lists: OpenRouter no longer offers it for free.
+- Plans on free models wait less: a slow OpenRouter model gets a second free one beside it after 45 seconds and the first
+  complete answer is used, and one explorer that ended is enough to shorten the wait for the others.
 - Swarm: subtasks planned for a free worker are shared between the free workers of the job, by quota, instead of all
   running on the one the lead named.
 - **Behavior change:** agent processes no longer inherit the API keys of AI providers from the server's environment.

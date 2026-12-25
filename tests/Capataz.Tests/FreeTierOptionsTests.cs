@@ -30,7 +30,7 @@ public class FreeTierOptionsTests
         Assert.Equal("gemini-4-hydrogen", options.Gemini.Model);
         Assert.Equal("gemini-3.5-flash-lite", options.Gemini.RouterModel);
         Assert.Equal(1000, options.OpenRouter.DailyFreeLimit);
-        Assert.Contains("meta/muse-ember-1.1:free", options.OpenRouter.Models);
+        Assert.Contains("google/gemma-4-31b-it:free", options.OpenRouter.Models);
     }
 
     [Fact]

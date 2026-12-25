@@ -42,7 +42,7 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
         var schema = PlanSchema.ForStrict(request.AllowedWorkers);
         var handsOver = o.Gemini.FreeTierOnly && HasReserve(o.Lead.Fallback);
         // Without the main model the light one still plans a small task well and in seconds. For anything else (or an
-        // unknown complexity) its plans are too vague for the cheap workers: the reserve lead takes it.
+        // unknown complexity) its plans are too vague for the cheap workers: another full model or a stronger reserve lead takes it.
         var simple = request.Complexity?.Trim().ToLowerInvariant() is Complexities.Trivial or Complexities.Simple;
         if (handsOver && !simple)
             model = ResolveModel(null, o); // not a lighter one the route picked
@@ -63,15 +63,36 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             && (resp.RateLimited || resp.DailyQuotaExhausted) && !ct.IsCancellationRequested)
             resp = await AskAsync(false).ConfigureAwait(false);
 
+        // Each free model has an allowance of its own. Without the main one's, the next full model plans before the reserve lead is
+        // asked: its plan comes in seconds, or a refusal does. A reserve that is free too is no better than the light model and takes
+        // minutes, so before that one the light model tries as well.
+        var mainOut = handsOver && !simple && string.IsNullOrWhiteSpace(resp.Content)
+            && (resp.RateLimited || resp.DailyQuotaExhausted);
+        var others = FullModels(o).Concat(ReserveIsFree(o) ? [gemini.RouterModel] : [])
+            .Where(m => !string.Equals(m, model, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (mainOut && !ct.IsCancellationRequested && others is [var second, .. var rest])
+            resp = await gemini.GenerateAsync(
+                prompt, schema, timeout, ct, model: second, failover: rest, onDelta: onDelta).ConfigureAwait(false);
+
         var usage = new LeadUsage(resp.Tokens, resp.CostUsd ?? 0m, resp.DurationMs, resp.Model ?? model, false, null, Name);
         if (ct.IsCancellationRequested)
             return new LeadResult(null, "Lead was cancelled.", usage);
         if (string.IsNullOrWhiteSpace(resp.Content))
             return new LeadResult(null, resp.Error ?? "Gemini lead wrote no plan.", usage,
-                ModelOnly: failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
+                ModelOnly: mainOut || failover is { Count: 0 } && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable));
 
         return LeadPlanParser.FromJson(JsonText.Extract(resp.Content), usage, blind: true);
     }
+
+    private static bool ReserveIsFree(CapatazOptions o) =>
+        string.Equals(o.Lead.Fallback?.Trim(), "openrouter", StringComparison.OrdinalIgnoreCase)
+        && o.OpenRouter.Models.All(OpenRouterLimits.IsFreeModel);
+
+    /// <summary>The free models that plan anything: not the light one of the router, nor Gemma.</summary>
+    private IEnumerable<string> FullModels(CapatazOptions o) => o.Gemini.FreeModels
+        .Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim())
+        .Where(m => !m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase) && !m.Contains("lite", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(m, gemini.RouterModel, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Is there a reserve lead to hand the plan to? A fallback that is turned off (or is Gemini itself) is none: then the

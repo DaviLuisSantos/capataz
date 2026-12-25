@@ -48,7 +48,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    **Exploration before the plan.** With `Swarm:Mode` `on` or `auto`, up to `Swarm:Explorers` read-only workers look at the
    lead's checkout at the same time, each for one thing (where the change happens, who uses it, tests, risks). They are
    `Lead:Explorer`, when set, and the free workers of the job, one per quota; with none of these, its cheapest. After
-   `Lead:ExplorerTimeoutSeconds` the lead plans with what arrived. The reports are put together without a model: a file that
+   `Lead:ExplorerTimeoutSeconds` the lead plans with what arrived; once one of them ends with something, the others get as
+   long as it took, and half of the time once most did (30 seconds at least). The reports are put together without a model: a file that
    is not in the base commit goes away and what more explorers named comes first. Each run is a `scout.finished`
    (`explorer`, `explorer-2`...). In any mode, a plan that only has exploration is not refused the first time: its subtasks
    become what the explorers look for, and the lead plans again with the result (`plan.replan`).
@@ -207,7 +208,7 @@ In the job SSE the `id:` is the **global** event id, so `Last-Event-ID` resumes 
 | `Capataz:Lead:ExplorerMaxContextChars` | `24000` | Maximum characters of file excerpts attached from the explorer's `files` list for single-shot planning |
 | `Capataz:Lead:EscalateSkipPlanFailures` | `true` | A failed job without plan (with `escalateOnFailure`) is rerun as a planned job |
 | `Capataz:Lead:TimeoutSeconds` | `300` | Time limit of one planning call |
-| `Capataz:Lead:GeminiFreeTimeoutSeconds` | `60` | Limit of one plan on free Gemini models when there is a `Fallback` (overloaded, they stay silent for minutes); `0` = `TimeoutSeconds`. With free models and a `Fallback`, when `Gemini:Model` cannot answer a simple task is planned by `Gemini:RouterModel` and any other goes to the `Fallback` |
+| `Capataz:Lead:GeminiFreeTimeoutSeconds` | `60` | Limit of one plan on free Gemini models when there is a `Fallback` (overloaded, they stay silent for minutes); `0` = `TimeoutSeconds`. With free models and a `Fallback`, when `Gemini:Model` cannot answer a simple task is planned by `Gemini:RouterModel`; any other goes to the next full models of `Gemini:FreeModels` when only the quota is out (then also to `Gemini:RouterModel` when the `Fallback` is OpenRouter with free models only), and then to the `Fallback` |
 | `Capataz:Lead:StreamPlan` | `false` | Starts root subtasks while the Claude lead is still writing the plan, and reconciles them with the final plan (`plan.early_dispatched`, `plan.early_discarded`; see the job flow) |
 
 **Cheaper lead.** Planning is most of a job's cost, so the lead defaults to Sonnet with medium effort, and Opus is

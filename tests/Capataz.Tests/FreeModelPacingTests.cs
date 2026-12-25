@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Capataz.Core;
+using Capataz.Core.Jobs;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -162,6 +163,64 @@ public class FreeModelPacingTests
         Assert.Equal(0, (await Run()).ExitCode);
         Assert.Equal(["gemini-a", "gemini-b", "gemini-b"], tried);
     }
+
+    [Fact]
+    public async Task A_plan_does_not_wait_for_a_slow_model_alone()
+    {
+        var clock = new ManualTimers();
+        var options = Options.Create(new CapatazOptions
+        {
+            OpenRouter = new OpenRouterOptions { Enabled = true, Models = ["a/slow:free", "a/quick:free", "a/other:free"], FirstTokenTimeoutSeconds = 0 },
+        });
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowStopped = false;
+        var asked = new List<string>();
+        using var http = new HttpClient(new Answers(async (request, ct) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            lock (asked) asked.Add(body.Contains("a/slow") ? "slow" : body.Contains("a/quick") ? "quick" : "other");
+            if (body.Contains("a/slow"))
+            {
+                slowStarted.SetResult();
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                finally { slowStopped = true; }
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"choices":[{"message":{"content":"plan"}}]}""", Encoding.UTF8, "application/json"),
+            };
+        }));
+        var quota = Build.FreeQuotaTracker(options, null, clock);
+        var client = new OpenRouterClient(options, clock, quota, http, _ => "key");
+
+        var plan = client.ChatAsync("hi", null, TimeSpan.FromMinutes(5), CancellationToken.None);
+        await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["slow"], asked);
+        for (var i = 0; !plan.IsCompleted && i < 200; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(plan, Task.Delay(5));
+        }
+
+        var answer = await plan.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(("plan", "a/quick:free"), (answer.Content, answer.Model));
+        Assert.Equal(["slow", "quick"], asked);
+        Assert.True(slowStopped);
+        // The one given up on was sent: it counts.
+        Assert.Equal(2, quota.GetSnapshot("openrouter").UsedRequestsToday);
+    }
+
+    [Theory]
+    // The first one took 50 s: the others get as long again, not the whole limit.
+    [InlineData(50, 1, 240, 100)]
+    [InlineData(8, 1, 240, 38)]
+    // Two of three make the majority: half of the time, and never later than before.
+    [InlineData(80, 2, 100, 100)]
+    [InlineData(60, 2, 240, 90)]
+    [InlineData(200, 1, 240, 240)]
+    public void Explorers_do_not_wait_for_the_slowest(int elapsed, int useful, int until, int expected) =>
+        Assert.Equal(expected, ExplorerPace.StopAt(
+            TimeSpan.FromSeconds(elapsed), useful, 3, TimeSpan.FromSeconds(until)).TotalSeconds);
 
     private sealed class Answers(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
     {

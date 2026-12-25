@@ -392,14 +392,23 @@ public sealed class GeminiIntegrationTests
         var options = new CapatazOptions();
         options.Gemini.FreeTierOnly = true;
         options.Lead.Fallback = "openrouter";
+        options.OpenRouter.Models = ["vendor/paid"];
 
         var result = await new GeminiLead(gemini, Options.Create(options)).PlanAsync(
             new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null, Model: "gemini-3.8-flash", Complexity: complexity),
             CancellationToken.None);
 
-        Assert.Equal(light ? ["gemini-3.5-flash-lite"] : [], gemini.LastFailover);
-        Assert.Equal(light ? "gemini-3.8-flash" : "gemini-4-hydrogen", gemini.Calls[0].Model);
+        // Without the main model, a harder task goes to the next full models.
+        Assert.Equal(light ? ["gemini-3.5-flash-lite"] : ["gemini-3.6-flash"], gemini.LastFailover);
+        Assert.Equal(light ? ["gemini-3.8-flash"] : ["gemini-4-hydrogen", "gemini-3.8-flash"], gemini.Calls.Select(c => c.Model).Distinct());
         Assert.Equal(!light, result.ModelOnly);
+
+        // Before a reserve that is free too, and slower, the light model tries as well.
+        options.OpenRouter.Models = ["vendor/a:free"];
+        await new GeminiLead(gemini, Options.Create(options)).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null, Model: "gemini-3.8-flash", Complexity: complexity),
+            CancellationToken.None);
+        Assert.Equal(light ? ["gemini-3.5-flash-lite"] : ["gemini-3.6-flash", "gemini-3.5-flash-lite"], gemini.LastFailover);
     }
 
     [Fact]
