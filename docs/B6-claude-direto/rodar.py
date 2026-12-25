@@ -1,10 +1,11 @@
 """Braco "Claude Code sozinho" da issue #89, nas tarefas da medicao B5 que a aceitacao cobre por inteiro.
 
-Uso: python rodar.py [--max-semana 97] [--so a1] [--rodadas 2]
+Uso: python rodar.py [--so a1] [--rodadas 2]
 
 Cada execucao parte de um clone novo e sem remoto do repositorio isolado da tarefa. O Claude roda sem as
 configuracoes, a memoria e os servidores MCP do usuario, que poderiam trazer a solucao. O resultado de cada uma vai
-para resultados.jsonl; rodar de novo pula o que ja existe. Para quando a semana do Claude passa do limite.
+para resultados.jsonl; rodar de novo pula o que ja existe. Execucao que para no limite de uso do Claude nao conta: o
+script espera a cota voltar e a repete.
 """
 import argparse
 import json
@@ -75,9 +76,13 @@ def run(task: dict, n: int) -> dict:
     return out | {"weekBefore": before, "weekAfter": week()}
 
 
+def out_of_quota(result: dict) -> bool:
+    said = (result.get("said") or "").lower()
+    return bool(result.get("error")) and any(w in said for w in ("limit", "quota", "429", "credit"))
+
+
 def main() -> None:
     args = argparse.ArgumentParser()
-    args.add_argument("--max-semana", type=float, default=97)
     args.add_argument("--so")
     args.add_argument("--rodadas", type=int, default=2)
     a = args.parse_args()
@@ -90,11 +95,9 @@ def main() -> None:
         for name in [a.so] if a.so else TASKS:
             if (name, n) in done:
                 continue
-            used = week()
-            if used is None or used >= a.max_semana:
-                print(f"parei antes de {name} r{n}: semana do Claude em {used}%", flush=True)
-                return
-            result = run(tasks[name], n)
+            while out_of_quota(result := run(tasks[name], n)):
+                print(f"{name} r{n}: sem cota do Claude, espero 5 min e repito", flush=True)
+                time.sleep(300)
             with RESULTS.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(result, ensure_ascii=False) + "\n")
             print({k: result.get(k) for k in ("task", "run", "accepted", "error", "turns", "costUsd", "seconds", "files",
