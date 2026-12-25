@@ -379,6 +379,8 @@ public sealed class CodexAppServerClient(string executable, TimeSpan idle, ILogg
             StandardErrorEncoding = utf8,
         };
         psi.ArgumentList.Add("app-server");
+        // One process for every folder: no PWD.
+        WorkerEnvironment.Apply(psi, WorkerEnvironment.Overrides(CodexWorker.KeyVariables));
 
         var process = new Process { StartInfo = psi };
         process.Start();

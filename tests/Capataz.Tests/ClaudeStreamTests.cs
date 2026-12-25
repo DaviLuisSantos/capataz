@@ -117,6 +117,8 @@ public class ClaudeStreamTests
         var plain = ClaudeEnvironment.Overrides(new Dictionary<string, string>());
         Assert.DoesNotContain("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", plain.Keys);
         Assert.Null(plain["ANTHROPIC_API_KEY"]);
+        Assert.Null(plain["OPENAI_API_KEY"]);
+        Assert.Equal("1", plain[WorkerEnvironment.WorkerFlag]);
     }
 
     [Fact]

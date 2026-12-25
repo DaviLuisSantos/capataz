@@ -404,6 +404,39 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public async Task A_resumed_run_costs_only_what_it_added_to_the_session()
+    {
+        using var dir = new TempDir("capataz-claude-resume-cost");
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\nmore > \"%~dp0stdin.txt\"\r\ntype \"%~dp0out.json\"\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-claude.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\ncat > /dev/null\ncat \"$(dirname \"$0\")/out.json\"\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var worker = Build.ClaudeWorker(new ClaudeWorkerOptions { Executable = exe, LiveSessions = false });
+
+        async Task<decimal?> Cost(string? resume, string session, string total)
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.Path, "out.json"),
+                $$"""{"type":"result","is_error":false,"result":"ok","session_id":"{{session}}","total_cost_usd":{{total}}}""" + "\n");
+            var result = await worker.RunAsync(dir.Path, "do it", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask,
+                CancellationToken.None, new WorkerSettings(KeepSession: true, ResumeSession: resume));
+            return result.EstimatedCostUsd;
+        }
+
+        Assert.Equal(0.50m, await Cost(null, "parent", "0.50"));
+        Assert.Equal(0.20m, await Cost("parent", "fork-1", "0.70"));
+        Assert.Equal(0.30m, await Cost("parent", "fork-2", "0.80"));
+        Assert.Equal(0.70m, await Cost("unknown", "fork-3", "0.70"));
+    }
+
+    [Fact]
     public void Parse_reads_the_session_id()
     {
         Assert.Equal("s-1", ClaudeWorker.Parse("""{"type":"result","is_error":false,"result":"ok","session_id":"s-1"}""").SessionId);

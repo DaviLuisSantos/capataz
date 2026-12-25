@@ -6,6 +6,9 @@ public sealed class AcpWorkerOptions
     public string Executable { get; set; } = "";
     public List<string> Arguments { get; set; } = [];
     public Dictionary<string, string> Environment { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Provider keys this agent may inherit from the server's environment.</summary>
+    public List<string> KeepVariables { get; set; } = [];
     public int? TimeoutSeconds { get; set; }
     public string? Model { get; set; }
 
@@ -279,6 +282,9 @@ public sealed class CommandWorkerOptions
     public string Executable { get; set; } = "";
     public List<string> Args { get; set; } = [];
     public bool PromptOnStdin { get; set; } = true;
+
+    /// <summary>Provider keys this CLI may inherit from the server's environment.</summary>
+    public List<string> KeepVariables { get; set; } = [];
 
     /// <summary>Fills {model} when the task asks for none (a repair attempt, for instance).</summary>
     public string? Model { get; set; }

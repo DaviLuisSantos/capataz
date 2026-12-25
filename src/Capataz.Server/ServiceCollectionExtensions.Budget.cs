@@ -41,7 +41,8 @@ public static partial class ServiceCollectionExtensions
             var directory = sp.GetRequiredService<DataPaths>().Root;
             return new ClaudeUsageReader(
                 fetch: ct => ClaudeUsageReader.RunClaudeAsync(executable, directory, ct), time: TimeProvider.System,
-                telemetry: sp.GetRequiredService<RateLimitTelemetry>());
+                telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
+                loggedIn: ct => ClaudeAuth.IsLoggedInAsync(executable, directory, ct));
         });
         services.AddSingleton(sp =>
         {

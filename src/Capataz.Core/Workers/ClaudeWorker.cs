@@ -220,8 +220,14 @@ public sealed class ClaudeWorker(
             // A session that cannot be resumed is retried with a new one, before any word about the login.
             var failure = unusable ? null : FailureOf(parsed);
             if (failure is not null && exitCode == 0) exitCode = 1;
+            // A resumed session reports what it had cost before along with this run.
+            var cost = parsed.CostUsd;
+            if (resumed && cost is { } reported)
+                cost = Math.Max(0, reported - live.TotalOf(settings!.ResumeSession));
+            if (keep)
+                live.RecordTotal(parsed.SessionId, parsed.CostUsd);
             // The per-run cost cap ends the run like a step limit: what it changed is kept and verification decides.
-            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, parsed.CostUsd,
+            return new WorkerResult(exitCode, parsed.Tokens, parsed.Message, false, false, result.Duration, cost,
                 StepLimitHit: parsed.BudgetHit, FailureReason: failure, Quota: call?.Delta,
                 SessionId: keep ? parsed.SessionId : null,
                 SessionCompacted: IsSessionCompacted(stdout.ToString()),
@@ -363,6 +369,8 @@ public sealed class ClaudeWorker(
             try
             {
                 process = live.Start(psi, fingerprint, configPath, settings.McpApproval?.Token);
+                // A new process that resumes a session starts its total from what that session had cost.
+                process.LastTotalCost = live.TotalOf(settings.ResumeSession);
             }
             catch
             {
@@ -446,6 +454,8 @@ public sealed class ClaudeWorker(
                     if (turn.Tokens is { } used)
                         tokens = tokens?.Add(used) ?? used;
                     totalCost = turn.CostUsd ?? totalCost;
+                    // Recorded per turn: a run that ends on a restart has already spent it in this session.
+                    live.RecordTotal(turn.SessionId, turn.CostUsd);
                     if (interrupt is null)
                     {
                         correcting = false;

@@ -68,6 +68,37 @@ public class CommandWorkerTests
         Assert.Null(result.EstimatedCostUsd);
     }
 
+    [Fact]
+    public async Task Provider_keys_are_not_inherited_unless_kept()
+    {
+        // Unique names: the registry and the environment are process-wide.
+        const string foreign = "CAPATAZ_TEST_COMMAND_FOREIGN_KEY", kept = "CAPATAZ_TEST_COMMAND_KEPT_KEY";
+        WorkerEnvironment.Register([foreign, kept]);
+        Environment.SetEnvironmentVariable(foreign, "foreign-value");
+        Environment.SetEnvironmentVariable(kept, "kept-value");
+        try
+        {
+            using var dir = new TempDir();
+            var options = ScriptOptions(dir,
+                $"echo foreign=[%{foreign}%]\necho kept=[%{kept}%]\necho worker=[%{WorkerEnvironment.WorkerFlag}%]",
+                $"echo \"foreign=[${foreign}]\"\necho \"kept=[${kept}]\"\necho \"worker=[${WorkerEnvironment.WorkerFlag}]\"",
+                promptOnStdin: false, args: []);
+            options.KeepVariables = [kept];
+
+            var result = await new CommandWorker("local", options)
+                .RunAsync(dir.Path, "p", TimeSpan.FromSeconds(30), Ignore, CancellationToken.None);
+
+            Assert.Contains("foreign=[]", result.FinalMessage);
+            Assert.Contains("kept=[kept-value]", result.FinalMessage);
+            Assert.Contains("worker=[1]", result.FinalMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(foreign, null);
+            Environment.SetEnvironmentVariable(kept, null);
+        }
+    }
+
     [Theory]
     [InlineData(null, "configured")]
     [InlineData("requested", "requested")]

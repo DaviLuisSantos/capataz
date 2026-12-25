@@ -159,7 +159,8 @@ public sealed partial class OpenCodeWorker(
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Executable '{options.Executable}' of worker '{WorkerName}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
-        var processEnvironment = new Dictionary<string, string?> { [ApiKeyVariable] = key };
+        var processEnvironment = WorkerEnvironment.Overrides([ApiKeyVariable], workingDirectory);
+        processEnvironment[ApiKeyVariable] = key;
         if (databasePath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);

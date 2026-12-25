@@ -131,6 +131,17 @@ public sealed class DshWorker(
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    /// <summary>
+    /// The variable configured for the DeepSeek key. The server sets it at start, for the lead and the completion,
+    /// which get no <see cref="DshOptions"/>.
+    /// </summary>
+    public static string ConfiguredKeyVariable { get; set; } = new DshOptions().ApiKeyVariable;
+
+    /// <summary>The environment of a dsh process: of the provider keys, only the one dsh reads stays.</summary>
+    internal static Dictionary<string, string?> ProcessEnvironment(string workingDirectory, string? keyVariable = null) =>
+        WorkerEnvironment.Overrides(
+            [string.IsNullOrWhiteSpace(keyVariable) ? ConfiguredKeyVariable : keyVariable.Trim()], workingDirectory);
+
     public string Name => "dsh";
 
     public string Executable => options.Executable;
@@ -183,6 +194,7 @@ public sealed class DshWorker(
                 ],
                 WorkingDirectory = workingDirectory,
                 StandardInput = WorkerPrompts.EnsureEditOnly(prompt),
+                Environment = ProcessEnvironment(workingDirectory, options.ApiKeyVariable),
             };
 
             return await RunCoreAsync(spec, price, readOnly, timeLimit, onProgress, cancellationToken).ConfigureAwait(false);

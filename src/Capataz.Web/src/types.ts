@@ -410,6 +410,7 @@ export interface ClaudeUsageStatus {
   windows: ClaudeUsageWindow[];
   fetchedAt: string;
   error?: string | null;
+  loginRequired?: boolean;
 }
 
 export interface UsageWindow {
@@ -451,6 +452,8 @@ export interface UsageEntry {
   error?: string | null;
   note?: string | null;
   statsOnly: boolean;
+  /** Command that logs in again; absent or null when no login is needed. */
+  loginCommand?: string | null;
 }
 
 export interface Totals {
@@ -493,6 +496,7 @@ export interface StatsReport {
     codexPlans: number;
   } | null;
   routes?: { calls: number; diverged: number; byReason: Record<string, number> } | null;
+  byOutcome?: { outcome: string; jobs: number; totals: Totals }[];
 }
 
 /** `/stats/advisor` */

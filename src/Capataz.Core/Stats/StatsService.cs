@@ -23,7 +23,8 @@ internal sealed record UsageRecord(
     long CacheWriteInputTokens = 0,
     bool HasUsage = true,
     string? ApiKeyHash = null,
-    string Provider = "");
+    string Provider = "",
+    string? JobId = null);
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -90,6 +91,7 @@ internal static class UsageCollector
         var records = new List<UsageRecord>();
         foreach (var e in events.OrderBy(e => e.Id))
         {
+            var first = records.Count;
             switch (e.Type)
             {
                 // The entry router's Claude call: it counts as a call, but it is not a plan.
@@ -162,6 +164,10 @@ internal static class UsageCollector
                     break;
                 }
             }
+            // A worker run without a job is a standalone task; the other events are written on a job's own stream.
+            var job = e.JobId ?? (e.Type == EventTypes.WorkerFinished ? null : e.TaskId);
+            for (var i = first; i < records.Count; i++)
+                records[i] = records[i] with { JobId = job };
         }
         return records;
 
@@ -296,6 +302,25 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         JobEventTypes.JobReviewed,
     ];
 
+    /// <summary>What says the destination of a job.</summary>
+    private static readonly string[] OutcomeTypes =
+    [
+        JobEventTypes.JobCreated,
+        JobEventTypes.JobCompleted,
+        JobEventTypes.JobFailed,
+        JobEventTypes.JobCancelled,
+        JobEventTypes.JobResumed,
+        JobEventTypes.PlanApproved,
+        JobEventTypes.JobMerged,
+        JobEventTypes.JobDiscarded,
+    ];
+
+    private static readonly string[] OutcomeOrder =
+    [
+        JobOutcomes.Used, JobOutcomes.Answered, JobOutcomes.Pending, JobOutcomes.Discarded, JobOutcomes.Failed,
+        JobOutcomes.Experiment, JobOutcomes.None,
+    ];
+
     /// <summary>Sums local <c>CostUsd</c> / <c>EstimatedCostUsd</c> grouped by <c>ApiKeyHash</c>; records without a hash are excluded.</summary>
     public async Task<IReadOnlyDictionary<string, decimal>> GetLocalSpendByKeyHashAsync(
         DateTimeOffset? from = null,
@@ -378,7 +403,85 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             BuildRouteStats(events),
             BuildReviewStats(events),
             byProvider,
-            await SwarmAsync(events, from, to, ct).ConfigureAwait(false));
+            await SwarmAsync(events, from, to, ct).ConfigureAwait(false),
+            await ByOutcomeAsync(usage, ct).ConfigureAwait(false));
+    }
+
+    private sealed class JobFate
+    {
+        public JobCreated? Created;
+        public bool Merged, Discarded;
+        /// <summary>The type of the event that ended the job; null while it has not ended.</summary>
+        public string? End;
+        public bool PlanOnly;
+        public string? ContinuedBy;
+    }
+
+    /// <summary>The spend of the period by what became of its job up to now. Null when nothing was spent.</summary>
+    private async Task<IReadOnlyList<OutcomeStats>?> ByOutcomeAsync(IReadOnlyList<UsageRecord> usage, CancellationToken ct)
+    {
+        if (usage.Count == 0)
+            return null;
+        // No date range: the merge, or the continuation that took the work, may come after the period.
+        var log = await store.ReadByTypesAsync(OutcomeTypes, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+
+        var jobs = new Dictionary<string, JobFate>(StringComparer.Ordinal);
+        JobFate Of(string id) => jobs.TryGetValue(id, out var fate) ? fate : jobs[id] = new JobFate();
+        foreach (var e in log)
+        {
+            var id = e.JobId ?? e.TaskId;
+            var job = Of(id);
+            switch (e.Type)
+            {
+                case JobEventTypes.JobCreated:
+                    job.Created = e.GetPayload<JobCreated>();
+                    // In log order: the last continuation wins.
+                    if (job.Created.ContinuesFrom is { } previous)
+                        Of(previous).ContinuedBy = id;
+                    break;
+                case JobEventTypes.JobCompleted:
+                    job.End = e.Type;
+                    job.PlanOnly = e.GetPayload<JobCompleted>().PlanOnly;
+                    break;
+                case JobEventTypes.JobFailed or JobEventTypes.JobCancelled:
+                    job.End = e.Type;
+                    break;
+                case JobEventTypes.JobResumed or JobEventTypes.PlanApproved:
+                    job.End = null;
+                    break;
+                case JobEventTypes.JobMerged:
+                    job.Merged = true;
+                    break;
+                case JobEventTypes.JobDiscarded:
+                    job.Discarded = true;
+                    break;
+            }
+        }
+
+        string Outcome(string id)
+        {
+            var job = Of(id);
+            if (job.Created?.Paired is not null)
+                return JobOutcomes.Experiment;
+            // A job nobody merged or discarded ends as the last of those that continued it; a cycle stops the walk.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (!job.Merged && !job.Discarded && job.ContinuedBy is { } next && seen.Add(id))
+                job = Of(id = next);
+
+            if (job.Created?.Paired is not null) return JobOutcomes.Experiment;
+            if (job.Merged) return JobOutcomes.Used;
+            if (job.Discarded) return JobOutcomes.Discarded;
+            if (job.End is null) return JobOutcomes.Pending;
+            if (job.End != JobEventTypes.JobCompleted) return JobOutcomes.Failed;
+            var answered = job.PlanOnly || job.Created is { Question: true } or { Chat: true } or { GitSync: not null };
+            return answered ? JobOutcomes.Answered : JobOutcomes.Pending;
+        }
+
+        return usage
+            .GroupBy(u => u.JobId is { } id ? Outcome(id) : JobOutcomes.None)
+            .OrderBy(g => Array.IndexOf(OutcomeOrder, g.Key))
+            .Select(g => new OutcomeStats(g.Key, g.Select(u => u.JobId).OfType<string>().Distinct(StringComparer.Ordinal).Count(), Sum(g)))
+            .ToList();
     }
 
     /// <summary>Only the logs of the jobs that ended in the period and had a plan with more than one subtask are read whole.</summary>

@@ -19,7 +19,7 @@ public sealed record ClaudeUsageWindow(string Kind, string? Scope, double UsedPe
         kind == "session" ? TimeSpan.FromHours(5) : kind == "week" ? TimeSpan.FromDays(7) : null;
 }
 
-public sealed record ClaudeUsageStatus(IReadOnlyList<ClaudeUsageWindow> Windows, DateTimeOffset FetchedAt, string? Error = null);
+public sealed record ClaudeUsageStatus(IReadOnlyList<ClaudeUsageWindow> Windows, DateTimeOffset FetchedAt, string? Error = null, bool LoginRequired = false);
 
 /// <summary>A cached reading of subscription limits.</summary>
 public interface IUsageSource
@@ -139,18 +139,60 @@ internal sealed class UsageCache(
 public sealed partial class ClaudeUsageReader(
     Func<CancellationToken, Task<string>> fetch,
     TimeProvider time,
-    RateLimitTelemetry telemetry) : IUsageSource
+    RateLimitTelemetry telemetry,
+    Func<CancellationToken, Task<bool?>> loggedIn) : IUsageSource
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(1);
 
     // A `claude` that treats /usage as a prompt would spend quota on every poll: a billed answer is final.
     // The fetch does not take the request's token: a closed tab must not turn into a cached failure.
-    private readonly UsageCache _cache = new(
-        time, CacheFor, async now => Parse(await fetch(CancellationToken.None).ConfigureAwait(false), now));
+    private UsageCache? _cache;
+    private volatile bool _loginRequired;
 
-    public Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) => _cache.GetAsync(ct);
+    private UsageCache Cache => LazyInitializer.EnsureInitialized(ref _cache, () => new UsageCache(time, CacheFor, ReadAsync));
 
-    public ClaudeUsageStatus? Peek() => Overlay(_cache.Peek());
+    public async Task<ClaudeUsageStatus> GetAsync(CancellationToken ct) =>
+        WithLogin(await Cache.GetAsync(ct).ConfigureAwait(false));
+
+    public ClaudeUsageStatus? Peek() => Overlay(Cache.Peek()) is { } status ? WithLogin(status) : null;
+
+    private ClaudeUsageStatus WithLogin(ClaudeUsageStatus status) =>
+        status.LoginRequired == _loginRequired ? status : status with { LoginRequired = _loginRequired };
+
+    /// <summary>One poll. A reading that fails with no window asks whether the login is the reason.</summary>
+    private async Task<(IReadOnlyList<ClaudeUsageWindow> Windows, string? Error, bool Billed)> ReadAsync(DateTimeOffset now)
+    {
+        (IReadOnlyList<ClaudeUsageWindow> Windows, string? Error, bool Billed) reading;
+        try
+        {
+            reading = Parse(await fetch(CancellationToken.None).ConfigureAwait(false), now);
+        }
+        catch (Exception)
+        {
+            await CheckLoginAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        if (reading.Error is not null && reading.Windows.Count == 0)
+            await CheckLoginAsync().ConfigureAwait(false);
+        else
+            _loginRequired = false;
+        return reading;
+    }
+
+    /// <summary>An answer that cannot be had (null or a failure) leaves the flag as it was.</summary>
+    private async Task CheckLoginAsync()
+    {
+        try
+        {
+            if (await loggedIn(CancellationToken.None).ConfigureAwait(false) is { } answer)
+                _loginRequired = !answer;
+        }
+        catch (Exception)
+        {
+            // The error of the reading itself is the one worth showing.
+        }
+    }
 
     /// <summary>
     /// The 5h/7d readings the running claude reports are fresher than the last poll: while a snapshot is newer than the

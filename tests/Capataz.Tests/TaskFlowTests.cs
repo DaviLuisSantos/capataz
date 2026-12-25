@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
@@ -175,6 +176,44 @@ public class TaskFlowTests : IClassFixture<TaskFlowTests.Host>
         await orchestrator.RunAsync(id, CancellationToken.None, CancellationToken.None);
 
         return await h.Store.ReadAsync(id);
+    }
+
+    /// <summary>A worker that also writes in the user's checkout, outside its worktree.</summary>
+    private sealed class StrayingWorker(string checkout) : IWorker
+    {
+        private readonly FakeWorker _inner = new();
+
+        public string Name => _inner.Name;
+
+        public async Task<WorkerResult> RunAsync(
+            string workingDirectory, string prompt, TimeSpan timeLimit, Func<OutputLine, ValueTask> onProgress,
+            CancellationToken cancellationToken, WorkerSettings? settings = null)
+        {
+            await File.WriteAllTextAsync(Path.Combine(checkout, "stray.txt"), "stray", cancellationToken);
+            return await _inner.RunAsync(workingDirectory, prompt, timeLimit, onProgress, cancellationToken, settings);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_change_in_the_checkout_is_recorded_and_the_task_ends_as_before()
+    {
+        await using var h = await CoreHarness.CreateAsync();
+        using var repo = await TempGitRepo.CreateAsync();
+        var worker = new StrayingWorker(repo.Path);
+        var orchestrator = Build.TaskOrchestrator(h.Store, h.Hub, new WorkerRegistry([worker]), h.Worktrees,
+            new Verifier(h.Worktrees), h.Paths, TimeProvider.System, NullLogger<TaskOrchestrator>.Instance);
+        var id = Guid.NewGuid().ToString("N");
+        await h.Store.AppendAsync(id, EventTypes.TaskCreated,
+            new TaskCreated(repo.Path, "change it", worker.Name, null, 60, "HEAD", repo.InitialCommit));
+
+        await orchestrator.RunAsync(id, CancellationToken.None, CancellationToken.None);
+
+        var events = await h.Store.ReadAsync(id);
+        var changed = events.Single(e => e.Type == EventTypes.CheckoutChanged).GetPayload<CheckoutChanged>();
+        Assert.Equal(["stray.txt"], changed.Files);
+        Assert.Equal(1, changed.Total);
+        Assert.True(events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>().Approved);
     }
 
     [Theory]

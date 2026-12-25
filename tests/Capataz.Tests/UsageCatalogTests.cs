@@ -189,6 +189,17 @@ public class UsageCatalogTests
     }
 
     [Fact]
+    public async Task Claude_LoginRequired_BringsTheLoginCommand()
+    {
+        var rig = new Rig();
+        rig.Claude.Status = Status();
+        Assert.Null((await rig.EntryAsync("claude")).LoginCommand);
+
+        rig.Claude.Status = Status() with { LoginRequired = true };
+        Assert.Equal("claude auth login", (await rig.EntryAsync("claude")).LoginCommand);
+    }
+
+    [Fact]
     public async Task Claude_WindowsAreLongestFirst_WithScopedOnesOffTheRings()
     {
         var rig = new Rig();

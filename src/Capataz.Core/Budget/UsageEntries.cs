@@ -17,12 +17,14 @@ public sealed record UsageAmount(string Label, decimal Amount, string Currency, 
 /// Mark: "claude" | "codex" | "gemini" | "thirdparty" | "openrouter" | "deepseek" | "money" | "letter".
 /// Color: "#rrggbb", only for custom meters. Checking: no reading yet. Workers: names whose pause belongs to this entry.
 /// StatsOnly: listed in the statistics screen, never as an icon.
+/// LoginCommand: the command that logs in again ("claude auth login"); null = no login needed.
 /// </summary>
 public sealed record UsageEntry(
     string Id, string Name, string Short, string Mark, string? Color, string Kind,
     bool Active, bool Checking, bool Blocked,
     IReadOnlyList<UsageWindow> Windows, UsageAmount? Balance, IReadOnlyList<UsageAmount> Breakdown,
-    IReadOnlyList<string> Workers, DateTimeOffset? FetchedAt, string? Error, string? Note, bool StatsOnly = false);
+    IReadOnlyList<string> Workers, DateTimeOffset? FetchedAt, string? Error, string? Note, bool StatsOnly = false,
+    string? LoginCommand = null);
 
 /// <summary>
 /// One read at a time, cached for <c>cacheFor</c>. <see cref="Peek"/> returns the last value at once (null before the first)

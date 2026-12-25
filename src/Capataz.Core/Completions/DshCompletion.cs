@@ -26,9 +26,11 @@ public sealed class DshCompletion(string executable, ModelPrice? price, TimeProv
             return TextCompletionResult.Skipped(missing);
 
         var acc = new DshRunAccumulator(price);
+        var folder = CliCompletion.Folder(request);
         var run = await CliCompletion.RunAsync(
-            exe, Arguments(), CliCompletion.Folder(request), JsonText.WithSchema(request.Prompt, request.JsonSchema),
-            line => acc.Add(line, time.GetUtcNow()), request.Timeout, ct).ConfigureAwait(false);
+            exe, Arguments(), folder, JsonText.WithSchema(request.Prompt, request.JsonSchema),
+            line => acc.Add(line, time.GetUtcNow()), request.Timeout, ct, DshWorker.ProcessEnvironment(folder))
+            .ConfigureAwait(false);
 
         // An answer already given counts even if dsh then exits with an error.
         var error = CliCompletion.Interrupted(run.TimedOut, run.Cancelled, request.Timeout)

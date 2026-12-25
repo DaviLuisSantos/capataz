@@ -495,11 +495,13 @@ internal static class Build
     public static ClaudeUsageReader ClaudeUsageReader(
         Func<CancellationToken, Task<string>> fetch,
         TimeProvider time,
-        RateLimitTelemetry? telemetry = null) =>
+        RateLimitTelemetry? telemetry = null,
+        Func<CancellationToken, Task<bool?>>? loggedIn = null) =>
         new(
             fetch: fetch,
             time: time,
-            telemetry: telemetry!);
+            telemetry: telemetry!,
+            loggedIn: loggedIn ?? (_ => Task.FromResult<bool?>(null)));
 
     public static ClaudeWorker ClaudeWorker(
         ClaudeWorkerOptions options,

@@ -738,63 +738,73 @@ public sealed class RepairEngine(
                 return TellSilenceAsync(request, since, log);
             }
             WorkerResult work;
-            await using (var workerLog = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
-            using (var calls = recorder?.Begin(request.JobId, taskId, request.SubtaskId, ToolCallSource.Repair, workerName))
-            await using (var watch = detector is null
-                ? null
-                : new SilenceWatch(detector, _clock, () => calls?.IsToolRunning == true, TellAsync, stuckCts))
+            var checkout = await CheckoutWatch.TakeAsync(request.RepoPath, ct).ConfigureAwait(false);
+            try
             {
-                try
+                await using (var workerLog = new WorkerLog(paths.WorkerLog(taskId), paths.WorkerStderrLog(taskId)))
+                using (var calls = recorder?.Begin(request.JobId, taskId, request.SubtaskId, ToolCallSource.Repair, workerName))
+                await using (var watch = detector is null
+                    ? null
+                    : new SilenceWatch(detector, _clock, () => calls?.IsToolRunning == true, TellAsync, stuckCts))
                 {
-                    work = await worker.RunAsync(
-                        worktree, prompt, timeout,
-                        async line =>
-                        {
-                            detector?.Touch();
-                            await workerLog.WriteAsync(line).ConfigureAwait(false);
-                            PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
-                            if (line.Stream == OutputStream.StdOut)
-                                calls?.Feed(line.Text);
-                            // A quota notice is read while the repair still runs, as on the subtask path.
-                            QuotaSignalParser.Report(health, workerName, route.Model, line.Text);
-                            string? tripped = null;
-                            if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                    try
+                    {
+                        work = await worker.RunAsync(
+                            worktree, prompt, timeout,
+                            async line =>
                             {
-                                PublishActivity(request, taskId, activity);
-                                tripped = detector?.FeedActivity(activity);
-                                var early = trajectory.FeedActivity(activity);
-                                if (line.Text.TrimStart().StartsWith('{'))
+                                detector?.Touch();
+                                await workerLog.WriteAsync(line).ConfigureAwait(false);
+                                PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
+                                if (line.Stream == OutputStream.StdOut)
+                                    calls?.Feed(line.Text);
+                                // A quota notice is read while the repair still runs, as on the subtask path.
+                                QuotaSignalParser.Report(health, workerName, route.Model, line.Text);
+                                string? tripped = null;
+                                if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                                {
+                                    PublishActivity(request, taskId, activity);
+                                    tripped = detector?.FeedActivity(activity);
+                                    var early = trajectory.FeedActivity(activity);
+                                    if (line.Text.TrimStart().StartsWith('{'))
+                                        trajectory.FeedLine(line.Text);
+                                    tripped ??= early;
+                                }
+                                else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
+                                {
+                                    tripped = detector?.FeedLine(line.Text);
+                                }
+                                else
+                                {
                                     trajectory.FeedLine(line.Text);
-                                tripped ??= early;
-                            }
-                            else if (line.Stream == OutputStream.StdErr || !line.Text.TrimStart().StartsWith('{'))
-                            {
-                                tripped = detector?.FeedLine(line.Text);
-                            }
-                            else
-                            {
-                                trajectory.FeedLine(line.Text);
-                            }
-                            if (tripped is not null)
-                                try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
-                        },
-                        stuckCts.Token,
-                        route.Model is null && route.Effort is null && commands is null
-                            ? null
-                            : new WorkerSettings(route.Model, route.Effort, Commands: commands)).ConfigureAwait(false);
+                                }
+                                if (tripped is not null)
+                                    try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
+                            },
+                            stuckCts.Token,
+                            route.Model is null && route.Effort is null && commands is null
+                                ? null
+                                : new WorkerSettings(route.Model, route.Effort, Commands: commands)).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested
+                        && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))
+                    {
+                        work = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
+                    }
+                    catch (Exception e) when (!ct.IsCancellationRequested)
+                    {
+                        // A worker that breaks is a failed attempt, so the ladder goes on.
+                        log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
+                        health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
+                        return new AttemptResult(null, tokens, cost, quota, [], $"worker error: {e.Message}");
+                    }
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested
-                    && (detector?.TriggeredReason is not null || trajectory.TriggeredReason is not null))
-                {
-                    work = new WorkerResult(-1, null, null, TimedOut: false, Cancelled: true, TimeSpan.Zero);
-                }
-                catch (Exception e) when (!ct.IsCancellationRequested)
-                {
-                    // A worker that breaks is a failed attempt, so the ladder goes on.
-                    log?.LogWarning(e, "Repair worker {Worker} failed on {Branch}.", workerName, request.Branch);
-                    health?.RecordFailure(workerName, $"worker error: {e.Message}", route.Model);
-                    return new AttemptResult(null, tokens, cost, quota, [], $"worker error: {e.Message}");
-                }
+            }
+            finally
+            {
+                // Also after a worker that failed or timed out; not after a cancel.
+                if (!ct.IsCancellationRequested)
+                    await ReportCheckoutAsync(request, workerName, checkout, log, ct).ConfigureAwait(false);
             }
             tokens = work.Tokens;
             cost = work.EstimatedCostUsd;
@@ -1174,6 +1184,29 @@ public sealed class RepairEngine(
     {
         CapatazTelemetry.Record(type, payload);
         return AppendCoreAsync(request, type, payload);
+    }
+
+    /// <summary>
+    /// Records what changed in the user's checkout since <paramref name="before"/>. Only a warning: it never ends a repair.
+    /// </summary>
+    private async Task ReportCheckoutAsync(
+        RepairRequest request, string worker, CheckoutSnapshot? before, ILogger? log, CancellationToken ct)
+    {
+        if (before is null)
+            return;
+        try
+        {
+            if (await CheckoutWatch.TakeAsync(request.RepoPath, ct).ConfigureAwait(false) is { } after
+                && CheckoutWatch.Changed(before, after) is { Count: > 0 } files)
+            {
+                await AppendAsync(request, EventTypes.CheckoutChanged,
+                    new CheckoutChanged(worker, [.. files.Take(20)], files.Count, request.SubtaskId)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e)
+        {
+            log?.LogWarning(e, "Could not check the checkout after the repair worker of {Branch}.", request.Branch);
+        }
     }
 
     /// <param name="since">The last sign of life of a worker that went silent; null when it is not silent any more.</param>

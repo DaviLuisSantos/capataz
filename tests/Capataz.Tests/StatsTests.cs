@@ -156,6 +156,73 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task Spend_is_grouped_by_what_became_of_each_job()
+    {
+        var at = UsageEnv.Utc(2026, 3, 9);
+        using var env = await UsageEnv.CreateAsync(at);
+
+        async Task Add<T>(string job, string type, T payload, DateTimeOffset? when = null)
+        {
+            env.Time.Now = when ?? at;
+            await env.Store.AppendAsync(job, type, payload, new EventScope(job, null));
+        }
+
+        async Task JobAsync(string job, decimal cost, bool question = false, string? continues = null, PairedRun? paired = null)
+        {
+            await Add(job, JobEventTypes.JobCreated, new JobCreated("repo", "prompt", null, null, ["dsh"], "main", "abc", false,
+                Question: question, ContinuesFrom: continues, Paired: paired));
+            await env.WorkerAsync(job, job + "-t", "dsh", 10, 5, cost, 100, at);
+        }
+
+        await JobAsync("merged", 0.01m);
+        await env.JobCompletedAsync("merged", false, at);
+        // The merge comes after the period and still counts.
+        await Add("merged", JobEventTypes.JobMerged, new JobMerged("c", "cli"), UsageEnv.Utc(2026, 4, 5));
+
+        await JobAsync("first", 0.02m);
+        await env.JobCompletedAsync("first", false, at);
+        await JobAsync("second", 0.04m, continues: "first");
+        await env.JobCompletedAsync("second", false, at);
+        await Add("second", JobEventTypes.JobMerged, new JobMerged("c", "ui"));
+
+        await JobAsync("asked", 0.08m, question: true);
+        await env.JobCompletedAsync("asked", false, at);
+        await JobAsync("waiting", 0.16m);
+        await env.JobCompletedAsync("waiting", false, at);
+        await JobAsync("dropped", 0.32m);
+        await env.JobCompletedAsync("dropped", false, at);
+        await Add("dropped", JobEventTypes.JobDiscarded, new JobDiscarded([]));
+        await JobAsync("broken", 0.64m);
+        await env.JobFailedAsync("broken", at);
+        await JobAsync("arm", 1.28m, paired: new PairedRun("set", "task", "a"));
+        await env.JobCompletedAsync("arm", false, at);
+
+        // A standalone task, with no job.
+        await env.Store.AppendAsync("loose", EventTypes.WorkerStarted, new WorkerStarted("dsh"));
+        await env.Store.AppendAsync("loose", EventTypes.WorkerFinished,
+            new WorkerFinished(0, null, 100, false, false, null, 2.56m));
+
+        var r = await new StatsService(env.Store, Options.Create(new CapatazOptions()))
+            .GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+
+        var outcomes = Assert.IsAssignableFrom<IReadOnlyList<OutcomeStats>>(r.ByOutcome);
+        Assert.Equal(
+            [
+                (JobOutcomes.Used, 3, 0.07m), (JobOutcomes.Answered, 1, 0.08m), (JobOutcomes.Pending, 1, 0.16m),
+                (JobOutcomes.Discarded, 1, 0.32m), (JobOutcomes.Failed, 1, 0.64m), (JobOutcomes.Experiment, 1, 1.28m),
+                (JobOutcomes.None, 0, 2.56m),
+            ],
+            outcomes.Select(o => (o.Outcome, o.Jobs, o.Totals.Cost.MoneyUsd)));
+        Assert.Equal(r.Total.Cost.MoneyUsd, outcomes.Sum(o => o.Totals.Cost.MoneyUsd));
+        Assert.Equal(r.Total.Calls, outcomes.Sum(o => o.Totals.Calls));
+
+        var text = new StringWriter();
+        Reports.WriteStats(text, r);
+        Assert.Contains("by outcome:", text.ToString());
+        Assert.Contains("used         jobs   3", text.ToString());
+    }
+
+    [Fact]
     public async Task A_dsh_lead_is_reported_as_money()
     {
         using var env = await UsageEnv.CreateAsync(UsageEnv.Utc(2026, 3, 1));

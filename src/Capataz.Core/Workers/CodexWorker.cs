@@ -111,6 +111,9 @@ public sealed class CodexWorker(
     private const int ErrorTailChars = 600;
     private const string StdinNotice = "Reading additional input from stdin";
 
+    /// <summary>The provider keys a codex process keeps: it may be logged in with one of them.</summary>
+    internal static readonly string[] KeyVariables = ["OPENAI_API_KEY", "CODEX_API_KEY"];
+
     public string Name => "codex";
 
     public string Executable => options.Executable;
@@ -165,6 +168,7 @@ public sealed class CodexWorker(
             Arguments = BuildArguments(workingDirectory, settings, WorkerPrompts.IsReadOnly(prompt)),
             WorkingDirectory = workingDirectory,
             StandardInput = prompt,
+            Environment = WorkerEnvironment.Overrides(KeyVariables, workingDirectory),
         };
 
         var acc = new CodexRunAccumulator();

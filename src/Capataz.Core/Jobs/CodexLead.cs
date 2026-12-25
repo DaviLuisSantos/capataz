@@ -54,6 +54,7 @@ public sealed class CodexLead(CodexLeadOptions options) : ILead
                 Arguments = args,
                 WorkingDirectory = repo,
                 StandardInput = LeadPrompt.Build(request),
+                Environment = WorkerEnvironment.Overrides(CodexWorker.KeyVariables, repo),
             };
 
             var acc = new CodexRunAccumulator();

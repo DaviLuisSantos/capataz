@@ -172,7 +172,10 @@ public sealed class UsageCatalog
                 w.UsedPercent, w.ResetsAt, w.ResetsAt is null ? w.ResetsText : null, Ring: w.Scope is null,
                 NormalPercent: NormalPercent("claude", w)))
             .ToList();
-        return Subscription(Empty("claude", "Claude", "Claude", "claude", "subscription"), status, windows, "claude", workers);
+        return Subscription(Empty("claude", "Claude", "Claude", "claude", "subscription"), status, windows, "claude", workers) with
+        {
+            LoginCommand = status?.LoginRequired == true ? "claude auth login" : null,
+        };
     }
 
     private UsageEntry Codex(IReadOnlyList<WorkerEntry> workers)

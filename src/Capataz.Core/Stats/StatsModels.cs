@@ -42,6 +42,11 @@ public sealed record RouteStats(int Calls, int Diverged, IReadOnlyDictionary<str
 /// </summary>
 public sealed record ReviewStats(int Reviewed, int Correct, int Wrong, int Partial, double FalseGreenRate);
 
+/// <summary>What became of a job: the values of <see cref="OutcomeStats.Outcome"/>.</summary>
+public static class JobOutcomes { public const string Used = "used", Answered = "answered", Pending = "pending", Discarded = "discarded", Failed = "failed", Experiment = "experiment", None = "none"; }
+
+public sealed record OutcomeStats(string Outcome, int Jobs, Totals Totals);
+
 public sealed record StatsReport(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -56,7 +61,8 @@ public sealed record StatsReport(
     RouteStats? Routes = null,
     ReviewStats? Reviews = null,
     IReadOnlyList<ProviderStats>? ByProvider = null,
-    SwarmStats? Swarm = null);
+    SwarmStats? Swarm = null,
+    IReadOnlyList<OutcomeStats>? ByOutcome = null);
 
 public interface IStatsService
 {

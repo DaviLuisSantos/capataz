@@ -18,6 +18,8 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, ClaudeLiveProcess> _idle = new(StringComparer.Ordinal);
     private readonly Dictionary<string, WarmEntry> _warm = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, decimal> _totals = new(StringComparer.Ordinal);
+    private readonly Queue<string> _totalOrder = new();
     private int _started;
     private bool _disposed;
 
@@ -47,6 +49,38 @@ public sealed class ClaudeLiveSessions(TimeProvider time) : IAsyncDisposable
         // Another configuration (MCP servers, model, folder) or a dead process: the run starts its own.
         found.Dispose();
         return null;
+    }
+
+    /// <summary>How many sessions keep their total; past it the oldest one is dropped.</summary>
+    private const int TotalsLimit = 1000;
+
+    /// <summary>
+    /// Keeps the raw <c>total_cost_usd</c> the CLI reported for a session: a run that resumes it reports that much again.
+    /// Kept in memory only, and not dropped by <see cref="Forget"/>: several runs may resume the same session.
+    /// </summary>
+    public void RecordTotal(string? sessionId, decimal? total)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || total is not { } value)
+            return;
+        lock (_gate)
+        {
+            if (!_totals.ContainsKey(sessionId))
+            {
+                _totalOrder.Enqueue(sessionId);
+                if (_totalOrder.Count > TotalsLimit)
+                    _totals.Remove(_totalOrder.Dequeue());
+            }
+            _totals[sessionId] = value;
+        }
+    }
+
+    /// <summary>The total recorded for <paramref name="sessionId"/>; zero when there is none.</summary>
+    public decimal TotalOf(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return 0;
+        lock (_gate)
+            return _totals.GetValueOrDefault(sessionId);
     }
 
     /// <summary>How long <see cref="Forget"/> waits for a killed process to let go of its folder.</summary>
@@ -325,7 +359,10 @@ public sealed class ClaudeLiveProcess
     /// <summary>The approval secret written in its MCP configuration, which later runs borrow.</summary>
     public string? ApprovalToken { get; }
 
-    /// <summary><c>total_cost_usd</c> of the last answer: the CLI adds up the whole life of the process.</summary>
+    /// <summary>
+    /// <c>total_cost_usd</c> of the last answer: the CLI adds up the whole life of the process, and what the session it
+    /// resumed had cost before, which is what this starts with.
+    /// </summary>
     public decimal LastTotalCost { get; set; }
 
     public bool IsAlive

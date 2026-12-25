@@ -87,6 +87,7 @@ public class ClaudeLeadTests
         var env = File.ReadAllText(Path.Combine(dir.Path, "env.txt"));
         Assert.DoesNotContain("ANTHROPIC_API_KEY", env);
         Assert.DoesNotContain("CLAUDE_CODE_CAPATAZ_TEST", env);
+        Assert.Contains("CAPATAZ_WORKER=1", env);
     }
 
     [Fact]

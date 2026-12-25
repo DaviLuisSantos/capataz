@@ -783,6 +783,8 @@ public sealed class GeminiWorker(
             psi.ArgumentList.Add(command);
         }
 
+        WorkerEnvironment.Apply(psi, WorkerEnvironment.Overrides(workingDirectory: rootDir));
+
         using var proc = Process.Start(psi);
         if (proc is null)
             return "Failed to start process.";

@@ -49,6 +49,8 @@ public static class EventTypes
     public const string TaskCancelled = "task.cancelled";
     /// <summary>The trajectory rule cancelled a run that was not progressing (<c>Capataz:Trajectory:EarlyEscalate</c>).</summary>
     public const string TrajectoryEscalated = "trajectory.escalated";
+    /// <summary>The user's checkout changed while a worker ran: see <see cref="Events.CheckoutChanged"/>.</summary>
+    public const string CheckoutChanged = "checkout.changed";
     /// <summary>A worker gets another round in its live worktree because the result does not compile: see <see cref="Events.WarmRepairStarted"/>.</summary>
     public const string WarmRepairStarted = "task.warm_repair";
     /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
@@ -137,6 +139,9 @@ public sealed record WorkerFinished(
 public sealed record WorkerSilent(DateTimeOffset Since);
 
 public sealed record WorkerResumed();
+
+/// <summary>Files: paths relative to the repository, at most 20; Total: how many changed.</summary>
+public sealed record CheckoutChanged(string Worker, IReadOnlyList<string> Files, int Total, string? SubtaskId = null);
 
 public sealed record TrajectoryEscalated(string Reason, TrajectorySummary Trajectory);
 

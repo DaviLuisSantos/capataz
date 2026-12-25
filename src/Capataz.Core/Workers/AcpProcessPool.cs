@@ -67,7 +67,7 @@ public sealed class AcpProcessPool(
             ?? throw new InvalidOperationException($"ACP executable '{o.Executable}' was not found on PATH.");
         // Neutral directory: the agent gets each run's worktree through session/new, and a process parked in a
         // worktree would keep that directory locked on Windows after the job is discarded.
-        var started = AcpConnection.Start(exe, o, Path.GetTempPath(), name);
+        var started = AcpConnection.Start(exe, o, Path.GetTempPath(), name, servesManyFolders: true);
         Interlocked.Increment(ref _started);
         return Task.FromResult(new AcpLease(this, name, o, started, reused: false));
     }
@@ -269,7 +269,9 @@ internal sealed class AcpConnection
         }
     }
 
-    public static AcpConnection Start(string exe, AcpWorkerOptions options, string workingDirectory, string? workerName = null)
+    public static AcpConnection Start(
+        string exe, AcpWorkerOptions options, string workingDirectory, string? workerName = null,
+        bool servesManyFolders = false)
     {
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var psi = new ProcessStartInfo(exe)
@@ -286,6 +288,9 @@ internal sealed class AcpConnection
         };
         foreach (var arg in options.Arguments)
             psi.ArgumentList.Add(arg);
+        // Before the configured variables: an explicit value wins over the cleanup.
+        WorkerEnvironment.Apply(psi,
+            WorkerEnvironment.Overrides(options.KeepVariables, servesManyFolders ? null : workingDirectory));
         foreach (var (k, v) in options.Environment)
             psi.Environment[k] = v;
 

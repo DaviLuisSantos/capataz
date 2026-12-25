@@ -135,7 +135,7 @@ public class OpenCodeWorkerTests
             log('mcp key=ai-memory', 500);
             console.log('plain progress line');
             out('step_start', {});
-            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY, db: process.env.OPENCODE_DB }) });
+            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY, db: process.env.OPENCODE_DB, worker: process.env.CAPATAZ_WORKER }) });
             out('step_finish', { reason: 'stop', cost: 0,
               tokens: { total: 1250, input: 400, output: 150, reasoning: 50, cache: { write: 50, read: 600 } } });
           }
@@ -228,6 +228,23 @@ public class OpenCodeWorkerTests
         Assert.StartsWith("Fix soma & keep \"quotes\"", input);
         Assert.Contains(WorkerPrompts.EditOnly, input);
         Assert.Equal("test-key", answer.GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task The_environment_cleanup_keeps_the_variables_of_opencode()
+    {
+        using var dir = new TempDir("capataz-opencode-env");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var db = Path.Combine(dir.Path, "data", "opencode.db");
+        var worker = new OpenCodeWorker(new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/good:free"] },
+            environment: _ => "test-key", databasePath: db);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        var answer = JsonDocument.Parse(result.FinalMessage!).RootElement;
+        Assert.Equal("test-key", answer.GetProperty("key").GetString());
+        Assert.Equal(db, answer.GetProperty("db").GetString());
+        Assert.Equal("1", answer.GetProperty("worker").GetString());
     }
 
     [Theory]

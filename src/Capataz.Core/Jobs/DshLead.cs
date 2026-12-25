@@ -51,6 +51,7 @@ public sealed class DshLead(DshLeadOptions options, TimeProvider? time = null) :
                 Arguments = DshCompletion.Arguments(patchPath),
                 WorkingDirectory = repo,
                 StandardInput = BuildPrompt(request),
+                Environment = DshWorker.ProcessEnvironment(repo),
             };
 
             var acc = new DshRunAccumulator(options.Price);

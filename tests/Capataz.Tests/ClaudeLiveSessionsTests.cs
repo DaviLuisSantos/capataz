@@ -43,6 +43,18 @@ public class ClaudeLiveSessionsTests
     }
 
     [Fact]
+    public async Task Session_totals_drop_the_oldest_past_the_limit_and_outlive_forget()
+    {
+        await using var live = new ClaudeLiveSessions(TimeProvider.System);
+        for (var i = 0; i <= 1000; i++) live.RecordTotal($"s{i}", i + 1);
+        live.Forget("s1");
+
+        Assert.Equal(0m, live.TotalOf("s0"));
+        Assert.Equal(2m, live.TotalOf("s1"));
+        Assert.Equal(1001m, live.TotalOf("s1000"));
+    }
+
+    [Fact]
     public async Task A_parked_process_is_taken_once_with_its_fingerprint_and_closed_when_idle()
     {
         if (!OperatingSystem.IsWindows()) return;

@@ -28,13 +28,17 @@ public static class ClaudeEnvironment
     }
 
     /// <summary>
-    /// Overrides for <c>ProcessSpec.Environment</c>: each stripped variable mapped to null (removed). With
+    /// Overrides for <c>ProcessSpec.Environment</c>: those of <see cref="WorkerEnvironment"/> (provider keys removed,
+    /// <c>CAPATAZ_WORKER=1</c>) plus each stripped variable mapped to null (removed). With
     /// <paramref name="stablePrefix"/>, the git instructions and per-run attachments are switched off so the prompt prefix
     /// stays identical between runs and the provider cache is reused.
     /// </summary>
     public static Dictionary<string, string?> Overrides(IDictionary? environment = null, bool stablePrefix = false)
     {
-        var overrides = Stripped(environment).ToDictionary(n => n, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
+        var overrides = WorkerEnvironment.Overrides();
+        foreach (var name in Stripped(environment))
+            overrides[name] = null;
+        overrides.Remove(OAuthToken);
         if (stablePrefix)
         {
             overrides["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] = "1";

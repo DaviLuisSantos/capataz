@@ -354,32 +354,12 @@ public static class Doctor
     /// </summary>
     public static string? DescribeClaudeAuth(string output)
     {
-        var start = output.IndexOf('{');
-        var end = output.LastIndexOf('}');
-        if (start < 0 || end <= start) return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(output[start..(end + 1)]);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("loggedIn", out var logged)
-                || logged.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                return null;
-            if (logged.ValueKind == JsonValueKind.False)
-                return Texts.T("cli-reports.doctor.notLoggedIn");
-            var details = new[] { Text(root, "authMethod"), Text(root, "subscriptionType") }
-                .Where(d => d is not null).ToList();
-            return details.Count == 0 ? Texts.T("cli-reports.doctor.loggedIn") : Texts.T("cli-reports.doctor.loggedInWith", ("details", string.Join(", ", details)));
-        }
-        catch (JsonException)
-        {
+        if (ClaudeAuth.Parse(output) is not { } status)
             return null;
-        }
-
-        static string? Text(JsonElement el, string name) =>
-            el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())
-                ? v.GetString()!.Trim()
-                : null;
+        if (!status.LoggedIn)
+            return Texts.T("cli-reports.doctor.notLoggedIn");
+        var details = new[] { status.Method, status.Plan }.Where(d => d is not null).ToList();
+        return details.Count == 0 ? Texts.T("cli-reports.doctor.loggedIn") : Texts.T("cli-reports.doctor.loggedInWith", ("details", string.Join(", ", details)));
     }
 
     private static async Task<string?> FirstLineAsync(string path, IReadOnlyList<string> args, CancellationToken ct) =>

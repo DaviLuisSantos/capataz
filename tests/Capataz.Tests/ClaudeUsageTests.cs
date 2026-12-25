@@ -59,6 +59,36 @@ public class ClaudeUsageTests
     }
 
     [Fact]
+    public async Task Reader_MarksLoginRequiredOnlyWhenTheCliSaysLoggedOut()
+    {
+        var time = new ManualTime(Now);
+        var answer = Output(Report);
+        bool? loggedIn = null;
+        var asked = 0;
+        var reader = Build.ClaudeUsageReader(
+            _ => Task.FromResult(answer), time, loggedIn: _ => { asked++; return Task.FromResult(loggedIn); });
+
+        await reader.GetAsync(default);
+        answer = "";
+        time.Now += ClaudeUsageReader.CacheFor;
+        Assert.False((await reader.GetAsync(default)).LoginRequired);
+
+        loggedIn = false;
+        time.Now += ClaudeUsageReader.CacheFor;
+        var loggedOut = await reader.GetAsync(default);
+        Assert.True(loggedOut.LoginRequired);
+        Assert.Equal(3, loggedOut.Windows.Count);
+        Assert.True(reader.Peek()!.LoginRequired);
+        Assert.Equal(2, asked);
+
+        answer = Output(Report);
+        time.Now += ClaudeUsageReader.CacheFor;
+        Assert.False((await reader.GetAsync(default)).LoginRequired);
+        Assert.False(reader.Peek()!.LoginRequired);
+        Assert.Equal(2, asked);
+    }
+
+    [Fact]
     public async Task Reader_StopsAskingWhenTheCallReachesAModel()
     {
         var time = new ManualTime(Now);

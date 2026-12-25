@@ -73,7 +73,8 @@ public sealed class CodexCompletion(
             var acc = new CodexRunAccumulator();
             var run = await CliCompletion.RunAsync(
                 exe, Arguments(schemaPath, outputPath, folder, request.Model, request.Images), folder, request.Prompt,
-                acc.Add, request.Timeout, ct).ConfigureAwait(false);
+                acc.Add, request.Timeout, ct, WorkerEnvironment.Overrides(CodexWorker.KeyVariables, folder))
+                .ConfigureAwait(false);
 
             var error = CliCompletion.Interrupted(run.TimedOut, run.Cancelled, request.Timeout)
                 ?? (run.ExitCode != 0 ? $"exit {run.ExitCode}" : null);

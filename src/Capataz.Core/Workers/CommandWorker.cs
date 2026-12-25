@@ -83,6 +83,7 @@ public sealed partial class CommandWorker(string name, CommandWorkerOptions opti
             WorkingDirectory = workingDirectory,
             // Empty input closes stdin, so a CLI that reads it does not wait forever.
             StandardInput = options.PromptOnStdin ? prompt : "",
+            Environment = WorkerEnvironment.Overrides(options.KeepVariables, workingDirectory),
         };
 
         var tail = new Queue<string>();

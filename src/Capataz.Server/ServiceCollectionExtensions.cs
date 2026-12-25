@@ -36,6 +36,7 @@ public static partial class ServiceCollectionExtensions
         // The binder appends to a list that has defaults: every configured list replaces them instead.
         services.PostConfigure<CapatazOptions>(o => ConfiguredLists.Apply(o, configuration.GetSection(CapatazOptions.Section)));
         services.PostConfigure<CapatazOptions>(Capataz.Core.Profiles.Apply);
+        services.PostConfigure<CapatazOptions>(RegisterKeyVariables);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
@@ -97,6 +98,15 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<ThreadTitleService>();
         services.AddHostedService<UpdateCheckService>();
         return services;
+    }
+
+    /// <summary>The configured variables that hold provider keys: agent processes do not inherit them.</summary>
+    private static void RegisterKeyVariables(CapatazOptions o)
+    {
+        string[] providers = ["gemini", "openrouter", "dsh", .. o.OpenAiCompatible.Keys];
+        WorkerEnvironment.Register(providers.SelectMany(p => ProviderKeys.Variables(p, o)));
+        WorkerEnvironment.Register(o.Usage.Meters.Values.Select(m => m.ApiKeyVariable ?? ""));
+        DshWorker.ConfiguredKeyVariable = ProviderKeys.Variables("dsh", o)[0];
     }
 
     /// <summary>The job kinds and the files jobs deliver. Comes after the jobs.</summary>

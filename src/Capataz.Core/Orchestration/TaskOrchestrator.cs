@@ -419,6 +419,10 @@ public sealed class TaskOrchestrator(
         List<string> corrections, Action<string?>? onSession, CancellationToken cancellationToken)
     {
         var taskId = state.Id;
+        // A worker that only reads is not watched.
+        var checkout = WorkerPrompts.IsReadOnly(state.Prompt)
+            ? null
+            : await CheckoutWatch.TakeAsync(state.RepoPath, cancellationToken).ConfigureAwait(false);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(state.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
         WorkerResult result;
@@ -537,6 +541,9 @@ public sealed class TaskOrchestrator(
                 steeringRegistry!.Close(taskId, steering);
                 corrections.AddRange(steering.All);
             }
+            // Also after a run that failed or timed out; not after a cancel.
+            if (!cancellationToken.IsCancellationRequested)
+                await ReportCheckoutAsync(state, worker.Name, checkout, cancellationToken).ConfigureAwait(false);
         }
         if (earlier is not null)
             result = Accumulate(earlier, result);
@@ -576,6 +583,29 @@ public sealed class TaskOrchestrator(
 
         cancellationToken.ThrowIfCancellationRequested();
         return new WorkerRun(result, stuckReason);
+    }
+
+    /// <summary>
+    /// Records what changed in the user's checkout since <paramref name="before"/>. Only a warning: it never ends a run.
+    /// </summary>
+    private async Task ReportCheckoutAsync(
+        TaskState state, string worker, CheckoutSnapshot? before, CancellationToken cancellationToken)
+    {
+        if (before is null)
+            return;
+        try
+        {
+            if (await CheckoutWatch.TakeAsync(state.RepoPath, cancellationToken).ConfigureAwait(false) is { } after
+                && CheckoutWatch.Changed(before, after) is { Count: > 0 } files)
+            {
+                await AppendAsync(state.Id, EventTypes.CheckoutChanged,
+                    new CheckoutChanged(worker, [.. files.Take(20)], files.Count, state.SubtaskId)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Task {TaskId}: could not check the checkout", state.Id);
+        }
     }
 
     /// <param name="since">The last sign of life of a worker that went silent; null when it is back.</param>

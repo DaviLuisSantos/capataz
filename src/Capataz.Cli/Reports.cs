@@ -253,6 +253,12 @@ public static class Reports
             if (s.Amended > 0)
                 w.WriteLine(Texts.T("cli-reports.reports.statsSwarmAmended", ("added", s.Amended), ("delivered", s.AmendedDelivered)));
         }
+        if (r.ByOutcome is { Count: > 0 } outcomes)
+        {
+            w.WriteLine(Texts.T("cli-reports.reports.byOutcome"));
+            foreach (var o in outcomes)
+                w.WriteLine(Texts.T("cli-reports.reports.outcomeJobs", ("outcome", $"{OutcomeName(o.Outcome),-12}"), ("jobs", $"{o.Jobs,3}"), ("totals", TotalsLine(o.Totals))));
+        }
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine(Texts.T("cli-reports.reports.byWorker"));
@@ -266,6 +272,18 @@ public static class Reports
                 w.WriteLine(Texts.T("cli-reports.reports.dayJobs", ("date", d.Date), ("jobs", $"{d.Jobs,3}"), ("totals", TotalsLine(d.Totals))));
         }
     }
+
+    private static string OutcomeName(string outcome) => outcome switch
+    {
+        JobOutcomes.Used => Texts.T("cli-reports.reports.outcomeUsed"),
+        JobOutcomes.Answered => Texts.T("cli-reports.reports.outcomeAnswered"),
+        JobOutcomes.Pending => Texts.T("cli-reports.reports.outcomePending"),
+        JobOutcomes.Discarded => Texts.T("cli-reports.reports.outcomeDiscarded"),
+        JobOutcomes.Failed => Texts.T("cli-reports.reports.outcomeFailed"),
+        JobOutcomes.Experiment => Texts.T("cli-reports.reports.outcomeExperiment"),
+        JobOutcomes.None => Texts.T("cli-reports.reports.outcomeNone"),
+        _ => outcome,
+    };
 
     private static string TotalsLine(Totals t) =>
         Texts.T("cli-reports.reports.totals", ("calls", t.Calls), ("tokens", t.InputTokens + t.OutputTokens), ("read", t.CachedInputTokens), ("write", t.CacheWriteInputTokens), ("money", EventRenderer.Usd(t.Cost.MoneyUsd)), ("subscription", EventRenderer.Usd(t.Cost.SubscriptionEquivalentUsd)), ("duration", EventRenderer.Duration(t.DurationMs)))
