@@ -47,6 +47,9 @@ public static partial class ServiceCollectionExtensions
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetRequiredService<TimeProvider>(),
             freeQuota: sp.GetRequiredService<IFreeQuotaTracker>()));
+        services.AddSingleton(sp => new OpenRouterGateway(
+            quota: sp.GetRequiredService<IFreeQuotaTracker>(), time: sp.GetRequiredService<TimeProvider>(),
+            upstream: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.BaseUrl));
         services.AddSingleton<IWebResearcher, GeminiWebResearcher>();
         services.AddSingleton<IWorker>(sp =>
         {
@@ -101,7 +104,8 @@ public static partial class ServiceCollectionExtensions
                 // GitHub Copilot CLI over `copilot --acp`, only when enabled and its executable resolves.
                 .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>()),
                 // OpenCode CLI over the free OpenRouter models, under the same condition.
-                .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>()),
+                .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>(),
+                    sp.GetRequiredService<OpenRouterGateway>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)

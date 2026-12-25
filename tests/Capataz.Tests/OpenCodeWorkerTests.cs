@@ -188,6 +188,22 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    public async Task Runs_at_the_same_time_start_on_different_models()
+    {
+        using var dir = new TempDir("capataz-opencode");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        string[] models = ["openrouter/a/one:free", "openrouter/a/two:free", "opencode/three-free"];
+        var worker = Worker(exe, [models[0], "openrouter/openrouter/free", .. models[1..]]); // the router is the last resort
+
+        await Task.WhenAll(models.Select(_ => RunAsync(worker, dir.Path)));
+        Assert.Equal(models.Order(), Calls(dir.Path).Order());
+
+        // Alone again, a run gets the first of the list.
+        await RunAsync(worker, dir.Path);
+        Assert.Equal(models[0], Calls(dir.Path)[^1]);
+    }
+
+    [Fact]
     public async Task Sends_the_prompt_on_stdin_and_reads_the_answer_and_tokens()
     {
         using var dir = new TempDir("capataz-opencode");

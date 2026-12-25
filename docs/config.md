@@ -304,8 +304,21 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | `Capataz:Gemini:RotationModels` | string[] | Models of the rotation, in order; empty = `FreeModels` without the Gemma models. |
 | `Capataz:Gemini:FirstAnswerSeconds` | int | Seconds a streaming call waits for the first answer when there is another model to try (default: `45`). |
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
+| `Capataz:OpenRouter:MaxRequestsPerMinute` | int | Requests per minute to the free models of the account, all of them together (default: `20`, OpenRouter's own limit). |
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
+
+Parallel work stays inside the per-minute limits:
+
+- A request takes its slot when it is sent, not when it is answered, so parallel subtasks cannot all take the last one.
+- Gemini has a window per model; when one is full the worker moves to the next model, and waits only when all are full.
+  A model that did not answer in time is left out of every run for 90 seconds.
+- OpenRouter has one window for the whole account. OpenCode calls it through a local address of Capataz
+  (`OpenRouterGateway`, on 127.0.0.1), which counts each request and holds the ones over the limit until there is room.
+- Parallel OpenCode runs start on different models of `OpenCode.Models`, the least busy first. A run alone starts on the
+  first of the list. `openrouter/openrouter/free` draws any free model, some too small for code, so it is only used when no
+  other of the list can be. The OpenCode Zen models (`opencode/...`) have limits of their own, which Capataz does not know: a
+  refusal there moves the run to another model.
 
 ## Providers OpenAI-compatíveis
 

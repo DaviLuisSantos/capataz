@@ -45,13 +45,31 @@ public sealed class FreeQuotaTracker(
         public DateTimeOffset? CooldownUntil;
         public DateTimeOffset ResetsAt;
         public string DayKey = "";
-        public readonly List<(DateTimeOffset At, long Tokens)> Minute = [];
+        public readonly List<MinuteEntry> Minute = [];
+
+        /// <summary>Requests that took their slot with TryStart and were not recorded yet, by model.</summary>
+        public readonly Dictionary<string, int> Started = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, int> ModelUsedToday = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, bool> ModelExhausted = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, DateTimeOffset?> ModelCooldown = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    public FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0)
+    /// <summary>One request of the last minute; Open while its answer, and so its real tokens, is not known.</summary>
+    private sealed class MinuteEntry(DateTimeOffset at, string? model, long tokens, bool open)
+    {
+        public DateTimeOffset At => at;
+        public string? Model => model;
+        public long Tokens = tokens;
+        public bool Open = open;
+    }
+
+    public FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0) =>
+        Gate(provider, model, estimatedInputTokens, take: false);
+
+    public FreeQuotaGateResult TryStart(string provider, string? model = null, long estimatedInputTokens = 0) =>
+        Gate(provider, model, estimatedInputTokens, take: true);
+
+    private FreeQuotaGateResult Gate(string provider, string? model, long estimatedInputTokens, bool take)
     {
         lock (_gate)
         {
@@ -74,12 +92,36 @@ public sealed class FreeQuotaTracker(
                 return new FreeQuotaGateResult(false, $"{state.Provider} free quota cooldown", mcd);
 
             PruneMinuteLocked(state, now);
-            var (requests, tokens) = MinuteCountsLocked(state, model);
-            if (state.RequestsPerMinuteLimit is { } rpm && requests >= rpm)
-                return new FreeQuotaGateResult(false, $"{state.Provider} free requests-per-minute limit reached", now.AddMinutes(1));
-            if (state.TokensPerMinuteLimit is { } tpm && tokens > 0 && tokens + Math.Max(0, estimatedInputTokens) > tpm)
-                return new FreeQuotaGateResult(false, $"{state.Provider} free tokens-per-minute limit reached", now.AddMinutes(1));
+            var window = MinuteLocked(state, model).ToList();
+            var (rpmLimit, tpmLimit) = MinuteLimitsLocked(state, model);
+            // Each model of Gemini has a window of its own, so without a model there is none to be full.
+            var windowed = model is not null || !IsGemini(state);
+            if (windowed && rpmLimit is { } rpm && window.Count >= rpm)
+                return new FreeQuotaGateResult(false, $"{state.Provider} free requests-per-minute limit reached",
+                    window[window.Count - rpm].At + MinuteWindow, Paced: true);
+            var estimated = Math.Max(0, estimatedInputTokens);
+            var tokens = window.Sum(e => e.Tokens);
+            if (windowed && tpmLimit is { } tpm && tokens > 0 && tokens + estimated > tpm)
+            {
+                // Back when enough of the oldest requests have left the window.
+                var leaves = window[^1].At;
+                foreach (var entry in window)
+                {
+                    tokens -= entry.Tokens;
+                    if (tokens > 0 && tokens + estimated > tpm)
+                        continue;
+                    leaves = entry.At;
+                    break;
+                }
+                return new FreeQuotaGateResult(false, $"{state.Provider} free tokens-per-minute limit reached",
+                    leaves + MinuteWindow, Paced: true);
+            }
 
+            if (take)
+            {
+                state.Minute.Add(new MinuteEntry(now, model, estimated, open: true));
+                state.Started[model ?? ""] = state.Started.GetValueOrDefault(model ?? "") + 1;
+            }
             return new FreeQuotaGateResult(true, null, null);
         }
     }
@@ -167,7 +209,20 @@ public sealed class FreeQuotaTracker(
         DateTimeOffset? cooldownUntil, DateTimeOffset now)
     {
         state.UsedToday++;
-        state.Minute.Add((now, inputTokens));
+        if (state.Started.GetValueOrDefault(model ?? "") is > 0 and var started)
+        {
+            // Its slot was taken when it was sent; an answer slower than a minute finds it already out of the window.
+            state.Started[model ?? ""] = started - 1;
+            if (MinuteLocked(state, model).FirstOrDefault(e => e.Open && SameModel(e.Model, model)) is { } sent)
+            {
+                sent.Open = false;
+                sent.Tokens = Math.Max(sent.Tokens, inputTokens);
+            }
+        }
+        else
+        {
+            state.Minute.Add(new MinuteEntry(now, model, inputTokens, open: false));
+        }
         if (!string.IsNullOrWhiteSpace(model))
         {
             state.ModelUsedToday[model] = state.ModelUsedToday.GetValueOrDefault(model) + 1;
@@ -214,7 +269,8 @@ public sealed class FreeQuotaTracker(
     private FreeQuotaSnapshot BuildSnapshotLocked(ProviderState state, string? model, DateTimeOffset now)
     {
         PruneMinuteLocked(state, now);
-        var (requests, tokens) = MinuteCountsLocked(state, model);
+        var window = MinuteLocked(state, model).ToList();
+        var (rpm, tpm) = MinuteLimitsLocked(state, model);
         var used = ModelUsedLocked(state, model);
         var limit = EffectiveDailyLimitLocked(state, model);
         var exhausted = ModelExhaustedLocked(state, model)
@@ -228,22 +284,32 @@ public sealed class FreeQuotaTracker(
             cooldown = mcd;
         if (exhausted)
             cooldown = state.ResetsAt;
-        return new FreeQuotaSnapshot(state.Provider, model, used, limit, requests,
-            state.RequestsPerMinuteLimit, tokens, state.TokensPerMinuteLimit, usedPercent, exhausted, cooldown, state.ResetsAt);
+        return new FreeQuotaSnapshot(state.Provider, model, used, limit, window.Count,
+            rpm, window.Sum(e => e.Tokens), tpm, usedPercent, exhausted, cooldown, state.ResetsAt);
     }
 
-    private (int Requests, long Tokens) MinuteCountsLocked(ProviderState state, string? model)
-    {
-        // The sliding minute window is kept at provider level; per-model daily counters are separate.
-        var tokens = 0L;
-        foreach (var (_, t) in state.Minute)
-            tokens += t;
-        return (state.Minute.Count, tokens);
-    }
+    private static readonly TimeSpan MinuteWindow = TimeSpan.FromSeconds(60);
+
+    private static bool IsGemini(ProviderState state) =>
+        string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase);
+
+    private static bool SameModel(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The requests that share the minute with <paramref name="model"/>, oldest first: Gemini limits each model apart, while
+    /// OpenRouter limits the account over all of its free models.
+    /// </summary>
+    private static IEnumerable<MinuteEntry> MinuteLocked(ProviderState state, string? model) =>
+        model is not null && IsGemini(state) ? state.Minute.Where(e => SameModel(e.Model, model)) : state.Minute;
+
+    private (int? Requests, int? Tokens) MinuteLimitsLocked(ProviderState state, string? model) =>
+        model is not null && IsGemini(state) && GeminiLimitFor(model) is { } own
+            ? (own.RequestsPerMinute, own.TokensPerMinute)
+            : (state.RequestsPerMinuteLimit, state.TokensPerMinuteLimit);
 
     private void PruneMinuteLocked(ProviderState state, DateTimeOffset now)
     {
-        var cutoff = now.AddSeconds(-60);
+        var cutoff = now - MinuteWindow;
         state.Minute.RemoveAll(e => e.At <= cutoff);
     }
 

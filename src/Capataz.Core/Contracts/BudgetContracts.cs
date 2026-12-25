@@ -25,11 +25,20 @@ public sealed record FreeQuotaSnapshot(
     DateTimeOffset? CooldownUntil,
     DateTimeOffset ResetsAt);
 
-public sealed record FreeQuotaGateResult(bool Allowed, string? Reason, DateTimeOffset? RetryAt);
+/// <param name="Paced">Only the per-minute window is full: the same request goes through at <paramref name="RetryAt"/>.</param>
+public sealed record FreeQuotaGateResult(bool Allowed, string? Reason, DateTimeOffset? RetryAt, bool Paced = false);
 
 public interface IFreeQuotaTracker
 {
     FreeQuotaGateResult CanAccept(string provider, string? model = null, long estimatedInputTokens = 0);
+
+    /// <summary>
+    /// <see cref="CanAccept"/> that also takes the slot when allowed, in one step, so calls made at the same time cannot all
+    /// see the last one free. The <see cref="RecordAttempt"/> of that call then does not count it again.
+    /// </summary>
+    FreeQuotaGateResult TryStart(string provider, string? model = null, long estimatedInputTokens = 0) =>
+        CanAccept(provider, model, estimatedInputTokens);
+
     void RecordAttempt(string provider, string? model, long inputTokens, bool rateLimited, bool dailyExhausted, int? cooldownSeconds = null);
     void SyncProviderDailyUsage(string provider, int usedRequestsToday, int? dailyLimit = null);
     FreeQuotaSnapshot GetSnapshot(string provider, string? model = null);

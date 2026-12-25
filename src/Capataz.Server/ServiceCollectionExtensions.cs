@@ -129,9 +129,10 @@ public static partial class ServiceCollectionExtensions
             : [];
 
     /// <summary>The OpenCode worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
-    public static IEnumerable<IWorker> OpenCodeWorkers(OpenCodeOptions o, TimeProvider time, DataPaths paths) =>
+    public static IEnumerable<IWorker> OpenCodeWorkers(
+        OpenCodeOptions o, TimeProvider time, DataPaths paths, OpenRouterGateway gateway) =>
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
-            ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase)]
+            ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase, gateway: gateway)]
             : [];
 }
 

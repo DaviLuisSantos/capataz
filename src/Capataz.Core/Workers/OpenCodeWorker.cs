@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Capataz.Core.Processes;
 
@@ -11,15 +12,18 @@ namespace Capataz.Core.Workers;
 /// fails as an exhausted quota only when none is left because of limits or missing models, not because one is down or was
 /// left untried. The models are free, so the cost is always zero. With <paramref name="databasePath"/>
 /// the CLI keeps its sessions there (OPENCODE_DB) instead of the user's own database, which another version may have migrated.
+/// Runs at the same time spread over the models, the least busy first; with <paramref name="gateway"/> their requests to
+/// OpenRouter also share its limit per minute, and wait for a slot instead of getting a 429.
 /// </summary>
 public sealed partial class OpenCodeWorker(
     OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null,
-    string? databasePath = null)
+    string? databasePath = null, OpenRouterGateway? gateway = null)
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     public const string WorkerName = "opencode";
 
     private const string ApiKeyVariable = "OPENROUTER_API_KEY";
+    private const string FreeRouter = "openrouter/free";
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;
     private const int MaxRateLimitHits = 3;
@@ -39,6 +43,9 @@ public sealed partial class OpenCodeWorker(
     /// <summary>When each model that failed may be tried again, and whether it is out of its daily allowance until then.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, bool Daily)>
         _coolingUntil = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many runs are on each model now.</summary>
+    private readonly Dictionary<string, int> _running = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly object _databaseGate = new();
     private Task? _database;
@@ -70,6 +77,62 @@ public sealed partial class OpenCodeWorker(
                 },
                 _ => ValueTask.CompletedTask, TimeSpan.FromSeconds(30), CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Brings to <paramref name="index"/> the model of the rest of the list with the fewest runs, and counts this run on it.
+    /// One that just failed in another run, or that OpenRouter would refuse now, goes last, and before it the free router, which draws any free model, however small.
+    /// In a tie the order of the list decides, so a run alone gets the first.
+    /// </summary>
+    private string TakeModel(List<string> models, int index, bool keepOrder)
+    {
+        var now = (time ?? TimeProvider.System).GetUtcNow();
+        lock (_running)
+        {
+            if (!keepOrder)
+            {
+                var best = models.Skip(index)
+                    .OrderBy(m => (_coolingUntil.TryGetValue(m, out var cool) && cool.Until > now)
+                        || (gateway is not null && OpenRouterName(m) is { } name && gateway.Refuses(name)))
+                    .ThenBy(m => string.Equals(OpenRouterName(m), FreeRouter, StringComparison.OrdinalIgnoreCase))
+                    .ThenBy(m => _running.GetValueOrDefault(m))
+                    .First();
+                models.RemoveAt(models.IndexOf(best, index));
+                models.Insert(index, best);
+            }
+            var model = models[index];
+            _running[model] = _running.GetValueOrDefault(model) + 1;
+            return model;
+        }
+    }
+
+    private void ReleaseModel(string model)
+    {
+        lock (_running)
+            _running[model]--;
+    }
+
+    /// <summary>The model as OpenRouter names it; null when OpenCode gets it from another provider.</summary>
+    private static string? OpenRouterName(string model) =>
+        model.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) ? model["openrouter/".Length..] : null;
+
+    /// <summary>The configuration that sends OpenCode's calls to OpenRouter through <paramref name="baseUrl"/>, over one already given.</summary>
+    private static string ConfigWith(string? current, string baseUrl)
+    {
+        JsonObject? root = null;
+        try { root = string.IsNullOrWhiteSpace(current) ? null : JsonNode.Parse(current) as JsonObject; }
+        catch (JsonException) { }
+        root ??= [];
+        static JsonObject Child(JsonObject parent, string name)
+        {
+            if (parent[name] is JsonObject found)
+                return found;
+            var created = new JsonObject();
+            parent[name] = created;
+            return created;
+        }
+        Child(Child(Child(root, "provider"), "openrouter"), "options")["baseURL"] = baseUrl;
+        return root.ToJsonString();
     }
 
     public async Task<WorkerResult> RunAsync(
@@ -154,6 +217,10 @@ public sealed partial class OpenCodeWorker(
                 return new WorkerResult(-1, tokens, null, TimedOut: true, Cancelled: false, clock.GetElapsedTime(started),
                     EstimatedCostUsd: 0m, ErrorTail: lastError);
 
+            // A model asked for by name goes first; otherwise the runs in parallel spread over the list.
+            var current = TakeModel(ready, i, keepOrder: i == 0 && WorkerValues.Clean(settings?.Model) is not null);
+            using var release = new Released(() => ReleaseModel(current));
+
             // --title: without one OpenCode asks a paid model to name the session. --print-logs: a rate limit only
             // shows in the log, while OpenCode keeps retrying without ever exiting.
             List<string> arguments =
@@ -162,6 +229,7 @@ public sealed partial class OpenCodeWorker(
                 "--title", "capataz", "--print-logs", "--log-level", "ERROR",
             ];
             arguments.AddRange(options.Arguments);
+            var attemptEnvironment = new Dictionary<string, string?>(processEnvironment);
             var spec = new ProcessSpec
             {
                 FileName = exe,
@@ -169,10 +237,11 @@ public sealed partial class OpenCodeWorker(
                 WorkingDirectory = workingDirectory,
                 // On stdin only: cmd.exe would re-parse a prompt given as an argument to the .cmd shim.
                 StandardInput = prompt,
-                Environment = processEnvironment,
+                Environment = attemptEnvironment,
             };
 
             var run = new Transcript();
+            await onProgress(new OutputLine(OutputStream.StdErr, $"opencode: running on {current}")).ConfigureAwait(false);
             var free = OpenRouterLimits.IsFreeModel(ready[i]);
             using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var stalled = false;
@@ -183,6 +252,23 @@ public sealed partial class OpenCodeWorker(
                 stalledAfter = run.Answered ? idleLimit : firstLimit;
                 try { giveUp.Cancel(); } catch (ObjectDisposedException) { }
             }, null, firstLimit, Timeout.InfiniteTimeSpan);
+            void Rearm(OpenRouterGateway.Lane? held) =>
+                idle.Change(held is { Waiting: true } ? Timeout.InfiniteTimeSpan : run.Answered ? idleLimit : firstLimit,
+                    Timeout.InfiniteTimeSpan);
+            OpenRouterGateway.Lane? opened = null;
+            using var lane = gateway is null || OpenRouterName(current) is null ? null : gateway.Open(async wait =>
+            {
+                // Held here, not by the model: its silence limit stops meanwhile.
+                Rearm(Volatile.Read(ref opened));
+                if (wait is { } held)
+                    await onProgress(new OutputLine(OutputStream.StdErr,
+                        $"opencode: waiting {Math.Ceiling(held.TotalSeconds):F0}s for the per-minute limit of the free models"))
+                        .ConfigureAwait(false);
+            });
+            Volatile.Write(ref opened, lane);
+            if (lane is not null)
+                attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(
+                    Environment.GetEnvironmentVariable("OPENCODE_CONFIG_CONTENT"), lane.BaseUrl);
             var process = await ProcessRunner.RunAsync(
                 spec,
                 async line =>
@@ -192,7 +278,7 @@ public sealed partial class OpenCodeWorker(
                     run.Read(line);
                     if (!isLog)
                     {
-                        idle.Change(run.Answered ? idleLimit : firstLimit, Timeout.InfiniteTimeSpan);
+                        Rearm(lane);
                         await onProgress(line).ConfigureAwait(false);
                     }
                     // OpenCode keeps retrying a 429: a used-up daily allowance will not come back during this run.
@@ -244,11 +330,11 @@ public sealed partial class OpenCodeWorker(
                     dead++;
                 if (dead >= MaxDeadModelsPerRun)
                     break;
-                var next = ready.Skip(i + 1).FirstOrDefault();
-                if (next is not null)
+                // Which one comes next depends on what the other runs are using: the next pass says it.
+                if (i + 1 < ready.Count)
                     await onProgress(new OutputLine(OutputStream.StdErr, dailyLimit
-                        ? $"opencode: the free allowance of {ready[i]} is used up, trying {next}"
-                        : $"opencode: model {ready[i]} is unavailable, trying {next}")).ConfigureAwait(false);
+                        ? $"opencode: the free allowance of {ready[i]} is used up, trying another model"
+                        : $"opencode: model {ready[i]} is unavailable, trying another model ({lastError})")).ConfigureAwait(false);
                 continue;
             }
 
@@ -288,6 +374,11 @@ public sealed partial class OpenCodeWorker(
                 : skippedBriefly > 0
                 ? $"HTTP 429: no opencode model answered; {skippedBriefly} of {models.Count} were left cooling down ({all}). Last error: {lastError}"
                 : $"quota exceeded: every opencode model is rate limited or unavailable ({all}). Last error: {lastError}");
+    }
+
+    private sealed class Released(Action release) : IDisposable
+    {
+        public void Dispose() => release();
     }
 
     private static WorkerResult Failed(string reason) =>

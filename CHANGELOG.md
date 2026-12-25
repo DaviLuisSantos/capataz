@@ -14,6 +14,12 @@ All notable changes to Capataz will be documented in this file.
 - Team page: two new rows, Route (`Router.Providers`) and Titles and memory (`Memory.Providers`), where Groq, Cerebras
   and the other `OpenAiCompatible` entries can be chosen once connected.
 
+### Fixed
+
+- Parallel subtasks on free models no longer pile up on one model or go over the limit per minute: OpenCode runs spread
+  over `OpenCode.Models`, their requests to OpenRouter are counted and wait for a slot, and Gemini is limited per model
+  instead of over all of them. See "Free-tier routing" in `docs/config.md`.
+
 ## [0.1.0-beta.4] - 2026-12-21
 
 ### Added

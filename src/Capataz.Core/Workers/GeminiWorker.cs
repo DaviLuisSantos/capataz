@@ -25,6 +25,13 @@ public sealed class GeminiWorker(
     private readonly Dictionary<string, Conversation> _kept = new(StringComparer.Ordinal);
 
     private const int MaxTurns = 25;
+
+    /// <summary>Per-minute 429s of one model in a run before it is given up: the count kept here is only an estimate of Google's.</summary>
+    private const int MaxShortLimits = 3;
+
+    /// <summary>How long a model that did not answer is left out of every run.</summary>
+    private const int HungModelCooldownSeconds = 90;
+
     private const int MaxCommandOutputChars = 12_000;
     private const int MaxFileReadChars = 24_000;
     public const int MaxListedFiles = 200;
@@ -112,6 +119,8 @@ public sealed class GeminiWorker(
 
         var modelCandidates = BuildCandidates(primaryModel, o);
         var modelIndex = 0;
+        var shortLimits = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var paced = o.FreeTierOnly && freeQuota is not null;
         var model = modelCandidates[0];
         var thinkingLevel = ThinkingLevel(settings?.Effort);
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
@@ -164,11 +173,17 @@ public sealed class GeminiWorker(
                 ct.ThrowIfCancellationRequested();
 
                 // The only place that changes model after a failure; false = no model left, and the caller ends the run.
-                async ValueTask<bool> TryNextModelAsync(string why)
+                // With keep, the failed one stays in the rotation: it is only over its limit of the minute.
+                async ValueTask<bool> TryNextModelAsync(string why, bool keep = false)
                 {
-                    if (modelIndex + 1 >= modelCandidates.Count)
+                    if (modelCandidates.Count == 1 && !keep)
                         return false;
-                    var next = modelCandidates[++modelIndex];
+                    if (keep)
+                        modelIndex++;
+                    else
+                        modelCandidates.RemoveAt(modelIndex);
+                    modelIndex %= modelCandidates.Count;
+                    var next = modelCandidates[modelIndex];
                     turn--; // the same turn is asked again, with the conversation as it is
                     await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} failed ({why}), trying {next}"))
                         .ConfigureAwait(false);
@@ -176,23 +191,41 @@ public sealed class GeminiWorker(
                     return true;
                 }
 
-                if (o.FreeTierOnly && freeQuota is not null)
+                if (paced)
                 {
                     string? blocked = null;
-                    while (modelIndex < modelCandidates.Count
-                        && freeQuota.CanAccept("gemini", modelCandidates[modelIndex]) is { Allowed: false } gate)
+                    TimeSpan? soonest = null;
+                    var soonestIndex = 0;
+                    var skipped = 0;
+                    // The conversation stays on its model while it has room; the others take turns when it does not.
+                    while (skipped < modelCandidates.Count
+                        && freeQuota!.TryStart("gemini", modelCandidates[modelIndex], EstimateTokens(contents)) is { Allowed: false } gate)
                     {
+                        var held = modelCandidates[modelIndex];
+                        if (FreeQuotaPacing.WaitOf(gate, _time) is { } back && (soonest is null || back < soonest))
+                            (soonest, soonestIndex) = (back, modelIndex);
                         // A gate that clears in a minute says more than a daily one: the worker is worth asking again soon.
                         if (blocked is null || gate.Reason?.Contains("daily", StringComparison.OrdinalIgnoreCase) == false)
                             blocked = gate.Reason;
-                        modelIndex++;
+                        modelIndex = (modelIndex + 1) % modelCandidates.Count;
+                        skipped++;
                         // Said in the log: without it the next line would be about a model nobody saw being chosen.
                         await onProgress(new OutputLine(OutputStream.StdErr,
-                            $"gemini: {modelCandidates[modelIndex - 1]} skipped ({gate.Reason ?? "free quota"})" +
-                            (modelIndex < modelCandidates.Count ? $", trying {modelCandidates[modelIndex]}" : "")))
+                            $"gemini: {held} skipped ({gate.Reason ?? "free quota"})" +
+                            (skipped < modelCandidates.Count ? $", trying {modelCandidates[modelIndex]}" : "")))
                             .ConfigureAwait(false);
                     }
-                    if (modelIndex >= modelCandidates.Count)
+                    if (skipped >= modelCandidates.Count && soonest is { } wait && _time.GetElapsedTime(started) + wait < effectiveLimit)
+                    {
+                        modelIndex = soonestIndex;
+                        await onProgress(new OutputLine(OutputStream.StdErr,
+                            $"gemini: waiting {Math.Ceiling(wait.TotalSeconds):F0}s for the per-minute limit of {modelCandidates[modelIndex]}"))
+                            .ConfigureAwait(false);
+                        await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+                        turn--;
+                        continue;
+                    }
+                    if (skipped >= modelCandidates.Count)
                         return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
                             Elapsed(started), totalIn, totalOut);
                     model = modelCandidates[modelIndex];
@@ -221,7 +254,7 @@ public sealed class GeminiWorker(
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     // A streamed call answers as soon as the model starts: with another model to try, a slow start is not waited out.
-                    var canFallBack = modelIndex + 1 < modelCandidates.Count;
+                    var canFallBack = modelCandidates.Count > 1;
                     var firstAnswer = o.FirstAnswerSeconds > 0 ? TimeSpan.FromSeconds(o.FirstAnswerSeconds) : callLimit;
                     var firstLimit = stream && canFallBack && firstAnswer < callLimit ? firstAnswer : callLimit;
                     var waited = firstLimit;
@@ -242,6 +275,10 @@ public sealed class GeminiWorker(
                         body = "";
                         unreachable = $"Gemini API timed out after {waited.TotalSeconds:F0}s ({model})";
                         why = $"timed out after {waited.TotalSeconds:F0}s";
+                        // Sent, so it counts; and the runs in parallel leave the model alone instead of losing the same wait.
+                        if (paced)
+                            freeQuota!.RecordAttempt("gemini", model, 0, rateLimited: false, dailyExhausted: false,
+                                cooldownSeconds: HungModelCooldownSeconds);
                     }
                     // A connection that drops while the body is read is an IOException; a bad streamed line, a JsonException.
                     catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
@@ -271,7 +308,9 @@ public sealed class GeminiWorker(
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
                             cooldownSeconds: daily ? null : 60);
                     }
-                    if (Rotates(status) && await TryNextModelAsync($"HTTP {status}").ConfigureAwait(false))
+                    var overTheMinute = paced && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
+                        && (shortLimits[model] = shortLimits.GetValueOrDefault(model) + 1) < MaxShortLimits;
+                    if (Rotates(status) && await TryNextModelAsync($"HTTP {status}", keep: overTheMinute).ConfigureAwait(false))
                         continue;
                     var hint = status == 429 && !daily && !WorkerFailures.SaysShortLimit(body) && !GeminiClient.SaysAccountMoney(body)
                         ? " (per minute rate limit)"
@@ -521,6 +560,9 @@ public sealed class GeminiWorker(
         }
         return list;
     }
+
+    /// <summary>What the conversation will cost of the tokens of the minute, at about four characters a token.</summary>
+    private static long EstimateTokens(List<object> contents) => JsonSerializer.SerializeToUtf8Bytes(contents).LongLength / 4;
 
     /// <summary>False for a failure of the account or of the request, which another model would repeat.</summary>
     internal static bool Rotates(int status) => status is not (400 or 401 or 403);

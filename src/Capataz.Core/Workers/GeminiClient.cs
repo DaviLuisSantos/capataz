@@ -197,15 +197,30 @@ public sealed class GeminiClient(
         GeminiResponse? lastFailure = null;
         // Once a model's text was passed on, the text of another would be read as its continuation.
         var passedOn = false;
-        foreach (var candidate in candidates)
+        // The soonest a model held back only for a minute is free again; null once one was called.
+        TimeSpan? soonest = null;
+        var called = false;
+        for (var i = 0; ; i++)
         {
             ct.ThrowIfCancellationRequested();
+            if (i == candidates.Count)
+            {
+                // Every model is held back for a moment: a long call (a plan) waits, a short one goes to another provider.
+                if (called || soonest is not { } wait || wait > (effectiveTimeout - _time.GetElapsedTime(started)) / 2)
+                    break;
+                await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+                soonest = null;
+                i = 0;
+            }
+            var candidate = candidates[i];
 
             if (o.FreeTierOnly && freeQuota is not null)
             {
-                var gate = freeQuota.CanAccept("gemini", candidate, estimatedInputTokens);
+                var gate = freeQuota.TryStart("gemini", candidate, estimatedInputTokens);
                 if (!gate.Allowed)
                 {
+                    if (FreeQuotaPacing.WaitOf(gate, _time) is { } back && (soonest is null || back < soonest))
+                        soonest = back;
                     lastFailure = new GeminiResponse(null, null, null, ElapsedMs(started), [],
                         $"gemini free quota blocked: {gate.Reason ?? "quota unavailable"}", RateLimited: true);
                     continue;
@@ -217,6 +232,7 @@ public sealed class GeminiClient(
                 return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
                     $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
 
+            called = true;
             Func<string, ValueTask>? forward = onDelta is null || passedOn
                 ? null
                 : piece =>

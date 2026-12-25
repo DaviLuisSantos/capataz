@@ -131,19 +131,35 @@ public sealed partial class OpenRouterClient(
         // Once a model's text was passed on, the text of another would be read as its continuation.
         var passedOn = false;
 
-        foreach (var candidate in candidates)
+        // The soonest a model held back only for a minute is free again; null once one was called.
+        TimeSpan? soonest = null;
+        var called = false;
+        for (var i = 0; ; i++)
         {
             ct.ThrowIfCancellationRequested();
+            if (i == candidates.Count)
+            {
+                // Every model is held back for a moment: a long call (a plan) waits, a short one goes to another provider.
+                if (called || soonest is not { } wait || wait > (total - _time.GetElapsedTime(started)) / 2)
+                    break;
+                await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+                soonest = null;
+                i = 0;
+            }
+            var candidate = candidates[i];
 
             // Per-model gate: a cooled-down/exhausted free model is skipped, the
             // next candidate (possibly another free model) is still tried. A
             // provider-wide daily exhaustion blocks every free model via the
             // tracker, while a paid candidate is not gated here.
-            if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+            var tracked = freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate);
+            if (tracked)
             {
-                var gate = freeQuota.CanAccept("openrouter", candidate);
+                var gate = freeQuota!.TryStart("openrouter", candidate);
                 if (!gate.Allowed)
                 {
+                    if (FreeQuotaPacing.WaitOf(gate, _time) is { } back && (soonest is null || back < soonest))
+                        soonest = back;
                     lastError = gate.Reason ?? "openrouter free quota exhausted";
                     lastModel = candidate;
                     continue;
@@ -154,12 +170,14 @@ public sealed partial class OpenRouterClient(
             if (remaining <= TimeSpan.Zero)
                 return Failure($"openrouter timed out after {(int)total.TotalSeconds}s", lastModel, started);
 
-            if (!_rate.TryTake(o.MaxRequestsPerMinute))
+            // The free models share the window of the tracker, which the opencode runs count in too.
+            if (!tracked && !_rate.TryTake(o.MaxRequestsPerMinute))
                 return Failure(
                     $"openrouter limit of {o.MaxRequestsPerMinute} requests per minute reached",
                     lastModel, started, exhausted: true);
 
             lastModel = candidate;
+            called = true;
             Attempt attempt;
             Func<string, ValueTask>? forward = onDelta is null || passedOn
                 ? null
