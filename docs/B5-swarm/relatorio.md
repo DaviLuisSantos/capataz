@@ -12,6 +12,11 @@ Nas 12 tarefas, o teste de aceitação falhou no commit de partida (não compila
 **Pausada em 25/12/2026**, com 30 jobs terminados (22 aceitos, 8 não) e 78 pausados: 29 jobs tinham levado a semana do Gemini no
 Antigravity de 6% para 31%. Só retomar com o aval do dono; `capataz paired run` repete os pausados.
 
+**Rodada gratuita:** `rodada-free-1.json` (`b5-swarm-free-r1`) repete as 12 tarefas nos três braços com o worker `opencode`, só com modelos
+gratuitos. É um conjunto à parte: não se soma aos 30 jobs do agy. Enquanto ela roda, a configuração desta máquina tem
+`Antigravity.Profiles.agy-gemini.Enabled=false`, `Lead.EscalationProvider=openrouter` e `Admission.MaxWaitHours=0.01`. No fim, voltar a `true`,
+`agy-gemini` e ao padrão (sem a chave).
+
 ## Método
 
 - **Tarefas:** 12, em `tarefas/`, cada uma tirada de um commit real: 4 separáveis (`s`), 4 acopladas (`a`) e 4 com trabalho
