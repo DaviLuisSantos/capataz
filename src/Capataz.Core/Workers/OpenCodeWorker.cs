@@ -265,7 +265,7 @@ public sealed partial class OpenCodeWorker(
                     await onProgress(new OutputLine(OutputStream.StdErr,
                         $"opencode: waiting {Math.Ceiling(held.TotalSeconds):F0}s for the per-minute limit of the free models"))
                         .ConfigureAwait(false);
-            });
+            }, remaining, giveUp.Token);
             Volatile.Write(ref opened, lane);
             if (lane is not null)
                 attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(

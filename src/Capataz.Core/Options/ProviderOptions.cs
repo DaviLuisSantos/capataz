@@ -229,7 +229,6 @@ public sealed class OpenCodeOptions
     [
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
         "openrouter/google/gemma-4-31b-it:free",
-        "openrouter/openrouter/free",
     ];
 
     public int TimeoutSeconds { get; set; } = 900;
