@@ -201,7 +201,7 @@ Cada item está escrito para virar uma issue: título, por quê e critério de p
 As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (leads Gemini e grátis) não foi comparada.
 
 - [ ] Teste pareado da configuração atual contra o Claude Code sozinho, com 6 a 8 tarefas reais (issue #89).
-  19/12: não feito.
+  🔄 25/12: braço do Claude pronto; o do Capataz espera a fila da B5 (`docs/B6-claude-direto/relatorio.md`).
 - [ ] Tarefa com várias issues: defeitos de segurança e de integração passam pela verificação (issue #90).
   🔄 19/12: revisor lê o diff grande em partes, sem corte. A repetição das três issues não entregou (`docs/B2-medicao/relatorio.md`).
 - [ ] Plano raso quando o lead não é o Claude: medir os leads atuais e corrigir (issue #91).

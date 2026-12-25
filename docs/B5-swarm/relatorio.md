@@ -37,7 +37,18 @@ Nas 12 tarefas, o teste de aceitação falhou no commit de partida (não compila
 
 Se não passar, `Mode` fica `off`.
 
+## Defeito achado na aceitação, com a fila rodando
+
+Visto em 25/12/2026, com 22 dos 108 jobs terminados e antes de comparar os braços. Dois testes cobram um detalhe que o pedido não diz: na
+`s2`, o tipo do metadado do endpoint; na `s3`, que `CheckFindings.Format` devolva uma lista. Das quatro primeiras falhas da `s3`, três
+pararam nesse erro. `verificar.py` e os pedidos não mudam até o fim, para todos os jobs correrem iguais.
+
+No fim, `reconferir.py` roda nas entregas de `s2` e `s3` de todos os braços, inclusive nas aceitas. O relatório traz os dois números, e o
+critério usa o da segunda conferência. O tempo e os tokens do reparo que esse erro causou ficam na conta, com aviso.
+
 ## Limites conhecidos
+
+- O worker do reparo não vê o teste que falhou: `verificar.py` desfaz a troca das pastas antes. Ele só tem a mensagem de erro.
 
 - O lead é o da configuração (Gemini gratuito, agy, OpenRouter). Se os três falharem, o Claude pode planejar, fora da cota ociosa.
 - Não são cobertos pela aceitação: consultas EF de `a3`, `s4`, `e3` e `e4` (pedem banco), telas de `s4`, o endpoint de `e1` e a troca
