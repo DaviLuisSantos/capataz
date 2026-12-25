@@ -111,9 +111,9 @@ public class ScoutTests
         var finished = store.Finished();
         Assert.Equal(("s1", "fake-scout", true, 2, 0.05m), (finished.SubtaskId, finished.Worker, finished.Ok, finished.Files, finished.CostUsd));
         Assert.Null(finished.Reason);
-        var appended = Assert.Single(store.Appended);
-        Assert.Equal("job-1", appended.Stream);
-        Assert.Equal(new EventScope("job-1", "s1"), appended.Scope);
+        Assert.Equal([JobEventTypes.ScoutStarted, JobEventTypes.ScoutFinished], store.Appended.Select(a => a.Type));
+        Assert.All(store.Appended, a => Assert.Equal(("job-1", new EventScope("job-1", "s1")), (a.Stream, a.Scope)));
+        Assert.Equal(new ScoutStarted("s1", "fake-scout"), store.Appended[0].Payload);
     }
 
     [Fact]
@@ -274,7 +274,24 @@ public class ScoutTests
         var finished = store.Finished();
         Assert.Equal((Scout.ExplorerSubtaskId, "fake-explorer", true, 1, 0.05m),
             (finished.SubtaskId, finished.Worker, finished.Ok, finished.Files, finished.CostUsd));
-        Assert.Equal(new EventScope("job-1", null), Assert.Single(store.Appended).Scope);
+        Assert.All(store.Appended, a => Assert.Equal(new EventScope("job-1", null), a.Scope));
+    }
+
+    [Fact]
+    public async Task An_explorer_with_a_focus_records_its_start_before_its_end()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var store = new RecordingStore();
+
+        await NewScout(store, new CapatazOptions(), new ScoutWorker("fake-explorer", ExplorerAnswer))
+            .ExploreAsync("job-1", JobAt(repo), repo.Path, "fake-explorer", null, CancellationToken.None,
+                new ExplorerFocus("explorer-2", "who uses it", "usage"));
+
+        Assert.Equal([JobEventTypes.ScoutStarted, JobEventTypes.ScoutFinished], store.Appended.Select(a => a.Type));
+        Assert.Equal(new ScoutStarted("explorer-2", "fake-explorer", "who uses it", "usage"), store.Appended[0].Payload);
+        var finished = store.Finished();
+        Assert.Equal(("explorer-2", "fake-explorer"), (finished.SubtaskId, finished.Worker));
+        Assert.All(store.Appended, a => Assert.Equal(new EventScope("job-1", null), a.Scope));
     }
 
     [Fact]

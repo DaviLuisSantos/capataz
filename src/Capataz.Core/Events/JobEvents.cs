@@ -60,6 +60,7 @@ public static class JobEventTypes
     /// <summary>The verdict of a duel (a two-way race run on idle quota): see <see cref="Events.DuelRecorded"/>.</summary>
     public const string DuelRecorded = "duel.recorded";
     public const string JobRepro = "job.repro";
+    public const string ScoutStarted = "scout.started";
     public const string ScoutFinished = "scout.finished";
     public const string WaveReviewed = "wave.reviewed";
     public const string WaveVerified = "wave.verified";
@@ -212,6 +213,11 @@ public sealed record CheckStarted(string Stage, string Command, string Commit);
 
 public sealed record CheckFinished(string Stage, bool Passed, int ExitCode, bool TimedOut, long ElapsedMs,
     IReadOnlyList<CheckFinding> Findings, IReadOnlyList<string> OutputTail, IReadOnlyList<string>? Artifacts = null);
+
+/// <summary>A read-only run began; <see cref="ScoutFinished"/> with the same id ends it.</summary>
+/// <param name="Focus">What an explorer among several looks for; null otherwise.</param>
+/// <param name="FocusKey">The short name of a built-in focus; null for a focus taken from a plan.</param>
+public sealed record ScoutStarted(string SubtaskId, string Worker, string? Focus = null, string? FocusKey = null);
 
 public sealed record ScoutFinished(string SubtaskId, string Worker, bool Ok, int Files, decimal CostUsd, long DurationMs, string? Reason);
 

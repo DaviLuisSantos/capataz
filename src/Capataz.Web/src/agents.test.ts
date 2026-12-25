@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentRows, fitLayout, graphItems, speaks, swapText } from './agents';
+import { agentRows, speaks, swapText } from './agents';
 import { dur, whenAhead } from './fmt';
 import type { JobEvent, JobRoute, JobState, SubtaskState, ToolCall } from './types';
 
@@ -144,27 +144,52 @@ describe('agentRows', () => {
     const job = baseJob({ subtasks: [sub('T1', 'codex', 'queued')], routes: [route('lead', 'claude')] });
     expect(agentRows(job, [], {}, at(1)).map((r) => r.id)).toEqual(['lead', 'T1']);
   });
-});
 
-describe('fitLayout', () => {
-  // Five waves of subtasks between the lead and the tests and critic: eight columns.
-  const ids = ['T1', 'T2', 'T3', 'T4', 'T5'];
-  const job = baseJob({
-    review: true, testCommand: 'npm test', routes: [route('lead', 'claude')],
-    subtasks: ids.map((id, i) => sub(id, 'codex', 'pending', i > 0 ? [ids[i - 1]] : [])),
+  it('lists the explorers, running and done, before a plan that waits for them', () => {
+    const start = (subtaskId: string, sec: number, focusKey: string) =>
+      ev('scout.started', sec, { subtaskId, worker: 'gemini', focus: 'what to look for', focusKey });
+    const events = [
+      start('explorer', 1, 'change'), start('explorer-2', 2, 'usage'),
+      ev('scout.finished', 6, { subtaskId: 'explorer', worker: 'gemini', ok: true, files: 3, costUsd: 0, durationMs: 5000 }),
+    ];
+    const rows = agentRows(baseJob({ plan: undefined }), events, {}, at(10));
+
+    expect(rows.map((r) => [r.id, r.role, r.state, r.focus, r.startedAt, r.durationMs, r.action])).toEqual([
+      ['lead', 'lead', 'waiting', undefined, null, null, 'espera os exploradores'],
+      ['explorer', 'scout', 'done', 'change', iso(1), 5000, ''],
+      ['explorer-2', 'scout', 'running', 'usage', iso(2), 8000, 'lendo o repositório'],
+    ]);
+    expect(rows[1].title).toBe('Achar os arquivos a mudar');
+    expect(rows.map((r) => r.dependsOn)).toEqual([['explorer', 'explorer-2'], [], []]);
   });
-  const items = graphItems(agentRows(job, [], {}, at(1)));
 
-  it('fits five waves in a pane of 700px, without columns over each other', () => {
-    const g = fitLayout(items, 672);
-    expect(items).toHaveLength(8);
-    expect(g.width).toBeLessThanOrEqual(672);
-    expect(g.compact).toBe(true);
-    const xs = items.map((i) => g.nodes[i.id].x);
-    for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1] + g.w);
+  it('marks an explorer cut by time as skipped, and ignores the scout of a subtask and one that never ran', () => {
+    const run = (subtaskId: string, worker: string, reason: string) =>
+      ({ subtaskId, worker, ok: false, files: 0, costUsd: 0, durationMs: 4000, reason });
+    const runs = [
+      run('explorer', 'gemini', 'cancelled'), run('explorer-2', 'codex', 'unknown error'),
+      run('explorer-3', '', 'no worker'), run('T1', 'codex', 'cancelled'),
+    ];
+    const events = runs.map((r) => ev('scout.finished', 9, r, r.subtaskId === 'T1' ? 'T1' : null));
+    const scoutsOf = (rows: ReturnType<typeof agentRows>) =>
+      rows.filter((r) => r.role === 'scout').map((r) => [r.id, r.state, r.startedAt]);
+
+    expect(scoutsOf(agentRows(baseJob(), events, {}, at(10))))
+      .toEqual([['explorer', 'skipped', iso(5)], ['explorer-2', 'failed', iso(5)]]);
+    // Without the events, the finished runs the job keeps stand for them.
+    expect(scoutsOf(agentRows(baseJob({ scouts: runs }), [], {}, at(10))))
+      .toEqual([['explorer', 'skipped', null], ['explorer-2', 'failed', null]]);
   });
 
-  it('keeps the full nodes when they fit', () => {
-    expect(fitLayout(items.slice(0, 2), 672)).toMatchObject({ w: 168, h: 64, compact: false });
+  it('hangs a part added while the job ran from the one that asked for it', () => {
+    const job = baseJob({
+      subtasks: [sub('T1', 'codex', 'succeeded'), { ...sub('T2', 'codex', 'running'), addedBy: 'missing_task', addedFor: 'T1' }],
+      routes: [route('lead', 'claude')],
+    });
+    const rows = agentRows(job, [], {}, at(1));
+    const part = rows.find((r) => r.id === 'T2')!;
+
+    expect(part).toMatchObject({ addedFor: 'T1', dependsOn: ['T1'] });
+    expect(rows.find((r) => r.id === 'T1')!.dependsOn).toEqual(['lead']);
   });
 });

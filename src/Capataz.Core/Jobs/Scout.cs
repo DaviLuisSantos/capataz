@@ -41,7 +41,8 @@ public interface ILeadExplorer
 
 /// <summary>One explorer among several of a job.</summary>
 /// <param name="Id">The subtask id of its <see cref="ScoutFinished"/> (see <see cref="Scout.ExplorerId"/>).</param>
-public sealed record ExplorerFocus(string Id, string Text);
+/// <param name="Key">The short name of a built-in focus, recorded in <see cref="ScoutStarted"/>; null for a focus from a plan.</param>
+public sealed record ExplorerFocus(string Id, string Text, string? Key = null);
 
 public static class ExplorerHandoffFormat
 {
@@ -345,7 +346,8 @@ public static class ScoutHandoffFormat
 /// <summary>
 /// Looks at the repository before a subtask is written: a read-only worker, in the repository folder, that names the
 /// relevant files and how to reproduce the problem. It fails closed: any failure, or a change in the folder while it
-/// ran, gives no handoff. Every run is recorded as <see cref="JobEventTypes.ScoutFinished"/>.
+/// ran, gives no handoff. Every run is recorded as <see cref="JobEventTypes.ScoutFinished"/>, after a
+/// <see cref="JobEventTypes.ScoutStarted"/> when a worker was found.
 /// The same read-only run explores a planned job before its lead (<see cref="ILeadExplorer"/>), in the lead's checkout;
 /// that run is recorded with the subtask id <see cref="ExplorerSubtaskId"/>.
 /// </summary>
@@ -386,7 +388,7 @@ public sealed class Scout(
         var o = options.Value.Scout;
         return RunAsync(
             jobId, job, subtask.Id, new EventScope(jobId, subtask.Id), job.RepoPath, o.Worker, allowFallback: true,
-            BuildPrompt(job, subtask, repoMap), o.TimeoutSeconds, ScoutHandoffFormat.Parse, h => h.Files.Count, ct);
+            BuildPrompt(job, subtask, repoMap), o.TimeoutSeconds, ScoutHandoffFormat.Parse, h => h.Files.Count, null, ct);
     }
 
     public Task<ExplorerHandoff?> ExploreAsync(
@@ -395,7 +397,7 @@ public sealed class Scout(
         RunAsync(
             jobId, job, focus?.Id ?? ExplorerSubtaskId, new EventScope(jobId, null), directory, worker, allowFallback: false,
             BuildExplorerPrompt(job, repoMap, focus?.Text), options.Value.Lead.ExplorerTimeoutSeconds, ExplorerHandoffFormat.Parse,
-            h => h.Files.Count, ct);
+            h => h.Files.Count, focus, ct);
 
     /// <summary>
     /// One read-only run in <paramref name="directory"/>: chooses the worker, runs it, parses its answer and checks the
@@ -403,7 +405,8 @@ public sealed class Scout(
     /// </summary>
     private async Task<T?> RunAsync<T>(
         string jobId, JobCreated job, string id, EventScope scope, string directory, string? configured, bool allowFallback,
-        string prompt, int timeoutSeconds, Func<string, T?> parse, Func<T, int> count, CancellationToken ct)
+        string prompt, int timeoutSeconds, Func<string, T?> parse, Func<T, int> count, ExplorerFocus? focus,
+        CancellationToken ct)
         where T : class
     {
         var started = time.GetTimestamp();
@@ -420,6 +423,7 @@ public sealed class Scout(
 
             var (worker, entry) = chosen.Value;
             workerName = worker.Name;
+            await TryRecordStartAsync(jobId, id, scope, worker.Name, focus).ConfigureAwait(false);
             var timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds));
             var settings = entry.Efforts.Contains("low", StringComparer.OrdinalIgnoreCase) ? new WorkerSettings(null, "low") : null;
 
@@ -647,6 +651,19 @@ public sealed class Scout(
         var status = await _git.RunCheckedAsync(
             repo, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], ct).ConfigureAwait(false);
         return new Snapshot(head.Trim(), status);
+    }
+
+    private async Task TryRecordStartAsync(string jobId, string id, EventScope scope, string worker, ExplorerFocus? focus)
+    {
+        try
+        {
+            await store.AppendAsync(jobId, JobEventTypes.ScoutStarted, new ScoutStarted(id, worker, focus?.Text, focus?.Key),
+                scope, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Job {JobId}: could not record the start of the read-only run {Id}", jobId, id);
+        }
     }
 
     private Task RecordAsync(

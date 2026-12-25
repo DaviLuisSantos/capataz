@@ -296,8 +296,20 @@ export interface JobSynced {
   reason?: string | null;
 }
 
+/** One run of a scout: of a subtask, or of an explorer before the plan (`explorer`, `explorer-2`...). */
+export interface ScoutFinished {
+  subtaskId: string;
+  worker: string;
+  ok: boolean;
+  files: number;
+  costUsd: number;
+  durationMs: number;
+  reason?: string | null;
+}
+
 export interface JobState extends JobSummary {
   merged?: boolean;
+  scouts?: ScoutFinished[];
   autoMerge?: AutoMergeResult | null;
   answer?: string | null;
   answerSessionId?: string | null;

@@ -1,6 +1,6 @@
 # Visualizador de agentes (design curto)
 
-Situação: aguardando aprovação do Davi.
+Situação: aprovado em 2026-12-25 e implementado.
 Mockups animados: <https://claude.ai/artifact/H6JPfQeyzVog3dLRgpffyg> (A, B e C abaixo são os nomes de lá).
 
 ## Intenção

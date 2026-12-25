@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobState } from '../types';
-import { blockers, byWorker, chain, counts, layout, levels, markOf, notesOf, stageOf, teamItems, type TeamItem } from './teamGraph';
+import { blockers, byWorker, chain, counts, levels,markOf, notesOf, stageOf, teamItems, type TeamItem } from './teamGraph';
 
 const item = (id: string, dependsOn: string[] = [], status: TeamItem['status'] = 'pending', worker = 'codex'): TeamItem => ({
   id,
@@ -157,22 +157,6 @@ describe('teamItems', () => {
       { id: 's1', title: 'First', worker: 'codex', dependsOn: [], status: 'planned' },
       { id: 's2', title: 'Second', worker: 'dsh', dependsOn: ['s1'], status: 'planned' },
     ]);
-  });
-});
-
-describe('layout', () => {
-  it('places nodes at the same level on the same x and different y', () => {
-    const items = [
-      item('t1'),
-      item('t2', ['t1']),
-      item('t3', ['t1']),
-    ];
-    const g = layout(items);
-    expect(g.w).toBe(168);
-    expect(g.h).toBe(64);
-    expect(g.nodes.t2.x).toBe(g.nodes.t3.x);
-    expect(g.nodes.t2.y).not.toBe(g.nodes.t3.y);
-    expect(g.nodes.t1.x).toBeLessThan(g.nodes.t2.x);
   });
 });
 

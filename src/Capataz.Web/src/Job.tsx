@@ -24,6 +24,7 @@ import { InlineDiff } from './job/InlineDiff';
 import { MessageActions } from './job/MessageActions';
 import { Questions } from './job/Questions';
 import { Thread, threadVisible } from './job/Thread';
+import { JobVisualizer } from './visualizer/JobVisualizer';
 
 /** The agent whose activity someone asked to see from outside the thread. Each request is a new object. */
 const agentRequest = signal<{ jobId: string; agent: string } | null>(null);
@@ -34,6 +35,8 @@ export function showAgent(jobId: string, agent: string): void {
 }
 
 interface JobBlockProps {
+  /** The pane the request is shown in. */
+  k: string;
   sum: JobSummary;
   /** The last request of the session: if it failed, its activity opens by itself. */
   isLast?: boolean;
@@ -42,9 +45,13 @@ interface JobBlockProps {
   onRetryWithPlan?: (prompt: string, plan?: PlanChoice) => void;
   onAdjustPlan?: () => void;
   onEditPrompt?: (prompt: string) => void;
+  /** Called before the activity of an agent of the drawing is opened. */
+  onShowAgent?: () => void;
 }
 
-export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdjustPlan, onEditPrompt }: JobBlockProps) {
+export function JobBlock({
+  k, sum, isLast, onDiff, onError, onRetryWithPlan, onAdjustPlan, onEditPrompt, onShowAgent,
+}: JobBlockProps) {
   const d = jobData.value[sum.id];
   const j = d?.j ?? null;
   const [selectedSub, setSelectedSub] = useState<string | null>(null);
@@ -315,6 +322,7 @@ export function JobBlock({ sum, isLast, onDiff, onError, onRetryWithPlan, onAdju
         : isAnswerTurn ? renderAnswerTurn(j)
           : (
             <>
+              <JobVisualizer k={k} job={j} onSelect={(id) => { onShowAgent?.(); showAgent(sum.id, id); }} />
               {thread(j, rows, {
                 end: (
                   <FinalCard j={j} merge={merge} sync={sync} executing={executing} discardErr={discardErr}

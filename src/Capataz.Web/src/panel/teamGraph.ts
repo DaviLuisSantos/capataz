@@ -17,12 +17,6 @@ export interface TeamItem {
   blocked?: string | null;
 }
 
-const NODE_W = 168;
-const NODE_H = 64;
-const COL_GAP = 56;
-const ROW_GAP = 12;
-const MARGIN = 8;
-
 const STATUS_LABELS: Record<SubtaskStatus | 'planned', string> = {
   pending: t('job.teamGraph.waiting'),
   queued: t('job.teamGraph.waiting'),
@@ -202,34 +196,6 @@ export function counts(items: TeamItem[]): { total: number; done: number; runnin
     else if (st === 'bad') bad++;
   }
   return { total: items.length, done, running, waiting, bad };
-}
-
-/** Computes 2D graph coordinates (columns by level, rows by plan order within each level). */
-export function layout(items: TeamItem[]): { nodes: Record<string, { x: number; y: number }>; width: number; height: number; w: number; h: number } {
-  if (items.length === 0) {
-    return { nodes: {}, width: 0, height: 0, w: NODE_W, h: NODE_H };
-  }
-  const lvls = levels(items);
-  const rowsInCol: Record<number, number> = {};
-  const nodes: Record<string, { x: number; y: number }> = {};
-  let maxCol = 0;
-  let maxRows = 0;
-
-  for (const it of items) {
-    const col = lvls[it.id] ?? 0;
-    const row = rowsInCol[col] ?? 0;
-    rowsInCol[col] = row + 1;
-    if (col > maxCol) maxCol = col;
-    if (row + 1 > maxRows) maxRows = row + 1;
-    nodes[it.id] = {
-      x: MARGIN + col * (NODE_W + COL_GAP),
-      y: MARGIN + row * (NODE_H + ROW_GAP),
-    };
-  }
-
-  const width = MARGIN * 2 + (maxCol + 1) * NODE_W + maxCol * COL_GAP;
-  const height = MARGIN * 2 + maxRows * NODE_H + (maxRows - 1) * ROW_GAP;
-  return { nodes, width, height, w: NODE_W, h: NODE_H };
 }
 
 /** Groups items by worker in order of first appearance, tracking how many are `'done'`. */

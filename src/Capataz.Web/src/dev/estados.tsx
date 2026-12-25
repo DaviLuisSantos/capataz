@@ -53,7 +53,7 @@ function Page() {
         {fixtures.map(([key, f]) => (
           <article key={key} id={'final-' + key} style={{ paddingTop: '48px' }}>
             <h2 class="mono" style={{ fontSize: '13px', margin: '0 0 8px', color: 'var(--i3)' }}>{key}</h2>
-            <JobBlock sum={summaryOf(f.job)}
+            <JobBlock k={key} sum={summaryOf(f.job)}
               onDiff={() => setError('O diff precisa do servidor.')} onError={setError}
               onRetryWithPlan={() => setError('Reenviar precisa do servidor.')}
               onAdjustPlan={() => setError('Ajustar o plano precisa do app.')}

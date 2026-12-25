@@ -42,7 +42,7 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
     <div class="team-panel">
       <PlanReview job={job} />
       <TeamSummary items={items} />
-      <TeamGraph job={job} items={items} onOpen={onOpen} />
+      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} />
       <TeamMembers job={job} items={items} onOpen={onOpen} />
       <TeamProgress items={items} onOpen={onOpen} />
       <PlanActions job={job} k={k} />

@@ -34,6 +34,7 @@ import type { ModeChoice, PlanChoice, ProjectInfo, Thread, WorkspaceContextBudge
 import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
 import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
 import { lastDelivered } from './panel/DiffTab';
+import { BigOrbit } from './panel/team/BigOrbit';
 import { SidePanel } from './SidePanel';
 
 export function Pane({ k }: { k: string }) {
@@ -327,7 +328,8 @@ export function Pane({ k }: { k: string }) {
         <div class="pane-inner">
           {thread
             ? thread.jobs.map((s, i) => (
-              <JobBlock key={s.id} sum={s} isLast={i === thread.jobs.length - 1} onDiff={showDiff} onError={setError}
+              <JobBlock key={s.id} k={k} sum={s} isLast={i === thread.jobs.length - 1} onDiff={showDiff} onError={setError}
+                onShowAgent={() => { near.current = false; }}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
                   setPaneTurn(k, 'plan-only');
@@ -340,6 +342,7 @@ export function Pane({ k }: { k: string }) {
         </div>
       </div>
       <SidePanel k={k} thread={thread} workspaceId={paneWorkspaceId} />
+      <BigOrbit k={k} thread={thread} />
       </div>
 
       {(error || paneErrors.value[k] || note) && (
@@ -351,7 +354,7 @@ export function Pane({ k }: { k: string }) {
         </p>
       )}
 
-      <PlanBar job={lastJobState} onSelectSubtask={(id) => {
+      <PlanBar k={k} job={lastJobState} onSelectSubtask={(id) => {
         near.current = false;
         showAgent(lastJobState!.id, id);
       }} />

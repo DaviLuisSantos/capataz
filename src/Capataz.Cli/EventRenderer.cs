@@ -212,6 +212,10 @@ public sealed class EventRenderer(TextWriter output)
                     : Event("raceNoWinner"))
                     + (Str(p, "reason") is { Length: > 0 } why ? $" ({why})" : "")
                     + (Str(p, "layer") is { Length: > 0 } layer ? " " + Event("raceLayer", ("layer", layer)) : "");
+            case JobEventTypes.ScoutStarted:
+                return Event("scoutStarted",
+                    ("role", Event(Capataz.Core.Jobs.Scout.IsExplorer(Str(p, "subtaskId")) ? "explorerRole" : "scoutRole")),
+                    ("worker", Str(p, "worker")));
             case JobEventTypes.ScoutFinished:
                 var scoutRole = Event(Capataz.Core.Jobs.Scout.IsExplorer(Str(p, "subtaskId")) ? "explorerRole" : "scoutRole");
                 return Bool(p, "ok")

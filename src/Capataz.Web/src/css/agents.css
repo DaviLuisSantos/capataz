@@ -3,7 +3,6 @@
 .agents-line { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .agents-line::-webkit-scrollbar { display: none; }
 .agents-stage { flex: none; display: flex; align-items: center; }
-.agents-count { flex: 1; min-width: 0; padding: 0 4px; color: var(--i2); font-size: calc(var(--k, 1) * 12px); }
 
 /* The thread: dashed until everyone before has finished. */
 .agents-stage + .agents-stage::before { content: ''; flex: none; width: 16px; margin: 0 2px; border-top: 1.5px dashed var(--fio); }
@@ -40,41 +39,10 @@
 .agent-old { position: relative; display: inline-flex; color: var(--i3); }
 .agent-old::after { content: ''; position: absolute; left: -2px; right: -2px; top: 50%; height: 1.5px; margin-top: -.75px; background: var(--vezt); transform: rotate(-45deg); }
 
-/* ---------- opened: the map ---------- */
-.agents-open { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; min-width: 0; }
-.agents-scroll { overflow: auto; }
-.agents-canvas { position: relative; }
-.agents-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
-.agents-edge { fill: none; stroke: var(--fio); stroke-width: 1.5; stroke-dasharray: 4 4; }
-.agents-edge.is-reached { stroke: var(--i3); stroke-dasharray: none; }
-.agent-node { position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 9px; padding: 5px 9px; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); color: var(--ink); font: inherit; font-size: calc(var(--k, 1) * 11px); line-height: 1.3; text-align: left; cursor: pointer; overflow: hidden; }
-.agent-node:hover { background: var(--g2); border-color: var(--fio); }
-.agent-node.is-active { border-color: var(--run); }
-.agent-node.s-failed { border-color: var(--bad); }
-.agent-node:focus-visible { outline-offset: -2px; }
-.agent-node-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.agent-node-top { display: flex; justify-content: space-between; gap: 6px; color: var(--i3); white-space: nowrap; }
-.agent-node-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.agent-node-state { flex: none; }
-.agent-node.is-active .agent-node-state { color: var(--run); }
-.agent-node.s-failed .agent-node-state { color: var(--bad); }
-.agent-node-title, .agent-node-foot { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-node-title { font-weight: 600; }
-.agent-node-foot { color: var(--i2); }
-.agent-node-foot.mono { font-size: calc(var(--k, 1) * 10.5px); }
-.agent-node-foot.is-active { color: var(--run); }
-.agent-node-foot.is-you { color: var(--vezt); }
-/* Many columns: the mark takes the corner and the texts go under it. */
-.is-compact .agent-node { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 5px 6px; }
-.is-compact .agent-node .agent-ring { width: 22px; height: 22px; }
-.is-compact .agent-node-body { flex: none; }
-.is-compact .agent-node-state { position: absolute; top: 9px; right: 6px; font-size: calc(var(--k, 1) * 10px); }
-.is-compact .agent-node-foot { display: none; }
+/* ---------- redoing a part (AgentRetry, in the footer of the drawing) ---------- */
 .agents-note { margin: 0; padding: 0 8px; color: var(--i2); font-size: calc(var(--k, 1) * 11.5px); overflow-wrap: anywhere; }
-.agents-note.is-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-note b { color: var(--ink); font-weight: 600; }
 .agents-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.agents-retry > .btn { margin-left: auto; }
 .agents-retry.is-open { padding-top: 6px; padding-bottom: 2px; border-top: 1px solid var(--ln); }
 .agents-scratch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .agents-scratch input { width: 14px; height: 14px; margin: 0; accent-color: var(--run); flex: none; }

@@ -31,6 +31,9 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
         "errors and limits: failures, timeouts, concurrency and permissions of this part",
     ];
 
+    // The short name of each of Focuses, in the same order.
+    private static readonly string[] FocusKeys = ["change", "usage", "tests", "risks", "example", "docs", "data", "errors"];
+
     /// <summary>The first <paramref name="count"/> focuses, for a job nobody has looked at.</summary>
     internal static IReadOnlyList<string> DefaultFocuses(int count) => Focuses[..Math.Clamp(count, 1, MaxExplorers)];
 
@@ -61,6 +64,10 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
         return chosen;
     }
 
+    /// <summary>Null for a focus that is not one of <see cref="Focuses"/>, as those of a plan.</summary>
+    private static string? KeyOf(string focus) =>
+        Array.IndexOf(Focuses, focus) is var i and >= 0 ? FocusKeys[i] : null;
+
     /// <summary>Null when nobody can explore or nothing useful came back in time.</summary>
     internal async Task<ExplorerHandoff?> ExploreAsync(
         string jobId, JobCreated job, string directory, string? configured, IReadOnlyList<string> focuses, string? repoMap, CancellationToken ct)
@@ -87,7 +94,7 @@ internal sealed class ExplorerSwarm(ILeadExplorer explorer, IWorkerCatalog? cata
             {
                 var handoff = await explorer.ExploreAsync(
                     jobId, job, directory, workers[index % workers.Count], repoMap, limit.Token,
-                    new ExplorerFocus(Scout.ExplorerId(index), focus)).ConfigureAwait(false);
+                    new ExplorerFocus(Scout.ExplorerId(index), focus, KeyOf(focus))).ConfigureAwait(false);
                 if (handoff is not null)
                 {
                     lock (gate)

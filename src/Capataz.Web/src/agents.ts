@@ -2,12 +2,12 @@
 import { callText } from './activity';
 import { testInfo } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, routeReasonLabel, whenAhead, workerShort } from './fmt';
-import { t } from './i18n';
+import { t, type Key } from './i18n';
 import { serverLine } from './serverText';
-import { layout, teamItems, type TeamItem } from './panel/teamGraph';
-import type { JobEvent, JobState, RouteResolution, SubtaskStatus, ToolCall } from './types';
+import { teamItems, type TeamItem } from './panel/teamGraph';
+import type { JobEvent, JobState, RouteResolution, ScoutFinished, SubtaskStatus, ToolCall } from './types';
 
-export type AgentRole = 'lead' | 'worker' | 'tests' | 'critic';
+export type AgentRole = 'lead' | 'scout' | 'worker' | 'tests' | 'critic';
 export type AgentState = 'waiting' | 'running' | 'verifying' | 'done' | 'failed' | 'skipped' | 'swapped';
 
 export interface AgentWho {
@@ -82,6 +82,10 @@ export interface AgentRow {
   swap: AgentSwap | null;
   /** Why it stands still, in the words of the provider; only said in its details. */
   detail?: string;
+  /** The part that asked for this one. */
+  addedFor?: string | null;
+  /** The key of what an explorer looks for. */
+  focus?: string | null;
 }
 
 export const STATE_LABEL: Record<AgentState, string> = {
@@ -114,7 +118,7 @@ const SUB_STATE: Record<SubtaskStatus | 'planned', AgentState> = {
 };
 
 /** Nothing else will run. A plan waiting for its approval has ended too, but its work is still ahead. */
-const over = (job: JobState) => job.isTerminal && job.status !== 'planned';
+export const isOver = (job: JobState): boolean => job.isTerminal && job.status !== 'planned';
 
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
 
@@ -184,7 +188,72 @@ const quotaText = (worker: string, until: string | null | undefined): string =>
   until ? t('shell.agentMap.quotaUntil', { worker: workerShort(worker), when: whenAhead(until) })
     : t('shell.agentMap.quota', { worker: workerShort(worker) });
 
-function leadRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow | null {
+/** The focuses an explorer can be named after. */
+const FOCUSES = new Set(['change', 'usage', 'tests', 'risks', 'example', 'docs', 'data', 'errors']);
+
+/** The ids of Scout.ExplorerId; the scout of a subtask carries the id of its subtask. */
+const EXPLORER_ID = /^explorer(-\d+)?$/;
+
+interface ScoutRun {
+  id: string;
+  start: JobEvent | null;
+  end: ScoutFinished | null;
+  endAt: string | null;
+}
+
+/** The last run of each explorer: from the events, or from the finished runs of the job when no event tells of one. */
+function scoutRuns(job: JobState, events: JobEvent[]): ScoutRun[] {
+  const runs = new Map<string, ScoutRun>();
+  for (const e of events) {
+    if ((e.type !== 'scout.started' && e.type !== 'scout.finished') || e.subtaskId !== null) continue;
+    const id = String(e.payload.subtaskId);
+    if (!EXPLORER_ID.test(id)) continue;
+    runs.set(id, e.type === 'scout.started'
+      ? { id, start: e, end: null, endAt: null }
+      : { id, start: runs.get(id)?.start ?? null, end: e.payload as ScoutFinished, endAt: e.at });
+  }
+  if (runs.size === 0) {
+    for (const s of job.scouts ?? [])
+      if (EXPLORER_ID.test(s.subtaskId)) runs.set(s.subtaskId, { id: s.subtaskId, start: null, end: s, endAt: null });
+  }
+  const number = (id: string) => Number(/-(\d+)$/.exec(id)?.[1] ?? 1);
+  return [...runs.values()].sort((a, b) => number(a.id) - number(b.id));
+}
+
+/** The readers that look at the repository before the plan. One that ended with no worker never ran. */
+function explorerRows(job: JobState, events: JobEvent[], now: number): AgentRow[] {
+  return scoutRuns(job, events).filter((r) => !r.end || r.end.worker).map(({ id, start, end, endAt }) => {
+    const state: AgentState = !end ? (isOver(job) ? 'skipped' : 'running')
+      : end.ok ? 'done'
+        // Cut because its time was up.
+        : end.reason === 'cancelled' ? 'skipped' : 'failed';
+    const focus: string | null = start?.payload.focusKey ?? null;
+    const startedAt = start?.at
+      ?? (end && endAt ? new Date(Date.parse(endAt) - end.durationMs).toISOString() : null);
+    return {
+      id,
+      role: 'scout',
+      title: focus && FOCUSES.has(focus) ? t(`shell.agentMap.scout.title.${focus}` as Key)
+        : start?.payload.focus ? clip(String(start.payload.focus), 80) : t('shell.agentMap.scout.title.plain'),
+      provider: end?.worker ?? start?.payload.worker ?? null,
+      model: null,
+      state,
+      active: state === 'running',
+      needsYou: false,
+      action: state === 'running' ? t('shell.agentMap.scout.reading') : '',
+      startedAt,
+      durationMs: end ? end.durationMs : state === 'running' ? between(startedAt, now) : null,
+      dependsOn: [],
+      swap: null,
+      detail: state === 'failed' ? serverLine(end?.reason) : '',
+      focus,
+    };
+  });
+}
+
+function leadRow(
+  job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number, explorers: AgentRow[],
+): AgentRow | null {
   const requested = lastEvent(events, 'plan.requested');
   const route = routeFor(job.routes, 'lead');
   const provider = job.waiting?.lead ?? route?.worker ?? requested?.payload.lead ?? job.planAttempts[job.planAttempts.length - 1]?.provider ?? null;
@@ -209,12 +278,14 @@ function leadRow(job: JobState, events: JobEvent[], calls: Record<string, ToolCa
     state: swapped(state, swap),
     active: state === 'running',
     needsYou,
+    // Explorers run before the plan is asked for, or between two tries of it.
     action: needsYou ? t('shell.agentMap.approve')
-      : state === 'running' ? currentAction(calls.lead)
-      : wait ? quotaText(wait.lead, wait.until) : '',
+      : wait ? quotaText(wait.lead, wait.until)
+      : (state === 'waiting' || state === 'running') && explorers.some((e) => e.active) ? t('shell.agentMap.scout.awaited')
+      : state === 'running' ? currentAction(calls.lead) : '',
     startedAt,
     durationMs: state === 'running' ? between(startedAt, now) : between(startedAt, lastEvent(events, 'plan.created')?.at),
-    dependsOn: [],
+    dependsOn: explorers.map((e) => e.id),
     swap,
     detail: wait ? serverLine(wait.reason) : '',
   };
@@ -234,7 +305,7 @@ function workerRow(
   const repair = openRepair(job, events, target);
   const status = SUB_STATE[item.status] ?? 'waiting';
   const state: AgentState = repair ? 'running'
-    : over(job) && status !== 'done' && status !== 'failed' ? 'skipped'
+    : isOver(job) && status !== 'done' && status !== 'failed' ? 'skipped'
       : status;
   const subtask = job.subtasks.find((s) => s.id === item.id);
   // The end of the request leaves the wait recorded, so it only counts while there is still something to run.
@@ -272,6 +343,7 @@ function workerRow(
     dependsOn,
     swap,
     detail: wait ? serverLine(wait.reason) : '',
+    addedFor: item.addedFor ?? null,
   };
 }
 
@@ -284,7 +356,7 @@ function testsRow(job: JobState, events: JobEvent[], calls: Record<string, ToolC
     : tone === 'ok' ? 'done'
       : tone === 'bad' ? 'failed'
         : tone === 'run' ? 'running'
-          : over(job) ? 'skipped' : 'waiting';
+          : isOver(job) ? 'skipped' : 'waiting';
   // Only a repair of the integration puts a model here.
   const route = repair ? routeFor(job.routes, 'repair:integration') : null;
   const startedAt = repair?.at ?? started?.at ?? null;
@@ -312,7 +384,7 @@ function criticRow(job: JobState, events: JobEvent[], now: number, dependsOn: st
   const reviewing = !!started && (!finished || finished.id < started.id);
   const state: AgentState = reviewing && !job.isTerminal ? 'running'
     : job.reviewResult ? (job.reviewResult.approved ? 'done' : 'failed')
-      : job.reviewSkipped || over(job) ? 'skipped' : 'waiting';
+      : job.reviewSkipped || isOver(job) ? 'skipped' : 'waiting';
   const startedAt = started?.at ?? null;
   return {
     id: 'critic',
@@ -352,11 +424,14 @@ function authorRows(job: JobState, events: JobEvent[], calls: Record<string, Too
 /** `calls` are the actions by subtask id (`lead` and `job` included), as the store keeps them. */
 export function agentRows(job: JobState, events: JobEvent[], calls: Record<string, ToolCall[]>, now: number): AgentRow[] {
   if (job.question || job.chat) return authorRows(job, events, calls, now);
-  const lead = leadRow(job, events, calls, now);
+  const explorers = explorerRows(job, events, now);
+  const lead = leadRow(job, events, calls, now, explorers);
   const items = teamItems(job);
   const known = new Set(items.map((i) => i.id));
   const workers = items.map((i) => {
-    const deps = i.dependsOn.filter((d) => known.has(d) && d !== i.id);
+    let deps = i.dependsOn.filter((d) => known.has(d) && d !== i.id);
+    // A part added while the job ran, and that waits for nobody, hangs from the one that asked for it.
+    if (deps.length === 0 && i.addedFor && i.addedFor !== i.id && known.has(i.addedFor)) deps = [i.addedFor];
     return workerRow(i, deps.length > 0 ? deps : lead ? ['lead'] : [], job, events, calls, now);
   });
 
@@ -365,7 +440,7 @@ export function agentRows(job: JobState, events: JobEvent[], calls: Record<strin
   const last = ends.length > 0 ? ends : lead ? ['lead'] : [];
   const tests = testsRow(job, events, calls, now, last);
   const critic = criticRow(job, events, now, tests ? ['tests'] : last);
-  return [lead, ...workers, tests, critic].filter((r): r is AgentRow => r !== null);
+  return [lead, ...explorers, ...workers, tests, critic].filter((r): r is AgentRow => r !== null);
 }
 
 /** The rows as items of the dependency graph, whose layout and levels only read the ids and what each waits for. */
@@ -375,42 +450,15 @@ export const graphItems = (rows: AgentRow[]): TeamItem[] =>
 /** The agents that carry their name on the strip; the others are only a mark there. */
 export const speaks = (r: AgentRow): boolean => r.active || r.needsYou || r.state === 'failed' || !!r.swap || !!r.action;
 
-const NODE_MIN = 68;
-const NODE_COMPACT = 120;
-const COMPACT_H = 70;
-const COMPACT_ROW_GAP = 8;
-
-/**
- * The layout of the graph with its columns narrowed to the width available, down to a width that can still be read; under it
- * the map scrolls. A narrow node is `compact`: it has no room for text beside the mark. `available` 0 is not measured yet.
- */
-export function fitLayout(items: TeamItem[], available: number): ReturnType<typeof layout> & { compact: boolean } {
-  const g = layout(items);
-  const places = Object.values(g.nodes);
-  const xs = [...new Set(places.map((p) => p.x))].sort((a, b) => a - b);
-  const ys = [...new Set(places.map((p) => p.y))].sort((a, b) => a - b);
-  if (!available || g.width <= available) return { ...g, compact: false };
-
-  const margin = xs[0];
-  const share = (available - 2 * margin) / xs.length;
-  const gap = Math.min(56, Math.max(14, Math.round(share * 0.17)));
-  const w = Math.min(g.w, Math.max(NODE_MIN, Math.floor((available - 2 * margin - (xs.length - 1) * gap) / xs.length)));
-  const compact = w < NODE_COMPACT;
-  const h = compact ? COMPACT_H : g.h;
-  const rowGap = compact ? COMPACT_ROW_GAP : ys.length > 1 ? ys[1] - ys[0] - g.h : 0;
-  const nodes: typeof g.nodes = {};
-  for (const [id, p] of Object.entries(g.nodes))
-    nodes[id] = { x: margin + xs.indexOf(p.x) * (w + gap), y: margin + ys.indexOf(p.y) * (h + rowGap) };
-  return {
-    nodes, w, h, compact,
-    width: 2 * margin + xs.length * w + (xs.length - 1) * gap,
-    height: 2 * margin + ys.length * h + (ys.length - 1) * rowGap,
-  };
-}
+/** What an explorer looks for, or its number (`explorer` is 1, `explorer-2` is 2) when the focus says nothing. */
+const scoutName = (r: AgentRow): string =>
+  r.focus && FOCUSES.has(r.focus) ? t(`shell.agentMap.scout.name.${r.focus}` as Key)
+    : t('shell.agentMap.scout.numbered', { n: /-(\d+)$/.exec(r.id)?.[1] ?? 1 });
 
 /** The short name under which an agent goes in the strip: the subtask id, or what the role does. */
 export function agentName(r: AgentRow): string {
   switch (r.role) {
+    case 'scout': return scoutName(r);
     case 'lead': return t('shell.agentMap.name.lead');
     case 'tests': return t('shell.agentMap.name.tests');
     case 'critic': return t('shell.agentMap.name.critic');

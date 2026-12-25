@@ -6,6 +6,9 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Agent visualizer: the conversation draws who is working on a request (a graph when it fits, a plumb line when it does
+  not), with the explorers that read the repository before the plan, and the Team tab shows the same agents in an orbit
+  that can be enlarged over the conversation. New job event `scout.started`.
 - Providers page: each provider links to the page that creates its API key or installs it; the key can be pasted on the
   screen (saved in the user's environment variable, then the server restarts), and OpenRouter (and OpenCode) connect in
   one click through OpenRouter's OAuth. New endpoints `POST /config/keys/{provider}` and `/config/openrouter/connect`.

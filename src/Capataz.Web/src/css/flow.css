@@ -1,0 +1,53 @@
+/* The graph of the agents (.flow-). */
+.flow-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.flow-canvas { position: relative; margin: 0 auto; }
+.flow-lines { position: absolute; inset: 0; pointer-events: none; }
+
+/* A line takes the tone of who receives it. */
+.flow-link { --tone: var(--fio); }
+.flow-link.is-run { --tone: var(--run); }
+.flow-link.is-ok { --tone: var(--ok); }
+.flow-link.is-wait { --tone: var(--vezt); }
+.flow-link.is-bad { --tone: var(--bad); }
+.flow-link.is-dim { opacity: .3; }
+.flow-edge { fill: none; stroke: var(--tone); stroke-width: 1.8; }
+.flow-edge.is-solid { stroke-dasharray: 1 1; animation: flow-grow .7s ease both; }
+.flow-edge.is-ahead { stroke-dasharray: 3 5; animation: flow-fade .4s ease both; }
+.flow-dot { fill: var(--tone); animation: flow-move 1.8s linear infinite; }
+/* What an explorer found goes back once. */
+.flow-back { fill: var(--ok); opacity: 0; animation: flow-return .8s ease-in-out; }
+
+.flow-node { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 0; background: none; border: 0; border-radius: var(--r-sm); color: var(--ink); font: inherit; font-size: calc(var(--k, 1) * 11.5px); line-height: 1.22; text-align: center; cursor: pointer; }
+.flow-node:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.flow-node.is-dim { opacity: .35; }
+.flow-node .agent-mark { position: relative; margin-bottom: 4px; animation: flow-pop .35s ease both; }
+.flow-node.is-wait .agent-mark { --tone: var(--vezt); }
+.flow-node .agent-ring { background: var(--g1); border-radius: 50%; }
+.flow-node .agent-ring > svg:not(.agent-sign) { position: relative; width: 42%; height: 42%; }
+.flow-node .agent-sign { right: 0; bottom: 0; width: 13px; height: 13px; }
+/* Out of the flow, so the ring stays on the centre the lines point to. */
+.flow-node .agent-old { position: absolute; right: 100%; margin-right: 3px; }
+.flow-node:hover .agent-ring { background: var(--g2); }
+.flow-node[aria-pressed="true"] .agent-ring { background: var(--g3); }
+.flow-node[aria-pressed="true"] .flow-name { text-decoration: underline; text-underline-offset: 3px; }
+.flow-name, .flow-model, .flow-action { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-name { font-weight: 600; }
+.flow-model { font-family: var(--fm); font-size: calc(var(--k, 1) * 11px); color: var(--i2); }
+.flow-action { font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
+.flow-node.is-run .flow-action { color: var(--run); }
+.flow-node.is-wait .flow-action { color: var(--vezt); }
+.flow-node.is-bad .flow-action { color: var(--bad); }
+
+@media (pointer: coarse) { .flow-node { min-width: 44px; min-height: 44px; } }
+
+@keyframes flow-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes flow-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes flow-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes flow-move { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@keyframes flow-return { from { offset-distance: 100%; opacity: 1; } to { offset-distance: 0%; opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-edge.is-solid, .flow-edge.is-ahead, .flow-node .agent-mark { animation: none; }
+  .flow-edge.is-solid { stroke-dasharray: none; }
+  .flow-dot, .flow-back { display: none; }
+}

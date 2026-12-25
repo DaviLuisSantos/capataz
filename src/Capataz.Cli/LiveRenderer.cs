@@ -49,6 +49,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     {
         JobEventTypes.JobCreated, JobEventTypes.JobEscalated, // special lines in Milestone
         JobEventTypes.PlanRequested, JobEventTypes.SubtaskScheduled, JobEventTypes.SubtaskSkipped,
+        JobEventTypes.ScoutStarted,
         EventTypes.TaskCreated, EventTypes.WorktreeCreated, EventTypes.WorkerStarted, EventTypes.WorkerFinished,
         EventTypes.ChangesCommitted, EventTypes.VerifyStarted, EventTypes.VerifyFinished,
         JobEventTypes.IntegrationStarted, JobEventTypes.JobVerifyStarted,

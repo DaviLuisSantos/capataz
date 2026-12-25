@@ -463,6 +463,9 @@ public static class JobProjection
                 continue;
             }
 
+            if (e.Type == JobEventTypes.ScoutStarted)
+                continue;
+
             if (e.Type == JobEventTypes.ScoutFinished)
             {
                 var sf = e.GetPayload<ScoutFinished>();

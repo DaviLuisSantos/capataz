@@ -51,7 +51,7 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    `Lead:ExplorerTimeoutSeconds` the lead plans with what arrived; once one of them ends with something, the others get as
    long as it took, and half of the time once most did (30 seconds at least). The reports are put together without a model: a file that
    is not in the base commit goes away and what more explorers named comes first. Each run is a `scout.finished`
-   (`explorer`, `explorer-2`...). In any mode, a plan that only has exploration is not refused the first time: its subtasks
+   (`explorer`, `explorer-2`...), preceded by a `scout.started` with `worker`, `focus` and `focusKey`. In any mode, a plan that only has exploration is not refused the first time: its subtasks
    become what the explorers look for, and the lead plans again with the result (`plan.replan`).
    **Plan that changes.** With `Swarm:Mode` `on` or `auto`, a plan of two or more subtasks may change while it runs
    (`plan.amended`; the plan of the job is `plan.created` and every `plan.amended` after it). Workers of these jobs may end

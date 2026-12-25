@@ -1,0 +1,52 @@
+/* The orbit of the agents (.orbit-). */
+.orbit { position: relative; margin: 0 auto; }
+.orbit-t-run { --orbit-tone: var(--run); }
+.orbit-t-ok { --orbit-tone: var(--ok); }
+.orbit-t-wait { --orbit-tone: var(--vezt); }
+.orbit-t-bad { --orbit-tone: var(--bad); }
+.orbit-t-idle { --orbit-tone: var(--fio); }
+
+.orbit-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.orbit-link { fill: none; stroke: var(--orbit-tone); stroke-width: 2; stroke-dasharray: 1 1; animation: orbit-grow .5s ease both; }
+.orbit-link.orbit-ghost { stroke-dasharray: 3 5; stroke-width: 1.5; animation: none; }
+.orbit-dot { fill: var(--orbit-tone); offset-rotate: 0deg; animation: orbit-walk 1.2s linear infinite; }
+.orbit-links .orbit-dim { opacity: .35; }
+
+.orbit-hub { position: absolute; box-sizing: border-box; padding: 5px; border-radius: 50%; background: conic-gradient(var(--orbit-tone) var(--orbit-done), var(--ln) 0); }
+.orbit-time { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--g0); color: var(--ink); font-size: calc(var(--k, 1) * 20px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.orbit.is-big .orbit-time { font-size: calc(var(--k, 1) * 28px); }
+
+.orbit-node { position: absolute; display: block; margin: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; font: inherit; cursor: pointer; transition: left .3s ease, top .3s ease, width .3s ease, height .3s ease; animation: orbit-in .35s ease backwards; }
+.orbit-node:focus-visible { outline: 2px solid var(--run); outline-offset: 3px; }
+.orbit-node.orbit-selected { box-shadow: 0 0 0 3px var(--g0), 0 0 0 5px var(--orbit-tone); }
+.orbit-node.orbit-dim { opacity: .35; }
+.orbit-node .agent-mark { position: relative; display: flex; }
+.orbit-node .agent-ring { border-radius: 50%; background: var(--g1); transition: width .3s ease, height .3s ease; }
+.orbit-node.orbit-t-wait .agent-mark { --tone: var(--vezt); }
+.orbit-node:hover .agent-ring { background: var(--g2); }
+.orbit-node .agent-old { position: absolute; right: 100%; margin-right: 3px; }
+.orbit-you { position: absolute; top: -3px; right: -3px; width: 13px; height: 13px; border-radius: 50%; background: var(--vezt); color: var(--g0); font-size: calc(var(--k, 1) * 10px); font-weight: 700; line-height: 13px; text-align: center; }
+
+.orbit-label { position: absolute; display: flex; flex-direction: column; line-height: calc(var(--k, 1) * 15px); transition: left .3s ease, top .3s ease; }
+.orbit-label.is-center { text-align: center; }
+.orbit-label.is-left { text-align: left; }
+.orbit-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--i2); font-size: calc(var(--k, 1) * 11px); }
+.orbit-line.is-name { color: var(--ink); font-size: calc(var(--k, 1) * 12.5px); font-weight: 600; }
+.orbit-line.is-doing { color: var(--i3); }
+.orbit-t-run .orbit-line.is-doing { color: var(--run); }
+.orbit-t-wait .orbit-line.is-doing { color: var(--vezt); }
+.orbit-t-bad .orbit-line.is-doing { color: var(--bad); }
+
+@media (pointer: coarse) {
+  .orbit-node::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+}
+
+@keyframes orbit-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes orbit-walk { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@keyframes orbit-in { from { opacity: 0; transform: scale(.5); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-link, .orbit-node { animation: none; }
+  .orbit-node, .orbit-node .agent-ring, .orbit-label { transition: none; }
+  .orbit-dot { display: none; }
+}
