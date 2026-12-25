@@ -88,6 +88,16 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Send screenshots to the visual critic',
     description: 'Sends the screenshots to the visual critic.',
   },
+  'BrowserChecks.FailOnConsoleError': {
+    group: 'Browser checks',
+    label: 'Console errors fail the delivery',
+    description: 'A console error or exception in the page fails the delivery, which goes to repair.',
+  },
+  'BrowserChecks.FailOnHttp5xx': {
+    group: 'Browser checks',
+    label: '5xx errors fail the delivery',
+    description: 'A server response of 500 or more fails the delivery, which goes to repair.',
+  },
   'Sandbox.Mode': {
     group: 'Sandbox',
     label: 'Worker sandbox',
@@ -102,5 +112,15 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     group: 'Sandbox',
     label: 'Hidden folders',
     description: 'Folders a sandboxed worker may not read.',
+  },
+  'Sandbox.Network': {
+    group: 'Sandbox',
+    label: 'Network access',
+    description: 'Off, a sandboxed worker has no network and cannot reach a cloud model or a local server. Linux only; on Windows the run fails.',
+  },
+  'Sandbox.KeepVariables': {
+    group: 'Sandbox',
+    label: 'Kept secrets',
+    description: 'Environment variables that look like secrets and a sandboxed worker still gets.',
   },
 };

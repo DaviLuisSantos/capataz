@@ -81,17 +81,20 @@ public sealed class GoldenEval(IEventStore store, DataPaths paths, IOptions<Capa
             return new GoldenEvalReport(run, baseline, scored.Count == 0 ? null : scored.Average(t => t.Score), null, null, false, scored);
 
         var score = common.Average(t => t.Score);
-        var baselineScore = common.Average(t => Grade(before[t.Task], null).Score);
+        // Each run is graded against the other, so a task that got better makes up for one that got worse.
+        var now = tasks.ToDictionary(t => t.Task, StringComparer.Ordinal);
+        var baselineScore = common.Average(t => Grade(before[t.Task], now[t.Task]).Score);
         var drop = baselineScore - score;
         return new GoldenEvalReport(run, baseline, score, baselineScore, drop, drop > alertDropPoints + 1e-9, scored);
     }
 
     /// <summary>
-    /// 60 for the approval, 20 for the steps (baseline calls over calls now), 10 for no repeated call or error and 10
-    /// for the cost against the baseline, the ratios capped at 1. Without a baseline the two ratios count in full; a
-    /// component that lacks its log or cost is left out and the others are scaled back to 100.
+    /// 60 for the approval, 20 for the steps (calls of the other run over its own), 10 for not repeating a call or error
+    /// (half with one repetition, a third with two...) and 10 for the cost against the other run, the ratios capped at 1.
+    /// Without another run the two ratios count in full; a component that lacks its log or cost is left out and the others
+    /// are scaled back to 100.
     /// </summary>
-    private static GoldenTrajectory Grade(GoldenRunTask task, GoldenRunTask? baseline)
+    private static GoldenTrajectory Grade(GoldenRunTask task, GoldenRunTask? other)
     {
         var (calls, repeatedCalls, repeatedErrors) = Steps(task);
         var points = task.Approved ? OutcomeWeight : 0;
@@ -107,17 +110,17 @@ public sealed class GoldenEval(IEventStore store, DataPaths paths, IOptions<Capa
         double? steps = null;
         if (calls > 0)
         {
-            var baseCalls = baseline is null ? calls : Steps(baseline).Calls;
+            var baseCalls = other is null ? calls : Steps(other).Calls;
             if (baseCalls > 0)
                 steps = Math.Min(1, (double)baseCalls / calls);
         }
         Add(StepsWeight, steps);
-        Add(RepeatWeight, calls == 0 ? null : repeatedCalls == 0 && repeatedErrors == 0 ? 1 : 0);
+        Add(RepeatWeight, calls == 0 ? null : 1.0 / (1 + Math.Max(repeatedCalls, repeatedErrors)));
 
         double? cost = null;
         if (task.CostUsd is { } now && now > 0)
         {
-            var then = baseline is null ? now : baseline.CostUsd;
+            var then = other is null ? now : other.CostUsd;
             if (then > 0)
                 cost = Math.Min(1, (double)(then.Value / now));
         }

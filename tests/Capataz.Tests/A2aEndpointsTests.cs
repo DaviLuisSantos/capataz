@@ -3,8 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Server;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Capataz.Tests;
 
@@ -92,6 +94,36 @@ public class A2aEndpointsTests
         var noRepo = await client.PostAsJsonAsync("/a2a/message:send", new { message = new { parts = new[] { new { text = "Do it" } } } });
         Assert.Equal(HttpStatusCode.BadRequest, noRepo.StatusCode);
         Assert.Contains("metadata.repoPath", await noRepo.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_message_to_a_task_that_waits_answers_it_instead_of_creating_another()
+    {
+        using var factory = new CapatazFactory();
+        factory.Settings["Capataz:A2A:Enabled"] = "true";
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<IEventStore>();
+        async Task CreateAsync(string id) => await store.AppendAsync(id, JobEventTypes.JobCreated,
+            new JobCreated("repo", "do it", null, null, ["fake"], "main", "abc", false), new EventScope(id, null));
+        Task<HttpResponseMessage> SendAsync(string id, string text) => client.PostAsJsonAsync("/a2a/message:send",
+            new { message = new { taskId = id, parts = new[] { new { text } } } });
+
+        await CreateAsync("asking");
+        await store.AppendAsync("asking", JobEventTypes.PlanCreated,
+            new PlanCreated(0, new Plan([new Subtask("s1", "title", "description", [], [], "", "fake")]), [], []), new EventScope("asking", null));
+        var waiting = factory.Services.GetRequiredService<WorkerQuestionBroker>()
+            .AskAsync("asking", "s1", "Which port?", null, CancellationToken.None);
+        while (!waiting.IsCompleted && !(await client.GetStringAsync("/a2a/tasks/asking")).Contains("INPUT_REQUIRED"))
+            await Task.Yield();
+        var answered = await (await SendAsync("asking", "443")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("asking", answered.GetProperty("task").GetProperty("id").GetString());
+        Assert.Equal("443", (await waiting).Answer);
+
+        await CreateAsync("planned");
+        await store.AppendAsync("planned", JobEventTypes.JobCompleted, new JobCompleted(true, [], []), new EventScope("planned", null));
+        var refused = await SendAsync("planned", "looks good");
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("approvePlan", await refused.Content.ReadAsStringAsync());
     }
 
     private static async Task AssertError(HttpResponseMessage response, HttpStatusCode status, string reason)

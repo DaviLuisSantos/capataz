@@ -65,19 +65,34 @@ public sealed partial class PrWatcher(
     IEventStore store,
     IBudgetGuard budget,
     IOptions<CapatazOptions> options,
+    TimeProvider time,
     ILogger<PrWatcher> logger)
 {
     /// <summary>The client in the origin of the jobs the loop creates.</summary>
     public const string Source = "pr-watch";
-    private const string IssuePrefix = "Issue: ";
     private const int MaxCommentChars = 4000;
     private const int MaxLogChars = 8000;
     private const int MaxDataChars = 16000;
 
     private static readonly string[] Trusted = ["OWNER", "MEMBER", "COLLABORATOR"];
 
-    // A merged pull request never changes again: it is not read twice in the life of the server.
-    private readonly HashSet<string> _merged = new(StringComparer.Ordinal);
+    // How long a pull request closed without a merge is left alone: someone may reopen it.
+    private static readonly TimeSpan ClosedPause = TimeSpan.FromHours(1);
+
+    // Events are read again from a little before the last one, in case the clock of the machine went back.
+    private static readonly TimeSpan ReadOverlap = TimeSpan.FromMinutes(5);
+
+    // When each ended pull request is read again; a merged one never is.
+    private readonly Dictionary<string, DateTimeOffset> _ended = new(StringComparer.Ordinal);
+
+    // What was read of the log, so that a pass only reads what is new. One pass runs at a time.
+    private readonly List<(string JobId, JobPullRequest Pull)> _pulls = [];
+    private readonly List<(string JobId, JobPrRound Round)> _rounds = [];
+    private long _lastId;
+    private DateTimeOffset _lastAt = DateTimeOffset.MinValue;
+
+    // The jobs of issues and the issue of each; null until the first pass reads them.
+    private Dictionary<string, string>? _issueJobs;
 
     // A '#' before a number: the preparation of a job reads the issues cited that way, comments of anyone included.
     [GeneratedRegex(@"#(?=\d)")]
@@ -91,25 +106,17 @@ public sealed partial class PrWatcher(
             return 0;
 
         var created = 0;
-        var events = await store.ReadByTypesAsync([JobEventTypes.JobPullRequest, JobEventTypes.JobPrRound],
-            DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
-        var rounds = events.Where(e => e.Type == JobEventTypes.JobPrRound)
-            .Select(e => (JobId: e.TaskId, Round: e.GetPayload<JobPrRound>()))
-            .ToList();
-        var pulls = events.Where(e => e.Type == JobEventTypes.JobPullRequest)
-            .Select(e => (JobId: e.TaskId, Pull: e.GetPayload<JobPullRequest>()))
-            .GroupBy(e => e.Pull.Url, StringComparer.Ordinal);
-
-        foreach (var pull in pulls)
+        await ReadNewEventsAsync(ct).ConfigureAwait(false);
+        foreach (var pull in _pulls.GroupBy(e => e.Pull.Url, StringComparer.Ordinal))
         {
-            if (_merged.Contains(pull.Key))
+            if (_ended.TryGetValue(pull.Key, out var again) && time.GetUtcNow() < again)
                 continue;
             try
             {
                 var entries = pull.ToList();
                 var root = entries[0].JobId;
                 var number = entries[0].Pull.Number;
-                var own = rounds.Where(r => r.JobId == root && r.Round.Number == number).Select(r => r.Round).ToList();
+                var own = _rounds.Where(r => r.JobId == root && r.Round.Number == number).Select(r => r.Round).ToList();
                 created += await FollowAsync(pull.Key, number, root, entries.Select(e => e.JobId).ToList(), own, ct)
                     .ConfigureAwait(false);
             }
@@ -120,6 +127,21 @@ public sealed partial class PrWatcher(
         }
 
         return created + await PickIssuesAsync(settings, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReadNewEventsAsync(CancellationToken ct)
+    {
+        var from = _lastId == 0 ? DateTimeOffset.MinValue : _lastAt - ReadOverlap;
+        var events = await store.ReadByTypesAsync([JobEventTypes.JobPullRequest, JobEventTypes.JobPrRound],
+            from, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        foreach (var e in events.Where(e => e.Id > _lastId))
+        {
+            if (e.Type == JobEventTypes.JobPrRound)
+                _rounds.Add((e.TaskId, e.GetPayload<JobPrRound>()));
+            else
+                _pulls.Add((e.TaskId, e.GetPayload<JobPullRequest>()));
+            (_lastId, _lastAt) = (e.Id, e.OccurredAt);
+        }
     }
 
     /// <param name="pullJobs">The jobs that opened or updated the pull request, in order: the first is its root.</param>
@@ -138,8 +160,9 @@ public sealed partial class PrWatcher(
         var status = await github.StatusAsync(root.RepoPath, number, ct).ConfigureAwait(false);
         if (status is not { IsOpen: true })
         {
-            if (status?.State == "MERGED")
-                _merged.Add(url);
+            // Null: GitHub could not be read, which says nothing about the pull request.
+            if (status is not null)
+                _ended[url] = status.State == "MERGED" ? DateTimeOffset.MaxValue : time.GetUtcNow() + ClosedPause;
             return 0;
         }
 
@@ -216,14 +239,16 @@ public sealed partial class PrWatcher(
 
     private async Task<int> PickIssuesAsync(GitHubLoopOptions settings, CancellationToken ct)
     {
-        var accepted = await store.ReadByTypesAsync([JobEventTypes.JobAccepted], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct)
-            .ConfigureAwait(false);
-        // The jobs of issues: those of the loop that continue none. The second line of their request names the issue.
-        var issueJobs = accepted.Select(e => (JobId: e.TaskId, e.GetPayload<JobAccepted>().Request))
-            .Where(e => e.Request.Origin?.Client == Source && string.IsNullOrEmpty(e.Request.ContinuesFrom))
-            .Select(e => (e.JobId, Marker: e.Request.Prompt?.Split('\n').ElementAtOrDefault(1) ?? ""))
-            .ToList();
-        var known = issueJobs.Select(j => j.Marker).ToHashSet(StringComparer.Ordinal);
+        if (settings.Repositories.Count == 0 || settings.WatchLabels.Count == 0)
+            return 0;
+
+        // Only this loop creates jobs of issues, so the log is searched once in the life of the server.
+        _issueJobs ??= (await store.FindByPayloadAsync(JobEventTypes.JobAccepted, $"\"client\":\"{Source}\"",
+                DateTimeOffset.MinValue, int.MaxValue, ct).ConfigureAwait(false))
+            .Select(e => (JobId: e.TaskId, e.GetPayload<JobAccepted>().Request.Origin))
+            .Where(e => e.Origin is { Client: Source, Reference: not null })
+            .ToDictionary(e => e.JobId, e => e.Origin!.Reference!, StringComparer.Ordinal);
+        var known = _issueJobs.Values.ToHashSet(StringComparer.Ordinal);
 
         var created = 0;
         foreach (var repo in settings.Repositories)
@@ -234,16 +259,17 @@ public sealed partial class PrWatcher(
                 {
                     foreach (var issue in await github.IssuesAsync(repo, label, ct).ConfigureAwait(false) ?? [])
                     {
-                        var marker = IssuePrefix + (issue.Url ?? $"{issue.Number} of {Path.GetFileName(Path.TrimEndingDirectorySeparator(repo))}");
-                        if (known.Contains(marker) || !await AllowedAsync([], ct).ConfigureAwait(false))
+                        var reference = issue.Url ?? $"{issue.Number} of {Path.GetFileName(Path.TrimEndingDirectorySeparator(repo))}";
+                        if (known.Contains(reference) || !await AllowedAsync([], ct).ConfigureAwait(false))
                             continue;
 
                         var config = LoadConfig(repo);
-                        var prompt = $"Resolve GitHub issue {issue.Number}.\n{marker}\n\nMake the change the issue asks for.\n\n"
+                        var prompt = $"Resolve GitHub issue {issue.Number}.\nIssue: {reference}\n\nMake the change the issue asks for.\n\n"
                             + External([$"Title: {Clean(issue.Title, MaxCommentChars)}\n\n{Clean(issue.Body, MaxDataChars - MaxCommentChars)}"]);
                         var job = await jobs.AcceptAsync(new CreateJobRequest(repo, prompt, config?.TestCommand, config?.BuildCommand,
-                            null, null, null, Origin: new JobOrigin("api", Source, null)), ct).ConfigureAwait(false);
-                        known.Add(marker);
+                            null, null, null, Origin: new JobOrigin("api", Source, null, reference)), ct).ConfigureAwait(false);
+                        known.Add(reference);
+                        _issueJobs[job.Id] = reference;
                         created++;
                         logger.LogInformation("Job {JobId}: created for the issue {Number} of {Repo}", job.Id, issue.Number, repo);
                     }
@@ -257,7 +283,7 @@ public sealed partial class PrWatcher(
 
         if (!settings.OpenPullRequests)
             return created;
-        foreach (var (jobId, _) in issueJobs)
+        foreach (var jobId in _issueJobs.Keys.ToList())
         {
             try
             {

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Core.Jobs;
 
@@ -21,16 +22,21 @@ public static partial class RepoStandardsLoader
     private const int MaxDescriptionChars = 1024;
     private const int MinSharedWords = 2;
 
-    /// <summary>Words of four letters or more that say nothing about what a skill is for.</summary>
+    /// <summary>Words of three letters or more, without accents, that say nothing about what a skill is for.</summary>
     private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal)
     {
+        "add", "all", "and", "any", "are", "but", "can", "did", "fix", "for", "get", "has", "her", "his", "how", "its", "let",
+        "may", "new", "not", "now", "off", "old", "one", "our", "out", "run", "see", "set", "the", "too", "two", "use", "via",
+        "was", "way", "who", "why", "yes", "you",
+        "aos", "com", "das", "dos", "ela", "ele", "era", "foi", "sao", "mas", "meu", "nao", "nas", "nem", "nos", "por", "que",
+        "sem", "ser", "seu", "sua", "tem", "ter", "uma", "uns", "vai", "ver",
         "about", "after", "also", "asks", "been", "before", "both", "code", "does", "each", "file", "files", "from", "have",
         "into", "like", "make", "more", "must", "need", "needs", "only", "other", "over", "project", "should", "skill",
         "some", "such", "than", "that", "their", "them", "then", "there", "these", "they", "this", "those", "used", "user",
         "uses", "using", "want", "wants", "what", "when", "where", "which", "will", "with", "work", "your",
-        "antes", "aqui", "arquivo", "arquivos", "cada", "código", "como", "depois", "deve", "essa", "esse", "esta", "este",
+        "antes", "aqui", "arquivo", "arquivos", "cada", "codigo", "como", "depois", "deve", "essa", "esse", "esta", "este",
         "fazer", "isso", "mais", "mesmo", "muito", "onde", "para", "pela", "pelas", "pelo", "pelos", "pede", "projeto",
-        "quando", "quer", "sempre", "sobre", "também", "todo", "todos", "usar", "usado", "usuário", "você",
+        "quando", "quer", "sempre", "sobre", "tambem", "todo", "todos", "usar", "usado", "usuario", "voce",
     };
 
     /// <summary>Null when the option is off or the repository has neither a guide nor a skill.</summary>
@@ -238,11 +244,13 @@ public static partial class RepoStandardsLoader
         text.Length <= max ? text : text[..(max > 0 && char.IsHighSurrogate(text[max - 1]) ? max - 1 : Math.Max(0, max))];
 
     private static HashSet<string> Words(string text) =>
-        LongWord().Matches(text).Select(m => m.Value.ToLowerInvariant()).Where(w => !StopWords.Contains(w)).ToHashSet(StringComparer.Ordinal);
+        Word().Matches(AccentFolding.Fold(text)).Select(m => m.Value.ToLowerInvariant())
+            .Where(w => w.Any(char.IsLetter) && !StopWords.Contains(w)).ToHashSet(StringComparer.Ordinal);
 
     [GeneratedRegex(@"^([A-Za-z0-9_-]+):(?:\s+(.*))?$")]
     private static partial Regex TopLevelKey();
 
-    [GeneratedRegex(@"\p{L}{4,}")]
-    private static partial Regex LongWord();
+    // Three characters, so that acronyms count: sql, api, mcp, a2a.
+    [GeneratedRegex(@"[\p{L}\p{N}]{3,}")]
+    private static partial Regex Word();
 }

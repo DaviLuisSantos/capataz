@@ -6,7 +6,9 @@ public sealed record JobOrigin(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     string? Client = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
-    string? SessionId = null)
+    string? SessionId = null,
+    /// <summary>What outside Capataz the job came from (the address of a GitHub issue); null for the other jobs.</summary>
+    string? Reference = null)
 {
     /// <summary>The channel of a job an AI client created through <c>capataz mcp</c>.</summary>
     public const string Mcp = "mcp";

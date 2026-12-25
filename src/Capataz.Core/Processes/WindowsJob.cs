@@ -18,7 +18,7 @@ public sealed class WindowsJob : IDisposable
     private WindowsJob(JobHandle handle) => _handle = handle;
 
     /// <summary>
-    /// Puts a started process in a new job; the processes it starts from then on belong to it too. Null outside
+    /// Puts a started process in a new job, with what it already started; what it starts from then on belongs to it too. Null outside
     /// Windows, when the process already exited, or when it failed, and then <paramref name="warning"/> says why.
     /// </summary>
     public static WindowsJob? TryAssign(Process process, out string? warning)
@@ -33,7 +33,10 @@ public sealed class WindowsJob : IDisposable
             && SetInformationJobObject(handle, ExtendedLimitInformationClass, ref info,
                 (uint)Marshal.SizeOf<ExtendedLimitInformation>())
             && AssignProcessToJobObject(handle, process.SafeHandle))
+        {
+            AssignEarlyChildren(handle, process);
             return new WindowsJob(handle);
+        }
 
         var error = Marshal.GetLastWin32Error();
         handle.Dispose();
@@ -41,6 +44,26 @@ public sealed class WindowsJob : IDisposable
             warning = $"[capataz] sandbox: the process could not be put in a Job Object (error {error}); "
                 + "its child processes may outlive it.";
         return null;
+    }
+
+    // A process started without suspending it may have children before it is in the job, and they may have their own: looks
+    // again until nothing is left outside.
+    private static void AssignEarlyChildren(JobHandle job, Process process)
+    {
+        for (var pass = 0; pass < 5; pass++)
+        {
+            var added = false;
+            foreach (var child in ProcessRunner.OpenDescendants(process))
+            {
+                using (child)
+                {
+                    if (IsProcessInJob(child.SafeHandle, job, out var inside) && !inside)
+                        added |= AssignProcessToJobObject(job, child.SafeHandle);
+                }
+            }
+            if (!added)
+                return;
+        }
     }
 
     public void Dispose() => _handle.Dispose();
@@ -102,6 +125,10 @@ public sealed class WindowsJob : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AssignProcessToJobObject(JobHandle job, SafeProcessHandle process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(SafeProcessHandle process, JobHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

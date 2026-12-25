@@ -16,6 +16,37 @@
   - Windows: Job Object não restringe arquivos; o modo `os` só derruba a árvore de processos e tira segredos do ambiente.
   - Browser: usa o Edge/Chrome instalado via CDP, sem Playwright no produto.
 
+## Revisão da Implementação e Ressalvas (25/12/2026)
+
+### Pontos fortes confirmados no código (`74415d59` e `166a1313`)
+- **Isolamento de confiança consistente:** `RepoStandardsLoader`, `HookRunner`, `BrowserCheckStep` e `LeadCaller` leem configurações e guias sempre do checkout base (`job.RepoPath`), nunca da worktree editada pelo worker. `RepoStandardsLoader.Read` bloqueia symlinks que apontem para fora do repositório. `PrWatcher` isola dados externos com delimitador aleatório (`<<<external-data {Guid}`), neutraliza `<instruction:` e `#N`, filtra revisores por `OWNER`/`MEMBER`/`COLLABORATOR` e impede auto-merge nos jobs do loop. `PullRequestService` sanitiza caminhos locais e credenciais de URL.
+- **Aderência real aos padrões 2026+:** A2A 1.0 (`/.well-known/agent-card.json`, `A2A-Version: 1.0`, `application/a2a+json`, erros `google.rpc.Status` + `ErrorInfo`), OTel `gen_ai.*` (`gen_ai.provider.name` + `gen_ai.system`, sem vazar prompts, preservando `Activity.Current = outer` no `LeadCaller`), verificação de browser leve via CDP direto no Edge/Chrome reutilizando `ContactSheet` + `IVisualCritic`, auto-resume seguro (janela 24h, teto de 3 retomadas sem progresso, respeitando pause/cancel) e `bwrap` com `--unshare-pid` + `--die-with-parent` validado em Ubuntu real.
+
+### Ressalvas e pontos de melhoria (ordenados por impacto)
+1. **`PrWatcher.cs` — Custo de varredura e cache de PRs fechados:**
+   - `SweepAsync` e `PickIssuesAsync` leem todo o histórico de `job.accepted`, `job.pull_request` e `job.pr_round` (`DateTimeOffset.MinValue` a `MaxValue`) a cada sweep; em bases longas, `job.accepted` carrega o `CreateJobRequest` inteiro e tende a crescer.
+   - O cache `_merged` só ignora PRs com `State == "MERGED"`; PRs fechados sem merge (`CLOSED`) continuam sendo consultados no GitHub a cada sweep.
+   - A deduplicação de issues em `PickIssuesAsync` depende da 2ª linha exata do prompt (`IssuePrefix` + URL), acoplamento frágil ao texto (um evento ou campo dedicado seria mais robusto).
+2. **`A2aEndpoints.cs` — `TASK_STATE_INPUT_REQUIRED` sem resposta na mesma task:**
+   - `ToTask` reporta `TASK_STATE_INPUT_REQUIRED` quando o job está em `Planned` ou `WaitingInput`, mas `POST /a2a/message:send` com `message.TaskId` sempre cria um **novo job** (`ContinuesFrom: previous`) em vez de responder `pendingQuestions` ou aprovar o plano da task original.
+   - Além disso, `A2A:Enabled` só é avaliado no mapeamento inicial de rotas (`MapA2aEndpoints`), exigindo restart do servidor ao ativar/desativar.
+3. **`GoldenEval.cs` — Assimetria na nota contra o baseline (possível falso alerta de regressão):**
+   - Em `GoldenEval.Build`, `baselineScore` chama `Grade(before[t.Task], null)` (onde `steps` e `cost` valem sempre `1.0`), enquanto o run atual tem a razão limitada em `Math.Min(1, ...)`. Assim, melhorar passos ou custo em várias tarefas não compensa uma piora pequena em uma tarefa na média geral.
+   - `RepeatWeight` (10 pts) é binário (tudo ou nada a partir de 1 repetição), sem gradação.
+4. **`RepoStandardsLoader.cs` — Matching lexical sem folding de acentos e possível duplicação com `CLAUDE.md`:**
+   - `Words()` usa `ToLowerInvariant()` sem `AccentFolding` (já existente em `Contracts/AccentFolding.cs`), então termos com/sem acento em PT-BR (ex.: `autenticação` × `autenticacao`) não casam; siglas/termos curtos (`mcp`, `sql`, `api`, `css`, `a2a`) ficam fora do regex `\p{L}{4,}`.
+   - Com `RepoStandards:Enabled` ligado e worker `claude`, o `CLAUDE.md` do repositório pode entrar duplicado (injetado no prompt pelo Capataz e lido nativamente pelo Claude Code).
+5. **`OsSandbox.cs` e `ProcessRunner.cs` — Lista de segredos e limites do sandbox:**
+   - `OsSandbox.IsSecret` remove `AWS_*`, `AZURE_*`, `*_SECRET`, `*_PASSWORD`, `GH_TOKEN`, `GITHUB_TOKEN`, `NPM_TOKEN`, mas deixa passar `*_TOKEN` genéricos (ex.: `SLACK_TOKEN`, `VERCEL_TOKEN`) e `*_API_KEY` de terceiros não-IA.
+   - No Linux (`bwrap`), a rede segue aberta (sem opção `--unshare-net` para runs que não precisam de rede).
+   - No Windows, `WindowsJob.TryAssign` após `process.Start()` tem uma pequena janela de corrida teórica se o processo criar filhos instantaneamente (limitação conhecida de `System.Diagnostics.Process` sem `CREATE_SUSPENDED`).
+6. **`HookEventService.cs` / `HookRunner.cs` — Entrega em memória e sem variáveis de contexto:**
+   - `HookEventService` escuta o `TaskEventHub` em memória; um crash/restart imediato após `job.merged` ou `job.failed` faz o hook não executar.
+   - Os hooks não recebem variáveis de ambiente com metadados do job (ex.: `CAPATAZ_JOB_ID`, `CAPATAZ_BRANCH`, `CAPATAZ_HOOK`).
+7. **`BrowserCheckStep.cs` — Apenas warning e heurística `Neutral(preview)`:**
+   - O estágio nunca falha a entrega (ótimo para rollout seguro), mas futuramente vale flag opt-in (`FailOnConsoleError` / `FailOnHttp5xx`) para usar browser check como gate real de reparo.
+   - A heurística `Neutral(preview)` só detecta Node se o comando nomear `npm`/`npx`/`pnpm`/`yarn`/`node` diretamente; wrappers (`.sh`/`.ps1`) não disparam instalação automática de dependências sem `SetupCommand`.
+
 ## Resumo Executivo
 
 A tese central da engenharia de agentes em 2026 é: **`Agent = Model + Harness`**. Os modelos de fronteira convergiram em capacidade bruta; o diferencial competitivo de produto e confiabilidade está no **harness**, na **verificação determinística**, na **economia de contexto e cota** e no **fechamento do ciclo ponta a ponta** (do pedido ao PR verde e revisado).
@@ -194,3 +225,12 @@ O que falta para o Capataz acompanhar o próximo salto das grandes sem perder su
 - Todo texto visível na UI/CLI deve ir para os catálogos i18n (`pt` e `en`).
 - Mudanças em `src/Capataz.Web` exigem `npm run build` e commit de `src/Capataz.Server/wwwroot` com line endings LF.
 - Testes novos devem ser rápidos (< 1 s) e sem `Sleep`/`Delay` fixo.
+
+### O que foi feito com as ressalvas (25/12/2026)
+1. **`PrWatcher`:** depois da primeira passada, cada varredura lê só os eventos novos. PR fechado sem merge só é consultado de novo após uma hora, porque pode ser reaberto. A issue de origem fica em `Origin.Reference`, não mais no texto do prompt.
+2. **A2A:** mensagem para uma task em `INPUT_REQUIRED` responde a pergunta ou, com `metadata.approvePlan = true`, executa o plano, sem criar outro job. **Continua:** ligar ou desligar `A2A:Enabled` pede restart, como toda a configuração do servidor, que só é lida na inicialização.
+3. **`GoldenEval`:** cada lado é avaliado contra o outro, então uma melhora compensa uma piora. Repetição desconta aos poucos.
+4. **`RepoStandards`:** compara sem acento e aceita palavras de três letras ou mais, com lista de palavras vazias. **`CLAUDE.md` não duplica no worker `claude`:** medido pelos tokens de entrada, com as opções que o worker usa (`--restricted`) o CLI não lê o arquivo. **Continua:** duplica no lead `claude` com `Lead:Lean` desligado (o padrão é ligado), e o `codex` lê o `AGENTS.md` por conta própria.
+5. **Sandbox:** segredos também por sufixo (`_TOKEN`, `_API_KEY` e outros), com exceções em `Sandbox:KeepVariables`; `Sandbox:Network` desligado corta a rede no Linux. No Windows, os filhos criados antes de o processo entrar no Job Object são incluídos logo depois. **Continua:** escapa um filho cujo pai já terminou nesse intervalo.
+6. **Hooks:** o último evento tratado fica em arquivo, e o que ocorreu até 24 horas antes de um restart ainda roda. Um hook interrompido no meio roda de novo. Recebem `CAPATAZ_HOOK`, `CAPATAZ_REPO`, `CAPATAZ_JOB_ID`, `CAPATAZ_BRANCH` e `CAPATAZ_COMMIT` (`preVerify` só os dois primeiros).
+7. **Navegador:** `FailOnConsoleError` e `FailOnHttp5xx`, desligados por padrão, reprovam a entrega e a mandam para reparo. Quando o preview chama um script do repositório, o Capataz lê o script para saber se ele usa Node.

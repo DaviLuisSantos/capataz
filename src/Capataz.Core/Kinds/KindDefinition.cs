@@ -37,7 +37,7 @@ public sealed record CheckStage(string Id, string Command, string When, string P
     /// <summary>The <c>Parse</c> of a stage with no command: the preview of the delivery, opened in a browser.</summary>
     public const string BrowserParse = "browser";
 
-    /// <summary>The browser check of a code delivery; what it finds never stops the job.</summary>
+    /// <summary>The browser check of a code delivery; what it finds stops the job only with <c>BrowserChecks:FailOn*</c>.</summary>
     public static CheckStage Browser { get; } = new("browser", "", "integration", BrowserParse, Blocking: false);
 }
 

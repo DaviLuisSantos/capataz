@@ -15,6 +15,9 @@ public sealed record SandboxPolicy
     /// <summary>A read-only run: the worktree cannot be written either.</summary>
     public bool ReadOnly { get; init; }
 
+    /// <summary>Whether the process reaches the network; only Linux can cut it.</summary>
+    public bool Network { get; init; } = true;
+
     /// <summary>Files and folders outside the worktree the process must see, read only, even under /tmp.</summary>
     public IReadOnlyList<string> ReadablePaths { get; init; } = [];
 
@@ -40,7 +43,13 @@ public static class OsSandbox
             return null;
         if (!options.Mode.Trim().Equals("os", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Sandbox:Mode '{options.Mode}' is unknown; use 'off' or 'os'.");
-        return new SandboxPolicy { WritablePaths = [.. options.WritablePaths], HiddenPaths = [.. options.HiddenPaths] };
+        return new SandboxPolicy
+        {
+            WritablePaths = [.. options.WritablePaths],
+            HiddenPaths = [.. options.HiddenPaths],
+            KeepVariables = [.. options.KeepVariables],
+            Network = options.Network,
+        };
     }
 
     private static OSPlatform CurrentPlatform =>
@@ -53,7 +62,11 @@ public static class OsSandbox
     {
         var os = platform ?? CurrentPlatform;
         if (os == OSPlatform.Windows)
-            return (executable, arguments);
+        {
+            return policy.Network
+                ? (executable, arguments)
+                : throw new InvalidOperationException("Sandbox:Network off is only supported on Linux; turn it on.");
+        }
         if (os != OSPlatform.Linux)
             throw new InvalidOperationException("Sandbox:Mode 'os' is not supported on this system; set it to 'off'.");
 
@@ -83,6 +96,8 @@ public static class OsSandbox
             "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             policy.ReadOnly ? "--ro-bind" : "--bind", worktree, worktree,
         ];
+        if (!policy.Network)
+            result.Insert(2, "--unshare-net");
         foreach (var path in policy.WritablePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Expand))
             result.AddRange(["--bind-try", path, path]);
         foreach (var path in policy.HiddenPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Expand))
@@ -108,12 +123,19 @@ public static class OsSandbox
         return names.Where(name => IsSecret(name) && !kept.Contains(name)).ToList();
     }
 
+    private static readonly string[] SecretPrefixes = ["AWS_", "AZURE_"];
+
+    private static readonly string[] SecretSuffixes =
+        ["_TOKEN", "_SECRET", "_PASSWORD", "_API_KEY", "_APIKEY", "_SECRET_KEY", "_ACCESS_KEY", "_PRIVATE_KEY", "_CREDENTIALS"];
+
+    // The sign-in of a worker, made for it alone.
+    private const string CopilotToken = "COPILOT_GITHUB_TOKEN";
+
     private static bool IsSecret(string name)
     {
         const StringComparison any = StringComparison.OrdinalIgnoreCase;
-        return name.StartsWith("AWS_", any) || name.StartsWith("AZURE_", any)
-            || name.EndsWith("_SECRET", any) || name.EndsWith("_PASSWORD", any)
-            || name.Equals("GH_TOKEN", any) || name.Equals("GITHUB_TOKEN", any) || name.Equals("NPM_TOKEN", any);
+        return !name.Equals(CopilotToken, any)
+            && (SecretPrefixes.Any(p => name.StartsWith(p, any)) || SecretSuffixes.Any(s => name.EndsWith(s, any)));
     }
 
     /// <summary>Drops the inherited secrets; call it before the variables set on purpose are applied.</summary>

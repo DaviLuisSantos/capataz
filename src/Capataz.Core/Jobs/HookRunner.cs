@@ -36,12 +36,15 @@ public sealed class HookRunner(ICommandRunner commands, IOptions<CapatazOptions>
     /// Runs <paramref name="hooks"/> in order in <paramref name="directory"/> and stops at the first that fails. One result
     /// per hook that ran; a program that cannot start is a failed result, not an exception.
     /// </summary>
+    /// <param name="variables">Added to the environment of each hook, besides <c>CAPATAZ_HOOK</c>.</param>
     public async Task<IReadOnlyList<HookFinished>> RunAsync(
-        string hook, IReadOnlyList<RepoHook>? hooks, string directory, CancellationToken ct)
+        string hook, IReadOnlyList<RepoHook>? hooks, string directory, CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? variables = null)
     {
         if (!Enabled || hooks is not { Count: > 0 })
             return [];
 
+        var environment = new Dictionary<string, string?>(variables ?? new Dictionary<string, string?>()) { ["CAPATAZ_HOOK"] = hook };
         var finished = new List<HookFinished>();
         foreach (var declared in hooks)
         {
@@ -51,7 +54,7 @@ public sealed class HookRunner(ICommandRunner commands, IOptions<CapatazOptions>
             try
             {
                 var run = await commands.RunAsync(
-                    declared.Command, declared.Args ?? [], directory, TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
+                    declared.Command, declared.Args ?? [], directory, TimeSpan.FromSeconds(seconds), environment, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 string[] tail = [.. new[] { run.StdOut, run.StdErr }
                     .SelectMany(text => text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -74,7 +77,8 @@ public sealed class HookRunner(ICommandRunner commands, IOptions<CapatazOptions>
     /// <summary>The <see cref="Verification.Verifier.PreVerify"/> step: hooks of <paramref name="repo"/>, run in the worktree.</summary>
     public async Task<(bool Ok, IReadOnlyList<string> Tail)> PreVerifyAsync(string repo, string worktree, CancellationToken ct)
     {
-        var finished = await RunAsync(PreVerify, Load(repo)?.PreVerify, worktree, ct).ConfigureAwait(false);
+        var finished = await RunAsync(PreVerify, Load(repo)?.PreVerify, worktree, ct,
+            new Dictionary<string, string?> { ["CAPATAZ_REPO"] = repo }).ConfigureAwait(false);
         if (finished.Count == 0 || Succeeded(finished[^1]))
             return (true, []);
 

@@ -33,6 +33,10 @@ public class SandboxTests
             ],
             change);
         Assert.Equal("--ro-bind", Arguments(policy with { ReadOnly = true })[11]);
+        Assert.DoesNotContain("--unshare-net", change);
+        Assert.Contains("--unshare-net", Arguments(policy with { Network = false }));
+        Assert.Throws<InvalidOperationException>(
+            () => OsSandbox.Command(new SandboxPolicy { Network = false }, "dsh", [], "/work", OSPlatform.Windows));
     }
 
     [Fact]
@@ -53,12 +57,12 @@ public class SandboxTests
         var removed = OsSandbox.SecretVariables(
             [
                 "PATH", "AWS_ACCESS_KEY_ID", "AZURE_CLIENT_ID", "GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "APP_SECRET",
-                "DB_PASSWORD", "DEEPSEEK_API_KEY", "COPILOT_GITHUB_TOKEN", "AGENT_SECRET",
+                "DB_PASSWORD", "DEEPSEEK_API_KEY", "COPILOT_GITHUB_TOKEN", "AGENT_SECRET", "SLACK_TOKEN", "TOKENIZER",
             ],
             keep: ["AGENT_SECRET"]);
 
         Assert.Equal(
-            ["AWS_ACCESS_KEY_ID", "AZURE_CLIENT_ID", "GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "APP_SECRET", "DB_PASSWORD"],
+            ["AWS_ACCESS_KEY_ID", "AZURE_CLIENT_ID", "GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "APP_SECRET", "DB_PASSWORD", "DEEPSEEK_API_KEY", "SLACK_TOKEN"],
             removed);
     }
 

@@ -17,4 +17,10 @@ public sealed class BrowserCheckOptions
 
     /// <summary>Sends the screenshots to the visual critic.</summary>
     public bool VisualCritic { get; set; }
+
+    /// <summary>A console error or an uncaught exception of a page fails the delivery, which then goes to repair; off by default.</summary>
+    public bool FailOnConsoleError { get; set; }
+
+    /// <summary>A response with status 500 or more fails the delivery, which then goes to repair; off by default.</summary>
+    public bool FailOnHttp5xx { get; set; }
 }

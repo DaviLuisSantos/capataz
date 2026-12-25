@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 
 /// <summary>
 /// Runs the browser stage of a commit: its preview, opened from a clean worktree, with the screenshots kept as artifacts and
-/// a warning for each thing that went wrong. It never fails a delivery.
+/// a finding for each thing that went wrong. They are warnings, except those the <c>BrowserChecks:FailOn*</c> options block.
 /// </summary>
 public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner runner, ArtifactStore artifacts, ContactSheet sheet,
     IVisualCritic critic, IOptions<CapatazOptions> options)
@@ -25,6 +25,7 @@ public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner ru
         - consistency: spacing, alignment and sizes look intentional.
         """;
 
+    private static readonly Regex Script = new(@"[^\s""'&|;]+\.(sh|bash|ps1|cmd|bat)\b", RegexOptions.IgnoreCase);
     private static readonly Regex UsesNode = new(@"\b(npm|npx|pnpm|yarn|node)\b", RegexOptions.IgnoreCase);
     private static readonly Regex Installs = new(@"\b(npm\s+(ci|install|i)|pnpm\s+(install|i)|yarn\s+install)(?![\w-])", RegexOptions.IgnoreCase);
 
@@ -46,7 +47,7 @@ public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner ru
             Directory.CreateDirectory(folder);
             BrowserReport? report = null;
             var timeout = TimeSpan.FromSeconds(stage.TimeoutSeconds ?? options.Value.Checks.StageTimeoutSeconds);
-            run = await runner.RunAsync(job.RepoPath, commit, stage with { Command = Neutral(command), Parse = "exit" }, timeout,
+            run = await runner.RunAsync(job.RepoPath, commit, stage with { Command = await NeutralAsync(command, job.RepoPath, commit, ct).ConfigureAwait(false), Parse = "exit" }, timeout,
                 async (worktree, token) => report = await browser.RunAsync(worktree, command, url, repo.VisualChecks, folder, token)
                     .ConfigureAwait(false), ct).ConfigureAwait(false);
             if (run.Cancelled || ct.IsCancellationRequested)
@@ -65,7 +66,7 @@ public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner ru
             foreach (var page in report.Pages)
             {
                 var name = string.IsNullOrWhiteSpace(page.Check.Name) ? page.Check.Path : page.Check.Name;
-                findings.AddRange(page.Problems.Select(p => Warning(p.Kind, $"{name}: {p.Message}")));
+                findings.AddRange(page.Problems.Select(p => Finding(p, name, options.Value.BrowserChecks)));
                 if (page.Screenshot is not { } file)
                     continue;
 
@@ -95,7 +96,7 @@ public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner ru
             Delete(folder);
         }
 
-        CheckFinished Finished(IReadOnlyList<CheckFinding> found) => new(stage.Id, true, run?.ExitCode ?? 0, run?.TimedOut ?? false,
+        CheckFinished Finished(IReadOnlyList<CheckFinding> found) => new(stage.Id, found.All(f => f.Severity != "blocking"), run?.ExitCode ?? 0, run?.TimedOut ?? false,
             watch.ElapsedMilliseconds, found, [], stored.Count > 0 ? stored : null);
     }
 
@@ -126,8 +127,33 @@ public sealed class BrowserCheckStep(BrowserCheckRunner browser, IStageRunner ru
     }
 
     // The dependencies are installed only for a command that names Node, and a preview that installs by itself needs none.
-    private static string Neutral(string preview) =>
-        UsesNode.IsMatch(preview) && !Installs.IsMatch(preview) ? "echo node" : "echo preview";
+    // One that runs a script of the repository uses what the script uses.
+    private async Task<string> NeutralAsync(string preview, string repo, string commit, CancellationToken ct)
+    {
+        var text = preview;
+        foreach (Match script in Script.Matches(preview))
+        {
+            var path = script.Value.Replace('\\', '/');
+            if (path.StartsWith("./", StringComparison.Ordinal))
+                path = path[2..];
+            text += "\n" + await runner.ReadFileAsync(repo, commit, path, ct).ConfigureAwait(false);
+        }
+        return UsesNode.IsMatch(text) && !Installs.IsMatch(text) ? "echo node" : "echo preview";
+    }
+
+    /// <summary>What a problem of a page weighs: a warning, unless the options say that it fails the delivery.</summary>
+    public static CheckFinding Finding(BrowserProblem problem, string page, BrowserCheckOptions options)
+    {
+        var fails = problem.Kind switch
+        {
+            "console" or "exception" => options.FailOnConsoleError,
+            // The message starts with the status.
+            "http" => options.FailOnHttp5xx && problem.Message.StartsWith('5'),
+            _ => false,
+        };
+        var finding = Warning(problem.Kind, $"{page}: {problem.Message}");
+        return fails ? finding with { Severity = "blocking" } : finding;
+    }
 
     private static CheckFinding Warning(string kind, string message) => new("warning", $"browser_{kind}", message);
 

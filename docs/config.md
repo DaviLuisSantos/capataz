@@ -538,9 +538,13 @@ All of these are off by default.
 | `Capataz:BrowserChecks:StartTimeoutSeconds` | `60` | Wait for the preview server to answer. |
 | `Capataz:BrowserChecks:PageTimeoutSeconds` | `20` | Wait for one page to load. |
 | `Capataz:BrowserChecks:VisualCritic` | `false` | Sends the screenshots to the visual critic. |
+| `Capataz:BrowserChecks:FailOnConsoleError` | `false` | A console error or uncaught exception fails the delivery, which goes to repair. |
+| `Capataz:BrowserChecks:FailOnHttp5xx` | `false` | A response with status 500 or more fails the delivery, which goes to repair. |
 | `Capataz:Sandbox:Mode` | `off` | `off` or `os` ([orchestration.md](orchestration.md#worker-isolation)). |
 | `Capataz:Sandbox:WritablePaths` | `~/.dsh`, `~/.copilot`, `~/.gemini`, `~/.antigravity` | Folders writable besides the worktree (Linux). |
 | `Capataz:Sandbox:HiddenPaths` | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.kube`, `~/.docker` | Folders hidden from the worker (Linux). |
+| `Capataz:Sandbox:Network` | `true` | Off cuts the network of the worker (Linux only; elsewhere the run fails). |
+| `Capataz:Sandbox:KeepVariables` | `[]` | Secret variables the worker inherits anyway. |
 | `Capataz:A2A:Enabled` | `false` | Serves the A2A endpoints ([api.md](api.md#agent2agent-a2a)). Takes effect after a server restart. |
 | `Capataz:A2A:PublicUrl` | unset | Address written in the agent card; unset uses the address of the request. |
 
@@ -569,3 +573,8 @@ The hooks, `previewCommand` and `previewUrl` are read from the repository itself
 the copy there. `preVerify` runs in the verification worktree before the test command, and a failure fails the
 verification without running it. `postMerge` and `onFailure` run in the repository after the merge or the failure of a
 job; they only write `hook.finished` and never change the result.
+
+Every hook gets `CAPATAZ_HOOK` and `CAPATAZ_REPO` in its environment; `postMerge` and `onFailure` also get `CAPATAZ_JOB_ID`,
+`CAPATAZ_BRANCH` (when the job has one) and, after a merge, `CAPATAZ_COMMIT`. The last event handled is kept in
+`<DataDirectory>/hooks-cursor.json`: what happened up to 24 hours before a restart still runs, and a hook the server was
+running when it stopped runs again, so write them to tolerate a repetition.

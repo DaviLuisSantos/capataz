@@ -80,6 +80,40 @@ public sealed class PrWatchTests
     }
 
     [Fact]
+    public async Task A_closed_pull_request_rests_for_an_hour_and_a_reopened_one_is_followed_again()
+    {
+        using var dir = new TempDir();
+        var env = await CreateAsync(dir);
+        env.GitHub.State = "CLOSED";
+        await env.SweepAsync();
+        await env.SweepAsync();
+        Assert.Equal(1, env.GitHub.Calls);
+
+        env.GitHub.State = "OPEN";
+        env.GitHub.Checks = [new PrCheck("build", "fail", null)];
+        env.Time.Now += TimeSpan.FromHours(1);
+
+        Assert.Equal(1, await env.SweepAsync());
+    }
+
+    [Fact]
+    public async Task An_issue_becomes_one_job_also_for_a_server_that_starts_later()
+    {
+        using var dir = new TempDir();
+        var env = await CreateAsync(dir, issues: true);
+        env.GitHub.Issues = [new PrIssue(5, "Title", "Body", "https://github.com/o/r/issues/5", "ana")];
+
+        Assert.Equal(1, await env.SweepAsync());
+        Assert.Equal(0, await env.SweepAsync());
+        var request = Assert.Single(env.Jobs.Requests);
+        Assert.Equal("https://github.com/o/r/issues/5", request.Origin!.Reference);
+
+        await env.Store.AppendAsync("new-1", JobEventTypes.JobAccepted, new JobAccepted(request), new EventScope("new-1", null));
+        Assert.Equal(0, await (env with { Watcher = env.Restart() }).SweepAsync());
+        Assert.Single(env.Jobs.Requests);
+    }
+
+    [Fact]
     public async Task Off_it_calls_nothing()
     {
         using var dir = new TempDir();
@@ -91,14 +125,14 @@ public sealed class PrWatchTests
         Assert.Equal(0, env.Jobs.Calls);
     }
 
-    private sealed record Env(PrWatcher Watcher, FakeGitHub GitHub, FakeJobs Jobs)
+    private sealed record Env(PrWatcher Watcher, FakeGitHub GitHub, FakeJobs Jobs, ClaudeUsageTests.ManualTime Time, IEventStore Store, Func<PrWatcher> Restart)
     {
         public Task<int> SweepAsync() => Watcher.SweepAsync(CancellationToken.None);
     }
 
     // The job "root" opened the pull request 7.
     private static async Task<Env> CreateAsync(TempDir dir, bool enabled = true, int maxRounds = 3,
-        BudgetAction budget = BudgetAction.Allow)
+        BudgetAction budget = BudgetAction.Allow, bool issues = false)
     {
         var paths = new DataPaths(Path.Combine(dir.Path, "data"));
         var db = new DbContextOptionsBuilder<CapatazDbContext>()
@@ -114,15 +148,20 @@ public sealed class PrWatchTests
         jobs.Finish("root", JobStatus.Completed);
         var github = new FakeGitHub();
         var options = new CapatazOptions { GitHubLoop = new() { Enabled = enabled, MaxRounds = maxRounds } };
-        var watcher = new PrWatcher(github, jobs, events, new FakeBudget(budget),
-            Microsoft.Extensions.Options.Options.Create(options), NullLogger<PrWatcher>.Instance);
-        return new Env(watcher, github, jobs);
+        if (issues)
+            (options.GitHubLoop.Repositories, options.GitHubLoop.WatchLabels) = ([dir.Path], ["capataz"]);
+        var time = new ClaudeUsageTests.ManualTime(DateTimeOffset.UtcNow);
+        PrWatcher New() => new(github, jobs, events, new FakeBudget(budget),
+            Microsoft.Extensions.Options.Options.Create(options), time, NullLogger<PrWatcher>.Instance);
+        return new Env(New(), github, jobs, time, events, New);
     }
 
     private sealed class FakeGitHub : IPrWatchGitHub
     {
         public int Calls { get; private set; }
         public string Head { get; set; } = "abc";
+        public string State { get; set; } = "OPEN";
+        public IReadOnlyList<PrIssue> Issues { get; set; } = [];
         public IReadOnlyList<PrCheck> Checks { get; set; } = [];
         public IReadOnlyList<PrThread> Threads { get; set; } = [];
         public string? Log { get; set; }
@@ -130,7 +169,7 @@ public sealed class PrWatchTests
         public Task<PrStatus?> StatusAsync(string repo, int number, CancellationToken ct)
         {
             Calls++;
-            return Task.FromResult<PrStatus?>(new PrStatus("OPEN", Head, Checks));
+            return Task.FromResult<PrStatus?>(new PrStatus(State, Head, Checks));
         }
 
         public Task<IReadOnlyList<PrThread>?> ThreadsAsync(string repo, int number, CancellationToken ct)
@@ -148,7 +187,7 @@ public sealed class PrWatchTests
         public Task<IReadOnlyList<PrIssue>?> IssuesAsync(string repo, string label, CancellationToken ct)
         {
             Calls++;
-            return Task.FromResult<IReadOnlyList<PrIssue>?>([]);
+            return Task.FromResult<IReadOnlyList<PrIssue>?>(Issues);
         }
     }
 

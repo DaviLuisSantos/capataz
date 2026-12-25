@@ -204,12 +204,13 @@ processes of `dsh`, `copilot` and the ACP workers (Antigravity included). `claud
 
 | System | What `os` does | What it does NOT do |
 |---|---|---|
-| Linux | runs the worker under `bwrap`: the filesystem is read-only except the worktree and `WritablePaths` (read-only runs cannot write the worktree either), `/tmp` is private, `HiddenPaths` are hidden; the worker sees only its own processes, and what it leaves running dies with it; removes secret variables | does not restrict the network; anything outside `HiddenPaths` stays readable; without `bwrap` the run fails instead of running open |
-| Windows | puts the process in a Job Object, which kills its whole tree; removes secret variables | **does not confine files or the network**: the worker reads and writes whatever your user can |
+| Linux | runs the worker under `bwrap`: the filesystem is read-only except the worktree and `WritablePaths` (read-only runs cannot write the worktree either), `/tmp` is private, `HiddenPaths` are hidden; the worker sees only its own processes, and what it leaves running dies with it; removes secret variables; with `Network: false`, cuts the network | leaves the network open by default; anything outside `HiddenPaths` stays readable; without `bwrap` the run fails instead of running open |
+| Windows | puts the process in a Job Object, which kills its whole tree; removes secret variables | **does not confine files or the network**: the worker reads and writes whatever your user can; with `Network: false` the run fails |
 | Others | not supported: the run fails | |
 
-The secret variables removed are `AWS_*`, `AZURE_*`, `*_SECRET`, `*_PASSWORD`, `GH_TOKEN`, `GITHUB_TOKEN` and `NPM_TOKEN`,
-except those the worker needs (`KeepVariables`). Copilot in the sandbox therefore does not inherit `GH_TOKEN` or
+The secret variables removed are `AWS_*`, `AZURE_*` and those that end in `_TOKEN`, `_SECRET`, `_PASSWORD`, `_API_KEY`,
+`_APIKEY`, `_SECRET_KEY`, `_ACCESS_KEY`, `_PRIVATE_KEY` or `_CREDENTIALS`, except those the worker needs and the ones listed
+in `Sandbox:KeepVariables`. With `Network: false` the worker reaches neither a cloud model nor a server on this machine. Copilot in the sandbox therefore does not inherit `GH_TOKEN` or
 `GITHUB_TOKEN`: sign in with `copilot login` or set `COPILOT_GITHUB_TOKEN`. With the sandbox on, ACP processes are not
 pooled.
 

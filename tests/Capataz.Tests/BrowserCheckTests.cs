@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Config;
 using Capataz.Core.Contracts;
+using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Processes;
 using Capataz.Core.Verification;
@@ -71,6 +72,20 @@ public class BrowserCheckTests
         {
             Assert.Empty(stages);
         }
+    }
+
+    [Fact]
+    public void Only_what_the_options_say_blocks_the_delivery()
+    {
+        static string Severity(string kind, string message, BrowserCheckOptions options) =>
+            BrowserCheckStep.Finding(new BrowserProblem(kind, message), "home", options).Severity;
+        var strict = new BrowserCheckOptions { FailOnConsoleError = true, FailOnHttp5xx = true };
+
+        Assert.Equal("warning", Severity("console", "boom", new BrowserCheckOptions()));
+        Assert.Equal("warning", Severity("http", "500 http://localhost:1/", new BrowserCheckOptions()));
+        Assert.Equal("blocking", Severity("exception", "boom", strict));
+        Assert.Equal("blocking", Severity("http", "503 http://localhost:1/", strict));
+        Assert.Equal("warning", Severity("http", "404 http://localhost:5000/", strict));
     }
 
     [Fact]

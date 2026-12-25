@@ -210,6 +210,18 @@ export const META: Record<string, PartialMeta> = {
     label: 'Enviar capturas ao crítico visual',
     description: 'Manda as capturas de tela para o crítico visual.',
   },
+  'BrowserChecks.FailOnConsoleError': {
+    group: 'Verificação no navegador', tier: 'advanced', control: 'switch',
+    dependsOn: { path: 'BrowserChecks.Enabled' },
+    label: 'Erro no console reprova a entrega',
+    description: 'Erro no console ou exceção na página reprova a entrega, que vai para reparo.',
+  },
+  'BrowserChecks.FailOnHttp5xx': {
+    group: 'Verificação no navegador', tier: 'advanced', control: 'switch',
+    dependsOn: { path: 'BrowserChecks.Enabled' },
+    label: 'Erro 5xx reprova a entrega',
+    description: 'Resposta do servidor com erro 500 ou maior reprova a entrega, que vai para reparo.',
+  },
   'Sandbox.Mode': {
     group: 'Sandbox', tier: 'essential', control: 'segmented',
     label: 'Sandbox dos workers',
@@ -225,5 +237,15 @@ export const META: Record<string, PartialMeta> = {
     group: 'Sandbox', tier: 'advanced', control: 'ordered-list',
     label: 'Pastas ocultas',
     description: 'Pastas que um worker restrito não pode ler.',
+  },
+  'Sandbox.Network': {
+    group: 'Sandbox', tier: 'advanced', control: 'switch',
+    label: 'Rede liberada',
+    description: 'Desligada, o worker restrito fica sem rede e não alcança modelo na nuvem nem servidor local. Só no Linux; no Windows a execução falha.',
+  },
+  'Sandbox.KeepVariables': {
+    group: 'Sandbox', tier: 'advanced', control: 'ordered-list',
+    label: 'Segredos mantidos',
+    description: 'Variáveis de ambiente com cara de segredo que um worker restrito ainda recebe.',
   },
 };

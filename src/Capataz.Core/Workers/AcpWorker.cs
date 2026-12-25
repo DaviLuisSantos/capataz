@@ -71,7 +71,7 @@ public sealed class AcpWorker(
         var model = (settings?.Model ?? options.Model) is { } m && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
         var pooled = Pooled;
         var sandbox = OsSandbox.Policy(Sandbox) is { } policy
-            ? policy with { ReadOnly = readOnly, ReadablePaths = readableOutside ?? [], KeepVariables = options.KeepVariables }
+            ? policy with { ReadOnly = readOnly, ReadablePaths = readableOutside ?? [], KeepVariables = [.. policy.KeepVariables, .. options.KeepVariables] }
             : null;
         var resume = settings is { KeepSession: true, ChatMode: false } ? WorkerValues.Clean(settings.ResumeSession) : null;
         WorkerResult Unusable() =>

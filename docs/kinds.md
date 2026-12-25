@@ -153,7 +153,9 @@ Edge or Chrome through the DevTools protocol.
 
 Each page leaves a screenshot, kept as a `preview` artifact, and `warning` findings: `browser_console`,
 `browser_exception`, `browser_http` (status 400 or more), `browser_network`, `browser_setup` (the check could not run) and,
-with `BrowserChecks:VisualCritic`, `browser_visual`. **It never blocks** the delivery and starts no repair.
+with `BrowserChecks:VisualCritic`, `browser_visual`. They do not block the delivery, unless
+`BrowserChecks:FailOnConsoleError` (console errors and exceptions) or `BrowserChecks:FailOnHttp5xx` is on: those findings are
+then `blocking` and start a repair. A failure to run the check never blocks.
 
 ## Where a `general` job delivers
 

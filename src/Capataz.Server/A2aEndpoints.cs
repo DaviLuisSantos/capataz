@@ -33,6 +33,7 @@ public static class A2aEndpoints
     public const string LegacyCardPath = "/.well-known/agent.json";
     public const string MediaType = "application/a2a+json";
     private const string ProtocolVersion = "1.0";
+    private const string HowToApprove = "The plan waits for approval: send a message to this task with metadata.approvePlan = true.";
 
     /// <summary>The Agent2Agent (A2A) routes; none is mapped while <c>Capataz:A2A:Enabled</c> is off, so all answer 404.</summary>
     public static IEndpointRouteBuilder MapA2aEndpoints(this IEndpointRouteBuilder app)
@@ -79,8 +80,16 @@ public static class A2aEndpoints
         // What the client has to know besides the state: what is being asked, or why it failed.
         var note = job.Status == JobStatus.Failed ? job.Reason
             : job.WaitingInput ? string.Join("\n", job.PendingQuestions.Select(q => q.Question))
+            : job.Status == JobStatus.Planned ? $"{job.Plan?.Summary}\n{HowToApprove}".Trim()
             : null;
-        var message = string.IsNullOrEmpty(note) ? null : new A2aMessage($"{job.Id}-status", "ROLE_AGENT", [new A2aPart(note)]);
+        // The answer names a question by its id, and a plan is approved in the metadata: a text alone could be a change to it.
+        Dictionary<string, JsonElement>? metadata = job.WaitingInput
+            ? new() { ["questions"] = JsonSerializer.SerializeToElement(
+                job.PendingQuestions.Select(q => new { Id = q.QuestionId, q.Question, q.Options }), CapatazJson.Options) }
+            : null;
+        var message = string.IsNullOrEmpty(note)
+            ? null
+            : new A2aMessage($"{job.Id}-status", "ROLE_AGENT", [new A2aPart(note)], Metadata: metadata);
 
         return new A2aTask(job.Id, new A2aTaskStatus(state, job.UpdatedAt, message),
             job.Status == JobStatus.Completed ? [new A2aArtifact("result", "result", [new A2aPart(ResultOf(job))])] : null);
@@ -150,7 +159,8 @@ public static class A2aEndpoints
         return version.Split('+')[0];
     }
 
-    private static async Task<IResult> SendAsync(HttpRequest request, JobService service, CancellationToken ct)
+    private static async Task<IResult> SendAsync(
+        HttpRequest request, JobService service, WorkerQuestionBroker broker, CancellationToken ct)
     {
         if (!request.HasJsonContentType())
             return Error(400, "INVALID_ARGUMENT", $"Send the request as {MediaType}.", "CONTENT_TYPE_NOT_SUPPORTED");
@@ -171,13 +181,25 @@ public static class A2aEndpoints
         if (prompt.Length == 0)
             return Error(400, "INVALID_ARGUMENT", "Only text parts are supported.", "CONTENT_TYPE_NOT_SUPPORTED");
 
-        var repoPath = Text(Metadata(body, "repoPath"));
+        var previous = string.IsNullOrWhiteSpace(message.TaskId) ? null : message.TaskId.Trim();
+        string? previousRepo = null;
+        if (previous is not null)
+        {
+            if (await service.GetAsync(previous, ct) is not { } task)
+                return TaskNotFound(previous);
+            // A task that asked for something gets it; any other one is continued by a new task.
+            if (task.WaitingInput)
+                return Answer(task, prompt, Text(Metadata(body, "questionId")), broker);
+            if (task.Status == JobStatus.Planned)
+                return Is(body, "approvePlan")
+                    ? await ApproveAsync(previous, service, ct)
+                    : Error(400, "FAILED_PRECONDITION", HowToApprove);
+            previousRepo = task.RepoPath;
+        }
+
+        var repoPath = Text(Metadata(body, "repoPath")) ?? previousRepo;
         if (string.IsNullOrWhiteSpace(repoPath))
             return Error(400, "INVALID_ARGUMENT", "metadata.repoPath is required.");
-
-        var previous = string.IsNullOrWhiteSpace(message.TaskId) ? null : message.TaskId.Trim();
-        if (previous is not null && await service.GetAsync(previous, ct) is null)
-            return TaskNotFound(previous);
 
         try
         {
@@ -188,9 +210,9 @@ public static class A2aEndpoints
                 BuildCommand: null,
                 AllowedWorkers: null,
                 BaseRef: null,
-                PlanOnly: null,
+                PlanOnly: Is(body, "planOnly") ? true : null,
                 ContinuesFrom: previous,
-                Question: Metadata(body, "question") is { ValueKind: JsonValueKind.True } ? true : null), ct);
+                Question: Is(body, "question") ? true : null), ct);
             return Reply(new { Task = ToTask(job) });
         }
         catch (JobValidationException ex)
@@ -199,6 +221,31 @@ public static class A2aEndpoints
                 string.Join("; ", ex.Errors.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}"))));
         }
     }
+
+    /// <summary>Gives the message to the question it answers; the task that comes back no longer has it pending.</summary>
+    private static IResult Answer(JobState task, string answer, string? questionId, WorkerQuestionBroker broker)
+    {
+        if (questionId is null && task.PendingQuestions.Count > 1)
+            return Error(400, "INVALID_ARGUMENT", "More than one question is pending: say which in metadata.questionId.");
+        if (answer.Length > WorkerQuestionBroker.MaxChars)
+            return Error(400, "INVALID_ARGUMENT", $"An answer has at most {WorkerQuestionBroker.MaxChars} characters.");
+
+        var id = questionId ?? task.PendingQuestions[0].QuestionId;
+        return broker.Reply(task.Id, id, answer)
+            ? Reply(new { Task = ToTask(task with { PendingQuestions = [.. task.PendingQuestions.Where(q => q.QuestionId != id)] }) })
+            : Error(400, "FAILED_PRECONDITION", $"Question '{id}' was already answered or no longer waits.");
+    }
+
+    private static async Task<IResult> ApproveAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.ExecutePlanAsync(id, ct);
+        return result.Status is JobExecutePlanStatus.Started or JobExecutePlanStatus.AlreadyRunning
+            && await service.GetAsync(id, ct) is { } job
+                ? Reply(new { Task = ToTask(job) })
+                : Error(400, "FAILED_PRECONDITION", result.Detail ?? "The plan cannot be executed.");
+    }
+
+    private static bool Is(A2aSendRequest body, string name) => Metadata(body, name) is { ValueKind: JsonValueKind.True };
 
     /// <summary>A metadata value of the request, else of its message.</summary>
     private static JsonElement? Metadata(A2aSendRequest body, string name) =>

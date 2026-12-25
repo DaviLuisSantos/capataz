@@ -166,7 +166,7 @@ public static class ProcessRunner
     }
 
     /// <summary>The processes below <paramref name="root"/>, opened so that their ids cannot be reused meanwhile.</summary>
-    private static List<Process> OpenDescendants(Process root)
+    internal static List<Process> OpenDescendants(Process root)
     {
         var result = new List<Process>();
         try

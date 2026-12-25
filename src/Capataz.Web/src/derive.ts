@@ -52,7 +52,7 @@ export const summaryOf = (j: JobState): JobSummary => ({
   waitingInput: j.waitingInput, paired: !!j.paired, paused: j.paused,
 });
 
-/** The browser check of the job when it found something; it always passes, so only its findings tell. */
+/** The browser check of the job when it found something: it passes with findings, unless an option blocks them. */
 export const browserProblems = (j: JobState) => j.checks?.find((c) => c.stage === 'browser' && c.findings.length > 0);
 
 export function reasonShort(kind?: string | null, reason?: string | null): string {

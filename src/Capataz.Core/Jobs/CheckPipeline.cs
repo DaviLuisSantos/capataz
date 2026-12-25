@@ -56,6 +56,11 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
                         return new CheckRun(false, true, finished);
                     await store.AppendAsync(jobId, JobEventTypes.CheckFinished, looked, scope, CancellationToken.None).ConfigureAwait(false);
                     finished.Add(looked);
+                    if (!looked.Passed)
+                    {
+                        passed = false;
+                        break;
+                    }
                     continue;
                 }
 

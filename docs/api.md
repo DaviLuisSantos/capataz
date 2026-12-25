@@ -237,7 +237,7 @@ HTTP+JSON, without streaming or push notifications: a job is a task. Off, all th
 | Method | Path | Result |
 |---|---|---|
 | `GET` | `/.well-known/agent-card.json` (also `/.well-known/agent.json`) | The agent card; public also in remote mode |
-| `POST` | `/a2a/message:send` | Creates a job from the text parts. `metadata.repoPath` is required; `metadata.testCommand` and `metadata.question` are optional; `message.taskId` continues that job |
+| `POST` | `/a2a/message:send` | Creates a job from the text parts. `metadata.repoPath` is required; `metadata.testCommand` and `metadata.question` are optional; `message.taskId` continues that job, in the same repository when `metadata.repoPath` is missing. When that task is `INPUT_REQUIRED`, no job is created: the text answers its question (`metadata.questionId` when there is more than one), or `metadata.approvePlan: true` executes its plan. `metadata.planOnly: true` creates a job that waits for that approval |
 | `GET` | `/a2a/tasks/{id}` | The task; a completed one has a `result` artifact with the summary or answer and the branch |
 | `POST` | `/a2a/tasks/{id}:cancel` | Cancels it; `400 TASK_NOT_CANCELABLE` when it has ended |
 

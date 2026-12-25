@@ -181,6 +181,7 @@ public sealed class DshWorker(
                 ReadablePaths = patchPath is null ? [] : [patchPath],
                 KeepVariables =
                 [
+                    .. policy.KeepVariables,
                     string.IsNullOrWhiteSpace(options.ApiKeyVariable) ? ConfiguredKeyVariable : options.ApiKeyVariable.Trim(),
                 ],
             }

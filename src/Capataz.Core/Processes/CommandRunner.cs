@@ -8,12 +8,21 @@ public sealed record CommandResult(int ExitCode, bool TimedOut, bool Cancelled, 
 public interface ICommandRunner
 {
     Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>The same with variables added to the environment of the command.</summary>
+    Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout,
+        IReadOnlyDictionary<string, string?> environment, CancellationToken ct) =>
+        RunAsync(fileName, arguments, workingDirectory, timeout, ct);
 }
 
 public sealed class ProcessCommandRunner : ICommandRunner
 {
+    public Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout,
+        CancellationToken ct) =>
+        RunAsync(fileName, arguments, workingDirectory, timeout, new Dictionary<string, string?>(), ct);
+
     public async Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, TimeSpan timeout,
-        CancellationToken ct)
+        IReadOnlyDictionary<string, string?> environment, CancellationToken ct)
     {
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
@@ -22,6 +31,7 @@ public sealed class ProcessCommandRunner : ICommandRunner
             FileName = ExecutableResolver.Resolve(fileName) ?? fileName,
             Arguments = arguments,
             WorkingDirectory = workingDirectory,
+            Environment = environment,
         };
         var result = await ProcessRunner.RunAsync(spec, line =>
         {

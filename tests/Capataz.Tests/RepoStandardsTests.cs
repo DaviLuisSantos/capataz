@@ -56,6 +56,16 @@ public sealed class RepoStandardsTests : IDisposable
     }
 
     [Fact]
+    public void A_skill_matches_without_accents_and_by_acronym()
+    {
+        Skill("login", "Autenticação da API", "BODY-LOGIN");
+        var standards = RepoStandardsLoader.Load(_repo, _on)!;
+
+        Assert.Contains("BODY-LOGIN", RepoStandardsLoader.Matching(_repo, standards, "corrige a autenticacao na api", _on));
+        Assert.Null(RepoStandardsLoader.Matching(_repo, standards, "corrige a cor da tela", _on));
+    }
+
+    [Fact]
     public void Two_jobs_of_one_repository_share_the_stable_prefix()
     {
         Write("AGENTS.md", "Use tabs.");
