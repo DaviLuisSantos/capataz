@@ -21,6 +21,8 @@ A e C agradaram mais; B entra pela legibilidade em painel estreito e com muitos 
   escolha fica guardada no navegador.
 - Ao terminar, encolhe para uma linha ("7 agentes, 4 provedores, 3m31s"), que abre de novo. Pedidos antigos já nascem encolhidos.
 - Se o grafo em andamento sair da tela ao rolar a conversa, a faixa de uma linha de hoje aparece acima da caixa de mensagem.
+- Em painel estreito, cada linha do B mostra nome, provider e modelo, e embaixo a ação atual; o título e a barra de tempo saem.
+- Com a aba Equipe aberta, o grafo da conversa encolhe para uma linha, para o mesmo desenho não aparecer duas vezes.
 - Pergunta ou conversa, com um agente só, continua com a linha simples de hoje.
 - As ações que a faixa já tem ("Refazer com…", espera de cota, troca de modelo) ficam no rodapé do grafo, para o agente selecionado.
 
@@ -40,8 +42,8 @@ A e C agradaram mais; B entra pela legibilidade em painel estreito e com muitos 
 - **Exploradores** (os agentes que leem o repositório antes do plano): são os subagentes de fato. Hoje o servidor só avisa quando terminam
   (`scout.finished`). Falta um evento de início, `scout.started`, com id, worker e o que procura.
 - Partes acrescentadas no meio do trabalho (`plan.amended`) nascem ligadas à parte que as pediu.
-- Worker Claude não abre subagentes: ele roda só com `Read,Edit,Write,Glob,Grep`. Os do mockup (Explorar e Conferir saindo de T1) viram
-  exploradores saindo do Plano.
+- Worker Claude não abre subagentes: ele roda só com `Read,Edit,Write,Glob,Grep`. Os subagentes do
+  desenho são só os exploradores, ligados ao Plano.
 
 ## Metas e limites
 - Meta: em até um segundo de olhar, saber quantos agentes trabalham e se algum está parado.
