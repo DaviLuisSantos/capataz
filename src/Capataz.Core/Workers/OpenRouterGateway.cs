@@ -15,7 +15,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 {
     private const string Provider = "openrouter";
 
-    /// <summary>The longest a request is held: the CLIs give up on one without an answer after five minutes.</summary>
+    /// <summary>The longest a request is held, its retries included: past one full minute the run is better off with another model.</summary>
     private static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(60);
 
     private static readonly HashSet<string> NotForwarded = new(StringComparer.OrdinalIgnoreCase)
@@ -36,12 +36,19 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         private readonly OpenRouterGateway _owner;
         private readonly string _id;
         private readonly CancellationTokenSource _closed = new();
+        private readonly TimeSpan? _timeLimit;
+        private readonly long _opened;
+        private readonly object _slotGate = new();
+        private long? _waitingSince;
         private int _waiting;
+        private volatile bool _refused;
 
-        internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
+        internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait, TimeSpan? timeLimit, long opened)
         {
             _owner = owner;
             _id = id;
+            _timeLimit = timeLimit;
+            _opened = opened;
             OnWait = onWait;
             Closed = _closed.Token;
         }
@@ -51,8 +58,33 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         /// <summary>A request of this run is being held, so the silence of the CLI is not the model's.</summary>
         public bool Waiting => Volatile.Read(ref _waiting) > 0;
 
+        /// <summary>A request was refused because the per-minute limit would not clear in time, not by OpenRouter.</summary>
+        public bool Refused => _refused;
+
         internal CancellationToken Closed { get; }
         internal Func<TimeSpan?, ValueTask> OnWait { get; }
+
+        /// <summary>Since when this run has gone without a slot: a CLI that retries a refused request does not get a new wait.</summary>
+        internal long WaitingSince(long now)
+        {
+            lock (_slotGate)
+                return _waitingSince ??= now;
+        }
+
+        internal void GotSlot()
+        {
+            lock (_slotGate)
+                _waitingSince = null;
+        }
+
+        internal void Refuse() => _refused = true;
+
+        /// <summary>How much longer a request waiting since <paramref name="since"/> may be held: never past the end of the run.</summary>
+        internal TimeSpan HoldLeft(long since, TimeProvider time)
+        {
+            var hold = MaxHold - time.GetElapsedTime(since);
+            return _timeLimit is { } limit && limit - time.GetElapsedTime(_opened) is var run && run < hold ? run : hold;
+        }
 
         internal async Task HoldAsync(TimeSpan wait, TimeProvider time)
         {
@@ -77,8 +109,9 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
     }
 
     /// <param name="onWait">Called with the time a request will be held, and with null when it goes on.</param>
+    /// <param name="timeLimit">What is left of the run's time: a request whose slot comes later is refused at once.</param>
     /// <returns>Null when this machine lets no local address be opened: the run then calls OpenRouter directly, uncounted.</returns>
-    public Lane? Open(Func<TimeSpan?, ValueTask> onWait)
+    public Lane? Open(Func<TimeSpan?, ValueTask> onWait, TimeSpan? timeLimit = null)
     {
         try
         {
@@ -89,7 +122,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             return null;
         }
         var id = Guid.NewGuid().ToString("n");
-        return _lanes[id] = new Lane(this, id, onWait);
+        return _lanes[id] = new Lane(this, id, onWait, timeLimit, time.GetTimestamp());
     }
 
     /// <summary>The model would be refused now for more than a full minute: cooling down after a 429, or out for the day.</summary>
@@ -253,21 +286,30 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 
     /// <summary>
     /// Null once the request may go. Only a full minute is waited out: a model cooling down after a 429 is refused at once,
-    /// so the run moves on to another one.
+    /// so the run moves on to another one, and so is a request whose slot comes after <see cref="MaxHold"/> or the end of the run.
     /// </summary>
     private async Task<string?> TakeSlotAsync(Lane lane, string model)
     {
-        var started = time.GetTimestamp();
+        var since = lane.WaitingSince(time.GetTimestamp());
         while (true)
         {
             var gate = quota.TryStart(Provider, model);
             if (gate.Allowed)
-                return null;
-            var wait = FreeQuotaPacing.WaitOf(gate, time);
-            if (gate.Paced && wait is { } hold && time.GetElapsedTime(started) + hold <= MaxHold)
             {
-                await lane.HoldAsync(hold, time).ConfigureAwait(false);
-                continue;
+                lane.GotSlot();
+                return null;
+            }
+            var wait = FreeQuotaPacing.WaitOf(gate, time);
+            if (gate.Paced && wait is { } hold)
+            {
+                var left = lane.HoldLeft(since, time);
+                // Compared without the margin WaitOf adds: a minute that has just filled up takes exactly MaxHold to clear.
+                if (left > TimeSpan.Zero && gate.RetryAt - time.GetUtcNow() <= left)
+                {
+                    await lane.HoldAsync(hold < left ? hold : left, time).ConfigureAwait(false);
+                    continue;
+                }
+                lane.Refuse();
             }
             // Said in OpenRouter's own words, which the run already knows how to read.
             return wait is null

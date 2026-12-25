@@ -3,6 +3,7 @@ using Capataz.Core;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
 
@@ -48,6 +49,16 @@ public class OpenCodeWorkerTests
             return;
           }
           if (model.includes('recovers119')) limited();
+          if (model.includes('gated')) {
+            // Calls the address it was given for OpenRouter and reports the refusal.
+            const base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.openrouter.options.baseURL;
+            fetch(base + '/chat/completions', { method: 'POST', body: JSON.stringify({ model: model.slice('openrouter/'.length) }) })
+              .then(async (r) => {
+                console.error('AI_APICallError: ' + (await r.json()).error.message + ' (status ' + r.status + ')');
+                process.exitCode = 1;
+              });
+            return;
+          }
           if (model.includes('silent')) {
             // Accepts the request and never answers, logs or exits.
             setInterval(() => {}, 1000);
@@ -401,6 +412,43 @@ public class OpenCodeWorkerTests
 
         Assert.Equal(0, second.ExitCode);
         Assert.Equal(new[] { "openrouter/a/limited:free", "openrouter/c/good:free", "openrouter/c/good:free" }, Calls(dir.Path));
+    }
+
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_slot_that_comes_after_the_time_limit_is_not_waited_for(bool another)
+    {
+        using var dir = new TempDir("capataz-opencode-gated");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var quota = Build.FreeQuotaTracker(Options.Create(new CapatazOptions
+        {
+            OpenRouter = new OpenRouterOptions { Enabled = true, MaxRequestsPerMinute = 1 },
+        }));
+        using var gateway = new OpenRouterGateway(quota, TimeProvider.System, "https://upstream.test/api/v1");
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = another ? ["openrouter/a/gated:free", "opencode/good-free"] : ["openrouter/a/gated:free"] },
+            environment: _ => "test-key", gateway: gateway);
+        var lines = new List<OutputLine>();
+
+        Assert.True(quota.TryStart("openrouter", "a/gated:free").Allowed);
+        var result = await worker.RunAsync(dir.Path, "hi", TimeSpan.FromSeconds(30), line =>
+        {
+            lock (lines) lines.Add(line);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.False(result.TimedOut);
+        Assert.DoesNotContain(lines, l => l.Text.Contains("opencode: waiting"));
+        if (another)
+        {
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(new[] { "openrouter/a/gated:free", "opencode/good-free" }, Calls(dir.Path));
+        }
+        else
+            // A full minute must not open the quota circuit, which lasts for hours.
+            Assert.Equal(FailureClass.RateLimited, FailureClassifier.Classify(result.FailureReason).Class);
     }
 
     [Fact]

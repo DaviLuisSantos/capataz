@@ -335,6 +335,8 @@ Parallel work stays inside the per-minute limits:
   A model that did not answer in time is left out of every run for 90 seconds.
 - OpenRouter has one window for the whole account. OpenCode calls it through a local address of Capataz
   (`OpenRouterGateway`, on 127.0.0.1), which counts each request and holds the ones over the limit until there is room.
+  A request waits for 60 seconds at most, and not at all when its turn would come after the time limit of the run: it is
+  then refused with a 429 and the run moves to another model.
 - Parallel OpenCode runs start on different models of `OpenCode.Models`, the least busy first. A run alone starts on the
   first of the list. `openrouter/openrouter/free` draws any free model, some too small for code, so it is only used when no
   other of the list can be. The OpenCode Zen models (`opencode/...`) have limits of their own, which Capataz does not know: a

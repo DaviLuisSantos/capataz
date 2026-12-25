@@ -68,20 +68,9 @@ public class FreeModelPacingTests
         })!;
         using var client = new HttpClient();
 
-        async Task<(HttpStatusCode, string)> CallAsync()
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, lane.BaseUrl + "/chat/completions")
-            {
-                Content = new StringContent("""{"model":"a/b:free"}""", Encoding.UTF8, "application/json"),
-            };
-            request.Headers.Add("Authorization", "Bearer key");
-            using var response = await client.SendAsync(request);
-            return (response.StatusCode, await response.Content.ReadAsStringAsync());
-        }
-
-        Assert.Equal((HttpStatusCode.OK, "data: ok\n\n"), await CallAsync());
-        Assert.Equal(HttpStatusCode.OK, (await CallAsync()).Item1);
-        var third = CallAsync();
+        Assert.Equal((HttpStatusCode.OK, "data: ok\n\n"), await CallAsync(client, lane));
+        Assert.Equal(HttpStatusCode.OK, (await CallAsync(client, lane)).Status);
+        var third = CallAsync(client, lane);
         var wait = await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(2, sent);
         Assert.True(lane.Waiting);
@@ -92,8 +81,90 @@ public class FreeModelPacingTests
             clock.Advance(wait);
             await Task.WhenAny(third, Task.Delay(20));
         }
-        Assert.Equal(HttpStatusCode.OK, (await third.WaitAsync(TimeSpan.FromSeconds(10))).Item1);
+        Assert.Equal(HttpStatusCode.OK, (await third.WaitAsync(TimeSpan.FromSeconds(10))).Status);
         Assert.Equal(3, sent);
+    }
+
+    [Fact]
+    public async Task The_gateway_holds_a_request_and_its_retries_for_a_minute_at_most()
+    {
+        var clock = new ManualTimers();
+        var quota = Build.FreeQuotaTracker(TwoPerMinute, null, clock);
+        void FillTheMinute()
+        {
+            quota.TryStart("openrouter", "a/b:free");
+            quota.TryStart("openrouter", "a/b:free");
+        }
+        using var gateway = new OpenRouterGateway(quota, clock, "https://upstream.test/api/v1");
+        var waits = new List<TimeSpan>();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lane = gateway.Open(wait =>
+        {
+            if (wait is { } time)
+            {
+                waits.Add(time);
+                held.TrySetResult();
+            }
+            else
+            {
+                // Other runs take the slots first.
+                FillTheMinute();
+                released.TrySetResult();
+            }
+            return ValueTask.CompletedTask;
+        })!;
+        using var client = new HttpClient();
+
+        FillTheMinute();
+        var call = CallAsync(client, lane);
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The timer is set right after the notice: move the clock until it fires.
+        for (var i = 0; !released.Task.IsCompleted && i < 20; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await Task.WhenAny(released.Task, Task.Delay(500));
+        }
+
+        var (status, body) = await call.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.TooManyRequests, status);
+        Assert.Contains("per-minute", body);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await CallAsync(client, lane).WaitAsync(TimeSpan.FromSeconds(10))).Status);
+        Assert.Equal([TimeSpan.FromSeconds(60)], waits);
+        Assert.True(lane.Refused);
+    }
+
+    [Fact]
+    public async Task The_gateway_refuses_at_once_a_request_whose_slot_comes_after_the_end_of_the_run()
+    {
+        var clock = new ManualTimers();
+        var quota = Build.FreeQuotaTracker(TwoPerMinute, null, clock);
+        quota.TryStart("openrouter", "a/b:free");
+        quota.TryStart("openrouter", "a/b:free");
+        using var gateway = new OpenRouterGateway(quota, clock, "https://upstream.test/api/v1");
+        var waited = false;
+        using var lane = gateway.Open(_ =>
+        {
+            waited = true;
+            return ValueTask.CompletedTask;
+        }, TimeSpan.FromSeconds(30))!;
+        using var client = new HttpClient();
+
+        var (status, _) = await CallAsync(client, lane).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, status);
+        Assert.False(waited);
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> CallAsync(HttpClient client, OpenRouterGateway.Lane lane)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, lane.BaseUrl + "/chat/completions")
+        {
+            Content = new StringContent("""{"model":"a/b:free"}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("Authorization", "Bearer key");
+        using var response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

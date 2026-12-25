@@ -13,7 +13,8 @@ namespace Capataz.Core.Workers;
 /// left untried. The models are free, so the cost is always zero. With <paramref name="databasePath"/>
 /// the CLI keeps its sessions there (OPENCODE_DB) instead of the user's own database, which another version may have migrated.
 /// Runs at the same time spread over the models, the least busy first; with <paramref name="gateway"/> their requests to
-/// OpenRouter also share its limit per minute, and wait for a slot instead of getting a 429.
+/// OpenRouter also share its limit per minute, and wait for a slot instead of getting a 429, for a minute at most and
+/// never past the time limit of the run.
 /// </summary>
 public sealed partial class OpenCodeWorker(
     OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null,
@@ -203,6 +204,8 @@ public sealed partial class OpenCodeWorker(
         var dead = 0;
         var limited = false;
         var down = false;
+        // The gateway refused a request because the minute was full: that clears in moments and is not an exhausted quota.
+        var minuteFull = false;
         TokenUsage? tokens = null;
         string? lastError = null;
         // Models out of their free allowance. Each is out on its own: after OpenRouter's daily 429 some free models still
@@ -265,7 +268,7 @@ public sealed partial class OpenCodeWorker(
                     await onProgress(new OutputLine(OutputStream.StdErr,
                         $"opencode: waiting {Math.Ceiling(held.TotalSeconds):F0}s for the per-minute limit of the free models"))
                         .ConfigureAwait(false);
-            });
+            }, remaining);
             Volatile.Write(ref opened, lane);
             if (lane is not null)
                 attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(
@@ -315,6 +318,7 @@ public sealed partial class OpenCodeWorker(
             if (!succeeded && !interrupted && (run.ModelUnavailable || run.ServerError || dailyLimit || gaveUp))
             {
                 limited |= run.ModelUnavailable;
+                minuteFull |= lane is { Refused: true };
                 if (stalled)
                     lastError = $"{ready[i]} gave no output for {(int)stalledAfter.TotalSeconds}s {lastError}".TrimEnd();
                 if (!dailyLimit)
@@ -374,6 +378,8 @@ public sealed partial class OpenCodeWorker(
                 ? $"service unavailable: every opencode model failed or stopped answering ({all}). Last error: {lastError}"
                 : skippedBriefly > 0
                 ? $"HTTP 429: no opencode model answered; {skippedBriefly} of {models.Count} were left cooling down ({all}). Last error: {lastError}"
+                : minuteFull
+                ? $"HTTP 429: no opencode model answered; the per-minute limit of the free models was full ({all}). Last error: {lastError}"
                 : $"quota exceeded: every opencode model is rate limited or unavailable ({all}). Last error: {lastError}");
     }
 
