@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -96,7 +97,8 @@ public sealed record WorkerResult(
     QuotaDelta? Quota = null,
     string? SessionId = null,        // id da sessão desta execução
     bool SessionCompacted = false,   // o CLI compactou a sessão durante a execução
-    bool SessionUnusable = false);   // a retomada falhou antes de o agente começar (sessão inexistente ou de outra conta)
+    bool SessionUnusable = false,    // a retomada falhou antes de o agente começar (sessão inexistente ou de outra conta)
+    ApiCallMetrics? ApiCalls = null);
 
 /// <summary>Worker que guarda a sessão de uma execução e sabe retomá-la.</summary>
 public interface ISessionWorker { bool ResumesSessions { get; } }

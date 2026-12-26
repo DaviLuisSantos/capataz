@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Contracts;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -87,6 +88,15 @@ public sealed class GeminiWorker(
         CancellationToken cancellationToken,
         WorkerSettings? settings = null)
     {
+        var apiRequests = 0;
+        var retries = 0;
+        var rateLimitHits = 0;
+        var errors = 0;
+        ApiCallMetrics Snapshot() => new(apiRequests, retries, rateLimitHits, errors);
+        WorkerResult Fail(string reason, TimeSpan duration, long input = 0, long output = 0) =>
+            new(1, Tokens(input, output), null, false, false, duration, ErrorTail: reason, FailureReason: reason,
+                ApiCalls: Snapshot());
+
         var started = _time.GetTimestamp();
         var o = options.Value.Gemini;
         if (!o.Enabled)
@@ -109,7 +119,7 @@ public sealed class GeminiWorker(
         var rootDir = Path.GetFullPath(workingDirectory);
         Conversation? earlier = null;
         if (resume is not null && (earlier = Take(resume, rootDir)) is null)
-            return new WorkerResult(1, null, null, false, false, Elapsed(started), SessionUnusable: true);
+            return new WorkerResult(1, null, null, false, false, Elapsed(started), SessionUnusable: true, ApiCalls: Snapshot());
 
         // A resumed conversation stays on the model that answered it.
         var primaryModel = earlier?.Model ?? requestedModel ?? (settings?.ChatMode == true ? DefaultChatModel : null)
@@ -187,6 +197,7 @@ public sealed class GeminiWorker(
                     modelIndex %= modelCandidates.Count;
                     var next = modelCandidates[modelIndex];
                     turn--; // the same turn is asked again, with the conversation as it is
+                    retries++;
                     await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} failed ({why}), trying {next}"))
                         .ConfigureAwait(false);
                     model = next;
@@ -266,16 +277,26 @@ public sealed class GeminiWorker(
                     callCts.CancelAfter(firstLimit);
                     try
                     {
+                        apiRequests++;
                         answer = await _http.SendAsync(req,
                             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
                             callCts.Token).ConfigureAwait(false);
+                        if (answer.StatusCode == HttpStatusCode.TooManyRequests)
+                            rateLimitHits++;
                         waited = callLimit;
                         callCts.CancelAfter(callLimit);
                         body = stream && answer.IsSuccessStatusCode
                             ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
                             : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        answer?.Dispose();
+                        if (!cancellationToken.IsCancellationRequested || answer is { IsSuccessStatusCode: false })
+                            errors++;
+                        throw;
+                    }
+                    catch (OperationCanceledException)
                     {
                         body = "";
                         unreachable = $"Gemini API timed out after {waited.TotalSeconds:F0}s ({model})";
@@ -297,15 +318,17 @@ public sealed class GeminiWorker(
 
                 if (unreachable is not null || resp is null)
                 {
+                    errors++;
                     down = unreachable ?? down;
                     if (await TryNextModelAsync(why).ConfigureAwait(false))
                         continue;
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: unreachable, FailureReason: unreachable);
+                        ErrorTail: unreachable, FailureReason: unreachable, ApiCalls: Snapshot());
                 }
 
                 if (!resp.IsSuccessStatusCode)
                 {
+                    errors++;
                     var status = (int)resp.StatusCode;
                     var daily = false;
                     if (status == 429)
@@ -325,7 +348,7 @@ public sealed class GeminiWorker(
                         : "";
                     var err = $"Gemini API HTTP {status} ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: err, FailureReason: err);
+                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
                 }
 
                 JsonDocument parsed;
@@ -335,11 +358,12 @@ public sealed class GeminiWorker(
                 }
                 catch (JsonException ex)
                 {
+                    errors++;
                     if (await TryNextModelAsync("invalid body").ConfigureAwait(false))
                         continue;
                     var err = $"Gemini worker error: {ex.Message}";
                     return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: err, FailureReason: err);
+                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
                 }
                 using var doc = parsed;
                 var root = doc.RootElement;
@@ -362,15 +386,18 @@ public sealed class GeminiWorker(
                 if (!isObject || !root.TryGetProperty("candidates", out var candidates)
                     || candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
                 {
+                    errors++;
                     if (await TryNextModelAsync("no candidates").ConfigureAwait(false))
                         continue;
                     return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
                 }
 
                 var candidate = candidates[0];
-                if (!candidate.TryGetProperty("content", out var content) ||
-                    !content.TryGetProperty("parts", out var parts))
+                if (candidate.ValueKind != JsonValueKind.Object || !candidate.TryGetProperty("content", out var content)
+                    || content.ValueKind != JsonValueKind.Object || !content.TryGetProperty("parts", out var parts)
+                    || parts.ValueKind != JsonValueKind.Array || parts.GetArrayLength() == 0)
                 {
+                    errors++;
                     if (await TryNextModelAsync("no content parts").ConfigureAwait(false))
                         continue;
                     return Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut);
@@ -425,7 +452,7 @@ public sealed class GeminiWorker(
                         Keep(sessionId, new Conversation(contents, rootDir, model, _time.GetUtcNow()));
                     }
                     return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        SessionId: sessionId);
+                        SessionId: sessionId, ApiCalls: Snapshot());
                 }
 
                 contents.Add(new { role = "model", parts = modelParts });
@@ -456,22 +483,23 @@ public sealed class GeminiWorker(
             // No FailureReason: that marks a run whose changes are discarded. At the turn limit they are kept and
             // verification decides.
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                StepLimitHit: true);
+                StepLimitHit: true, ApiCalls: Snapshot());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: true, Cancelled: false, Elapsed(started),
-                FailureReason: $"Gemini timed out after {effectiveLimit.TotalSeconds:F0}s.");
+                FailureReason: $"Gemini timed out after {effectiveLimit.TotalSeconds:F0}s.", ApiCalls: Snapshot());
         }
         catch (OperationCanceledException)
         {
-            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: false, Cancelled: true, Elapsed(started));
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: false, Cancelled: true, Elapsed(started),
+                ApiCalls: Snapshot());
         }
         catch (Exception ex)
         {
             var err = $"Gemini worker error: {ex.Message}";
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                ErrorTail: err, FailureReason: err);
+                ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
         }
     }
 
@@ -823,9 +851,6 @@ public sealed class GeminiWorker(
 
     private static TokenUsage? Tokens(long input, long output) =>
         input == 0 && output == 0 ? null : new TokenUsage(input, 0, 0, output, 0);
-
-    private static WorkerResult Fail(string reason, TimeSpan duration, long input = 0, long output = 0) =>
-        new(1, Tokens(input, output), null, false, false, duration, ErrorTail: reason, FailureReason: reason);
 
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "...";
