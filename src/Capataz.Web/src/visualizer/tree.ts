@@ -1,6 +1,6 @@
 ﻿// Top-down tree layout for agents and workers, with grouping of completed workers and vertical Bezier edges.
 import { graphItems, type AgentRow } from '../agents';
-import { levels, chain } from '../panel/teamGraph';
+import { levels } from '../panel/teamGraph';
 
 export interface TreeNodeAgent {
   kind: 'agent';

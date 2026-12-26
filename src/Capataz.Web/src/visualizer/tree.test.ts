@@ -33,8 +33,8 @@ describe('treeLayout', () => {
 
     expect(leadNode).toBeDefined();
     expect(workerNode).toBeDefined();
-    expect(leadNode!.root).toBe(true);
-    expect(workerNode!.root).toBe(false);
+    expect(leadNode?.kind === 'agent' && leadNode.root).toBe(true);
+    expect(workerNode?.kind === 'agent' && workerNode.root).toBe(false);
 
     // Child is below parent
     expect(workerNode!.y).toBeGreaterThan(leadNode!.y + leadNode!.h);
@@ -89,9 +89,9 @@ describe('treeLayout', () => {
     const scoutNode = layout.nodes.find((n) => n.id === 'scout');
     const workerNode = layout.nodes.find((n) => n.id === 'worker');
 
-    expect(leadNode?.root).toBe(true);
-    expect(scoutNode?.root).toBe(false);
-    expect(workerNode?.root).toBe(false);
+    expect(leadNode?.kind === 'agent' && leadNode.root).toBe(true);
+    expect(scoutNode?.kind === 'agent' && scoutNode.root).toBe(false);
+    expect(workerNode?.kind === 'agent' && workerNode.root).toBe(false);
   });
 
   it('groups 2+ worker nodes with state done in the same level while 1 done worker, non-workers or workers in different levels do not', () => {
