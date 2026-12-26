@@ -111,7 +111,8 @@ function AnthropicCard({ provider }: { provider: ProviderInfo }) {
   const spend = (usage.value ?? []).find((e) => e.id === provider.usageId);
   const spent = spend?.windows[0]?.detail ?? (spend?.balance ? `US$ ${spend.balance.amount.toFixed(2)}` : null);
   const roles = rolesOf({ fields: view.value?.fields ?? [], get, caps: caps.value }, provider.id);
-  const own = ['Anthropic.MonthlyLimitUsd', 'Anthropic.MaxRunUsd', 'Anthropic.Model']
+  const own = ['Anthropic.MonthlyLimitUsd', 'Anthropic.MaxRunUsd', 'Anthropic.AutoSelectModel', 'Anthropic.FastModel',
+    'Anthropic.BalancedModel', 'Anthropic.Model']
     .map((path) => items.value.find((it) => it.f.path === path)).filter((it) => it !== undefined);
 
   return (

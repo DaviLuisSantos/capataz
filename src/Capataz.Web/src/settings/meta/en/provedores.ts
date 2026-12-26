@@ -128,15 +128,30 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Limit per code run (US$)',
     description: 'The run stops when it reaches this amount. Empty = up to the monthly limit.',
   },
+  'Anthropic.AutoSelectModel': {
+    group: 'Models',
+    label: 'Choose the model by task',
+    description: 'Uses the fast, balanced or main model depending on the task; off = always the main model.',
+  },
+  'Anthropic.FastModel': {
+    group: 'Models',
+    label: 'Fast model',
+    description: 'Model of the fast tier; empty = the main model. The model for short texts takes its place when set.',
+  },
+  'Anthropic.BalancedModel': {
+    group: 'Models',
+    label: 'Balanced model',
+    description: 'Model of the balanced tier; empty = the main model.',
+  },
   'Anthropic.Model': {
     group: 'Models',
-    label: 'Main model',
-    description: 'Model for plans, reviews and code.',
+    label: 'Main model (strong)',
+    description: 'Model of the strong tier; the only one used when choosing by task is off, except for the short texts model.',
   },
   'Anthropic.TextModel': {
     group: 'Models',
     label: 'Model for short texts',
-    description: 'Model for the router, titles, memory and instructions; empty = the main model.',
+    description: 'Model for the router, titles, memory, instructions and the fast tier; empty = the fast model, or the main model for short texts when choosing by task is off.',
   },
   // Google Gemini (REST API)
   'Gemini.Enabled': {
