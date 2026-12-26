@@ -1,5 +1,6 @@
 using Capataz.Core.Completions;
 using Capataz.Core.Events;
+using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 
 namespace Capataz.Core.Jobs;
@@ -15,13 +16,23 @@ public sealed class AnthropicLead(AnthropicCompletion api, CapatazOptions option
 
     public async Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
     {
+        var noTools = request with { NoTools = true };
+        var model = WorkerValues.Clean(request.Model)
+            ?? ModelTiers.Pick(AnthropicOptions.ProviderName, ModelTaskKind.Plan, null, 1, options)?.Model
+            ?? options.Anthropic.Model;
+        // The rules and the repository map go apart, as the cached system prompt; an amendment has its own prompt, without them.
+        var split = request.Amendment is null;
         var result = await api.CompleteAsync(
             new TextCompletionRequest(
-                LeadPrompt.Build(request with { NoTools = true }), PlanSchema.ForStrict(request.AllowedWorkers),
-                TimeSpan.FromSeconds(Math.Max(5, options.Lead.TimeoutSeconds)),
-                Model: WorkerValues.Clean(request.Model) ?? options.Anthropic.Model, Effort: request.Effort),
+                Prompt: split ? LeadPrompt.JobPart(noTools) : LeadPrompt.Build(noTools),
+                JsonSchema: PlanSchema.ForStrict(request.AllowedWorkers),
+                Timeout: TimeSpan.FromSeconds(Math.Max(5, options.Lead.TimeoutSeconds)),
+                Model: model,
+                Effort: request.Effort,
+                StablePrefix: split,
+                SystemPrompt: split ? LeadPrompt.StablePrefix(noTools) : null),
             ct).ConfigureAwait(false);
-        var usage = new LeadUsage(result.Usage, result.CostUsd ?? 0m, result.DurationMs, result.Model ?? options.Anthropic.Model, false, null, Name);
+        var usage = new LeadUsage(result.Usage, result.CostUsd ?? 0m, result.DurationMs, result.Model ?? model, false, null, Name);
         if (ct.IsCancellationRequested)
             return new LeadResult(null, "Lead was cancelled.", usage);
         return result is { Success: true, Json: { } json }

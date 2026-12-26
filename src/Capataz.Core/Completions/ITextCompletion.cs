@@ -35,6 +35,7 @@ public sealed record CompletionImage(string Path, string Mime);
 /// <param name="OwnProcess">Always a process of its own, never the shared <c>codex app-server</c>.</param>
 /// <param name="StablePrefix">Keeps the prompt prefix equal between runs, for the provider cache (claude).</param>
 /// <param name="Images">Only for a provider with <see cref="ITextCompletion.AcceptsImages"/>; null = a text-only call.</param>
+/// <param name="SystemPrompt">Instructions sent before the prompt as a cached system block (anthropic); the other providers ignore it.</param>
 public sealed record TextCompletionRequest(
     string Prompt,
     string JsonSchema,
@@ -46,7 +47,8 @@ public sealed record TextCompletionRequest(
     bool? Think = null,
     bool OwnProcess = false,
     bool StablePrefix = false,
-    IReadOnlyList<CompletionImage>? Images = null);
+    IReadOnlyList<CompletionImage>? Images = null,
+    string? SystemPrompt = null);
 
 /// <param name="Json">The JSON object of the answer, out of any envelope, fence or text around it. Not validated against the schema.</param>
 /// <param name="Usage">Also filled when a call that was made failed.</param>
