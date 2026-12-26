@@ -1,8 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Jobs;
-using Capataz.Core.Options;
 using Capataz.Tests.Support;
-using Microsoft.Extensions.Options;
+using Microsoft.ExtensionsOptions;
 using Xunit;
 
 namespace Capataz.Tests;
@@ -13,7 +12,7 @@ public class TeamMailboxTests
     public async Task MarkReadAsync_ShouldMarkMessageRead()
     {
         var store = new TeamEventStore();
-        var paths = new Capataz.Core.Options.DataPaths("");
+        var paths = new Capataz.Core.DataPaths("");
         var roster = new TeamRoster(store, Options.Create(new CapatazOptions()), TimeProvider.System);
         var pool = new MemberPool(store, TimeProvider.System);
         var steerer = new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), new WorkerCatalog(), TimeProvider.System);
@@ -32,7 +31,7 @@ public class TeamMailboxTests
     public async Task MarkReadAsync_ShouldThrowWhenMessageNotFound()
     {
         var store = new TeamEventStore();
-        var paths = new Capataz.Core.Options.DataPaths("");
+        var paths = new Capataz.Core.DataPaths("");
         var roster = new TeamRoster(store, Options.Create(new CapatazOptions()), TimeProvider.System);
         var pool = new MemberPool(store, TimeProvider.System);
         var steerer = new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), new WorkerCatalog(), TimeProvider.System);
@@ -45,7 +44,7 @@ public class TeamMailboxTests
     public async Task MarkReadAsync_ShouldIgnoreAlreadyRead()
     {
         var store = new TeamEventStore();
-        var paths = new Capataz.Core.Options.DataPaths("");
+        var paths = new Capataz.Core.DataPaths("");
         var roster = new TeamRoster(store, Options.Create(new CapatazOptions()), TimeProvider.System);
         var pool = new MemberPool(store, TimeProvider.System);
         var steerer = new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), new WorkerCatalog(), TimeProvider.System);
@@ -60,7 +59,7 @@ public class TeamMailboxTests
     public async Task MarkReadAsync_ShouldThrowWhenWrongRecipient()
     {
         var store = new TeamEventStore();
-        var paths = new Capataz.Core.Options.DataPaths("");
+        var paths = new Capataz.Core.DataPaths("");
         var roster = new TeamRoster(store, Options.Create(new CapatazOptions()), TimeProvider.System);
         var pool = new MemberPool(store, TimeProvider.System);
         var steerer = new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), new WorkerCatalog(), TimeProvider.System);
@@ -74,7 +73,7 @@ public class TeamMailboxTests
     public async Task AntiSpoofing_ShouldRequireMatchingRecipient()
     {
         var store = new TeamEventStore();
-        var paths = new Capataz.Core.Options.DataPaths("");
+        var paths = new Capataz.Core.DataPaths("");
         var roster = new TeamRoster(store, Options.Create(new CapatazOptions()), TimeProvider.System);
         var pool = new MemberPool(store, TimeProvider.System);
         var steerer = new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), new WorkerCatalog(), TimeProvider.System);
