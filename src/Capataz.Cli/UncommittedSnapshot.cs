@@ -40,6 +40,7 @@ public static class UncommittedSnapshot
         {
             await CheckedAsync(repoDir, ["read-tree", "HEAD"], env, ct);
             await CheckedAsync(repoDir, ["add", "-A"], env, ct);
+            await AddStagedNewFilesAsync(repoDir, env, ct);
             var tree = (await CheckedAsync(repoDir, ["write-tree"], env, ct)).Trim();
             var sha = (await CheckedAsync(repoDir,
                 ["-c", "commit.gpgsign=false", "commit-tree", tree, "-p", "HEAD", "-m", "capataz: uncommitted snapshot"],
@@ -53,7 +54,24 @@ public static class UncommittedSnapshot
         }
     }
 
-    private static async Task<string> CheckedAsync(string repoDir, IReadOnlyList<string> args, IReadOnlyDictionary<string, string?> env, CancellationToken ct)
+    /// <summary>
+    /// Files that are new in the real index are tracked even when .gitignore matches them (<c>git add -f</c>), but
+    /// <c>add -A</c> on an index read from HEAD skips those, so they are added by name.
+    /// </summary>
+    private static async Task AddStagedNewFilesAsync(string repoDir, IReadOnlyDictionary<string, string?> tempIndexEnv, CancellationToken ct)
+    {
+        // No env: this reads the real index.
+        var staged = await CheckedAsync(repoDir,
+            ["--no-optional-locks", "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"], null, ct);
+        var root = (await CheckedAsync(repoDir, ["rev-parse", "--show-toplevel"], null, ct)).Trim();
+        var paths = staged.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => File.Exists(Path.Combine(root, p)));
+        // Chunked to keep the command line short.
+        foreach (var chunk in paths.Chunk(50))
+            await CheckedAsync(repoDir, ["add", "-f", "--", .. chunk.Select(p => $":(top,literal){p}")], tempIndexEnv, ct);
+    }
+
+    private static async Task<string> CheckedAsync(string repoDir, IReadOnlyList<string> args, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
     {
         var r = await Proc.GitAsync(repoDir, args, env, ct);
         if (!r.Success)

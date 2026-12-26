@@ -82,6 +82,20 @@ public class IncludeUncommittedTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task Snapshot_commit_holds_an_ignored_file_that_was_staged_by_force()
+    {
+        using var repo = await DirtyRepoAsync();
+        await repo.Git.RunCheckedAsync(repo.Path, ["add", "-f", "ignored.log"]);
+
+        var sha = await UncommittedSnapshot.CreateAsync(repo.Path, CancellationToken.None);
+
+        var files = (await repo.Git.RunCheckedAsync(repo.Path, ["ls-tree", "-r", "--name-only", sha]))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("ignored.log", files);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Snapshot_is_not_reachable_from_any_ref_and_temp_index_is_removed()
     {
         using var repo = await DirtyRepoAsync();
