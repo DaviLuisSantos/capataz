@@ -613,6 +613,8 @@ public static class ConfigSchema
                 return [.. ReproModeChoices];
             if (string.Equals(path, "Swarm.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. SwarmModes.All];
+            if (string.Equals(path, "Swarm.Approval", StringComparison.OrdinalIgnoreCase))
+                return ["automatic", "staged"];
             if (string.Equals(path, "Sandbox.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. SandboxModeChoices];
             if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))

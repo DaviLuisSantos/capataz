@@ -15,6 +15,14 @@ public static class SubtaskPrompt
 
         var s = request.Subtask;
         var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(s.RolePrompt))
+        {
+            sb.AppendLine("## Your team role");
+            sb.AppendLine(s.RolePrompt.Trim());
+            sb.AppendLine();
+        }
+        if (QualityGateEngine.IsGate(s))
+            sb.AppendLine("Return only a JSON verdict report: {\"verdict\":\"pass|needs_revision|reject\",\"summary\":\"...\",\"findings\":[{\"severity\":\"error\",\"file\":\"path\",\"line\":1,\"message\":\"...\"}]}. A non-pass verdict requires findings.");
         sb.AppendLine(request.WholeJob
             ? "You are carrying out the whole request. No other worker will do what you leave out: do all of it."
             : "You are implementing one subtask of a larger job. Other subtasks are handled separately; do only this one.");
