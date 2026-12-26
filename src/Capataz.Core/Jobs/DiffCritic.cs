@@ -43,6 +43,9 @@ public sealed class DiffCritic(
     IWorkerCatalog catalog,
     TextCompletionRegistry completions) : IDiffCritic
 {
+    /// <summary>The default of <see cref="GeminiOptions.CriticModel"/>: any other value was configured and is kept.</summary>
+    private const string DefaultGeminiCriticModel = "gemini-4-hydrogen";
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private static readonly string ReviewSchema = JsonSerializer.Serialize(new
@@ -243,7 +246,9 @@ public sealed class DiffCritic(
     /// <summary>
     /// The read-only call of the critic on one provider: the model, the reasoning level and the executable the
     /// configuration gives it. <paramref name="executable"/> replaces the configured one of a CLI. Without a
-    /// <paramref name="model"/>, the Anthropic API gets the tier for the size of the whole diff.
+    /// <paramref name="model"/>, the Anthropic API gets the tier for the size of the whole diff, and so do claude, codex,
+    /// dsh and gemini when there is a diff and the automatic choice is on; gemini only while its critic model is not
+    /// configured to another one, and always with its own critic effort.
     /// </summary>
     /// <param name="diffChars">Size of the whole diff under review; null when the call reviews none.</param>
     private TextCompletionRequest CompletionRequest(
@@ -251,16 +256,24 @@ public sealed class DiffCritic(
     {
         var o = options.Value;
         provider = provider.ToLowerInvariant();
-        var tier = provider == AnthropicOptions.ProviderName && string.IsNullOrWhiteSpace(model)
+        var tiered = provider switch
+        {
+            AnthropicOptions.ProviderName => true,
+            "gemini" => diffChars is not null && ModelTiers.IsAutoEnabled(provider, o)
+                && (WorkerValues.Clean(o.Gemini.CriticModel) is not { } configured
+                    || string.Equals(configured, DefaultGeminiCriticModel, StringComparison.OrdinalIgnoreCase)),
+            "claude" or "codex" or "dsh" => diffChars is not null && ModelTiers.IsAutoEnabled(provider, o),
+            _ => false,
+        };
+        var tier = tiered && string.IsNullOrWhiteSpace(model)
             ? ModelTiers.Pick(provider, ModelTaskKind.Review, null, 1, o, diffChars)
             : null;
         var chosen = provider switch
         {
-            AnthropicOptions.ProviderName => tier?.Model ?? model,
-            "claude" => model ?? o.Lead.Model,
-            "gemini" => string.IsNullOrWhiteSpace(model) ? gemini?.CriticModel : model.Trim(),
+            "claude" => tier?.Model ?? model ?? o.Lead.Model,
+            "gemini" => string.IsNullOrWhiteSpace(model) ? tier?.Model ?? gemini?.CriticModel : model.Trim(),
             "openrouter" => string.IsNullOrWhiteSpace(o.OpenRouter.CriticModel) ? null : o.OpenRouter.CriticModel.Trim(),
-            _ => model,
+            _ => tier?.Model ?? model,
         };
         return new TextCompletionRequest(
             prompt, schema, TimeSpan.FromSeconds(Math.Max(5, o.Critic.TimeoutSeconds)),
