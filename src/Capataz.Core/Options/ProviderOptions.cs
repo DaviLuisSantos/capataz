@@ -106,6 +106,9 @@ public sealed class GeminiOptions
     /// <summary>Segundos que uma chamada em streaming espera pela primeira resposta quando há outro modelo para tentar.</summary>
     public int FirstAnswerSeconds { get; set; } = 45;
 
+    /// <summary>HTTP requests per worker run, including retries; zero means unlimited.</summary>
+    public int MaxApiRequestsPerRun { get; set; } = 0;
+
     /// <summary>When true, only models in <see cref="FreeModels"/> are sent to the Gemini REST API — a hard guardrail against accidental billing on AI Studio.</summary>
     public bool FreeTierOnly { get; set; }
 
