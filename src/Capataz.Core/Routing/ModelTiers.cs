@@ -52,20 +52,50 @@ public static class ModelTiers
             AnthropicOptions.ProviderName => new(options.Anthropic.EffectiveFastModel(),
                 options.Anthropic.EffectiveBalancedModel(), options.Anthropic.EffectiveStrongModel()),
             "claude" => new("haiku", "sonnet", "opus"),
-            "gemini" => new(WorkerValues.Clean(options.Gemini.ChatModel) ?? "gemini-3.5-flash-lite", "gemini-4-hydrogen",
-                options.Gemini.FreeTierOnly ? "gemini-4-hydrogen" : "gemini-4-carbon"),
-            "codex" => new("gpt-6-luna", "gpt-6-luna", "gpt-5.6-terra"),
-            "dsh" => new("deepseek-flash", "deepseek-flash", "deepseek-v4-pro"),
+            "gemini" => Gemini(options.Gemini),
+            "codex" => FromWorker("codex", options, new("gpt-6-luna", "gpt-6-luna", "gpt-5.6-terra")),
+            "dsh" => FromWorker("dsh", options, new("deepseek-flash", "deepseek-flash", "deepseek-v4-pro")),
             _ => null
         };
 
-    /// <summary>Whether the model follows the task: the provider has tiers and, for Anthropic, its automatic choice is on.</summary>
+    private static ProviderTierModels Gemini(GeminiOptions gemini)
+    {
+        var balanced = WorkerValues.Clean(gemini.Model) ?? "gemini-4-hydrogen";
+        return new(WorkerValues.Clean(gemini.ChatModel) ?? "gemini-3.5-flash-lite", balanced,
+            gemini.FreeTierOnly ? balanced : "gemini-4-carbon");
+    }
+
+    /// <summary>The worker's first model for fast and balanced and its last one for strong; the fallback when it lists none.</summary>
+    private static ProviderTierModels FromWorker(string worker, CapatazOptions options, ProviderTierModels fallback)
+    {
+        var models = WorkerDefaults.Resolve(worker, options).Models;
+        return models.Count > 0 ? new(models[0], models[0], models[^1]) : fallback;
+    }
+
+    /// <summary>
+    /// Whether the model follows the task: for Anthropic, its own automatic choice is on; for the others,
+    /// <see cref="RouterOptions.AutoSelectModel"/> is on and the provider has tiers.
+    /// </summary>
     public static bool IsAutoEnabled(string? provider, CapatazOptions options) =>
-        IsAnthropic(provider) ? options.Anthropic.AutoSelectModel : ModelsFor(provider, options) is not null;
+        IsAnthropic(provider)
+            ? options.Anthropic.AutoSelectModel
+            : options.Router.AutoSelectModel && ModelsFor(provider, options) is not null;
+
+    /// <summary>The effort as the provider's worker lists it (case-insensitive match); null when it is blank or not supported.</summary>
+    public static string? SupportedEffort(string? provider, string? effort, CapatazOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(effort))
+            return null;
+        var wanted = effort.Trim();
+        return WorkerDefaults.Resolve(provider.Trim(), options).Efforts
+            .FirstOrDefault(e => string.Equals(e, wanted, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// The tier for a task. An unknown complexity counts as moderate, except in a review, where a tiny diff without
-    /// one is enough for the fast tier. Anthropic with the automatic choice off always gets its main model.
+    /// one is enough for the fast tier. With the automatic choice off, Anthropic always gets its main model and the
+    /// other providers get the balanced tier without a model or effort, as does a provider without tiers. An effort
+    /// the provider does not support becomes null.
     /// </summary>
     /// <param name="attempt">1 for the first try; from the second one, code and plans go to a stronger tier.</param>
     /// <param name="diffChars">Size of the diff under review; null = unknown.</param>
@@ -74,6 +104,8 @@ public static class ModelTiers
     {
         if (IsAnthropic(provider) && !options.Anthropic.AutoSelectModel)
             return new TierChoice(ModelTier.Strong, options.Anthropic.Model, null);
+        if (!IsAutoEnabled(provider, options))
+            return new TierChoice(ModelTier.Balanced, null, null);
 
         var level = WorkerValues.Clean(complexity)?.ToLowerInvariant();
         var (tier, effort) = kind switch
@@ -88,7 +120,8 @@ public static class ModelTiers
             ModelTaskKind.RepairRung2 => (ModelTier.Strong, "high"),
             _ => ((ModelTier, string?))(ModelTier.Balanced, "medium")
         };
-        return new TierChoice(tier, ModelsFor(provider, options)?.For(tier), effort);
+        return new TierChoice(tier, ModelsFor(provider, options)?.For(tier),
+            SupportedEffort(provider, effort, options));
     }
 
     private static (ModelTier, string?) Answer(string? complexity) => complexity switch
