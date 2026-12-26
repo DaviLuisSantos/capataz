@@ -15,8 +15,11 @@ import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Th
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
 import { KINDS, continuedKind, needsTestCommand, type Kind } from './panel/previewState';
+import { getJson } from './api';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
+
+interface TeamProfileChoice { name: string; mode: string; approval?: string | null }
 
 /** Common model names per worker, offered as shortcuts in the chat composer; any other name can be typed. */
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
@@ -81,6 +84,16 @@ export function Composer({
   // The folder decides, consistently with Pane and sendPrompt: without one the session is a conversation (chat).
   const folder = sessionFolder(k);
   const isChat = !folder;
+  const [teamProfiles, setTeamProfiles] = useState<{ folder: string; profiles: TeamProfileChoice[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (!folder) return;
+    void getJson<{ profiles: TeamProfileChoice[] }>('/team-profiles?repoPath=' + encodeURIComponent(folder))
+      .then((response) => { if (current) setTeamProfiles({ folder, profiles: response.profiles }); })
+      .catch(() => { if (current) setTeamProfiles({ folder, profiles: [] }); });
+    return () => { current = false; };
+  }, [folder]);
+  const profiles = teamProfiles?.folder === folder ? teamProfiles.profiles : [];
   const cmds = sessionCommands(CMDS, !!folder);
 
   const m = /^\/([^\s]*)$/.exec(value);
@@ -434,6 +447,27 @@ export function Composer({
           <Choice<WorkerChoice> label={t('session.composer.worker')} value={worker} onChange={onWorker}
             title={workerTitle}
             options={workerOpts} />
+          {!isChat && onOptions && profiles.length > 0 && (
+            <MenuPill label={t('session.composer.teamProfile')} value={options.profile ?? ''}
+              className={options.profile ? 'on' : undefined}
+              options={[
+                { value: '', label: t('session.composer.noTeamProfile') },
+                ...profiles.map((profile) => ({ value: profile.name, label: profile.name })),
+              ]}
+              onChange={(profile) => {
+                onOptions({ profile: profile || undefined, approval: undefined, race: 0 });
+                if (profile) onTurn('plan');
+              }} />
+          )}
+          {!isChat && onOptions && options.profile && (
+            <MenuPill label={t('session.composer.teamApproval')} value={options.approval ?? ''}
+              options={[
+                { value: '', label: t('session.composer.profileApproval') },
+                { value: 'automatic', label: t('session.composer.automaticApproval') },
+                { value: 'staged', label: t('session.composer.stagedApproval') },
+              ]}
+              onChange={(approval) => onOptions({ approval: approval === 'automatic' || approval === 'staged' ? approval : undefined })} />
+          )}
           {isChat && onOptions && (
             <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
               className={options.model?.trim() ? 'on' : undefined}

@@ -269,6 +269,15 @@ public sealed class TaskOrchestrator(
             : Math.Max(0, repair.WarmAttempts);
 
         var settings = SettingsFor(worker, state);
+        if (state.KeepSession && worker is IResumableWorker memberWorker)
+        {
+            var memberSettings = (settings ?? new WorkerSettings()) with
+            {
+                ResumeSession = state.ResumeSession, KeepSession = true,
+                Session = state.MemberId is null ? settings?.Session : $"{state.JobId}:{state.MemberId}",
+            };
+            if (memberWorker.CanResume(memberSettings)) settings = memberSettings;
+        }
         var tools = readOnly ? JobTools.Unrestricted : await jobMcp.ToolsAsync(state.JobId, worker.Name, state.SubtaskId, cancellationToken).ConfigureAwait(false);
         await ReportSkippedAsync(state.JobId, worker.Name, tools).ConfigureAwait(false);
         // Valid only until the task ends. The time the user takes to answer counts against the limit of the run.
@@ -282,7 +291,7 @@ public sealed class TaskOrchestrator(
                 McpServers = tools.Mcp.Servers.Count > 0 ? tools.Mcp.Servers : null,
                 McpApproval = approvalRun is null ? null : approvals.EndpointFor(approvalRun, state.JobId!, options.Value.Port),
             };
-        var keepsSession = false;
+        var keepsSession = settings?.KeepSession == true;
         using var sessions = new TaskSessions(worker as IResumableWorker);
         // Kept for a warm round and, by the workers that need it, to take a correction without starting over.
         if (worker is IResumableWorker resumable && (warmAttempts > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
@@ -320,7 +329,7 @@ public sealed class TaskOrchestrator(
             {
                 return await RunWorkerAsync(
                     state, worker, worktreePath, prompt, limit, roundSettings, corrections,
-                    keepsSession ? sessions.Add : null, cancellationToken).ConfigureAwait(false);
+                    keepsSession && !state.KeepSession ? sessions.Add : null, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -332,6 +341,8 @@ public sealed class TaskOrchestrator(
             attempt <= warmAttempts && !last.Result.StepLimitHit && workerTimeout - workerClock.Elapsed >= MinRestartLimit;
 
         var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
+        if (settings?.ResumeSession is not null && run.Result.SessionUnusable)
+            run = await RunRoundAsync(state.Prompt, settings with { ResumeSession = null }).ConfigureAwait(false);
         // The compile check only decides on a warm round: without one to give, it does not run.
         var delivery = await DeliverAsync(
             state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,

@@ -103,6 +103,17 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp => new ClaudeWorker(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
             live: sp.GetRequiredService<ClaudeLiveSessions>()));
+        // Model catalog discovery service for discovering available models from providers
+        services.AddSingleton<IModelCatalogDiscovery>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new ModelCatalogDiscoveryService(
+                time: sp.GetRequiredService<TimeProvider>(),
+                openRouterOptions: o.OpenRouter.Enabled ? sp.GetRequiredService<IOptions<OpenRouterOptions>>() : null,
+                geminiOptions: o.Gemini.Enabled ? sp.GetRequiredService<IOptions<GeminiOptions>>() : null,
+                ollamaOptions: o.Ollama.Enabled ? sp.GetRequiredService<IOptions<OllamaOptions>>() : null,
+                openCodeOptions: o.OpenCode.Enabled ? sp.GetRequiredService<IOptions<OpenCodeOptions>>() : null);
+        });
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>
@@ -116,7 +127,7 @@ public static partial class ServiceCollectionExtensions
                 .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>(), o.Sandbox),
                 // OpenCode CLI over the free OpenRouter models, under the same condition.
                 .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>(),
-                    sp.GetRequiredService<OpenRouterGateway>()),
+                    sp.GetRequiredService<OpenRouterGateway>(), sp.GetRequiredService<IFreeQuotaTracker>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)

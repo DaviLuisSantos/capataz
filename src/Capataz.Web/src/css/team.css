@@ -1,5 +1,9 @@
 /* ---------- aba Equipe do painel lateral ---------- */
 .team-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.team-panel .selected { outline: 2px solid var(--fio); outline-offset: 2px; }
+.team-panel table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.team-panel td, .team-panel th { padding: 6px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--ln); overflow-wrap: anywhere; }
+.team-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .team-sec > h3 { margin: 0; font-size: calc(var(--k, 1) * 13px); font-weight: 600; color: var(--ink); }
 .team-desc { margin: 0; font-size: calc(var(--k, 1) * 11.5px); color: var(--i3); line-height: 1.35; }
@@ -77,3 +81,11 @@
 .team-plan { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); }
 .team-plan-steps { font-size: calc(var(--k, 1) * 11.5px); font-weight: 600; color: var(--run); }
 .team-plan-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; background: var(--g0); border-top: 1px solid var(--ln); }
+.team-plan-editor { display: flex; flex-direction: column; gap: 10px; }
+.team-plan-task { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--ln); border-radius: var(--r-sm); }
+.team-plan-task > label, .team-plan-fields > label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: calc(var(--k, 1) * 11.5px); }
+.team-plan-task input:not([type=checkbox]), .team-plan-task textarea, .team-plan-task select { width: 100%; min-width: 0; padding: 6px 8px; color: var(--ink); background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-sm); font: inherit; }
+.team-plan-task textarea { resize: vertical; }
+.team-plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.team-plan-dependencies { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px 8px; border: 1px solid var(--ln); font-size: calc(var(--k, 1) * 11.5px); }
+.team-plan-dependencies label { display: flex; align-items: center; gap: 6px; }

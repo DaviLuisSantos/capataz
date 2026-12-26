@@ -14,7 +14,7 @@ public sealed record UsageAmount(string Label, decimal Amount, string Currency, 
 /// <summary>
 /// Usage of one provider or meter, as shown by the usage icons and the statistics screen.
 /// Kind: "subscription" | "free" | "api" | "money" | "custom".
-/// Mark: "claude" | "codex" | "gemini" | "thirdparty" | "openrouter" | "deepseek" | "money" | "letter".
+/// Mark: "claude" | "codex" | "gemini" | "thirdparty" | "openrouter" | "opencode" | "deepseek" | "money" | "letter".
 /// Color: "#rrggbb", only for custom meters. Checking: no reading yet. Workers: names whose pause belongs to this entry.
 /// StatsOnly: listed in the statistics screen, never as an icon.
 /// LoginCommand: the command that logs in again ("claude auth login"); null = no login needed.
