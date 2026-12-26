@@ -91,6 +91,12 @@ public sealed class RouterOptions
     /// <summary>Multidimensional routing (provider, model, effort, action, quota): legacy, shadow or active.</summary>
     public MultidimensionalRoutingOptions Multidimensional { get; set; } = new();
 
+    /// <summary>
+    /// Automatically pick fast, balanced or strong model tiers per task and complexity across multi-model providers.
+    /// Anthropic has its own switch, <see cref="AnthropicOptions.AutoSelectModel"/>.
+    /// </summary>
+    public bool AutoSelectModel { get; set; } = true;
+
     public bool Enabled { get; set; } = true;
     /// <summary>
     /// Ordered providers the router tries ("claude", "gemini", "openrouter", "ollama", "codex" or "dsh"); the first that
