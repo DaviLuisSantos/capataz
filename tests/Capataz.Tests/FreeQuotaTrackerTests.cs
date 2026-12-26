@@ -97,6 +97,32 @@ public class FreeQuotaTrackerTests
     }
 
     [Fact]
+    public void OpenCode_exhausts_per_model_until_all_free_models_are_out()
+    {
+        var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+        var tracker = Tracker(time, configure: o =>
+        {
+            o.OpenCode.Models = ["opencode/big-pickle", "opencode/nemotron-3.5-lightning-free"];
+        });
+
+        tracker.RecordAttempt("opencode", "opencode/big-pickle", 100, rateLimited: false, dailyExhausted: false);
+        Assert.Equal(1, tracker.GetSnapshot("opencode").UsedRequestsToday);
+        Assert.False(tracker.GetSnapshot("opencode").DailyExhausted);
+
+        tracker.RecordAttempt("opencode", "opencode/big-pickle", 0, rateLimited: true, dailyExhausted: true);
+        Assert.True(tracker.GetSnapshot("opencode", "opencode/big-pickle").DailyExhausted);
+        Assert.False(tracker.GetSnapshot("opencode", "opencode/nemotron-3.5-lightning-free").DailyExhausted);
+        Assert.False(tracker.GetSnapshot("opencode").DailyExhausted);
+
+        tracker.RecordAttempt("opencode", "opencode/nemotron-3.5-lightning-free", 0, rateLimited: true, dailyExhausted: true);
+        Assert.True(tracker.GetSnapshot("opencode").DailyExhausted);
+
+        time.Now = new DateTimeOffset(2026, 12, 15, 0, 1, 0, TimeSpan.Zero);
+        Assert.False(tracker.GetSnapshot("opencode").DailyExhausted);
+        Assert.Equal(0, tracker.GetSnapshot("opencode").UsedRequestsToday);
+    }
+
+    [Fact]
     public void Cooldown_on_one_openrouter_model_does_not_block_other_free_models()
     {
         var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));

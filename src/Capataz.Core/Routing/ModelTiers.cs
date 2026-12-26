@@ -120,6 +120,8 @@ public static class ModelTiers
             ModelTaskKind.RepairRung2 => (ModelTier.Strong, "high"),
             _ => ((ModelTier, string?))(ModelTier.Balanced, "medium")
         };
+        if (IsAnthropic(provider) && kind != ModelTaskKind.Plan && tier == ModelTier.Strong)
+            tier = ModelTier.Balanced;
         return new TierChoice(tier, ModelsFor(provider, options)?.For(tier),
             SupportedEffort(provider, effort, options));
     }

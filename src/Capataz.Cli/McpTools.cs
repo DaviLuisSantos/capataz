@@ -4,7 +4,7 @@ using Capataz.Core;
 namespace Capataz.Cli;
 
 /// <summary>What <c>capataz mcp</c> tells an AI client about itself: the instructions, the tools and the checks of their arguments.</summary>
-public static class McpTools
+public static partial class McpTools
 {
     public const int DefaultWaitSeconds = 300;
     public const int MaxWaitSeconds = 3600;
@@ -84,6 +84,7 @@ public static class McpTools
 
     public static readonly IReadOnlyList<JsonElement> All =
     [
+        .. TeamTools(),
         Tool("capataz_create_job",
             "Create and start a job: a worker does the request in an isolated worktree of a git repository. Returns at once with the job id; "
             + "then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
@@ -103,6 +104,8 @@ public static class McpTools
                 ["plan"] = PlanSchema,
                 ["escalateOnFailure"] = Flag("If a job that ran without a lead fails, retry it once as a new job planned by the lead. With skipPlan: true or plan the default is false: you decide what to do with the failure."),
                 ["planOnly"] = Flag("Only plan: the job ends as planned, with the subtasks, and runs when you call capataz_execute_plan."),
+                ["profile"] = Text("Name of a configured team profile."),
+                ["approval"] = new { type = "string", @enum = new[] { "automatic", "staged" }, description = "Run immediately or wait for plan review and approval." },
                 ["skipPlan"] = Flag("true: one worker does the whole request, for a small or single-topic change. false: split it into subtasks first. Omit to let the router decide."),
                 ["question"] = Flag("false: the request changes files. true: read-only, it answers and changes nothing."),
                 ["review"] = Flag("Have another model review the diff at the end (default false)."),
@@ -236,7 +239,24 @@ public static class McpTools
             {
                 ["jobId"] = JobId,
                 ["workers"] = new { type = "object", additionalProperties = new { type = "string" }, description = "Maps a subtask id to the worker that should run it instead, e.g. {\"T1\": \"codex\"}." },
+                ["overrides"] = new { type = "object", additionalProperties = new { type = "object", properties = new Dictionary<string, object>
+                {
+                    ["worker"] = Text("Worker for this subtask."), ["model"] = Text("Model for this subtask."),
+                    ["effort"] = Text("Reasoning effort."), ["rolePrompt"] = Text("Instructions for the member's role."),
+                    ["dependsOn"] = TextList("Dependencies, replacing the current list."),
+                } }, description = "Overrides keyed by subtask id; validated before starting the plan." },
             }),
+        Tool("capataz_amend_task", "Edit one subtask of a planned job before execution.", Effect.Write, ["jobId", "subtaskId"], new()
+        {
+            ["jobId"] = JobId, ["subtaskId"] = Text("Subtask to edit."),
+            ["worker"] = Text("Worker for this subtask."), ["model"] = Text("Model for this subtask."),
+            ["effort"] = Text("Reasoning effort."), ["rolePrompt"] = Text("Instructions for the member's role."),
+            ["dependsOn"] = TextList("Dependencies, replacing the current list."),
+            ["title"] = Text("Updated title."), ["description"] = Text("Updated instructions."),
+            ["acceptance"] = Text("Updated acceptance criteria."), ["files"] = TextList("Files this task may edit."),
+        }),
+        Tool("capataz_team_status", "Read team members, review rounds, verdicts, coverage and unread messages.",
+            Effect.Read, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_ask_advisor",
             "Ask the advisor (Claude Opus, read-only, one turn, capped at US$ 0.50 per call, counted in the Claude call budget) for advice while working on a subtask of a running job. Returns the advice text.",
             Effect.Read, ["jobId", "subtaskId", "question"], new()

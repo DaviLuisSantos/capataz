@@ -22,7 +22,7 @@ namespace Capataz.Cli;
 /// </param>
 /// <param name="time">Clock of the progress heartbeat; the system one when null.</param>
 /// <param name="environment">Reads the environment variables that name the client session; the process ones when null.</param>
-public sealed class McpServer(
+public sealed partial class McpServer(
     CapatazClient client, TextReader input, TextWriter output, Func<CancellationToken, Task<bool>>? insideWorker = null,
     TimeProvider? time = null, Func<string, string?>? environment = null)
 {
@@ -71,6 +71,9 @@ public sealed class McpServer(
 
     private async Task<IReadOnlyList<JsonElement>> VisibleToolsAsync(CancellationToken ct)
     {
+        var team = await ReadMemberContextAsync(ct).ConfigureAwait(false);
+        if (team.Required)
+            return team.Context is null ? [] : [.. McpTools.All.Where(tool => MemberAllows(team.Context, McpTools.NameOf(tool)))];
         if (!await InsideWorkerAsync(ct).ConfigureAwait(false))
             return [.. McpTools.All.Where(t => McpTools.NameOf(t) != AskCaller)];
         var shown = string.IsNullOrWhiteSpace(Variable("CAPATAZ_SUBTASK_ID")) ? WorkerTools : AskingTools;
@@ -292,9 +295,12 @@ public sealed class McpServer(
             || nameEl.GetString() is not { Length: > 0 } toolName)
             throw new ArgumentException("Missing tool name.");
 
-        if (!WorkerTools.Contains(toolName) && await InsideWorkerAsync(ct).ConfigureAwait(false))
+        var team = await ReadMemberContextAsync(ct).ConfigureAwait(false);
+        if (team.Required && (team.Context is null || !MemberAllows(team.Context, toolName)))
+            throw new InvalidOperationException($"'{toolName}' is not allowed by the authenticated team member's role.");
+        if (!team.Required && !WorkerTools.Contains(toolName) && await InsideWorkerAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException($"'{toolName}' is not available to a worker of a Capataz job. Do the subtask yourself.");
-        if (toolName == AskCaller && !await InsideWorkerAsync(ct).ConfigureAwait(false))
+        if (!team.Required && toolName == AskCaller && !await InsideWorkerAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException($"'{AskCaller}' is only for a worker of a Capataz job. Ask the user directly.");
 
         @params.TryGetProperty("arguments", out var args);
@@ -307,6 +313,9 @@ public sealed class McpServer(
 
         string text = toolName switch
         {
+            "capataz_add_member" or "capataz_remove_member" or "capataz_create_task" or "capataz_claim_task"
+                or "capataz_update_task" or "capataz_reassign_task" or "capataz_send_message" =>
+                await ToolTeamAsync(toolName, args, ct).ConfigureAwait(false),
             "capataz_create_job" => await ToolCreateJobAsync(args, ct).ConfigureAwait(false),
             "capataz_create_batch" => await ToolCreateBatchAsync(args, ct).ConfigureAwait(false),
             "capataz_get_job" => JobText(await client.GetJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
@@ -333,7 +342,11 @@ public sealed class McpServer(
             "capataz_discard_job" => JsonSerializer.Serialize(
                 new { deleted = await client.DiscardAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false) }, CapatazJson.Options),
             "capataz_execute_plan" => JobText(
-                await client.ExecutePlanAsync(RequiredString(args, "jobId"), OptionalStringMap(args, "workers"), ct).ConfigureAwait(false), args),
+                await client.ExecutePlanAsync(RequiredString(args, "jobId"), OptionalStringMap(args, "workers"),
+                    args.TryGetProperty("overrides", out var overrides) && overrides.ValueKind != JsonValueKind.Null
+                        ? overrides.Deserialize<Dictionary<string, SubtaskOverride>>(CapatazJson.Options) : null, ct).ConfigureAwait(false), args),
+            "capataz_amend_task" => JobText(await ToolAmendTaskAsync(args, ct).ConfigureAwait(false), args),
+            "capataz_team_status" => (await client.GetTeamStatusAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_sync_base" => await ToolSyncBaseAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
             AskCaller => await ToolAskCallerAsync(args, notifier, ct).ConfigureAwait(false),
@@ -427,8 +440,35 @@ public sealed class McpServer(
             Acceptance: OptionalString(args, "acceptance"),
             Plan: OptionalPlan(args),
             TestsMayChange: OptionalStringList(args, "testsMayChange"),
-            Swarm: OptionalString(args, "swarm"));
+            Swarm: OptionalString(args, "swarm"),
+            Profile: OptionalString(args, "profile"),
+            Approval: OptionalString(args, "approval"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
+    }
+
+    private async Task<JobState> ToolAmendTaskAsync(JsonElement args, CancellationToken ct)
+    {
+        var jobId = RequiredString(args, "jobId");
+        var taskId = RequiredString(args, "subtaskId");
+        var job = await client.GetJobAsync(jobId, ct).ConfigureAwait(false);
+        if (job.Plan is not { } plan || !plan.Subtasks.Any(task => task.Id == taskId))
+            throw new InvalidOperationException($"Job '{jobId}' has no planned subtask '{taskId}'.");
+        var edited = plan with
+        {
+            Subtasks = plan.Subtasks.Select(task => task.Id != taskId ? task : task with
+            {
+                Worker = OptionalString(args, "worker") ?? task.Worker,
+                Model = OptionalString(args, "model") ?? task.Model,
+                Effort = OptionalString(args, "effort") ?? task.Effort,
+                RolePrompt = OptionalString(args, "rolePrompt") ?? task.RolePrompt,
+                DependsOn = OptionalStringList(args, "dependsOn") ?? task.DependsOn,
+                Title = OptionalString(args, "title") ?? task.Title,
+                Description = OptionalString(args, "description") ?? task.Description,
+                Acceptance = OptionalString(args, "acceptance") ?? task.Acceptance,
+                Files = OptionalStringList(args, "files") ?? task.Files,
+            }).ToArray(),
+        };
+        return await client.EditPlanAsync(jobId, edited, ct).ConfigureAwait(false);
     }
 
     private async Task<string> ToolDiffJobAsync(JsonElement args, CancellationToken ct)

@@ -81,6 +81,10 @@ public sealed class JobScheduler(
     ContractPreparer contract,
     SubtaskRetryRegistry retries,
     TimeProvider time,
+    TeamRoster teams,
+    MemberPool members,
+    TeamMailbox mailbox,
+    QualityGateEngine gates,
     ILogger<JobScheduler> logger)
 {
     private readonly IRouteSelector? _selector = selector;
@@ -136,7 +140,14 @@ public sealed class JobScheduler(
         using var askingStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var board = new SwarmBoard(plan, PriorityOrder(plan), alreadySucceeded);
+        var gateRound = QualityGateProjection.Fold(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false)).ReviewRound;
+        var gateAmendments = 0;
+        TeamRoster.TeamRun? team = null;
+        if (JobQueries.IsJobStream(await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false)))
+            team = await teams.AttachAsync(jobId, plan, board, ct).ConfigureAwait(false);
         var running = new Dictionary<Task<Attempt>, string>();
+        var attemptTokens = new Dictionary<Task<Attempt>, string>();
+        var outcomeTokens = new Dictionary<SubtaskOutcome, string>(ReferenceEqualityComparer.Instance);
         var stops = new JobStops { Shutdown = shutdown, Replanner = swarm?.Replanner, Spread = swarm?.ShareWorkers == true ? new FreeSpread() : null };
         var allStops = new List<JobStops> { stops };
         // Final messages of the subtasks that succeeded in this run, handed to their dependents.
@@ -153,7 +164,13 @@ public sealed class JobScheduler(
                 allStops.Add(earlyStops);
             }
             running[started.Run] = started.Subtask.Id;
-            await StartedAsync(started.Subtask).ConfigureAwait(false);
+            if (await StartedAsync(started.Subtask).ConfigureAwait(false) is { } earlyToken)
+            {
+                attemptTokens[started.Run] = earlyToken;
+                if (team is not null)
+                    teams.Track(team, started.Subtask.Id, earlyToken, started.Cancellation, started.Run,
+                        new(started.Subtask.Worker, branchOf[started.Subtask.Id], "member reassigned", started.Subtask.Files));
+            }
         }
         // What the job answers for: the failure that stopped it or, without one, the first.
         JobFailure? failure = null;
@@ -177,15 +194,19 @@ public sealed class JobScheduler(
         // A subtask may start only when every earlier wave that needs a check passed it.
         bool WavesCleared(string id) => pendingChecks.Count == 0 || !pendingChecks.Any(w => w < levels[id]);
 
-        async Task StartedAsync(Subtask subtask)
+        async Task<string?> StartedAsync(Subtask subtask)
         {
-            board.Start(subtask.Id);
+            var token = board.Claim(subtask.Id, subtask.Assignee ?? subtask.Id);
+            if (token is null) return null;
+            board.Start(subtask.Id, token);
             var scope = new EventScope(jobId, subtask.Id);
-            await store.AppendAsync(jobId, JobEventTypes.SubtaskClaimed, new SubtaskClaimed(subtask.Id, subtask.Worker),
+            await store.AppendAsync(jobId, JobEventTypes.SubtaskClaimed, new SubtaskClaimed(subtask.Id, subtask.Worker,
+                token, board.Attempt(subtask.Id), subtask.Assignee ?? subtask.Id),
                 scope, CancellationToken.None).ConfigureAwait(false);
             await store.AppendAsync(jobId, JobEventTypes.SubtaskProgress,
                 new SubtaskProgress(subtask.Id, SubtaskExecutionStatus.InProgress, "Started by scheduler"),
                 scope, CancellationToken.None).ConfigureAwait(false);
+            return token;
         }
 
         async Task StopAsync(JobFailure cause, Func<string, string> reasonOf)
@@ -226,7 +247,11 @@ public sealed class JobScheduler(
 
         async Task SucceedAsync(string subtaskId, SubtaskOutcome outcome)
         {
-            board.Succeed(subtaskId);
+            if (outcomeTokens.TryGetValue(outcome, out var expectedToken))
+            {
+                if (!board.Succeed(subtaskId, expectedToken)) return;
+            }
+            else board.Succeed(subtaskId);
             if (!string.IsNullOrWhiteSpace(outcome.Report))
                 reports[subtaskId] = outcome.Report;
             await store.AppendAsync(jobId, JobEventTypes.SubtaskCompleted,
@@ -258,6 +283,8 @@ public sealed class JobScheduler(
             var (subtaskId, outcome) = landing[merge];
             landing.Remove(merge);
             var result = await merge.ConfigureAwait(false);
+            if (outcomeTokens.TryGetValue(outcome, out var mergeToken) && board.AttemptId(subtaskId) != mergeToken)
+                return;
             if (!result.Conflict)
             {
                 await SucceedAsync(subtaskId, outcome).ConfigureAwait(false);
@@ -330,6 +357,7 @@ public sealed class JobScheduler(
             foreach (var s in amendment.Added)
                 branchOf[s.Id] = BranchName(jobId, s.Id);
             board.Amend(plan, PriorityOrder(plan), again);
+            if (team is not null) team.Plan = plan;
         }
 
         Task BlockAsync(string subtaskId, string reason, string asked, bool kept, LeadUsage? usage = null, string? detail = null) =>
@@ -476,6 +504,19 @@ public sealed class JobScheduler(
 
         while (true)
         {
+            if (team is not null)
+            {
+                team.ResetSignal();
+                if (!ReferenceEquals(team.Plan, plan))
+                {
+                    plan = team.Plan;
+                    recorded = plan;
+                    byId = plan.Subtasks.ToDictionary(s => s.Id);
+                    topo = TopologicalOrder(plan);
+                    levels = WaveVerifier.Levels(plan);
+                    foreach (var task in plan.Subtasks) branchOf.TryAdd(task.Id, BranchName(jobId, task.Id));
+                }
+            }
             foreach (var stop in allStops)
                 stop.ResetWake();
             if (!cancelled && ct.IsCancellationRequested)
@@ -524,6 +565,8 @@ public sealed class JobScheduler(
                     if (running.Count - allStops.Sum(s => s.Waiting) >= maxParallel)
                         break;
                     var s = byId[id];
+                    if (s.Assignee == "captain") continue;
+                    if (team?.TakePrior(id) is { } keptPrior) carried[id] = keptPrior;
                     var projectContext = await ProjectContextAsync(job, ct).ConfigureAwait(false);
                     var needs = TransitiveDependencies(s, byId);
                     var start = lane?.StartOf([.. topo.Where(needs.Contains)]) ?? new LaneStart(job.BaseCommit, [.. needs]);
@@ -558,9 +601,34 @@ public sealed class JobScheduler(
                     var staleFiles = start.Missing
                         .SelectMany(d => byId[d].Files ?? [])
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    await StartedAsync(s).ConfigureAwait(false);
+                    if (await StartedAsync(s).ConfigureAwait(false) is not { } token) continue;
+                    if (s.Assignee is { } memberId)
+                    {
+                        var session = await members.StartAsync(jobId, memberId, s.Worker, ct).ConfigureAwait(false);
+                        var messages = await mailbox.TakePromptAsync(jobId, memberId, ct).ConfigureAwait(false);
+                        var summary = members.Summary(jobId, memberId);
+                        request = request with
+                        {
+                            MemberId = memberId, ResumeSession = string.IsNullOrWhiteSpace(session?.SessionId) ? null : session.SessionId,
+                            KeepSession = true,
+                            Context = string.Join("\n\n", new[] { request.Context, summary, messages }.Where(text => !string.IsNullOrWhiteSpace(text))),
+                        };
+                    }
                     var turn = new StartTurn(previous);
-                    running[StartAsync(request, job, () => plan.Subtasks.Count, repoMap, staleFiles, stops, ct, turn)] = id;
+                    var memberStop = new CancellationTokenSource();
+                    var memberStops = new JobStops { Shutdown = memberStop.Token, Replanner = stops.Replanner, Spread = stops.Spread };
+                    allStops.Add(memberStops);
+                    async Task<Attempt> RunManagedAsync()
+                    {
+                        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, memberStop.Token);
+                        using var preserve = CancellationTokenSource.CreateLinkedTokenSource(shutdown, memberStop.Token);
+                        memberStops.Shutdown = preserve.Token;
+                        return await StartAsync(request, job, () => plan.Subtasks.Count, repoMap, staleFiles, memberStops, linked.Token, turn).ConfigureAwait(false);
+                    }
+                    var execution = RunManagedAsync();
+                    running[execution] = id;
+                    attemptTokens[execution] = token;
+                    if (team is not null) teams.Track(team, id, token, memberStop, execution, new(s.Worker, request.Branch, "member reassigned", s.Files));
                     previous = turn.Given;
                 }
             }
@@ -573,9 +641,18 @@ public sealed class JobScheduler(
             }
 
             if (running.Count == 0 && asking.Count == 0 && landing.Count == 0)
+            {
+                if (team is not null && !cancelled && !stopped && board.Unfinished.Count > 0
+                    && plan.Subtasks.Any(s => !board.Ended(s.Id) && (s.Assignee == "captain" || board.Describe()[s.Id] == "claimed")))
+                {
+                    await Task.WhenAny(team.Changed, cancelWake.Task).ConfigureAwait(false);
+                    continue;
+                }
                 break;
+            }
 
             var waitFor = running.Keys.Cast<Task>().Concat(asking.Keys).Concat(landing.Keys).ToList();
+            if (team is not null) waitFor.Add(team.Changed);
             if (!cancelled)
                 waitFor.Add(cancelWake.Task);
             if (maxParallel is not null)
@@ -597,6 +674,54 @@ public sealed class JobScheduler(
             var subtaskId = running[done];
             running.Remove(done);
             var attempt = await done.ConfigureAwait(false);
+            if (attemptTokens.Remove(done, out var finishedToken))
+            {
+                if (team is not null) teams.Untrack(team, subtaskId, finishedToken);
+                if (board.AttemptId(subtaskId) != finishedToken) continue;
+                if (attempt.Outcome is { } finishedOutcome) outcomeTokens[finishedOutcome] = finishedToken;
+            }
+            if (byId[subtaskId].Assignee is { } finishedMember)
+                await members.IdleAsync(jobId, finishedMember, byId[subtaskId].Worker, attempt.Outcome?.SessionId,
+                    attempt.Outcome?.Report, CancellationToken.None).ConfigureAwait(false);
+            if (!cancelled && !ct.IsCancellationRequested && job.Team?.QualityGates == true && QualityGateEngine.IsGate(byId[subtaskId]))
+            {
+                var report = QualityGateEngine.Parse(attempt.Outcome?.Report);
+                var verdict = gates.Evaluate(plan, subtaskId, report, gateRound, ++gateAmendments);
+                if (!verdict.Accepted)
+                {
+                    await FailAsync(subtaskId, new JobFailure(verdict.Error!, "quality_gate", verdict.Error, verdict.Error)).ConfigureAwait(false);
+                    continue;
+                }
+                gateRound = verdict.ReviewRound;
+                await store.AppendAsync(jobId, JobEventTypes.TaskVerdictRecorded,
+                    new TaskVerdictRecorded(subtaskId, report!, gateRound), new EventScope(jobId, subtaskId), CancellationToken.None).ConfigureAwait(false);
+                if (!verdict.Passed)
+                {
+                    board.Fail(subtaskId);
+                    await store.AppendAsync(jobId, JobEventTypes.SubtaskFailed, new SubtaskFailed(subtaskId, report!.Summary),
+                        new EventScope(jobId, subtaskId), CancellationToken.None).ConfigureAwait(false);
+                    if (verdict.Escalated)
+                    {
+                        await store.AppendAsync(jobId, JobEventTypes.TeamEscalated,
+                            new TeamEscalated(subtaskId, report!, gateRound), new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+                        await StopAsync(new JobFailure(report!.Summary, "quality_gate", report.Summary, report.Summary), _ => "quality gate escalated").ConfigureAwait(false);
+                    }
+                    else if (verdict.Amendment is { } amendment)
+                    {
+                        await store.AppendAsync(jobId, JobEventTypes.PlanAmended, amendment,
+                            new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+                        plan = PlanAmender.Apply(plan, amendment);
+                        recorded = plan;
+                        byId = plan.Subtasks.ToDictionary(task => task.Id);
+                        topo = TopologicalOrder(plan);
+                        levels = WaveVerifier.Levels(plan);
+                        foreach (var added in amendment.Added) branchOf[added.Id] = BranchName(jobId, added.Id);
+                        board.Amend(plan, PriorityOrder(plan));
+                        if (team is not null) team.Plan = plan;
+                    }
+                    continue;
+                }
+            }
             if (await ReplanAsync(subtaskId, attempt).ConfigureAwait(false))
                 continue;
             if (attempt.Outcome is { Succeeded: true } ended)
@@ -840,8 +965,6 @@ public sealed class JobScheduler(
         && reason.StartsWith("a cota de ", StringComparison.Ordinal)
         && reason.Contains(" esgotou ", StringComparison.Ordinal);
 
-    private const int MaxFailovers = 2;
-
     private static bool ShouldFailover(SubtaskOutcome outcome, JobCreated job)
     {
         // A rejected build is the user's code, whatever its output says: it goes to repair, not to another worker.
@@ -931,7 +1054,7 @@ public sealed class JobScheduler(
             // The wait already took the probe of the worker it gave back.
             var acquired = false;
             var choice = await _policy.ChooseAsync(
-                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, 1, 0, request.Subtask.Worker, null, null,
+                new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id, 1, 0, request.Subtask.Worker, request.Subtask.Model, request.Subtask.Effort,
                     job.AllowedWorkers, job.ForceClaude, RouteReasons.Plan, Complexity: job.Decision?.Complexity),
                 ct).ConfigureAwait(false);
             if (!choice.Proceed)
@@ -1042,19 +1165,16 @@ public sealed class JobScheduler(
                     break;
                 // Without another swap left, a worker out of quota is still worth waiting for.
                 var outOfQuota = FailureClassifier.ComesBack(outcome.Reason);
-                var maySwap = tried.Count < MaxFailovers;
-                if (!maySwap && !outOfQuota)
-                    break;
 
                 // After a context overflow only a worker with a larger window is worth trying.
                 var largerThan = FailureClassifier.Classify(outcome.Reason).Class == FailureClass.ContextOverflow
                     ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
                     : null;
                 tried.Add(request.Subtask.Worker);
-                var fallback = maySwap
-                    ? await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false)
-                    : null;
-                if (fallback is null && maySwap && !retriedSilent && StuckDetector.IsSilence(outcome.Reason)
+                // Providers are added to `tried` before another is selected, so this pool is finite. A fixed failover
+                // cap made a quota error stop at the third provider even when another configured provider could run.
+                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false);
+                if (fallback is null && !retriedSilent && StuckDetector.IsSilence(outcome.Reason)
                     && !IsCircuitOpen(request.Subtask.Worker, request.Model))
                 {
                     retriedSilent = true;

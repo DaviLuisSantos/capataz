@@ -52,25 +52,25 @@ public sealed class ModelTiersTests : IAsyncLifetime
     [InlineData(ModelTaskKind.Direct, "trivial", 1, Haiku, "low")]
     [InlineData(ModelTaskKind.Direct, "simple", 1, Sonnet, "low")]
     [InlineData(ModelTaskKind.Direct, "moderate", 1, Sonnet, "medium")]
-    [InlineData(ModelTaskKind.Direct, "complex", 1, Opus, "high")]
+    [InlineData(ModelTaskKind.Direct, "complex", 1, Sonnet, "high")]
     [InlineData(ModelTaskKind.Subtask, "trivial", 1, Haiku, "low")]
     [InlineData(ModelTaskKind.Subtask, "simple", 1, Sonnet, "low")]
     [InlineData(ModelTaskKind.Subtask, "moderate", 1, Sonnet, "medium")]
     [InlineData(ModelTaskKind.Subtask, null, 1, Sonnet, "medium")]
-    [InlineData(ModelTaskKind.Subtask, " COMPLEX ", 1, Opus, "high")]
+    [InlineData(ModelTaskKind.Subtask, " COMPLEX ", 1, Sonnet, "high")]
     [InlineData(ModelTaskKind.Plan, "trivial", 1, Sonnet, "low")]
     [InlineData(ModelTaskKind.Plan, "simple", 1, Sonnet, "low")]
     [InlineData(ModelTaskKind.Plan, "moderate", 1, Sonnet, "medium")]
     [InlineData(ModelTaskKind.Plan, null, 1, Sonnet, "medium")]
     [InlineData(ModelTaskKind.Plan, "complex", 1, Opus, "high")]
     [InlineData(ModelTaskKind.RepairRung1, "complex", 1, Sonnet, "low")]
-    [InlineData(ModelTaskKind.RepairRung2, "trivial", 1, Opus, "high")]
+    [InlineData(ModelTaskKind.RepairRung2, "trivial", 1, Sonnet, "high")]
     // From the second attempt, code and plans go up.
     [InlineData(ModelTaskKind.Direct, "trivial", 2, Sonnet, "medium")]
     [InlineData(ModelTaskKind.Subtask, "trivial", 2, Sonnet, "medium")]
-    [InlineData(ModelTaskKind.Subtask, "simple", 2, Opus, "high")]
-    [InlineData(ModelTaskKind.Subtask, "moderate", 2, Opus, "high")]
-    [InlineData(ModelTaskKind.Subtask, "complex", 3, Opus, "high")]
+    [InlineData(ModelTaskKind.Subtask, "simple", 2, Sonnet, "high")]
+    [InlineData(ModelTaskKind.Subtask, "moderate", 2, Sonnet, "high")]
+    [InlineData(ModelTaskKind.Subtask, "complex", 3, Sonnet, "high")]
     [InlineData(ModelTaskKind.Plan, "trivial", 2, Opus, "high")]
     public void Anthropic_follows_the_task_its_complexity_and_the_attempt(
         ModelTaskKind kind, string? complexity, int attempt, string model, string? effort)
@@ -87,9 +87,9 @@ public sealed class ModelTiersTests : IAsyncLifetime
     [InlineData(null, 2000, Haiku, "low")]
     [InlineData(null, 2001, Sonnet, "medium")]
     [InlineData("moderate", 100, Sonnet, "medium")]
-    [InlineData("complex", 100, Opus, "high")]
+    [InlineData("complex", 100, Sonnet, "high")]
     [InlineData("trivial", 16000, Sonnet, "medium")]
-    [InlineData("trivial", 16001, Opus, "high")]
+    [InlineData("trivial", 16001, Sonnet, "high")]
     public void A_review_also_follows_the_size_of_the_diff(string? complexity, int? diffChars, string model, string effort)
     {
         var pick = ModelTiers.Pick("anthropic", ModelTaskKind.Review, complexity, 1, new CapatazOptions(), diffChars);
@@ -109,6 +109,7 @@ public sealed class ModelTiersTests : IAsyncLifetime
 
         Assert.All(efforts, e => Assert.Contains(e, new[] { null, "low", "medium", "high" }));
         Assert.Equal(["low", "medium", "high"], WorkerDefaults.Resolve("anthropic", new CapatazOptions()).Efforts);
+        Assert.Equal(["haiku", "sonnet"], WorkerDefaults.Resolve("anthropic", new CapatazOptions()).Models);
     }
 
     [Fact]
@@ -188,8 +189,8 @@ public sealed class ModelTiersTests : IAsyncLifetime
     [Theory]
     [InlineData("trivial", 1, Haiku, "low")]
     [InlineData("moderate", 1, Sonnet, "medium")]
-    [InlineData("moderate", 2, Opus, "high")]
-    [InlineData("complex", 1, Opus, "high")]
+    [InlineData("moderate", 2, Sonnet, "high")]
+    [InlineData("complex", 1, Sonnet, "high")]
     public async Task The_tier_replaces_the_model_the_router_guessed(string complexity, int attempt, string model, string effort)
     {
         await CreateJobAsync(new RouteDecision(false, "anthropic", "router-model", "max", true, "r", "haiku", Complexity: complexity));
@@ -221,7 +222,7 @@ public sealed class ModelTiersTests : IAsyncLifetime
     [InlineData("trivial", "haiku")]
     [InlineData("simple", "sonnet")]
     [InlineData("moderate", "sonnet")]
-    [InlineData("complex", "opus")]
+    [InlineData("complex", "haiku")]
     public async Task The_unified_selector_takes_the_model_of_the_complexity(string complexity, string model)
     {
         var selector = Build.UnifiedRouteSelector(new AnthropicCatalog(), Options.Create(_options));

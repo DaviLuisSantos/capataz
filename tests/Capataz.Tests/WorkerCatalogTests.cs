@@ -533,4 +533,24 @@ public class WorkerCatalogTests
         Assert.False(WorkerDefaults.IsEnabled("agy-sonnet", options));
         Assert.True(WorkerDefaults.IsEnabled("agy-gemini", options));
     }
+
+    [Fact]
+    public async Task EligibleAsyncDoesNotResurrectCircuitOpenWhenOthersAreQuotaExhausted()
+    {
+        var options = new CapatazOptions
+        {
+            CircuitBreaker = new CircuitBreakerOptions { Enabled = true, FailureThreshold = 1, CooldownSeconds = 300 },
+        };
+        var health = Build.WorkerHealthTracker(Options.Create(options));
+        health.RecordFailure("dsh", "service unavailable");
+        var registry = new WorkerRegistry([new Fake("dsh"), new Fake("codex")]);
+        var signals = new Signals(new QuotaSignal("codex", 100, "7d", null, Paced: 100, UnderPace: false));
+        var catalog = Build.WorkerCatalog(registry, Options.Create(options), signals, health: health);
+
+        var result = await catalog.EligibleAsync(["dsh", "codex"], forceClaude: false, CancellationToken.None);
+
+        Assert.Empty(result.Eligible);
+        Assert.Contains(new WorkerExclusion("dsh", WorkerExclusions.CircuitOpen), result.Excluded);
+        Assert.Contains(new WorkerExclusion("codex", WorkerExclusions.QuotaExhausted), result.Excluded);
+    }
 }

@@ -42,7 +42,7 @@ public sealed class RouteSignalsProvider(
 
         if (freeQuota is not null)
         {
-            foreach (var provider in new[] { "openrouter", "gemini" })
+            foreach (var provider in new[] { "openrouter", "gemini", "opencode" })
             {
                 try
                 {
@@ -107,16 +107,38 @@ public sealed class RouteSignalsProvider(
     }
 
     /// <summary>
-    /// Gemini's free allowances are per model, so the provider can look nearly unused while every model the worker may
-    /// call is out. A block that ends within minutes (a per-minute limit) does not count.
+    /// Gemini's and OpenCode's free allowances are per model (and OpenCode can mix <c>opencode/*</c> and
+    /// <c>openrouter/*</c>), so the provider can look nearly unused while every model the worker may call is out.
+    /// A block that ends within minutes (a per-minute limit) does not count.
     /// </summary>
     private bool AllFreeModelsBlocked(IFreeQuotaTracker tracker, string provider)
     {
-        if (provider != "gemini" || !options.Gemini.FreeTierOnly)
-            return false;
-        var models = WorkerDefaults.Resolve(provider, options).Models;
         var soon = (time ?? TimeProvider.System).GetUtcNow().AddMinutes(10);
-        return models.Count > 0 && models.All(m => tracker.CanAccept(provider, m) is { Allowed: false, RetryAt: { } at } && at > soon);
+        if (provider == "gemini")
+        {
+            if (!options.Gemini.FreeTierOnly)
+                return false;
+            var models = WorkerDefaults.Resolve(provider, options).Models;
+            return models.Count > 0 && models.All(m => tracker.CanAccept(provider, m) is { Allowed: false, RetryAt: { } at } && at > soon);
+        }
+
+        if (provider == "opencode")
+        {
+            var models = WorkerDefaults.Resolve(provider, options).Models;
+            if (models.Count == 0 || !models.All(Routing.UnifiedRouteSelector.IsFreeModel))
+                return false;
+            return models.All(m =>
+            {
+                if (m.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase))
+                    return tracker.GetSnapshot("openrouter").DailyExhausted
+                        || (tracker.CanAccept("openrouter", m["openrouter/".Length..]) is { Allowed: false, RetryAt: { } orAt } && orAt > soon);
+                if (OpenCodeWorker.IsOpenCodeFreeModel(m))
+                    return tracker.CanAccept("opencode", m) is { Allowed: false, RetryAt: { } ocAt } && ocAt > soon;
+                return false;
+            });
+        }
+
+        return false;
     }
 
     private static ClaudeUsageStatus? PeekOrNull(IUsageSource source)

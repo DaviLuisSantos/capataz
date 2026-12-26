@@ -1,4 +1,6 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { TeamConsoleHeader } from './team/TeamConsoleHeader';
+import { TeamRuntimePanel } from './team/TeamRuntimePanel';
 import { t } from '../i18n';
 import { openPanel, type PanelState } from '../panel';
 import { ensureJob, jobData, loadHistory } from '../store';
@@ -11,6 +13,8 @@ import { TeamSummary } from './team/TeamSummary';
 import { teamItems } from './teamGraph';
 
 export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [highlightedMemberId, setHighlightedMemberId] = useState<string | null>(null);
   const id = state.jobId ?? thread?.jobs.at(-1)?.id;
   const d = id ? jobData.value[id] : undefined;
   const job = d?.j;
@@ -40,10 +44,12 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
 
   return (
     <div class="team-panel">
+      <TeamConsoleHeader id={id} onSelect={next => openPanel(k, { ...state, jobId: next })} />
+      <TeamRuntimePanel id={id} selected={selectedTaskId} member={highlightedMemberId} onTask={sub => { setSelectedTaskId(sub); onOpen(sub); }} onMember={member => { setHighlightedMemberId(member); const task = job.plan?.subtasks.find(task => task.assignee === member); if (task) setSelectedTaskId(task.id); }} />
       <PlanReview job={job} />
       <TeamSummary items={items} />
-      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} />
-      <TeamMembers job={job} items={items} onOpen={onOpen} />
+      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} onSelectTask={task => { setSelectedTaskId(task); setHighlightedMemberId(job.plan?.subtasks.find(item => item.id === task)?.assignee ?? null); }} />
+      <TeamMembers job={job} items={items} onOpen={onOpen} highlightedMemberId={highlightedMemberId} />
       <TeamProgress items={items} onOpen={onOpen} />
       <PlanActions job={job} k={k} />
     </div>

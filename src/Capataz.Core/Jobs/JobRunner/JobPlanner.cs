@@ -28,6 +28,9 @@ internal sealed class JobPlanner(
     /// <summary>How many of the paths a request cites are looked up in the base commit.</summary>
     private const int MaxCitedFiles = 50;
 
+    internal static bool ShouldStage(JobCreated job, SwarmOptions settings) =>
+        (job.Approval ?? (SwarmModes.Normalize(job.Swarm ?? settings.Mode) != SwarmModes.Off ? settings.Approval : "automatic")) == "staged";
+
     /// <summary>Returns the validated plan, or null after writing job.failed (after plan.rejected when no plan was valid).</summary>
     /// <param name="early">
     /// Receives the subtasks started while the plan was streamed and kept by the final plan (see
@@ -54,6 +57,17 @@ internal sealed class JobPlanner(
         string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
         List<EarlySubtask>? early, List<EarlySubtask> live)
     {
+        if (job.Team is { Mode: TeamModes.Seed } seed)
+        {
+            var seeded = PlanValidator.Validate(TeamPlanning.SeedPlan(seed), job.AllowedWorkers, qualityGates: seed.QualityGates);
+            if (!seeded.IsValid || seeded.Plan is null)
+            {
+                await RejectPlanAsync(jobId, string.Join("; ", seeded.Errors), []).ConfigureAwait(false);
+                return null;
+            }
+            await eventLog.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, seeded.Plan, seeded.AddedDependencies, [])).ConfigureAwait(false);
+            return seeded.Plan;
+        }
         // A race does not ask the lead: every contestant gets the whole request.
         if (job.Race is > 1)
             return await RaceAsync(jobId, job).ConfigureAwait(false);
@@ -80,7 +94,7 @@ internal sealed class JobPlanner(
         try
         {
             cacheKey = PlanCache.Key(
-                leadPrompt, job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
+                leadPrompt + (job.Team is { } team ? TeamPlanning.CaptainContext(team) : ""), job.BaseCommit, job.AllowedWorkers, selector.Configured.Name, selector.Configured.ConfiguredModel(options.Value),
                 job.BuildCommand, job.PriorFailure, job.ReproTest, job.Question, ArmStatistics.RepoKey(job.RepoPath),
                 job.ExecutesPlan, job.Kind, kind.LeadRules,
                 WorkspaceAttachments.Fingerprint(await attachments(job, ct).ConfigureAwait(false)), swarm.ModeOf(job));
@@ -192,7 +206,9 @@ internal sealed class JobPlanner(
                 continue;
             }
 
-            var validation = PlanValidator.Validate(result.Plan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind);
+            var teamPlan = TeamPlanning.ApplyMembers(result.Plan, job.Team);
+            var validation = PlanValidator.Validate(teamPlan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind,
+                qualityGates: job.Team?.QualityGates == true);
             if (validation.IsValid && validation.Plan is { } checkedPlan)
             {
                 var (valid, added, decision) = await swarm.ShapeAsync(job, checkedPlan, validation.AddedDependencies, ct).ConfigureAwait(false);
@@ -278,7 +294,8 @@ internal sealed class JobPlanner(
     /// <summary>The caller's plan, validated as the lead's is: the validator only adds the order of shared files.</summary>
     private async Task<Plan?> CallerPlanAsync(string jobId, JobCreated job, Plan theirs)
     {
-        var validation = PlanValidator.Validate(theirs, job.AllowedWorkers, kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null));
+        var validation = PlanValidator.Validate(TeamPlanning.ApplyMembers(theirs, job.Team), job.AllowedWorkers,
+            kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null), qualityGates: job.Team?.QualityGates == true);
         if (JobRequestValidator.PlanProblem(validation) is { } problem)
         {
             await RejectPlanAsync(jobId, problem, []).ConfigureAwait(false);

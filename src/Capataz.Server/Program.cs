@@ -221,6 +221,7 @@ app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
 app.MapProviderKeyEndpoints();
 app.MapA2aEndpoints();
+app.MapModelsEndpoints();
 
 app.Run();
 return 0;

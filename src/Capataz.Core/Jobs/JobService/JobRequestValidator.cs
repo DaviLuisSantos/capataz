@@ -32,6 +32,8 @@ internal sealed class JobRequestValidator(
     /// <summary>The checks that need no router, lead or network: the request, the continued job and the repository.</summary>
     internal async Task<ValidatedRequest> ValidateAsync(CreateJobRequest request, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(request.Profile))
+            request = request with { Question = false, Chat = false, SkipPlan = false, Race = null };
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
 
@@ -40,7 +42,11 @@ internal sealed class JobRequestValidator(
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
         var settings = options?.Value ?? new CapatazOptions();
-        var planOnly = request.PlanOnly ?? false;
+        if (request.Approval is not (null or "automatic" or "staged"))
+            Error("approval", "approval must be automatic or staged.");
+        var approval = request.Approval ?? (SwarmModes.Normalize(request.Swarm ?? settings.Swarm.Mode) != SwarmModes.Off
+            ? settings.Swarm.Approval : "automatic");
+        var planOnly = request.PlanOnly == true || approval == "staged";
         if (planOnly && request.Question == true)
             Error("question", "A question cannot be plan-only.");
 
@@ -379,7 +385,9 @@ internal sealed class JobRequestValidator(
             string.IsNullOrWhiteSpace(s.Worker) ? worker : s.Worker.Trim(),
             s.VerifyAlone ?? true,
             s.Decisions,
-            s.ContextFiles is null ? null : [.. s.ContextFiles.Select(ContextPacket.Normalize)]))],
+            s.ContextFiles is null ? null : [.. s.ContextFiles.Select(ContextPacket.Normalize)],
+            Model: s.Model, Effort: s.Effort, RolePrompt: s.RolePrompt, Assignee: s.Assignee,
+            Kind: s.Kind, Objective: s.Objective, InScope: s.InScope, Verify: s.Verify))],
         plan.Summary,
         plan.Atomic ?? false);
 

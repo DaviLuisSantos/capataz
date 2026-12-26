@@ -96,6 +96,13 @@ public class OpenCodeWorkerTests
             process.exitCode = 1;
             return;
           }
+          if (model.includes('opencodefreelimit')) {
+            console.error('timestamp=2026-12-26T18:22:05.904Z level=ERROR run=3256d1c9 message="stream error"' +
+              ' providerID=opencode modelID=deepseek-v4.1-flash-free session.id=ses_1 agent=build mode=primary' +
+              ' error.error="AI_APICallError: Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going"');
+            setInterval(() => {}, 1000);
+            return;
+          }
           if (model.includes('dailylog119')) {
             console.error('timestamp=2026-12-12T11:10:25.149Z level=ERROR run=5f43007a message="stream error"' +
               ' providerID=openrouter modelID=a/dailylog119:free agent=build error.error="AI_APICallError: Rate limit exceeded:' +
@@ -374,16 +381,22 @@ public class OpenCodeWorkerTests
 
     [Fact]
     [Trait("Category", "Slow")]
-    public async Task Two_dead_models_end_the_list_even_with_a_quick_refusal_between_them()
+    public async Task Four_dead_models_end_the_list_even_with_a_quick_refusal_between_them()
     {
         using var dir = new TempDir("capataz-opencode-dead");
         var exe = await CreateFakeOpenCodeAsync(dir.Path);
 
         var result = await RunAsync(
-            Worker(exe, "openrouter/a/failing500:free", "openrouter/b/missing:free", "openrouter/c/failing500:free", "openrouter/d/good:free"), dir.Path);
+            Worker(exe,
+                "openrouter/a/failing500:free",
+                "openrouter/b/missing:free",
+                "openrouter/c/failing500:free",
+                "openrouter/d/failing500:free",
+                "openrouter/e/failing500:free",
+                "openrouter/f/good:free"), dir.Path);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/failing500:free", "openrouter/b/missing:free", "openrouter/c/failing500:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/failing500:free", "openrouter/b/missing:free", "openrouter/c/failing500:free", "openrouter/d/failing500:free", "openrouter/e/failing500:free" }, Calls(dir.Path));
         Assert.StartsWith("service unavailable:", result.FailureReason);
         Assert.Equal(FailureClass.TransientInfra, FailureClassifier.Classify(result.FailureReason).Class);
     }
@@ -418,9 +431,43 @@ public class OpenCodeWorkerTests
         Assert.False(File.Exists(Path.Combine(dir.Path, "calls.txt")));
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task OpenCode_free_usage_limit_reached_marks_daily_exhausted_and_hands_over()
+    {
+        using var dir = new TempDir("capataz-opencode-freelimit");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = ["opencode/opencodefreelimit-free"] },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null,
+            freeQuota: quota);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(result.TimedOut);
+        Assert.True(quota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
+        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.Equal(FailureCategory.Quota, FailureCategoryClassifier.Classify(result.FailureReason));
+
+        var handoverQuota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));
+        var handoverWorker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = ["opencode/opencodefreelimit-free", "openrouter/c/good:free"] },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null,
+            freeQuota: handoverQuota);
+
+        var handover = await RunAsync(handoverWorker, dir.Path);
+
+        Assert.Equal(0, handover.ExitCode);
+        Assert.False(handover.TimedOut);
+        Assert.True(handoverQuota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
+    }
+
     [Theory]
     [InlineData("opencode: AI_APICallError: limit reached for free-models-per-day")]
     [InlineData("opencode: Rate limit exceeded: free-models-per-min")]
+    [InlineData("AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go")]
     public void OpenRouter_free_limits_are_classified_as_quota(string reason) =>
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(reason).Class);
 }
