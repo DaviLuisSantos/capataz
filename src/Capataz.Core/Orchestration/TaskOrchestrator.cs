@@ -588,7 +588,7 @@ public sealed class TaskOrchestrator(
             result.EstimatedCostUsd,
             result.StepLimitHit,
             result.Quota,
-            trajectorySummary)).ConfigureAwait(false);
+            trajectorySummary, ApiCalls: result.ApiCalls)).ConfigureAwait(false);
         if (stuckReason is not null && detector?.TriggeredReason is null && trajectorySummary.Escalated)
             await AppendAsync(taskId, EventTypes.TrajectoryEscalated, new TrajectoryEscalated(stuckReason, trajectorySummary)).ConfigureAwait(false);
 
