@@ -42,7 +42,7 @@ public static partial class PlanValidator
 
     public static PlanValidationResult Validate(
         Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null,
-        KindDefinition? kind = null)
+        KindDefinition? kind = null, bool qualityGates = false)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -57,7 +57,7 @@ public static partial class PlanValidator
         {
             subtasks = WithoutReadOnly(subtasks, dropped);
             plan = plan with { Subtasks = subtasks };
-            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -73,6 +73,13 @@ public static partial class PlanValidator
                 && !ids.Add(s.Id))
                 errors.Add($"Duplicate subtask id '{s.Id}'.");
             errors.AddRange(SubtaskErrors(s, i, allowedWorkers));
+            if (qualityGates)
+            {
+                if (string.IsNullOrWhiteSpace(s.Objective)) errors.Add($"Subtask {s.Id}: objective is required by quality gates.");
+                if (s.InScope is not { Count: > 0 } || s.InScope.Any(string.IsNullOrWhiteSpace))
+                    errors.Add($"Subtask {s.Id}: inScope is required by quality gates.");
+                if (string.IsNullOrWhiteSpace(s.Verify)) errors.Add($"Subtask {s.Id}: verify is required by quality gates.");
+            }
         }
         if (plan.Atomic && subtasks.Count != 1)
             errors.Add($"The plan is atomic but has {subtasks.Count} subtasks; an atomic (coupled) change must be exactly one subtask listing every file.");
@@ -233,6 +240,8 @@ public static partial class PlanValidator
 
     private static bool IsReadOnlyExplorationSubtask(Subtask s)
     {
+        if (s.Kind is SubtaskKinds.Review or SubtaskKinds.Requirements or SubtaskKinds.Verification)
+            return false;
         var id = StepNumberPrefix().Replace((s.Id ?? "").Trim().ToLowerInvariant(), "");
         if (id.Length > 0)
         {

@@ -1,4 +1,10 @@
 export default {
+  'session.composer.teamProfile': 'Equipe',
+  'session.composer.noTeamProfile': 'Sem perfil de equipe',
+  'session.composer.teamApproval': 'Aprovação',
+  'session.composer.profileApproval': 'Padrão do perfil',
+  'session.composer.automaticApproval': 'Executar automaticamente',
+  'session.composer.stagedApproval': 'Revisar antes de executar',
   'session.shared.behind': 'Quando este pedido foi criado, o repositório estava atrás de {upstream}.',
   'session.shared.integrationBranch': 'a branch de integração',
   'session.shared.mergeConfirm': 'Juntar {branch} na branch atual do seu repositório com git merge --no-ff?',

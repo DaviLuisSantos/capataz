@@ -18,10 +18,16 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public sealed partial class OpenCodeWorker(
     OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null,
-    string? databasePath = null, OpenRouterGateway? gateway = null)
+    string? databasePath = null, OpenRouterGateway? gateway = null, IFreeQuotaTracker? freeQuota = null)
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     public const string WorkerName = "opencode";
+
+    /// <summary>A free model hosted by OpenCode Zen (<c>opencode/*</c>), separate from OpenRouter's allowance.</summary>
+    public static bool IsOpenCodeFreeModel(string? model) =>
+        model?.Trim() is { Length: > 0 } m
+        && m.StartsWith("opencode/", StringComparison.OrdinalIgnoreCase)
+        && OpenRouterLimits.IsFreeModel(m);
 
     private const string ApiKeyVariable = "OPENROUTER_API_KEY";
     private const string FreeRouter = "openrouter/free";
@@ -36,7 +42,7 @@ public sealed partial class OpenCodeWorker(
     private const int MaxLockedStarts = 5;
 
     /// <summary>Dead models (no tokens, stalled or only failed calls) that end the list: each costs a whole wait, and the service is down.</summary>
-    private const int MaxDeadModelsPerRun = 2;
+    private const int MaxDeadModelsPerRun = 4;
 
     /// <summary>How long a model that just failed is left out of the next runs, while another one is not cooling down.</summary>
     private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);
@@ -94,7 +100,8 @@ public sealed partial class OpenCodeWorker(
             {
                 var best = models.Skip(index)
                     .OrderBy(m => (_coolingUntil.TryGetValue(m, out var cool) && cool.Until > now)
-                        || (gateway is not null && OpenRouterName(m) is { } name && gateway.Refuses(name)))
+                        || (gateway is not null && OpenRouterName(m) is { } name && gateway.Refuses(name))
+                        || (freeQuota is not null && IsOpenCodeFreeModel(m) && freeQuota.GetSnapshot("opencode", m).DailyExhausted))
                     .ThenBy(m => string.Equals(OpenRouterName(m), FreeRouter, StringComparison.OrdinalIgnoreCase))
                     .ThenBy(m => _running.GetValueOrDefault(m))
                     .First();
@@ -185,6 +192,9 @@ public sealed partial class OpenCodeWorker(
         {
             if (_coolingUntil.TryGetValue(model, out var cool) && cool.Until > now)
                 cooling.Add((model, cool.Until, cool.Daily));
+            else if (freeQuota is not null && IsOpenCodeFreeModel(model)
+                && freeQuota.GetSnapshot("opencode", model) is { DailyExhausted: true } snap)
+                cooling.Add((model, snap.ResetsAt, true));
             else
                 ready.Add(model);
         }
@@ -272,6 +282,8 @@ public sealed partial class OpenCodeWorker(
             if (lane is not null)
                 attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(
                     Environment.GetEnvironmentVariable("OPENCODE_CONFIG_CONTENT"), lane.BaseUrl);
+            var openCodeFree = IsOpenCodeFreeModel(current) && freeQuota is not null;
+            var recordedSteps = 0;
             var process = await ProcessRunner.RunAsync(
                 spec,
                 async line =>
@@ -279,6 +291,15 @@ public sealed partial class OpenCodeWorker(
                     // Log lines carry the whole request body: they are read here and never passed on.
                     var isLog = line.Stream == OutputStream.StdErr && LogLine().IsMatch(Ansi().Replace(line.Text, ""));
                     run.Read(line);
+                    if (openCodeFree && run.Steps > recordedSteps)
+                    {
+                        while (recordedSteps < run.Steps)
+                        {
+                            freeQuota!.RecordAttempt("opencode", current, run.LastStepInputTokens,
+                                rateLimited: false, dailyExhausted: false);
+                            recordedSteps++;
+                        }
+                    }
                     if (!isLog)
                     {
                         Rearm(lane);
@@ -309,6 +330,14 @@ public sealed partial class OpenCodeWorker(
             if (i > 0)
                 apiCalls = apiCalls with { Retries = apiCalls.Retries + 1 };
             var dailyLimit = free && run.DailyFreeLimit;
+            if (openCodeFree)
+            {
+                if (dailyLimit)
+                    freeQuota!.RecordAttempt("opencode", current, 0, rateLimited: true, dailyExhausted: true);
+                else if (recordedSteps == 0 && !process.Cancelled)
+                    freeQuota!.RecordAttempt("opencode", current, run.Tokens?.InputTokens ?? 0,
+                        rateLimited: run.RateLimitHits > 0, dailyExhausted: false);
+            }
             if (dailyLimit)
                 usedUp++;
             var gaveUp = (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls || dailyLimit || stalled)
@@ -401,6 +430,8 @@ public sealed partial class OpenCodeWorker(
         private string? _firstError;
 
         public TokenUsage? Tokens { get; private set; }
+        public int Steps { get; private set; }
+        public long LastStepInputTokens { get; private set; }
         public bool Stopped { get; private set; }
 
         /// <summary>The model sent an event that is not an error: it is answering.</summary>
@@ -508,7 +539,7 @@ public sealed partial class OpenCodeWorker(
             if (text.Contains("message=\"stream error\"", StringComparison.Ordinal))
             {
                 NoteDailyLimit(LogErrorText(text));
-                var limited = Unavailable().IsMatch(text);
+                var limited = DailyFreeLimit || Unavailable().IsMatch(text);
                 Keep(limited ? "opencode: the model call failed (status 429)" : "opencode: the model call failed", isError: false);
                 if (limited)
                 {
@@ -559,10 +590,16 @@ public sealed partial class OpenCodeWorker(
 
             var usage = (part is { } p ? Child(p, "tokens") ?? Child(p, "usage") : null)
                 ?? Child(root, "tokens") ?? Child(root, "usage");
+            TokenUsage? readUsage = null;
             if (usage is { ValueKind: JsonValueKind.Object } counts)
             {
-                var read = ReadUsage(counts);
-                Tokens = Tokens?.Add(read) ?? read;
+                readUsage = ReadUsage(counts);
+                Tokens = Tokens?.Add(readUsage) ?? readUsage;
+            }
+            if (type == "step_finish")
+            {
+                LastStepInputTokens = readUsage?.InputTokens ?? 0;
+                Steps++;
             }
         }
 
@@ -655,7 +692,7 @@ public sealed partial class OpenCodeWorker(
 
     /// <summary>The model is rate limited or not served (a 404 of the model call: the provider took it down): another one may work.</summary>
     [GeneratedRegex(
-        @"rate[ _-]?limit|too many requests|free-models-per-|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*(?:429|404)\b|ProviderModelNotFoundError|no endpoints found",
+        @"rate[ _-]?limit|too many requests|free-models-per-|free usage limit reached|FreeUsageLimitError|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*(?:429|404)\b|ProviderModelNotFoundError|no endpoints found",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Unavailable();
 }

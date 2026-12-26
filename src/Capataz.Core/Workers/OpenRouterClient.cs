@@ -592,11 +592,11 @@ public static partial class OpenRouterLimits
 
     /// <summary>
     /// Whether an error says the free allowance is used up and waiting a minute will not help: OpenRouter's
-    /// <c>free-models-per-day</c> or OpenCode Zen's <c>FreeUsageLimitError</c>.
+    /// <c>free-models-per-day</c> or OpenCode Zen's <c>FreeUsageLimitError</c> / <c>"Free usage limit reached"</c>.
     /// </summary>
     public static bool SaysDailyFreeLimit(string? text) => text is not null && DailyFreeLimit().IsMatch(text);
 
-    [GeneratedRegex(@"free-models-per-day|FreeUsageLimitError", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"free-models-per-day|FreeUsageLimitError|free usage limit reached", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DailyFreeLimit();
 }
 

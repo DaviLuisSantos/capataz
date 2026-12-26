@@ -90,7 +90,7 @@ public sealed class McpNestingTests
 
         using var doc = JsonDocument.Parse(response!);
         var tools = doc.RootElement.GetProperty("result").GetProperty("tools");
-        Assert.Equal(28, tools.GetArrayLength());
+        Assert.Equal(McpTools.All.Count(tool => McpTools.NameOf(tool) != "capataz_ask_caller"), tools.GetArrayLength());
         Assert.DoesNotContain("capataz_ask_caller", tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()));
     }
 

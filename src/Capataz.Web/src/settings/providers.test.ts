@@ -55,7 +55,7 @@ describe('PROVIDERS', () => {
   it('reads usage only for the providers that report one', () => {
     expect(Object.fromEntries(PROVIDERS.map((p) => [p.id, p.usageId]))).toEqual({
       anthropic: 'anthropic', claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy', openrouter: 'openrouter',
-      ollama: null, opencode: null, copilot: null, dsh: 'deepseek', groq: null, cerebras: null,
+      ollama: null, opencode: 'opencode', copilot: null, dsh: 'deepseek', groq: null, cerebras: null,
     });
   });
 });

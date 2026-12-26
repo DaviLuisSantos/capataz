@@ -148,7 +148,8 @@ public sealed class JobSummaryCache : IDisposable
             s.WaitingInput,
             s.Deferred,
             s.Paired is not null,
-            s.Paused);
+            s.Paused,
+            s.TeamProfile?.Name);
 
     public void Dispose()
     {
