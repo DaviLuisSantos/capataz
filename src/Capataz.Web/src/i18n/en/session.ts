@@ -1,6 +1,12 @@
 import type pt from '../pt/session';
 
 export default {
+  'session.composer.teamProfile': 'Team',
+  'session.composer.noTeamProfile': 'No team profile',
+  'session.composer.teamApproval': 'Approval',
+  'session.composer.profileApproval': 'Profile default',
+  'session.composer.automaticApproval': 'Run automatically',
+  'session.composer.stagedApproval': 'Review before running',
   'session.shared.behind': 'When this request was created, the repository was behind {upstream}.',
   'session.shared.integrationBranch': 'the integration branch',
   'session.shared.mergeConfirm': 'Merge {branch} into the current branch of your repository with git merge --no-ff?',

@@ -14,6 +14,43 @@ namespace Capataz.Tests;
 /// <summary>Plan cache key, plan schema limits, the cache write split and the claude auth status of the doctor.</summary>
 public class LeadPlanningTests
 {
+    private sealed class UncalledLead : ILead
+    {
+        public string Name => "uncalled";
+        public int Calls { get; private set; }
+        public Task<LeadResult> PlanAsync(LeadRequest request, CancellationToken ct)
+        {
+            Calls++;
+            throw new InvalidOperationException("Seed teams must not call the lead.");
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Seed_teams_plan_without_the_lead_and_captain_prompts_include_roles()
+    {
+        await using var harness = await CoreHarness.CreateAsync();
+        using var folder = new TempDir();
+        harness.Options.Memory.Enabled = false;
+        var profile = new TeamProfile("seed", TeamModes.Seed, Members: [new("author", "developer", "Implement and verify", "fake")],
+            SeedTasks: [new("main", "Implement feature", "Add the requested feature", ["src/feature.cs"], Acceptance: "Feature passes verification")]);
+        harness.Options.Team.Profiles["seed"] = profile;
+        var lead = new UncalledLead();
+        var job = new JobCreated(folder.Path, "Implement feature", null, null, ["fake"], "HEAD", "base", true, Profile: "seed");
+        await harness.Store.AppendAsync("seed-team", JobEventTypes.JobCreated, job, new EventScope("seed-team", null));
+        await harness.CreateJobRunner(lead).RunAsync("seed-team", job, CancellationToken.None, CancellationToken.None);
+        var events = await harness.Store.ReadJobAsync("seed-team");
+        var plan = Assert.Single(events.Where(item => item.Type == JobEventTypes.PlanCreated)).GetPayload<PlanCreated>().Plan;
+        Assert.Equal(0, lead.Calls);
+        Assert.Equal("author", Assert.Single(plan.Subtasks).Assignee);
+        Assert.Contains(events, item => item.Type == JobEventTypes.TeamCreated);
+        var prompt = LeadPrompt.Build(new LeadRequest(folder.Path, "Implement feature", ["fake"], null, null,
+            Team: profile with { Mode = TeamModes.Captain }));
+        Assert.Contains("author", prompt);
+        Assert.Contains("developer", prompt);
+        Assert.Contains("Implement and verify", prompt);
+    }
+
     private static string Key(string prompt, string commit = "abc123", string[]? workers = null, string model = "sonnet") =>
         PlanCache.Key(prompt, commit, workers ?? ["dsh", "codex"], "claude", model, "dotnet build");
 
@@ -79,9 +116,9 @@ public class LeadPlanningTests
         Assert.Equal(key, Key("general", ("b.md", "2"), ("a.csv", "1")));
         Assert.NotEqual(key, Key("general", ("a.csv", "9"), ("b.md", "2")));
         Assert.NotEqual(key, Key("general", ("c.csv", "1"), ("b.md", "2")));
-        // Without texts the keys stay as they were; the last one is the key of a code job before this part existed.
+        // Text-free plans share a key; the team schema invalidates plans cached under schema version 4.
         Assert.Equal(KindKey("general"), Key("general", ("logo.png", "1")));
-        Assert.Equal("plan-b7e79e8dca33e58163aea72a73070965", Key("code"));
+        Assert.NotEqual("plan-b7e79e8dca33e58163aea72a73070965", Key("code"));
     }
 
     [Fact]
