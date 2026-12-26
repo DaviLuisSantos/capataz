@@ -374,6 +374,8 @@ export default {
   'shell.agentMap.view.thread': 'View as list',
   'shell.agentMap.open': 'Open the drawing of agents',
   'shell.agentMap.close': 'Collapse the drawing of agents',
+  'shell.agentMap.doneExpand': '✓ {n} completed · Expand',
+  'shell.agentMap.doneCollapse': '✓ {n} completed · Collapse',
   'shell.agentMap.goTo': 'Go to the drawing of agents',
   'shell.agentMap.activity': 'View activity',
 

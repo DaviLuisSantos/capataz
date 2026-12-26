@@ -29,7 +29,64 @@
 .viz-dot.is-bad { background: var(--bad); }
 .viz-dot.is-idle { background: var(--i3); }
 
+/* The tree of the agents (.tree-): cards from top to bottom, the curves behind them. */
+.tree { min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.tree-canvas { position: relative; margin: 0 auto; }
+.tree-edges { position: absolute; inset: 0; pointer-events: none; }
+
+/* The tone of a card, of its footer and of the line that arrives at it. */
+.tree .t-run { --tone: var(--run); }
+.tree .t-ok { --tone: var(--ok); }
+.tree .t-wait { --tone: var(--vezt); }
+.tree .t-bad { --tone: var(--bad); }
+.tree .t-idle { --tone: var(--fio); }
+
+.tree .tree-edge { fill: none; stroke: var(--tone); stroke-width: 1.6; opacity: .55; transition: opacity .15s ease; }
+.tree .tree-edge.is-moving { stroke-dasharray: 5 5; animation: tree-flow .9s linear infinite; }
+.tree .tree-edge.is-lit { opacity: 1; stroke-width: 2.2; }
+.tree .tree-edge.is-dim { opacity: .15; }
+
+.tree .tree-card { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; overflow: hidden; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-md); color: var(--ink); font: inherit; font-size: calc(var(--k, 1) * 11.5px); line-height: 1.25; text-align: left; cursor: pointer; transition: opacity .15s ease, border-color .15s ease, background-color .15s ease; }
+.tree .tree-card:hover { background: var(--g2); }
+.tree .tree-card:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.tree .tree-card.is-selected { background: var(--g3); border-color: var(--i3); }
+.tree .tree-card.is-dim { opacity: .35; }
+/* Only the lead: a blue edge and a soft glow. */
+.tree .tree-card.is-root { border-color: color-mix(in srgb, var(--run) 60%, var(--ln)); box-shadow: 0 0 12px color-mix(in srgb, var(--run) 22%, transparent); }
+
+.tree .tree-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px 2px; }
+.tree .tree-head .agent-mark { flex: none; }
+.tree .tree-who { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.tree .tree-name, .tree .tree-model, .tree .tree-title, .tree .tree-action { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .tree-name { font-weight: 600; }
+.tree .tree-model { color: var(--i3); font-family: var(--fm); font-size: calc(var(--k, 1) * 10.5px); }
+.tree .tree-time { flex: none; align-self: flex-start; color: var(--i3); font-family: var(--fm); font-size: calc(var(--k, 1) * 10.5px); }
+/* The title holds at two lines so every card keeps its size. */
+.tree .tree-title { flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; padding: 2px 8px 4px; white-space: normal; overflow-wrap: anywhere; color: var(--i2); }
+
+/* The state sits in the card as a strip of its tone. */
+.tree .tree-foot { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px; border-top: 1px solid color-mix(in srgb, var(--tone) 35%, var(--ln)); background: color-mix(in srgb, var(--tone) 14%, var(--g1)); color: var(--tone); font-size: calc(var(--k, 1) * 11px); }
+.tree .tree-sign { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.tree .t-run .tree-sign { animation: tree-pulse 1.4s ease-in-out infinite; }
+.tree .tree-action { flex: 1; }
+
+/* Done workers together; the button opens them and closes them again. */
+.tree .tree-group { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; margin: 0; padding: 4px 8px; background: color-mix(in srgb, var(--ok) 10%, var(--g1)); border: 1px dashed color-mix(in srgb, var(--ok) 45%, var(--ln)); border-radius: var(--r-md); color: var(--i2); font: inherit; font-size: calc(var(--k, 1) * 11.5px); font-weight: 600; text-align: center; cursor: pointer; transition: opacity .15s ease, background-color .15s ease; }
+.tree .tree-group:hover { background: color-mix(in srgb, var(--ok) 18%, var(--g1)); color: var(--ink); }
+.tree .tree-group:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.tree .tree-group.is-open { justify-content: flex-start; background: none; }
+.tree .tree-group.is-selected { border-color: var(--i3); }
+.tree .tree-group.is-dim { opacity: .35; }
+
+@keyframes tree-flow { to { stroke-dashoffset: -10; } }
+@keyframes tree-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tree .tree-edge.is-moving { animation: none; }
+  .tree .t-run .tree-sign { animation: none; }
+  .tree .tree-edge, .tree .tree-card, .tree .tree-group { transition: none; }
+}
+
 @media (pointer: coarse) {
   .viz-btn { min-width: 44px; min-height: 44px; }
-  .viz-line, .viz-acts .btn { min-height: 44px; }
-}
+  .viz-line, .viz-acts .btn { min-height: 44px; }}
