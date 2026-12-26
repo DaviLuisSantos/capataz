@@ -13,7 +13,7 @@ namespace Capataz.Core.Jobs;
 public static class PlanSchema
 {
     /// <summary>Changes whenever the schema or its meaning changes; part of the key of a reused plan.</summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     public const int MaxSubtasks = 24;
     public const int MaxDescriptionChars = 8000;
@@ -77,6 +77,19 @@ public static class PlanSchema
             ["required"] = new JsonArray("id", "title", "description", "files", "dependsOn", "acceptance", "worker", "verifyAlone", "decisions", "contextFiles"),
             ["additionalProperties"] = false,
         };
+
+        // New nullable fields keep old lead responses valid; strict providers require every key.
+        var properties = (JsonObject)subtask["properties"]!;
+        foreach (var field in new[] { "model", "effort", "rolePrompt", "assignee", "kind", "objective", "verify" })
+        {
+            properties[field] = new JsonObject { ["type"] = new JsonArray("string", "null") };
+            if (strict) ((JsonArray)subtask["required"]!).Add(field);
+        }
+        properties["inScope"] = new JsonObject
+        {
+            ["type"] = new JsonArray("array", "null"), ["items"] = Str(MaxPathChars),
+        };
+        if (strict) ((JsonArray)subtask["required"]!).Add("inScope");
 
         var subtasks = new JsonObject { ["type"] = "array", ["minItems"] = 1, ["items"] = subtask };
         if (limits) subtasks["maxItems"] = MaxSubtasks;

@@ -29,4 +29,22 @@ public sealed class SwarmOptions
 
     /// <summary>Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.</summary>
     public bool PartialDelivery { get; set; }
+
+    /// <summary>automatic: execute the plan immediately; staged: wait for approval before execution.</summary>
+    public string Approval { get; set; } = "automatic";
+
+    /// <summary>The most members a team may have.</summary>
+    public int MaxMembers { get; set; } = 8;
+
+    /// <summary>The most levels of nested delegation a member may create; zero disables it.</summary>
+    public int MemberMaxDepth { get; set; } = 0;
+
+    /// <summary>Enables the /team command in interactive sessions.</summary>
+    public bool SlashCommand { get; set; } = true;
+
+    /// <summary>Enables direct messages between team members.</summary>
+    public bool MailboxEnabled { get; set; } = false;
+
+    /// <summary>The most review rounds before a team escalates for human input.</summary>
+    public int MaxReviewRounds { get; set; } = 3;
 }

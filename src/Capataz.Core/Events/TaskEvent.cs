@@ -85,7 +85,10 @@ public sealed record TaskCreated(
     string? Effort = null,
     string? CheckCommand = null,
     IReadOnlyList<string>? ContractFiles = null,
-    bool ContractOwner = false);
+    bool ContractOwner = false,
+    string? MemberId = null,
+    string? ResumeSession = null,
+    bool KeepSession = false);
 
 public sealed record WorktreeCreated(
     string Path,
