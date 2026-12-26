@@ -47,7 +47,7 @@ public sealed record QuestionReply(string Status, string? Answer = null, string?
 public sealed record JobActivity(bool Truncated, bool Approximate, long LastSeq, IReadOnlyList<ToolCall> Items);
 
 /// <summary>Minimal typed HTTP client for the Capataz API.</summary>
-public sealed class CapatazClient : IDisposable
+public sealed partial class CapatazClient : IDisposable
 {
     public const string DefaultUrl = "http://127.0.0.1:5317";
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
@@ -129,6 +129,9 @@ public sealed class CapatazClient : IDisposable
 
     public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);
+
+    public Task<JsonElement> GetTeamProfilesAsync(string repoPath, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Get, "team-profiles?repoPath=" + Uri.EscapeDataString(repoPath), null, ct);
 
     public Task<JobState> GetJobAsync(string id, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(id)}", null, ct);
@@ -231,10 +234,18 @@ public sealed class CapatazClient : IDisposable
     /// swaps the worker of those subtasks; null or empty keeps the plan as it is.
     /// </summary>
     public Task<JobState> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers, CancellationToken ct) =>
-        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(jobId)}/execute",
-            workers is { Count: > 0 } ? new ExecutePlanBody(workers) : null, ct);
+        ExecutePlanAsync(jobId, workers, null, ct);
 
-    private sealed record ExecutePlanBody(IReadOnlyDictionary<string, string> Workers);
+    public Task<JobState> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers,
+        IReadOnlyDictionary<string, SubtaskOverride>? overrides, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(jobId)}/execute",
+            workers is { Count: > 0 } || overrides is { Count: > 0 } ? new ExecutePlanBody(workers, overrides) : null, ct);
+
+    public Task<JobState> EditPlanAsync(string jobId, Plan plan, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Patch, $"jobs/{Uri.EscapeDataString(jobId)}/plan", plan, ct);
+
+    private sealed record ExecutePlanBody(IReadOnlyDictionary<string, string>? Workers,
+        IReadOnlyDictionary<string, SubtaskOverride>? Overrides = null);
 
     /// <summary>
     /// Waits for the job to reach a terminal state (following its SSE stream, reconnecting when it drops) or for

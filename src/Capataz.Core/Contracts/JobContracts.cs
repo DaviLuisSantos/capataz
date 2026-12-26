@@ -26,7 +26,15 @@ public sealed record Subtask(
     IReadOnlyList<string>? Decisions = null,
     IReadOnlyList<string>? ContextFiles = null,
     /// <summary>The lead could not open the repository: <c>Files</c> is where to start, not the limit of the change.</summary>
-    bool FilesGuessed = false);
+    bool FilesGuessed = false,
+    string? Model = null,
+    string? Effort = null,
+    string? RolePrompt = null,
+    string? Assignee = null,
+    string? Kind = null,
+    string? Objective = null,
+    IReadOnlyList<string>? InScope = null,
+    string? Verify = null);
 
 /// <summary>
 /// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only
@@ -35,6 +43,10 @@ public sealed record Subtask(
 /// <remarks>A subtask with <c>VerifyAlone = false</c> does not compile on its own; its build check is skipped and it is
 /// verified only at integration, with the job's test command.</remarks>
 public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = null, bool Atomic = false);
+
+/// <summary>Optional changes applied when approving a saved plan.</summary>
+public sealed record SubtaskOverride(string? Worker = null, string? Model = null, string? Effort = null,
+    string? RolePrompt = null, IReadOnlyList<string>? DependsOn = null);
 
 /// <summary>A dependency added because two subtasks declare the same file, or files that always change together.</summary>
 /// <param name="Coupled">The file of <paramref name="Subtask"/> that changes with <paramref name="File"/>; null when it is the same one.</param>
@@ -46,7 +58,9 @@ public sealed record PairedRun(string Set, string Task, string Arm);
 /// <summary>A subtask of a plan that comes from the caller; a null <paramref name="Worker"/> is what the router picks.</summary>
 public sealed record CallerSubtaskRequest(string? Id, string? Title, string? Description,
     IReadOnlyList<string>? Files = null, IReadOnlyList<string>? DependsOn = null, string? Acceptance = null,
-    string? Worker = null, bool? VerifyAlone = null, IReadOnlyList<string>? Decisions = null, IReadOnlyList<string>? ContextFiles = null);
+    string? Worker = null, bool? VerifyAlone = null, IReadOnlyList<string>? Decisions = null, IReadOnlyList<string>? ContextFiles = null,
+    string? Model = null, string? Effort = null, string? RolePrompt = null, string? Assignee = null,
+    string? Kind = null, string? Objective = null, IReadOnlyList<string>? InScope = null, string? Verify = null);
 
 public sealed record CallerPlanRequest(IReadOnlyList<CallerSubtaskRequest>? Subtasks, string? Summary = null, bool? Atomic = null);
 
@@ -103,4 +117,6 @@ public sealed record CreateJobRequest(
     /// <summary>Existing test files the request changes on purpose: they are verified as the branch has them, every other one as it was.</summary>
     IReadOnlyList<string>? TestsMayChange = null,
     /// <summary>One of <see cref="SwarmModes"/>, for this job; null keeps the configuration.</summary>
-    string? Swarm = null);
+    string? Swarm = null,
+    string? Profile = null,
+    string? Approval = null);

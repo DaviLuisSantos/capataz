@@ -26,7 +26,7 @@ public sealed record CapatazMcpCommand(string Exe, IReadOnlyList<string> Args);
 /// <summary>Decides the MCP servers and the commands of a run, from the job, its kind, the workspace and the configuration.</summary>
 public sealed class JobMcp(
     IEventStore store, IOptions<CapatazOptions> options, IWorkspaceStore workspaces, IWorkerCatalog catalog, McpReachability reachability,
-    CapatazMcpCommand capatazMcp)
+    CapatazMcpCommand capatazMcp, TeamRoster teams)
 {
     /// <summary>The configured servers among <paramref name="chosen"/>; null inherits the workspace's list.</summary>
     public async Task<IReadOnlyList<ResolvedMcpServer>> ResolveAsync(
@@ -112,6 +112,16 @@ public sealed class JobMcp(
             // The server that runs the job, also when it does not listen on the default port.
             ["CAPATAZ_URL"] = $"http://127.0.0.1:{options.Value.Port}",
         };
+        if (job.Team is not null)
+        {
+            var run = await teams.GetAsync(jobId, ct).ConfigureAwait(false);
+            var memberId = run.Plan.Subtasks.FirstOrDefault(s => s.Id == subtaskId)?.Assignee;
+            if (memberId is not null && run.TokenFor(memberId) is { } credential)
+            {
+                env["CAPATAZ_MEMBER_ID"] = memberId;
+                env["CAPATAZ_MEMBER_TOKEN"] = credential;
+            }
+        }
         return new ResolvedMcpServer(McpAccess.CapatazServer, "stdio",
             Command: capatazMcp.Exe, Args: capatazMcp.Args, Env: env, Trusted: true);
     }

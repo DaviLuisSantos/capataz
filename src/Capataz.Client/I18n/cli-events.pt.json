@@ -1,4 +1,9 @@
 {
+  "cli-events.session.teamHelp": "  /team --profile <nome> [texto]  inicia uma equipe com o perfil escolhido",
+  "cli-events.session.teamUsage": "Uso: /team --profile <nome> [texto]",
+  "cli-events.session.teamDisabled": "O comando /team está desativado na configuração do servidor.",
+  "cli-events.session.teamUnknown": "Perfil de equipe desconhecido: {profile}.",
+  "cli-events.session.teamNext": "O próximo pedido usará a equipe {profile}.",
   "cli-events.event.taskCreated": "tarefa criada em {worker}",
   "cli-events.event.worktreeReady": "worktree pronta em {branch}",
   "cli-events.event.mergedBranches": "(incorporou {branches})",

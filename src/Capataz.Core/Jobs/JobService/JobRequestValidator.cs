@@ -40,7 +40,11 @@ internal sealed class JobRequestValidator(
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
         var settings = options?.Value ?? new CapatazOptions();
-        var planOnly = request.PlanOnly ?? false;
+        if (request.Approval is not (null or "automatic" or "staged"))
+            Error("approval", "approval must be automatic or staged.");
+        var approval = request.Approval ?? (SwarmModes.Normalize(request.Swarm ?? settings.Swarm.Mode) != SwarmModes.Off
+            ? settings.Swarm.Approval : "automatic");
+        var planOnly = request.PlanOnly == true || approval == "staged";
         if (planOnly && request.Question == true)
             Error("question", "A question cannot be plan-only.");
 
