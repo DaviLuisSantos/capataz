@@ -17,6 +17,7 @@ public sealed class CliArgs
         ["run"] = ["golden"],
         ["worker"] = ["run", "errors", "retry"],
         ["model"] = ["run", "retry"],
+        ["profile"] = ["run", "chat"],
         ["race"] = ["run"],
         ["continue"] = ["run"],
         ["effort"] = ["run", "retry"],

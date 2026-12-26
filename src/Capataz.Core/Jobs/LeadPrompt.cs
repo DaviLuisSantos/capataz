@@ -101,6 +101,8 @@ public static class LeadPrompt
     public static string JobPart(LeadRequest request)
     {
         var sb = new StringBuilder();
+        if (request.Team is { } team)
+            sb.AppendLine(TeamPlanning.CaptainContext(team));
 
         // 4. Earlier failure of a direct attempt.
         if (!string.IsNullOrWhiteSpace(request.PriorFailure))

@@ -123,7 +123,7 @@ public class UsageCatalogTests
         var ids = (await rig.GetAsync()).Select(e => e.Id).ToList();
 
         Assert.Equal(
-            ["claude", "codex", "agy-gemini", "agy-claude-e-gpt-versao", "gemini", "openrouter", "deepseek", "anthropic", "meter-meu-plano", "money", "money-deepseek"],
+            ["claude", "codex", "agy-gemini", "agy-claude-e-gpt-versao", "gemini", "openrouter", "opencode", "deepseek", "anthropic", "meter-meu-plano", "money", "money-deepseek"],
             ids);
         Assert.All(ids, id => Assert.Matches("^[a-z0-9-]+$", id));
     }
@@ -138,6 +138,60 @@ public class UsageCatalogTests
         Assert.False(codex.Active);
         Assert.Empty(codex.Workers);
         Assert.True(codex.Checking);
+    }
+
+    [Fact]
+    public async Task OpenCode_InactiveWhenDisabledOrWithoutOpenCodeFreeModels()
+    {
+        var rig = new Rig();
+        rig.Options.OpenCode.Enabled = false;
+        rig.Options.OpenCode.Models = ["opencode/big-pickle"];
+        Assert.False((await rig.EntryAsync("opencode")).Active);
+
+        rig.Options.OpenCode.Enabled = true;
+        rig.Options.OpenCode.Models = ["openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"];
+        var openRouterOnly = await rig.EntryAsync("opencode");
+        Assert.False(openRouterOnly.Active);
+        Assert.Empty(openRouterOnly.Windows);
+    }
+
+    [Fact]
+    public async Task OpenCode_ShowsAvailableFreeModelsAndCallsToday()
+    {
+        var rig = new Rig();
+        rig.Options.OpenCode.Enabled = true;
+        rig.Options.OpenCode.Models =
+        [
+            "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/big-pickle",
+            "opencode/nemotron-3.5-lightning-free",
+        ];
+
+        var fresh = await rig.EntryAsync("opencode");
+        Assert.True(fresh.Active);
+        var wFresh = Assert.Single(fresh.Windows);
+        Assert.Equal(0, wFresh.UsedPercent);
+        Assert.Equal("3 de 3 modelos livres · 0 chamadas", wFresh.Detail);
+        Assert.Equal(new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero), wFresh.ResetsAt);
+        Assert.Null(fresh.Note);
+
+        var reset = new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero);
+        rig.FreeQuota.Snapshots.Add(new FreeQuotaSnapshot("opencode", null, 5, null, 0, null, 0, null, 0, false, null, reset));
+        rig.FreeQuota.Snapshots.Add(new FreeQuotaSnapshot("opencode", "opencode/big-pickle", 5, null, 0, null, 0, null, 0, true, reset, reset));
+
+        var partial = await rig.EntryAsync("opencode");
+        var wPartial = Assert.Single(partial.Windows);
+        Assert.InRange(wPartial.UsedPercent, 33.3, 33.4);
+        Assert.Equal("2 de 3 modelos livres · 5 chamadas", wPartial.Detail);
+        Assert.Equal("Esgotados hoje: big-pickle", partial.Note);
+
+        rig.FreeQuota.Snapshots.Clear();
+        rig.FreeQuota.Snapshots.Add(new FreeQuotaSnapshot("opencode", null, 12, null, 0, null, 0, null, 0, true, reset, reset));
+        var exhausted = await rig.EntryAsync("opencode");
+        var wExhausted = Assert.Single(exhausted.Windows);
+        Assert.Equal(100, wExhausted.UsedPercent);
+        Assert.Equal("0 de 3 modelos livres · 12 chamadas", wExhausted.Detail);
     }
 
     [Theory]
@@ -463,7 +517,7 @@ public class UsageCatalogTests
 
         var entries = await rig.GetAsync();
 
-        Assert.Equal(["claude", "codex", "agy", "gemini", "openrouter", "deepseek", "anthropic", "money"], entries.Select(e => e.Id));
+        Assert.Equal(["claude", "codex", "agy", "gemini", "openrouter", "opencode", "deepseek", "anthropic", "money"], entries.Select(e => e.Id));
         Assert.All(entries.Where(e => e.Id is "claude" or "agy" or "money"), e => Assert.NotNull(e.Error));
         Assert.DoesNotContain(entries, e => e.Error?.Contains("boom", StringComparison.Ordinal) == true);
     }

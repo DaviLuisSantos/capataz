@@ -56,11 +56,11 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 request.Continues is null ? request.MergeBranches : [.. request.MergeBranches, request.Branch],
                 request.Branch,
                 subtask.Title,
-                request.Model,
-                request.Effort,
+                subtask.Model ?? request.Model,
+                subtask.Effort ?? request.Effort,
                 check,
                 request.ContractFiles,
-                request.ContractOwner),
+                request.ContractOwner, request.MemberId, request.ResumeSession, request.KeepSession),
             new EventScope(request.JobId, subtask.Id), CancellationToken.None).ConfigureAwait(false);
         // A question answers someone waiting at the screen: it goes ahead of batch work.
         queue.Enqueue(taskId, WorkerPrompts.IsReadOnly(prompt) ? TaskPriority.Interactive : TaskPriority.Batch);
@@ -77,6 +77,7 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
             ChangedFiles = state.Changes?.Files,
             Handoff = report.Handoff,
             Partial = report.Partial,
+            SessionId = state.WorkerResult?.SessionId,
         };
     }
 

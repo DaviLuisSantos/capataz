@@ -56,6 +56,8 @@ public sealed class EventRenderer(TextWriter output)
     /// <summary>The line(s) for one event; null for a <see cref="Silent"/> type; the raw type for one this CLI does not know.</summary>
     public static string? Describe(string type, JsonElement p)
     {
+        if (type.StartsWith("team.", StringComparison.Ordinal) || type is JobEventTypes.PlanEdited or JobEventTypes.SubtaskReassigned)
+            return Event("teamChanged", ("event", type));
         if (Silent.Contains(type))
             return null;
         switch (type)

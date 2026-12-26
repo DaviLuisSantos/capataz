@@ -1,4 +1,4 @@
-.quotas, .card.quota-card { --c-claude: #d9744a; --c-codex: #1f9e84; --c-deepseek: #5f7df2; --c-agy: #d2528f; --c-openrouter: #8a6fe0; --c-money: #8a8f3a; }
+.quotas, .card.quota-card { --c-claude: #d9744a; --c-codex: #1f9e84; --c-deepseek: #5f7df2; --c-agy: #d2528f; --c-openrouter: #8a6fe0; --c-opencode: #3898c8; --c-money: #8a8f3a; }
 /* A grid that wraps: any number of icons fits the sidebar without scrolling sideways. */
 .quotas { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 2px; padding: 4px 0; overflow: visible; }
 .quota { display: flex; justify-content: center; min-width: 0; overflow: visible; }
@@ -22,7 +22,7 @@
 .left-bad, .foot-line .mono.left-bad { color: var(--bad); }
 .mark-claude { color: var(--c-claude); } .mark-codex { color: var(--c-codex); }
 .mark-gemini, .mark-thirdparty { color: var(--c-agy); } .mark-money { color: var(--c-money); }
-.mark-openrouter { color: var(--c-openrouter); } .mark-deepseek { color: var(--c-deepseek); }
+.mark-openrouter { color: var(--c-openrouter); } .mark-opencode { color: var(--c-opencode); } .mark-deepseek { color: var(--c-deepseek); }
 /* A custom meter brings its own colour in an inline style. */
 .mark-letter { color: #8a8f98; }
 .foot-line .mono.quota-amount { color: var(--ink); }

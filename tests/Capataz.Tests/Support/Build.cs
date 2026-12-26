@@ -30,6 +30,9 @@ namespace Capataz.Tests.Support;
 /// <summary>The orchestration classes with what a test does not care about filled in.</summary>
 internal static class Build
 {
+    public static TeamProfileResolver TeamProfileResolver(IOptions<CapatazOptions>? options = null) =>
+        new(options ?? Options.Create(new CapatazOptions()));
+
     public static WorktreeReaper Reaper() => new(Microsoft.Extensions.Logging.Abstractions.NullLogger<WorktreeReaper>.Instance);
 
     /// <summary>The folders in <paramref name="directory"/>, without the trash of the discarded worktrees.</summary>
@@ -169,7 +172,8 @@ internal static class Build
         IKindRegistry? kinds = null,
         ContractPreparer? contract = null,
         TimeProvider? time = null,
-        SubtaskRetryRegistry? retries = null) =>
+        SubtaskRetryRegistry? retries = null,
+        TeamRoster? teams = null, MemberPool? members = null, TeamMailbox? mailbox = null) =>
         new(
             runner: runner,
             store: store,
@@ -193,7 +197,18 @@ internal static class Build
             contract: contract ?? ContractPreparer(worktrees ?? new WorktreeManager(new GitClient(), Reaper()), store, paths!),
             retries: retries ?? new SubtaskRetryRegistry(),
             time: time ?? TimeProvider.System,
+            teams: teams ?? new TeamRoster(store, options ?? Options.Create(new CapatazOptions()), time ?? TimeProvider.System),
+            members: members ?? new MemberPool(store, time ?? TimeProvider.System),
+            mailbox: mailbox ?? TeamMailbox(store, paths!, options, time, catalog),
+            gates: new QualityGateEngine(options ?? Options.Create(new CapatazOptions())),
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
+
+    public static TeamMailbox TeamMailbox(IEventStore store, DataPaths paths, IOptions<CapatazOptions>? options = null,
+        TimeProvider? time = null, IWorkerCatalog? catalog = null, TeamRoster? roster = null, MemberPool? pool = null) =>
+        new(store, paths, roster ?? new TeamRoster(store, options ?? Options.Create(new CapatazOptions()), time ?? TimeProvider.System),
+            pool ?? new MemberPool(store, time ?? TimeProvider.System),
+            new SubtaskSteerer(store, new WorkerSteeringRegistry(), new SubtaskRetryRegistry(), catalog!, time ?? TimeProvider.System),
+            options ?? Options.Create(new CapatazOptions()), time ?? TimeProvider.System);
 
     public static JobRunner JobRunner(
         ILead lead,
@@ -246,6 +261,7 @@ internal static class Build
         TimeProvider? time = null) =>
         new(
             lead: lead,
+            teamProfiles: TeamProfileResolver(options),
             scheduler: scheduler,
             store: store,
             options: options,
@@ -807,7 +823,8 @@ internal static class Build
         IWorkerCatalog? catalog = null) =>
         new(store, options ?? Options.Create(new CapatazOptions()), workspaces!, catalog!,
             new McpReachability(TimeProvider.System, (_, _, _) => Task.FromResult(true)),
-            new CapatazMcpCommand("capataz", ["mcp"]));
+            new CapatazMcpCommand("capataz", ["mcp"]),
+            new TeamRoster(store, options ?? Options.Create(new CapatazOptions()), TimeProvider.System));
 
     public static TaskRunner TaskRunner(
         TaskQueue queue,

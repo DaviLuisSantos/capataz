@@ -232,11 +232,14 @@ public sealed class FreeQuotaTracker(
                 state.ModelCooldown[model] = cd;
         }
         var isGemini = string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase);
+        var isOpenRouter = string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase);
+        var isOpenCode = string.Equals(state.Provider, "opencode", StringComparison.OrdinalIgnoreCase);
         var hasModel = !string.IsNullOrWhiteSpace(model);
-        // OpenRouter's daily 429 is not the end of every free model: some (and the free router, which picks among them)
-        // keep answering after it, so each model is out on its own and the provider only when all of the list are.
-        var perModel = isGemini || string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase);
-        if (dailyExhausted && hasModel && perModel && (isGemini || !AllOpenRouterFreeModelsOutLocked(state)))
+        // OpenRouter's and OpenCode's daily 429 is not the end of every free model: some keep answering after it,
+        // so each model is out on its own and the provider only when all of the list are.
+        var perModel = isGemini || isOpenRouter || isOpenCode;
+        if (dailyExhausted && hasModel && perModel
+            && (isGemini || (isOpenRouter && !AllOpenRouterFreeModelsOutLocked(state)) || (isOpenCode && !AllOpenCodeFreeModelsOutLocked(state))))
         {
             // Only this model is out (ModelExhausted already set above): the others stay usable.
         }
@@ -263,6 +266,12 @@ public sealed class FreeQuotaTracker(
     private bool AllOpenRouterFreeModelsOutLocked(ProviderState state)
     {
         var free = _options.OpenRouter.Models.Where(Workers.OpenRouterLimits.IsFreeModel).ToList();
+        return free.Count > 0 && free.All(m => state.ModelExhausted.GetValueOrDefault(m.Trim()));
+    }
+
+    private bool AllOpenCodeFreeModelsOutLocked(ProviderState state)
+    {
+        var free = _options.OpenCode.Models.Where(Workers.OpenCodeWorker.IsOpenCodeFreeModel).ToList();
         return free.Count > 0 && free.All(m => state.ModelExhausted.GetValueOrDefault(m.Trim()));
     }
 
