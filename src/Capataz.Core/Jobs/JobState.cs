@@ -157,6 +157,10 @@ public sealed record JobState
     public string? EscalatedTo { get; init; }
     public string? ContinuesFrom { get; init; }
     public Plan? Plan { get; init; }
+    public TeamProfile? TeamProfile { get; init; }
+    public string? TeamStatus { get; init; }
+    public int ReviewRound { get; init; }
+    public IReadOnlyDictionary<string, TaskVerdictReport> Verdicts { get; init; } = new Dictionary<string, TaskVerdictReport>();
     public IReadOnlyList<AddedDependency> AddedDependencies { get; init; } = [];
     public IReadOnlyList<LeadUsage> PlanAttempts { get; init; } = [];
     public IReadOnlyList<SubtaskState> Subtasks { get; init; } = [];
@@ -539,6 +543,13 @@ public static class JobProjection
 
             if (e.Type == JobEventTypes.PlanApproved)
             {
+                if (plan is not null && e.GetPayload<PlanApproved>().Workers is { Count: > 0 } swaps)
+                {
+                    plan = plan with { Subtasks = plan.Subtasks.Select(task => swaps.TryGetValue(task.Id, out var worker)
+                        ? task with { Worker = worker } : task).ToArray() };
+                    subtasks = subtasks.Select(task => swaps.TryGetValue(task.Id, out var worker)
+                        ? task with { Worker = worker } : task).ToList();
+                }
                 terminal = false;
                 terminalAt = null;
                 terminalCompleted = null;
@@ -547,6 +558,20 @@ public static class JobProjection
                 failureDetail = null;
                 planOnly = false;
                 status = JobStatus.Running;
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.PlanEdited)
+            {
+                if (status == JobStatus.Planned)
+                {
+                    plan = e.GetPayload<PlanEdited>().Plan;
+                    subtasks = plan.Subtasks.Select(s => new SubtaskState
+                    {
+                        Id = s.Id, Title = s.Title, Worker = s.Worker, DependsOn = s.DependsOn,
+                    }).ToList();
+                    added = [];
+                }
                 continue;
             }
 
@@ -869,10 +894,15 @@ public static class JobProjection
         var workerCost = subtasks.Concat(dropped).Sum(s => s.CostUsd ?? 0m) + directCost;
         var last = events[^1];
         var end = terminalAt ?? now;
+        var teamQuality = QualityGateProjection.Fold(events);
 
         return new JobState
         {
             Id = first.TaskId,
+            TeamProfile = events.LastOrDefault(e => e.Type == JobEventTypes.TeamCreated)?.GetPayload<TeamCreated>().Profile,
+            TeamStatus = teamQuality.TeamStatus,
+            ReviewRound = teamQuality.ReviewRound,
+            Verdicts = teamQuality.Verdicts,
             Status = status,
             RepoPath = created.RepoPath,
             Prompt = created.Prompt,

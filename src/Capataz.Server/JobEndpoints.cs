@@ -13,23 +13,27 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Capataz.Server;
 
-public static class JobEndpoints
+public static partial class JobEndpoints
 {
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     public static IEndpointRouteBuilder MapJobEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/team-profiles", TeamProfileEndpoints.List);
         var jobs = app.MapGroup("/jobs");
+        MapTeamRuntime(jobs);
         jobs.MapPost("", CreateAsync);
         jobs.MapGet("", ListAsync);
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapGet("/{id}/activity", ActivityAsync);
+        jobs.MapGet("/{id}/team-status", TeamStatusAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapPost("/{id}/pause", PauseAsync);
         jobs.MapPost("/{id}/pr", OpenPullRequestAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
+        jobs.MapPatch("/{id}/plan", EditPlanAsync);
         jobs.MapGet("/{id}/diff", DiffAsync);
         jobs.MapPost("/{id}/discard", DiscardAsync);
         jobs.MapPost("/{id}/review", ReviewAsync);
@@ -339,16 +343,30 @@ public static class JobEndpoints
     }
 
     /// <summary>The optional body of <c>POST /jobs/{id}/execute</c>: the worker to use instead, per subtask id.</summary>
-    public sealed record ExecutePlanRequest(Dictionary<string, string>? Workers = null);
+    public sealed record ExecutePlanRequest(Dictionary<string, string>? Workers = null,
+        Dictionary<string, SubtaskOverride>? Overrides = null);
+
+    private static async Task<IResult> EditPlanAsync(string id, [FromBody] Plan plan, JobService service, CancellationToken ct)
+    {
+        var result = await service.EditPlanAsync(id, plan, "ui", ct);
+        return result.Status switch
+        {
+            JobEditPlanStatus.NotFound => JobNotFound(id),
+            JobEditPlanStatus.NotPlanned => Results.Problem(statusCode: 409, title: "Job plan cannot be edited.", detail: result.Detail),
+            JobEditPlanStatus.InvalidPlan => Results.Problem(statusCode: 400, title: "Invalid plan.", detail: result.Detail),
+            _ => Results.Ok(await service.GetAsync(id, ct)),
+        };
+    }
 
     private static async Task<IResult> ExecutePlanAsync(string id, [FromBody] ExecutePlanRequest? body, JobService service, CancellationToken ct)
     {
-        var result = await service.ExecutePlanAsync(id, body?.Workers, ct);
+        var result = await service.ExecutePlanAsync(id, body?.Workers, body?.Overrides, ct);
         return result.Status switch
         {
             JobExecutePlanStatus.NotFound => JobNotFound(id),
             JobExecutePlanStatus.AlreadyRunning => Results.Problem(statusCode: 409, title: "Job already running.", detail: $"Job '{id}' is running."),
             JobExecutePlanStatus.NotPlanned => Results.Problem(statusCode: 409, title: "Job plan cannot be executed.", detail: result.Detail),
+            JobExecutePlanStatus.InvalidPlan => Results.Problem(statusCode: 400, title: "Invalid plan overrides.", detail: result.Detail),
             _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
         };
     }

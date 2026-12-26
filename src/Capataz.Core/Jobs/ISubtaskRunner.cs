@@ -83,7 +83,10 @@ public sealed record SubtaskRunRequest(
     /// <summary>What the other subtasks of the plan edit; set only when the list of this one is a guess.</summary>
     IReadOnlyList<string>? OthersFiles = null,
     /// <summary>The repository catalog and the bodies of the skills that match the request; only for a change.</summary>
-    string? Standards = null);
+    string? Standards = null,
+    string? MemberId = null,
+    string? ResumeSession = null,
+    bool KeepSession = false);
 
 /// <summary>An attempt whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
 /// <param name="Granted">What it asked for and now has, when that is why it stopped; null when it was stopped by something else.</param>
@@ -94,4 +97,4 @@ public sealed record PriorAttempt(string Worker, string Branch, string Reason, I
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
     string? Report = null, IReadOnlyList<string>? ChangedFiles = null, string? PartialCommit = null,
-    WorkerHandoff? Handoff = null, string? Partial = null);
+    WorkerHandoff? Handoff = null, string? Partial = null, string? SessionId = null);

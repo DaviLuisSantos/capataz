@@ -229,7 +229,6 @@ public sealed class OpenCodeOptions
     [
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
         "openrouter/google/gemma-4-31b-it:free",
-        "openrouter/openrouter/free",
     ];
 
     public int TimeoutSeconds { get; set; } = 900;
@@ -244,7 +243,7 @@ public sealed class OpenCodeOptions
     /// Seconds a model may take to send its first event before the next one of <see cref="Models"/> takes the run;
     /// 0 = IdleTimeoutSeconds applies. After the first event, IdleTimeoutSeconds is the limit.
     /// </summary>
-    public int FirstOutputTimeoutSeconds { get; set; } = 30;
+    public int FirstOutputTimeoutSeconds { get; set; } = 90;
 
     public int MaxContextTokens { get; set; } = 128000;
     public List<string> Arguments { get; set; } = [];
