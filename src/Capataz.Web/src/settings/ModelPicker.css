@@ -1,0 +1,28 @@
+/* Model catalog under a model setting: opens in place, so it never covers the field that is still editable. */
+.set-mpick { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.set-mpick-open { display: inline-flex; align-items: center; gap: 6px; }
+.set-mpick-panel {
+  width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-md);
+}
+.set-mpick-bar { display: flex; align-items: center; gap: 8px; }
+.set-mpick-bar .field { flex: 1; }
+.set-mpick-bar .btn { flex: none; }
+.set-mpick-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.set-mpick-filters .btn[aria-pressed='true'] { border-color: var(--run); color: var(--run); }
+.set-mpick-panel p { margin: 0; font-size: calc(var(--k, 1) * 12px); overflow-wrap: anywhere; }
+.set-mpick-status { color: var(--i3); }
+.set-mpick-status:empty { display: none; }
+.set-mpick-stale { color: var(--vezt); }
+
+.set-mpick-list { max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.set-mpick-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px;
+  border: none; border-radius: var(--r-sm); background: none;
+  font: inherit; font-size: calc(var(--k, 1) * 12px); color: var(--ink); text-align: left; cursor: pointer;
+}
+.set-mpick-item:hover { background: var(--ln); }
+.set-mpick-item:focus-visible { outline: 2px solid var(--run); outline-offset: -2px; }
+.set-mpick-item svg { flex: none; color: var(--run); }
+.set-mpick-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.set-mpick-name { color: var(--i3); }

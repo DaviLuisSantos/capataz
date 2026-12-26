@@ -28,6 +28,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/api/': 'http://127.0.0.1:5317',
       '/jobs': 'http://127.0.0.1:5317',
       '/artifacts': 'http://127.0.0.1:5317',
       '/ui': 'http://127.0.0.1:5317',

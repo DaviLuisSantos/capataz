@@ -1,82 +1,93 @@
-﻿import { describe, it } from 'node:test';
-import assert from 'node:assert';
-import { filterModels, modelCatalogUrl, type DiscoveredModel } from './modelCatalog';
+﻿import { describe, expect, it } from 'vitest';
+import {
+  catalogProviderOf, filterModels, isPicked, modelCatalogUrl, pickModel, type DiscoveredModel, type ModelFilters,
+} from './modelCatalog';
 
-describe('modelCatalog', () => {
-  const models: DiscoveredModel[] = [
-    {
-      provider: 'openrouter',
-      model: 'anthropic/claude-3.5-sonnet',
-      name: 'Claude 3.5 Sonnet',
-      contextTokens: 200000,
-      acceptsImages: true,
-      inputPerMillion: 3,
-      outputPerMillion: 15,
-      isFree: false,
-      supportsTools: true,
-      supportsReasoning: false,
-    },
-    {
-      provider: 'openrouter',
-      model: 'google/gemini-2.0-flash-thinking-exp:free',
-      name: 'Gemini 2.0 Flash Thinking Exp (Free)',
-      contextTokens: 1048576,
-      acceptsImages: true,
-      inputPerMillion: 0,
-      outputPerMillion: 0,
-      isFree: true,
-      supportsTools: true,
-      supportsReasoning: true,
-    },
-    {
-      provider: 'openrouter',
-      model: 'deepseek/deepseek-chat',
-      name: null,
-      contextTokens: 64000,
-      acceptsImages: false,
-      inputPerMillion: 0.14,
-      outputPerMillion: 0.28,
-      isFree: false,
-      supportsTools: true,
-      supportsReasoning: false,
-    },
-  ];
+const model = (id: string, over: Partial<DiscoveredModel> = {}): DiscoveredModel => ({
+  provider: 'openrouter', model: id, name: null, acceptsImages: false,
+  isFree: false, supportsTools: false, supportsReasoning: false, ...over,
+});
 
-  it('filters case-insensitively on ID and name (handling null name safely)', () => {
-    const res = filterModels(models, 'SONNET', { free: false, tools: false, noReasoning: false });
-    assert.strictEqual(res.length, 1);
-    assert.strictEqual(res[0].model, 'anthropic/claude-3.5-sonnet');
+const models: DiscoveredModel[] = [
+  model('anthropic/claude-3.5-sonnet', { name: 'Claude 3.5 Sonnet', supportsTools: true }),
+  model('google/gemini-thinking:free', { name: 'Gemini Flash (Experimental)', isFree: true, supportsTools: true, supportsReasoning: true }),
+  model('deepseek/deepseek-chat', { supportsTools: true }),
+  model('google/gemma:free', { name: undefined, isFree: true }),
+  model('meta/llama:free', { name: 'Llama', isFree: true, supportsTools: true }),
+];
 
-    const resId = filterModels(models, 'deepseek-chat', { free: false, tools: false, noReasoning: false });
-    assert.strictEqual(resId.length, 1);
-    assert.strictEqual(resId[0].model, 'deepseek/deepseek-chat');
+const ids = (query: string, filters: Partial<ModelFilters> = {}) =>
+  filterModels(models, query, { free: false, tools: false, noReasoning: false, ...filters }).map((m) => m.model);
+
+describe('filterModels', () => {
+  it('keeps everything without a query or toggles', () => {
+    expect(ids('  ')).toEqual(models.map((m) => m.model));
   });
 
-  it('filters by Free, Tools and No reasoning combining with AND', () => {
-    // Free only
-    const freeRes = filterModels(models, '', { free: true, tools: false, noReasoning: false });
-    assert.strictEqual(freeRes.length, 1);
-    assert.strictEqual(freeRes[0].model, 'google/gemini-2.0-flash-thinking-exp:free');
+  it('searches ID and name ignoring case, with or without a name', () => {
+    expect(ids('DeepSeek-CHAT')).toEqual(['deepseek/deepseek-chat']);
+    expect(ids('GEMMA')).toEqual(['google/gemma:free']);
+    expect(ids('experimental')).toEqual(['google/gemini-thinking:free']);
+    expect(ids('SONNET')).toEqual(['anthropic/claude-3.5-sonnet']);
+    expect(ids('null')).toEqual([]);
+  });
 
-    // Tools only (all have supportsTools: true in this set)
-    const toolsRes = filterModels(models, '', { free: false, tools: true, noReasoning: false });
-    assert.strictEqual(toolsRes.length, 3);
-
-    // No reasoning (excludes thinking model which has supportsReasoning: true)
-    const noReasonRes = filterModels(models, '', { free: false, tools: false, noReasoning: true });
-    assert.strictEqual(noReasonRes.length, 2);
-    assert.deepStrictEqual(noReasonRes.map(m => m.model), [
-      'anthropic/claude-3.5-sonnet',
-      'deepseek/deepseek-chat',
+  it('applies each toggle on its own', () => {
+    expect(ids('', { free: true })).toEqual(['google/gemini-thinking:free', 'google/gemma:free', 'meta/llama:free']);
+    expect(ids('', { tools: true })).toEqual([
+      'anthropic/claude-3.5-sonnet', 'google/gemini-thinking:free', 'deepseek/deepseek-chat', 'meta/llama:free',
     ]);
-
-    // Combined: tools && noReasoning
-    const comb = filterModels(models, '', { free: false, tools: true, noReasoning: true });
-    assert.strictEqual(comb.length, 2);
+    expect(ids('', { noReasoning: true })).toEqual([
+      'anthropic/claude-3.5-sonnet', 'deepseek/deepseek-chat', 'google/gemma:free', 'meta/llama:free',
+    ]);
   });
 
-  it('builds URL with refresh=true only on refresh', () => {
-    assert.strictEqual(modelCatalogUrl('openrouter', false), '/api/models/openrouter');
-    assert.strictEqual(modelCatalogUrl('gemini', true), '/api/models/gemini?refresh=true');
+  it('combines the toggles and the query with AND', () => {
+    expect(ids('', { tools: true, noReasoning: true })).toEqual([
+      'anthropic/claude-3.5-sonnet', 'deepseek/deepseek-chat', 'meta/llama:free',
+    ]);
+    expect(ids('', { free: true, tools: true, noReasoning: true })).toEqual(['meta/llama:free']);
+    expect(ids('google', { free: true, tools: true })).toEqual(['google/gemini-thinking:free']);
+  });
+});
+
+describe('modelCatalogUrl', () => {
+  it('carries refresh=true only on refresh', () => {
+    expect(modelCatalogUrl('openrouter', false)).toBe('/api/models/openrouter');
+    expect(modelCatalogUrl('gemini', true)).toBe('/api/models/gemini?refresh=true');
+  });
+});
+
+describe('catalogProviderOf', () => {
+  it('finds the settings that hold model IDs of a provider with a catalog', () => {
+    expect(catalogProviderOf('OpenRouter.Models')).toBe('openrouter');
+    expect(catalogProviderOf('Gemini.RouterModel')).toBe('gemini');
+    expect(catalogProviderOf('Ollama.Model')).toBe('ollama');
+    expect(catalogProviderOf('OpenCode.Models')).toBe('opencode');
+  });
+
+  it('leaves the other settings and providers out', () => {
+    for (const path of ['Gemini.ModelRotation', 'Gemini.BaseUrl', 'Router.Model', 'Anthropic.Model', 'OpenAiCompatible.groq.Models']) {
+      expect(catalogProviderOf(path)).toBeNull();
+    }
+  });
+});
+
+describe('pickModel', () => {
+  it('replaces a single value', () => {
+    expect(pickModel('a', 'b', false)).toBe('b');
+    expect(pickModel(null, 'b', false)).toBe('b');
+  });
+
+  it('adds to the end of a list, once', () => {
+    expect(pickModel(['a'], 'b', true)).toEqual(['a', 'b']);
+    expect(pickModel(null, 'b', true)).toEqual(['b']);
+    expect(pickModel(['A', 'b'], 'a', true)).toEqual(['A', 'b']);
+  });
+
+  it('tells what is already picked', () => {
+    expect(isPicked(['A'], 'a')).toBe(true);
+    expect(isPicked('a', 'a')).toBe(true);
+    expect(isPicked(null, 'a')).toBe(false);
   });
 });
