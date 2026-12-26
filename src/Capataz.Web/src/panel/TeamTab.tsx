@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { t } from '../i18n';
 import { openPanel, type PanelState } from '../panel';
 import { ensureJob, jobData, loadHistory } from '../store';
@@ -61,9 +61,9 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
       <TeamConsoleHeader k={k} thread={thread} state={state} />
       <PlanReview job={job} />
       <TeamSummary items={items} />
-      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
-      <TeamMembers job={job} items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
-      <TeamProgress items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
+      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
+      <TeamMembers job={job} items={items} onOpen={onOpen} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
+      <TeamProgress items={items} onOpen={onOpen} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
       <PlanActions job={job} k={k} />
     </div>
   );

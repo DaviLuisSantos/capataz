@@ -13,7 +13,7 @@ export function mailboxCountForWorker(worker: string, items: TeamItem[], pending
   return count;
 }
 
-export function TeamMembers({ job, items, onOpen, selectedTaskId, highlightedMemberId, onSelectMember, onSelectTask }: { job: JobState; items: TeamItem[]; onOpen: (id: string) => void; selectedTaskId?: string; highlightedMemberId?: string; onSelectMember?: (memberId: string) => void; onSelectTask?: (taskId: string) => void }) {
+export function TeamMembers({ job, items, selectedTaskId, highlightedMemberId, onSelectTask }: { job: JobState; items: TeamItem[]; selectedTaskId?: string; highlightedMemberId?: string; onSelectTask?: (taskId: string) => void }) {
   const groups = byWorker(items);
   const mailboxCounts = new Map<string, number>();
   if (job.pendingQuestions) {
@@ -64,7 +64,7 @@ export function TeamMembers({ job, items, onOpen, selectedTaskId, highlightedMem
                       type="button"
                       class={`team-chip s-${st} ${isSelectedTask ? ' selected' : ''}`}
                       title={`${it.title} — ${statusLabel(it.status)}`}
-                      onClick={() => onSelectTask(it.id)}
+onClick={() => onSelectTask?.(it.id)}
                     >
                       {it.id}
                     </button>
@@ -84,7 +84,7 @@ export function TeamMembers({ job, items, onOpen, selectedTaskId, highlightedMem
   );
 }
 
-export function TeamProgress({ items, onOpen, selectedTaskId, highlightedMemberId, onSelectMember, onSelectTask }: { items: TeamItem[]; onOpen: (id: string) => void; selectedTaskId?: string; highlightedMemberId?: string; onSelectMember?: (memberId: string) => void; onSelectTask?: (taskId: string) => void }) {
+export function TeamProgress({ items, onSelectTask }: { items: TeamItem[]; onSelectTask?: (taskId: string) => void }) {
   return (
     <section class="team-sec" aria-label={t('job.teamMembers.progress')}>
       <h3>{t('job.teamMembers.progress')}</h3>
@@ -93,10 +93,9 @@ export function TeamProgress({ items, onOpen, selectedTaskId, highlightedMemberI
       <ul class="team-progress-list">
         {items.map((it) => {
           const tone = stageTone(stageOf(it.status));
-          const isSelectedTask = selectedTaskId === it.id;
           return (
             <li key={it.id}>
-              <button type="button" class="team-progress-row{isSelectedTask ? ' selected' : ''}" onClick={() => onSelectTask(it.id)}>
+              <button type="button" class="team-progress-row" onClick={() => onSelectTask?.(it.id)}>
                 <Dot tone={tone} />
                 <span class="mono accent">{it.id}</span>
                 <span class="team-progress-title" title={it.title}>{it.title}</span>

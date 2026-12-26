@@ -16,7 +16,7 @@ export function setActivityFilter(k: string, jobId: string, sub: string | undefi
   activityFilter.value = { ...activityFilter.value, [filterSlot(k, jobId)]: sub };
 }
 
-export function ActivityTab({ k, thread, state, selectedTaskId, highlightedMemberId }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState; selectedTaskId?: string; highlightedMemberId?: string }) {
+export function ActivityTab({ k, thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
   const id = state.jobId ?? thread?.jobs.at(-1)?.id;
   const summary = thread?.jobs.find((s) => s.id === id);
   const job = (id ? jobData.value[id]?.j : null) ?? null;

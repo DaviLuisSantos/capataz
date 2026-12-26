@@ -103,21 +103,20 @@ export function TeamGraph({ k, job, items, onOpen, big, selectedTaskId, highligh
             {halted && (
               <div class="team-halted-banner">
                 <span>{t('job.halted')}</span>
-                <button type="button" class="btn btn-link btn-sm mt-1" onClick={() => onSelectTask(job.id ?? '')}>{t('job.haltedResume')}</button>
+                <button type="button" class="btn btn-link btn-sm mt-1" onClick={() => onSelectTask?.(job.id ?? '')}>{t('job.haltedResume')}</button>
               </div>
             )}
             {escalated && (
               <div class="team-escalated-banner">
                 <span>{t('job.escalated')}</span>
-                <span>{t('job.escalatedBlocking', { n: job.unverified ?? 0 })}</span>
+                <span>{t('job.escalatedBlocking', { n: job.unverified !== undefined ? (job.unverified ? 1 : 0) : 0 })}</span>
               </div>
             )}
           </div>
           <p class="team-desc">{t('job.teamGraphView.desc')}</p>
           {swarmLine(job) && <p class="team-desc">{swarmLine(job)}</p>}
           <div class="team-quality-badge {qualityTone}">
-              {t(`job.teamGraph.quality${qualityGate.charAt(0).toUpperCase() + qualityGate.slice(1)}`}
-            }
+              {t(`job.teamGraph.quality${qualityGate.charAt(0).toUpperCase() + qualityGate.slice(1)}` as any)}
           </div>
         </>
       )}
