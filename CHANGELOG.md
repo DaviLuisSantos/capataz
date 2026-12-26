@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to Capataz will be documented in this file.
 
@@ -26,6 +26,8 @@ All notable changes to Capataz will be documented in this file.
   delegating to a worker with headroom. It is on by default; `/capataz:passive off` turns it off.
 
 ### Changed
+
+- Team graph and agent map in the conversation: replaced orbit/flow with the top-down tree graph layout (`TreeGraph`), keeping fallback to plumb lines, detail panels, enlarge and view toggles.
 
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
   the light one too when the reserve is OpenRouter with free models only.
