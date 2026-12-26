@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,15 +10,17 @@ namespace Capataz.Core;
 
 /// <summary>
 /// Main service that orchestrates model catalog discovery across all configured providers.
-/// Uses individual adapters (OpenRouter, Gemini, Ollama, OpenCode) to discover available models
-/// with their capabilities (context window, vision support, pricing, etc.).
+/// Keeps a thread-safe per-provider cache and uses the adapters (OpenRouter, Gemini, Ollama, OpenCode)
+/// or test-provided fetchers to populate it.
 /// </summary>
 public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
 {
-    private readonly OpenRouterAdapter? _openRouterAdapter;
-    private readonly GeminiAdapter? _geminiAdapter;
-    private readonly OllamaAdapter? _ollamaAdapter;
-    private readonly OpenCodeAdapter? _openCodeAdapter;
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
+    private static readonly string[] KnownProviders = ["openrouter", "gemini", "ollama", "opencode"];
+
+    private sealed record ProviderState(bool Enabled, Func<CancellationToken, Task<IReadOnlyList<DiscoveredModel>>>? Fetch);
+
+    private readonly Dictionary<string, ProviderState> _providers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ModelCatalogCache _cache;
     private readonly TimeProvider _time;
 
@@ -28,99 +32,156 @@ public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
         IOptions<GeminiOptions>? geminiOptions = null,
         IOptions<OllamaOptions>? ollamaOptions = null,
         IOptions<OpenCodeOptions>? openCodeOptions = null,
-        int cacheDurationMinutes = 30,
+        int cacheDurationMinutes = 10,
         bool includeOpenRouter = true,
         bool includeGemini = true,
         bool includeOllama = true,
         bool includeOpenCode = true,
-        int maxModelsPerProvider = 100)
+        int maxModelsPerProvider = 100,
+        TimeProvider? time = null,
+        IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<DiscoveredModel>>>>? fetchers = null)
     {
-        _time = TimeProvider.System;
-        _cache = new ModelCatalogCache(TimeSpan.FromMinutes(cacheDurationMinutes));
+        _time = time ?? TimeProvider.System;
+        _cache = new ModelCatalogCache(TimeSpan.FromMinutes(cacheDurationMinutes > 0 ? cacheDurationMinutes : 10), _time);
 
         var httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 
-        _openRouterAdapter = includeOpenRouter && openRouterOptions is not null
-            ? new OpenRouterAdapter(openRouterOptions, httpClient, _cache)
-            : null;
+        AddProvider("openrouter", includeOpenRouter && openRouterOptions is not null && openRouterOptions.Value.Enabled,
+            openRouterOptions is not null && includeOpenRouter ? new OpenRouterAdapter(openRouterOptions, httpClient, time: _time) : null,
+            fetchers);
 
-        _geminiAdapter = includeGemini && geminiOptions is not null
-            ? new GeminiAdapter(geminiOptions, httpClient, _cache)
-            : null;
+        AddProvider("gemini", includeGemini && geminiOptions is not null && geminiOptions.Value.Enabled,
+            geminiOptions is not null && includeGemini ? new GeminiAdapter(geminiOptions, httpClient, time: _time) : null,
+            fetchers);
 
-        _ollamaAdapter = includeOllama && ollamaOptions is not null
-            ? new OllamaAdapter(ollamaOptions, httpClient, _cache)
-            : null;
+        AddProvider("ollama", includeOllama && ollamaOptions is not null && ollamaOptions.Value.Enabled,
+            ollamaOptions is not null && includeOllama ? new OllamaAdapter(ollamaOptions, httpClient, time: _time) : null,
+            fetchers);
 
-        _openCodeAdapter = includeOpenCode && openCodeOptions is not null
-            ? new OpenCodeAdapter(openCodeOptions, _cache)
-            : null;
+        AddProvider("opencode", includeOpenCode && openCodeOptions is not null && openCodeOptions.Value.Enabled,
+            openCodeOptions is not null && includeOpenCode ? new OpenCodeAdapter(openCodeOptions, time: _time) : null,
+            fetchers);
+    }
+
+    private void AddProvider(
+        string name,
+        bool enabled,
+        IModelCatalogAdapter? adapter,
+        IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<DiscoveredModel>>>>? fetchers)
+    {
+        Func<CancellationToken, Task<IReadOnlyList<DiscoveredModel>>>? fetch = null;
+        if (fetchers is not null && fetchers.TryGetValue(name, out var fake))
+            fetch = fake;
+        else if (adapter is not null)
+            fetch = adapter.FetchModelsAsync;
+
+        _providers[name] = new ProviderState(enabled, fetch);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default)
     {
-        return provider switch
-        {
-            "openrouter" => _openRouterAdapter is not null
-                ? await _openRouterAdapter.GetProviderModelsAsync("openrouter", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
-            "gemini" => _geminiAdapter is not null
-                ? await _geminiAdapter.GetProviderModelsAsync("gemini", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
-            "ollama" => _ollamaAdapter is not null
-                ? await _ollamaAdapter.GetProviderModelsAsync("ollama", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
-            "opencode" => _openCodeAdapter is not null
-                ? await _openCodeAdapter.GetProviderModelsAsync("opencode", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
-            _ => System.Array.Empty<DiscoveredModel>()
-        };
+        var result = await GetProviderCatalogAsync(provider, refresh: false, ct).ConfigureAwait(false);
+        return result.Models;
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default)
     {
-        var all = new List<DiscoveredModel>();
+        var result = await GetProviderCatalogAsync(null, refresh: false, ct).ConfigureAwait(false);
+        return result.Models;
+    }
 
-        // Discover from enabled providers in order
-        if (_openRouterAdapter is not null)
+    /// <inheritdoc />
+    public async Task<ModelCatalogResult> GetProviderCatalogAsync(string? provider, bool refresh = false, CancellationToken ct = default)
+    {
+        if (provider is null)
+            return await AggregateAsync(refresh, ct).ConfigureAwait(false);
+
+        if (!_providers.TryGetValue(provider, out var state))
+            return new ModelCatalogResult(Array.Empty<DiscoveredModel>(), null, FromCache: false, Stale: false);
+
+        return await GetOneAsync(provider, state, refresh, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public ModelCatalogStatus GetProviderStatus(string provider)
+    {
+        if (!_providers.TryGetValue(provider, out var state))
+            return new ModelCatalogStatus(false, false, false, 0, null);
+
+        var entry = _cache.GetEntry(provider);
+        if (entry is null)
+            return new ModelCatalogStatus(state.Enabled, HasCache: false, Stale: false, ModelCount: 0, FetchedAt: null);
+
+        return new ModelCatalogStatus(
+            state.Enabled,
+            HasCache: true,
+            Stale: _time.GetUtcNow() - entry.FetchedAt > StaleAfter,
+            ModelCount: entry.Models.Count,
+            FetchedAt: entry.FetchedAt);
+    }
+
+    private async Task<ModelCatalogResult> GetOneAsync(
+        string provider,
+        ProviderState state,
+        bool refresh,
+        CancellationToken ct)
+    {
+        if (!state.Enabled || state.Fetch is null)
+            return new ModelCatalogResult(Array.Empty<DiscoveredModel>(), null, FromCache: false, Stale: false);
+
+        var entry = _cache.GetEntry(provider);
+        if (!refresh && entry is not null && _time.GetUtcNow() - entry.FetchedAt <= StaleAfter)
+            return new ModelCatalogResult(entry.Models, entry.FetchedAt, FromCache: true, Stale: false);
+
+        try
         {
-            var orModels = await _openRouterAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
-            all.AddRange(orModels);
+            var models = await state.Fetch(ct).ConfigureAwait(false);
+            var fetchedAt = _time.GetUtcNow();
+            _cache.SetEntry(provider, models, fetchedAt);
+            return new ModelCatalogResult(models, fetchedAt, FromCache: false, Stale: false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (entry is not null)
+                return new ModelCatalogResult(entry.Models, entry.FetchedAt, FromCache: true, Stale: true);
+            return new ModelCatalogResult(Array.Empty<DiscoveredModel>(), null, FromCache: false, Stale: false);
+        }
+    }
+
+    private async Task<ModelCatalogResult> AggregateAsync(bool refresh, CancellationToken ct)
+    {
+        var results = new List<ModelCatalogResult>();
+        foreach (var provider in KnownProviders)
+        {
+            if (!_providers.TryGetValue(provider, out var state) || !state.Enabled)
+                continue;
+            results.Add(await GetOneAsync(provider, state, refresh, ct).ConfigureAwait(false));
         }
 
-        if (_geminiAdapter is not null)
-        {
-            var geminiModels = await _geminiAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
-            all.AddRange(geminiModels);
-        }
+        if (results.Count == 0)
+            return new ModelCatalogResult(Array.Empty<DiscoveredModel>(), null, FromCache: false, Stale: false);
 
-        if (_ollamaAdapter is not null)
-        {
-            var ollamaModels = await _ollamaAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
-            all.AddRange(ollamaModels);
-        }
-
-        if (_openCodeAdapter is not null)
-        {
-            var opencodeModels = await _openCodeAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
-            all.AddRange(opencodeModels);
-        }
-
-        // Deduplicate by model identifier (provider + model name)
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var deduped = new List<DiscoveredModel>();
-        foreach (var model in all)
+        var models = new List<DiscoveredModel>();
+        foreach (var model in results.SelectMany(r => r.Models))
         {
-            var key = $"{model.Provider}:{model.Model}";
-            if (!seen.Contains(key))
-            {
-                seen.Add(key);
-                deduped.Add(model);
-            }
+            if (seen.Add($"{model.Provider}:{model.Model}"))
+                models.Add(model);
         }
 
-        return deduped;
+        var fetchedAt = results.Where(r => r.FetchedAt.HasValue).Select(r => r.FetchedAt!.Value).DefaultIfEmpty().Min();
+        DateTimeOffset? oldest = results.Any(r => r.FetchedAt.HasValue) ? fetchedAt : null;
+
+        return new ModelCatalogResult(
+            models,
+            oldest,
+            FromCache: results.All(r => r.FromCache),
+            Stale: results.Any(r => r.Stale));
     }
 }

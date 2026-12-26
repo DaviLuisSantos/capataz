@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -8,14 +10,17 @@ namespace Capataz.Core;
 
 /// <summary>
 /// Adapter that discovers models from the Gemini API.
-/// Queries GET /models/{model}:streamGenerateContent to list models.
+/// Queries GET /models with the configured API key.
 /// </summary>
-public sealed class GeminiAdapter : IModelCatalogDiscovery
+public sealed class GeminiAdapter : IModelCatalogAdapter
 {
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
     private readonly IOptions<GeminiOptions> _options;
     private readonly HttpClient _http;
     private readonly ModelCatalogCache _cache;
-    private readonly TimeProvider _time;
+
+    public string Provider => "gemini";
 
     public GeminiAdapter(
         IOptions<GeminiOptions> options,
@@ -25,58 +30,69 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        _cache = cache ?? new ModelCatalogCache();
-        _time = time ?? TimeProvider.System;
+        _cache = cache ?? new ModelCatalogCache(time: time);
     }
 
     public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default)
     {
         if (provider != "gemini")
-            return System.Array.Empty<DiscoveredModel>();
+            return Array.Empty<DiscoveredModel>();
 
         if (!_options.Value.Enabled)
-            return System.Array.Empty<DiscoveredModel>();
+            return Array.Empty<DiscoveredModel>();
 
-        var apiKey = ResolveApiKey();
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return System.Array.Empty<DiscoveredModel>();
-
-        // Check cache first
         var cached = _cache.Get("gemini");
         if (cached is not null)
             return cached;
 
         try
         {
-            var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "https://generativelanguage.googleapis.com/v1beta";
-            var resp = await _http.GetAsync($"{baseUrl}/models", ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-            {
-                _cache.Set("gemini", System.Array.Empty<DiscoveredModel>());
-                return System.Array.Empty<DiscoveredModel>();
-            }
-
-            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var models = ParseModels(body);
-
+            var models = await FetchModelsAsync(ct).ConfigureAwait(false);
             _cache.Set("gemini", models);
             return models;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
-            _cache.Set("gemini", System.Array.Empty<DiscoveredModel>());
-            return System.Array.Empty<DiscoveredModel>();
+            return Array.Empty<DiscoveredModel>();
         }
     }
 
-    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default) =>
+        await GetProviderModelsAsync("gemini", ct).ConfigureAwait(false);
+
+    Task<IReadOnlyList<DiscoveredModel>> IModelCatalogAdapter.FetchModelsAsync(CancellationToken ct) => FetchModelsAsync(ct);
+
+    /// <summary>Queries Gemini for its model list; throws on missing key, HTTP error or timeout.</summary>
+    public async Task<IReadOnlyList<DiscoveredModel>> FetchModelsAsync(CancellationToken ct = default)
     {
-        var all = new System.Collections.Generic.List<DiscoveredModel>();
+        var apiKey = ResolveApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException("Gemini API key is not configured.");
 
-        var geminiModels = await GetProviderModelsAsync("gemini", ct).ConfigureAwait(false);
-        all.AddRange(geminiModels);
+        var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "https://generativelanguage.googleapis.com/v1beta";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(DefaultTimeout);
+        var token = timeout.Token;
 
-        return all;
+        try
+        {
+            using var resp = await _http.GetAsync($"{baseUrl}/models?key={Uri.EscapeDataString(apiKey)}", token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            var body = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            return ParseModels(body, _options.Value);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException("Gemini model list request timed out.");
+        }
     }
 
     private string? ResolveApiKey()
@@ -90,9 +106,10 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
             : Environment.GetEnvironmentVariable(varName);
     }
 
-    private static List<DiscoveredModel> ParseModels(string jsonBody)
+    /// <summary>Parses the Gemini <c>/models</c> payload into discovered models.</summary>
+    public static List<DiscoveredModel> ParseModels(string jsonBody, GeminiOptions? options = null)
     {
-        var models = new System.Collections.Generic.List<DiscoveredModel>();
+        var models = new List<DiscoveredModel>();
 
         try
         {
@@ -104,26 +121,40 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
 
             foreach (var el in modelsArray.EnumerateArray())
             {
-                var model = el.GetProperty("model").GetString();
-                if (string.IsNullOrWhiteSpace(model))
+                var rawName = GetString(el, "model") ?? GetString(el, "name");
+                if (string.IsNullOrWhiteSpace(rawName))
                     continue;
 
-                var name = el.GetProperty("name").GetString();
-                var contextTokens = el.TryGetProperty("context", out var ct) && ct.ValueKind == JsonValueKind.Number
-                    ? ct.GetInt32()
-                    : (int?)null;
-                var isFree = el.TryGetProperty("free", out var free) && free.GetBoolean();
-                var supportsTools = el.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array;
-                var supportsReasoning = el.TryGetProperty("reasoning", out var reasoning)
-                    && (reasoning.ValueKind == JsonValueKind.Object || reasoning.GetBoolean());
+                var modelId = rawName.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
+                    ? rawName["models/".Length..]
+                    : rawName;
+                if (string.IsNullOrWhiteSpace(modelId))
+                    continue;
+
+                var displayName = GetString(el, "displayName") ?? GetString(el, "name");
+                var contextTokens = GetInt(el, "inputTokenLimit") ?? GetInt(el, "context");
+                var isFree = GetBool(el, "free") ?? MatchesFreeModel(modelId, options);
+                var supportsTools = GetBool(el, "supportsTools") == true
+                    || GetBool(el, "tools") == true
+                    || HasArrayProperty(el, "tools")
+                    || ArrayContains(el, "supportedParameters", "tools");
+                var supportsReasoning = GetBool(el, "supportsReasoning") == true
+                    || GetBool(el, "reasoning") == true
+                    || GetBool(el, "thinking") == true
+                    || HasArrayProperty(el, "reasoning")
+                    || ArrayContains(el, "supportedParameters", "reasoning")
+                    || ArrayContains(el, "supportedParameters", "thinking");
+                var acceptsImages = GetBool(el, "supportsVision") == true
+                    || ArrayContains(el, "supportedParameters", "images")
+                    || ArrayContains(el, "inputModalities", "image");
 
                 models.Add(new DiscoveredModel
                 {
                     Provider = "gemini",
-                    Model = model,
-                    Name = name,
+                    Model = modelId,
+                    Name = displayName,
                     ContextTokens = contextTokens,
-                    AcceptsImages = false,  // Gemini doesn't support images in this API
+                    AcceptsImages = acceptsImages,
                     IsFree = isFree,
                     SupportsTools = supportsTools,
                     SupportsReasoning = supportsReasoning,
@@ -138,5 +169,46 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
         }
 
         return models;
+    }
+
+    private static bool MatchesFreeModel(string modelId, GeminiOptions? options)
+    {
+        if (options is null)
+            return false;
+        foreach (var free in options.FreeModels)
+        {
+            if (!string.IsNullOrWhiteSpace(free)
+                && modelId.StartsWith(free.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static string? GetString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static int? GetInt(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+
+    private static bool? GetBool(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
+            ? v.GetBoolean()
+            : null;
+
+    private static bool HasArrayProperty(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array;
+
+    private static bool ArrayContains(JsonElement el, string name, string value)
+    {
+        if (!el.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String
+                && string.Equals(item.GetString(), value, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 }
