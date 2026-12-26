@@ -280,6 +280,12 @@ servers were left out and why.
 | `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |
 | `Capataz:Swarm:Mode` | string | `off`: the plan runs as the lead wrote it. `on`: the lead gets the central files of the repository, and subtasks whose files always change together run one after the other. `auto`: the same, and a plan that gains little from the split runs in sequence (default: `off`). See "Split of the plan" in [jobs.md](jobs.md). |
 | `Capataz:Swarm:MaxImplementers` | int | Most subtasks of one job that run at the same time, with `Mode` `auto` or `on` (default: `4`). |
+| `Capataz:Swarm:Approval` | string | Team plan approval: `automatic` (default) or `staged` to wait for review before execution. |
+| `Capataz:Swarm:MaxMembers` | int | Most members per team (default: `8`). |
+| `Capataz:Swarm:MemberMaxDepth` | int | Member delegation depth (default: `0`, disabled). |
+| `Capataz:Swarm:SlashCommand` | bool | Enables `/team` in interactive sessions (default: `true`). |
+| `Capataz:Swarm:MailboxEnabled` | bool | Enables direct messages between members (default: `false`). |
+| `Capataz:Swarm:MaxReviewRounds` | int | Most review rounds before escalation for human input (default: `3`). |
 | `Capataz:Swarm:Explorers` | int | With `Mode` `auto` or `on`, how many read-only explorers look at the repository at the same time before the lead plans, each for one thing (default: `3`; 1 to 8, `0` = none). Also the most that explore for a plan that only had exploration, in any mode. |
 | `Capataz:Swarm:MinSpeedup` | number | With `Mode` `auto`, the least the split must gain: the work of all the subtasks divided by their longest chain (default: `1.5`). |
 | `Capataz:Swarm:MaxAmendments` | int | With `Mode` `auto` or `on`, how many times the plan may change while the job runs (default: `3`; `0` = never). See "Plan that changes" in [jobs.md](jobs.md). |

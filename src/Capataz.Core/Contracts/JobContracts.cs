@@ -26,7 +26,15 @@ public sealed record Subtask(
     IReadOnlyList<string>? Decisions = null,
     IReadOnlyList<string>? ContextFiles = null,
     /// <summary>The lead could not open the repository: <c>Files</c> is where to start, not the limit of the change.</summary>
-    bool FilesGuessed = false);
+    bool FilesGuessed = false,
+    string? Model = null,
+    string? Effort = null,
+    string? RolePrompt = null,
+    string? Assignee = null,
+    string? Kind = null,
+    string? Objective = null,
+    IReadOnlyList<string>? InScope = null,
+    string? Verify = null);
 
 /// <summary>
 /// <paramref name="Atomic"/>: the job is one coupled change (a rename, a signature change used across files) that only
@@ -103,4 +111,6 @@ public sealed record CreateJobRequest(
     /// <summary>Existing test files the request changes on purpose: they are verified as the branch has them, every other one as it was.</summary>
     IReadOnlyList<string>? TestsMayChange = null,
     /// <summary>One of <see cref="SwarmModes"/>, for this job; null keeps the configuration.</summary>
-    string? Swarm = null);
+    string? Swarm = null,
+    string? Profile = null,
+    string? Approval = null);

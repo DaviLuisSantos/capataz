@@ -840,8 +840,6 @@ public sealed class JobScheduler(
         && reason.StartsWith("a cota de ", StringComparison.Ordinal)
         && reason.Contains(" esgotou ", StringComparison.Ordinal);
 
-    private const int MaxFailovers = 2;
-
     private static bool ShouldFailover(SubtaskOutcome outcome, JobCreated job)
     {
         // A rejected build is the user's code, whatever its output says: it goes to repair, not to another worker.
@@ -1042,19 +1040,16 @@ public sealed class JobScheduler(
                     break;
                 // Without another swap left, a worker out of quota is still worth waiting for.
                 var outOfQuota = FailureClassifier.ComesBack(outcome.Reason);
-                var maySwap = tried.Count < MaxFailovers;
-                if (!maySwap && !outOfQuota)
-                    break;
 
                 // After a context overflow only a worker with a larger window is worth trying.
                 var largerThan = FailureClassifier.Classify(outcome.Reason).Class == FailureClass.ContextOverflow
                     ? catalog?.Get(request.Subtask.Worker).MaxContextTokens
                     : null;
                 tried.Add(request.Subtask.Worker);
-                var fallback = maySwap
-                    ? await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false)
-                    : null;
-                if (fallback is null && maySwap && !retriedSilent && StuckDetector.IsSilence(outcome.Reason)
+                // Providers are added to `tried` before another is selected, so this pool is finite. A fixed failover
+                // cap made a quota error stop at the third provider even when another configured provider could run.
+                var fallback = await TryPickFallbackAsync(request, job, tried, largerThan, tokens, ct, outcome.Reason).ConfigureAwait(false);
+                if (fallback is null && !retriedSilent && StuckDetector.IsSilence(outcome.Reason)
                     && !IsCircuitOpen(request.Subtask.Worker, request.Model))
                 {
                     retriedSilent = true;

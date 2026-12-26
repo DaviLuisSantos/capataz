@@ -1,0 +1,7 @@
+# Skip tracked minified/binary files with single lines >65 KB so ripgrep
+# (used by workers like OpenCode) does not fail with "JSON record exceeded 65536 bytes".
+src/Capataz.Server/wwwroot/app.js
+src/Capataz.Server/wwwroot/app.css
+docs/arquivo/config-basico/mockups/fields.json
+.claude/worktrees/
+*.ico
