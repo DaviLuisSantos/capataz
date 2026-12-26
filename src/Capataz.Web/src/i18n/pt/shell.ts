@@ -1,4 +1,4 @@
-export default {
+﻿export default {
   'shell.shared.newSession': 'Nova sessão',
   'shell.shared.newSessionKey': 'Nova sessão (Alt+N)',
   'shell.shared.save': 'Salvar',
@@ -371,6 +371,8 @@ export default {
   'shell.agentMap.view.graph': 'Ver em grafo',
   'shell.agentMap.view.thread': 'Ver em lista',
   'shell.agentMap.open': 'Abrir o desenho dos agentes',
+  'shell.agentMap.tree.expand': '{count} concluídos - Expandir',
+  'shell.agentMap.tree.collapse': '{count} concluídos - Recolher',
   'shell.agentMap.close': 'Recolher o desenho dos agentes',
   'shell.agentMap.goTo': 'Ir para o desenho dos agentes',
   'shell.agentMap.activity': 'Ver atividade',

@@ -1,4 +1,4 @@
-import type pt from '../pt/shell';
+﻿import type pt from '../pt/shell';
 
 export default {
   'shell.shared.newSession': 'New session',
@@ -373,6 +373,8 @@ export default {
   'shell.agentMap.view.graph': 'View as graph',
   'shell.agentMap.view.thread': 'View as list',
   'shell.agentMap.open': 'Open the drawing of agents',
+  'shell.agentMap.tree.expand': '{count} completed - Expand',
+  'shell.agentMap.tree.collapse': '{count} completed - Collapse',
   'shell.agentMap.close': 'Collapse the drawing of agents',
   'shell.agentMap.goTo': 'Go to the drawing of agents',
   'shell.agentMap.activity': 'View activity',
