@@ -90,6 +90,7 @@ public sealed class GeminiWorker(
     {
         var apiRequests = 0;
         var retries = 0;
+        var lastRequestTurn = -1;
         var rateLimitHits = 0;
         var errors = 0;
         ApiCallMetrics Snapshot() => new(apiRequests, retries, rateLimitHits, errors);
@@ -163,6 +164,7 @@ public sealed class GeminiWorker(
                               prompt
                             : $"Working directory: {rootDir}\n" +
                               "Use the provided tools to inspect, edit, or create files and run commands as needed. " +
+                              "Prefer read_files and edit_files (or parallel tool calls) when inspecting or editing multiple files to minimize API round-trips. " +
                               "When finished, reply with a concise summary of what you did.\n\n" +
                               prompt
                     }
@@ -183,6 +185,10 @@ public sealed class GeminiWorker(
             for (var turn = 0; turn < MaxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (o.MaxApiRequestsPerRun > 0 && apiRequests >= o.MaxApiRequestsPerRun)
+                    return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        StepLimitHit: true, FailureReason: $"{WorkerFailures.MaxSteps}: gemini API request budget ({o.MaxApiRequestsPerRun}) reached",
+                        ApiCalls: Snapshot());
 
                 // The only place that changes model after a failure; false = no model left, and the caller ends the run.
                 // With keep, the failed one stays in the rotation: it is only over its limit of the minute.
@@ -197,7 +203,6 @@ public sealed class GeminiWorker(
                     modelIndex %= modelCandidates.Count;
                     var next = modelCandidates[modelIndex];
                     turn--; // the same turn is asked again, with the conversation as it is
-                    retries++;
                     await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} failed ({why}), trying {next}"))
                         .ConfigureAwait(false);
                     model = next;
@@ -277,6 +282,9 @@ public sealed class GeminiWorker(
                     callCts.CancelAfter(firstLimit);
                     try
                     {
+                        if (lastRequestTurn == turn)
+                            retries++;
+                        lastRequestTurn = turn;
                         apiRequests++;
                         answer = await _http.SendAsync(req,
                             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
@@ -463,7 +471,7 @@ public sealed class GeminiWorker(
                 {
                     var callId = $"g{turn}-{callIndex++}";
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
-                    var result = chat && fnName is not ("read_file" or "list_files")
+                    var result = chat && fnName is not ("read_file" or "read_files" or "list_files")
                         ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
                         : await ExecuteToolAsync(rootDir, fnName, fnArgs, commands, ct).ConfigureAwait(false);
                     await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
@@ -688,6 +696,8 @@ public sealed class GeminiWorker(
             return name switch
             {
                 "read_file" => ReadFileTool(rootDir, args),
+                "read_files" => BatchTool(rootDir, args, false, ct),
+                "edit_files" => BatchTool(rootDir, args, true, ct),
                 "write_file" => WriteFileTool(rootDir, args),
                 "edit_file" => EditFileTool(rootDir, args),
                 "list_files" => ListFilesTool(rootDir, args),
@@ -699,6 +709,50 @@ public sealed class GeminiWorker(
         {
             return $"Tool error: {ex.Message}";
         }
+    }
+
+    private static string BatchTool(string rootDir, JsonElement args, bool editing, CancellationToken ct)
+    {
+        var field = editing ? "edits" : "files";
+        var limit = editing ? 20 : 10;
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(field, out var items) ||
+            items.ValueKind != JsonValueKind.Array || items.GetArrayLength() < 1 || items.GetArrayLength() > limit)
+            return $"Tool error: {field} must be an array of 1 to {limit} items.";
+
+        var output = new StringBuilder();
+        foreach (var item in items.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            var path = Str(item, "path");
+            if (output.Length > 0)
+                output.AppendLine();
+            output.Append(JsonSerializer.Serialize(path)).Append(": ");
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    output.Append("Tool error: path is required.");
+                else if (editing && string.IsNullOrEmpty(Str(item, "old_text")))
+                    output.Append("Tool error: old_text is required.");
+                else if (editing && Str(item, "new_text") is null)
+                    output.Append("Tool error: new_text is required.");
+                else
+                    output.Append(editing ? EditFileTool(rootDir, item) : ReadFileTool(rootDir, item));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                output.Append("Tool error: ").Append(ex.Message);
+            }
+            const int maxOutput = MaxFileReadChars * 2;
+            if (!editing && output.Length > maxOutput)
+            {
+                output.Length = maxOutput - 3;
+                if (char.IsHighSurrogate(output[output.Length - 1]))
+                    output.Length--;
+                output.Append("...");
+                break;
+            }
+        }
+        return output.ToString();
     }
 
     private static string ResolveInside(string rootDir, string? relPath)
@@ -855,26 +909,54 @@ public sealed class GeminiWorker(
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "...";
 
-    private static object[] ReadOnlyToolDeclarations => [ToolDeclarations[0], ToolDeclarations[3]];
+    private static object[] ReadOnlyToolDeclarations => [ReadDeclaration, ToolDeclarations[3], ReadBatch];
+
+    private static readonly object ReadParameters = new
+    {
+        type = "object",
+        properties = new
+        {
+            path = new { type = "string", description = "Relative path to the file." },
+            start_line = new { type = "integer", description = "Optional 1-based start line." },
+            end_line = new { type = "integer", description = "Optional 1-based end line." }
+        },
+        required = new[] { "path" }
+    };
+
+    private static readonly object EditParameters = new
+    {
+        type = "object",
+        properties = new
+        {
+            path = new { type = "string", description = "Relative path to the file." },
+            old_text = new { type = "string", description = "Exact text to replace." },
+            new_text = new { type = "string", description = "Replacement text." }
+        },
+        required = new[] { "path", "old_text", "new_text" }
+    };
+
+    private static readonly object ReadBatch = new
+    {
+        name = "read_files",
+        description = "Read up to 10 files (48,000 characters combined).",
+        parameters = new
+        {
+            type = "object",
+            properties = new { files = new { type = "array", items = ReadParameters } },
+            required = new[] { "files" }
+        }
+    };
+
+    private static readonly object ReadDeclaration = new
+    {
+        name = "read_file",
+        description = "Read a file inside the working directory.",
+        parameters = ReadParameters
+    };
 
     private static readonly object[] ToolDeclarations =
     [
-        new
-        {
-            name = "read_file",
-            description = "Read a file inside the working directory.",
-            parameters = new
-            {
-                type = "object",
-                properties = new
-                {
-                    path = new { type = "string", description = "Relative path to the file." },
-                    start_line = new { type = "integer", description = "Optional 1-based start line." },
-                    end_line = new { type = "integer", description = "Optional 1-based end line." }
-                },
-                required = new[] { "path" }
-            }
-        },
+        ReadDeclaration,
         new
         {
             name = "write_file",
@@ -894,17 +976,7 @@ public sealed class GeminiWorker(
         {
             name = "edit_file",
             description = "Replace an exact substring in a file inside the working directory.",
-            parameters = new
-            {
-                type = "object",
-                properties = new
-                {
-                    path = new { type = "string", description = "Relative path to the file." },
-                    old_text = new { type = "string", description = "Exact text to replace." },
-                    new_text = new { type = "string", description = "Replacement text." }
-                },
-                required = new[] { "path", "old_text", "new_text" }
-            }
+            parameters = EditParameters
         },
         new
         {
@@ -918,6 +990,18 @@ public sealed class GeminiWorker(
                     path = new { type = "string", description = "Optional relative subdirectory." },
                     pattern = new { type = "string", description = "Optional glob pattern (default '*')." }
                 }
+            }
+        },
+        ReadBatch,
+        new
+        {
+            name = "edit_files",
+            description = "Apply up to 20 exact replacements in order, reporting each result.",
+            parameters = new
+            {
+                type = "object",
+                properties = new { edits = new { type = "array", items = EditParameters } },
+                required = new[] { "edits" }
             }
         },
         new
