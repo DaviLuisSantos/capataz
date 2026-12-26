@@ -2,8 +2,8 @@
 import { STATE_LABEL, type AgentRow } from '../agents';
 import { dur, workerShort } from '../fmt';
 import { t } from '../i18n';
-import { AgentMark, describe, toneOf, type VisualProps } from './common';
-import { treeLayout, type TreeNode } from './tree';
+import { AgentMark, describe, toneOf, useNow, type VisualProps } from './common';
+import { treeLayout } from './tree';
 
 export function TreeGraph(
   p: VisualProps & { width: number; big?: boolean; percent?: number; time?: string }
@@ -102,7 +102,7 @@ export function TreeGraph(
             .filter(Boolean)
             .join(' · ');
 
-          const activeElapsed = r.active && r.startedAt ? useElapsed(r.startedAt) : '';
+          const activeElapsed = r.active && r.startedAt ? dur(useNow(r.active) - Date.parse(r.startedAt)) : '';
           const durationStr = activeElapsed || (r.durationMs != null ? dur(r.durationMs) : '');
           const footerText = r.action || STATE_LABEL[r.state] || '';
 
