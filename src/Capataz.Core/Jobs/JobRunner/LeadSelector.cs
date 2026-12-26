@@ -1,5 +1,6 @@
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
@@ -186,10 +187,20 @@ internal sealed class LeadSelector(
         : health?.IsAvailable(name) == false ? health.GetStatus(name).LastFailureReason
         : null;
 
-    /// <summary>Model/effort configured for the complexity the router estimated; null without one (current behavior) or for a non-Claude lead.</summary>
-    internal static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity) =>
-        string.Equals(leadName, "claude", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(complexity)
+    /// <summary>
+    /// Model/effort of the first attempt for the complexity the router estimated. Claude: the configured one, null without a
+    /// complexity. Anthropic API: the one of <see cref="ModelTiers"/>, also without a complexity. Null for any other lead.
+    /// </summary>
+    internal static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity)
+    {
+        if (string.Equals(leadName, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase))
+        {
+            var pick = ModelTiers.Pick(AnthropicOptions.ProviderName, ModelTaskKind.Plan, complexity, 1, root);
+            return new LeadTier { Model = pick.Model, Effort = pick.Effort };
+        }
+        return string.Equals(leadName, "claude", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(complexity)
             && root.Lead.ByComplexity.TryGetValue(complexity, out var tier) ? tier : null;
+    }
 
     /// <summary>Does the lead's error come from the provider (quota, rate limit, auth or billing, infrastructure)?</summary>
     private static bool IsProviderFailure(string? error) =>

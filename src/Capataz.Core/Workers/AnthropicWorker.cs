@@ -10,7 +10,7 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public sealed class AnthropicWorker(
     AnthropicOptions options, ClaudeWorkerOptions cli, AnthropicSpend spend, TimeProvider time, Func<string, string?> env)
-    : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker, IResumableWorker
+    : IWorker, IExecutableWorker, IWorkerDefaults, IChatModelDefault, ISessionWorker, IResumableWorker
 {
     // Its own: a session of the subscription is never continued with the key. No process stays alive between runs, since
     // the cost cap belongs to one run.
@@ -20,7 +20,12 @@ public sealed class AnthropicWorker(
 
     public string Executable => cli.Executable;
 
-    public string? DefaultModel => options.Model;
+    public string? DefaultModel => BaseModel;
+
+    public string? DefaultChatModel => BaseModel;
+
+    /// <summary>The model of a run that asks for none: the balanced tier, or the main model without the automatic choice.</summary>
+    private string BaseModel => options.AutoSelectModel ? options.EffectiveBalancedModel() : options.Model;
 
     public string? DefaultEffort => null;
 
@@ -45,10 +50,11 @@ public sealed class AnthropicWorker(
         if (room is null)
             return Refused(refusal!);
 
+        var baseModel = BaseModel;
         var worker = new ClaudeWorker(new ClaudeWorkerOptions
         {
             Executable = cli.Executable,
-            Model = options.Model,
+            Model = baseModel,
             Lean = cli.Lean,
             TimeoutSeconds = cli.TimeoutSeconds,
             MaxTurns = cli.MaxTurns,
@@ -58,7 +64,7 @@ public sealed class AnthropicWorker(
             LiveSessions = false,
         }, telemetry: null!, _sessions) { ApiKey = key };
 
-        var meter = new RunMeter(options.Model);
+        var meter = new RunMeter(WorkerValues.Clean(settings?.Model) ?? baseModel);
         decimal? cost = null;
         try
         {
