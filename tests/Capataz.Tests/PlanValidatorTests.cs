@@ -4,6 +4,21 @@ namespace Capataz.Tests;
 
 public class PlanValidatorTests
 {
+    [Fact]
+    public void Quality_gates_require_contract_fields_without_changing_ordinary_plans()
+    {
+        var task = S("A");
+        Assert.True(PlanValidator.Validate(new Plan([task]), Workers).IsValid);
+        var missing = PlanValidator.Validate(new Plan([task]), Workers, qualityGates: true);
+        Assert.False(missing.IsValid);
+        Assert.Contains(missing.Errors, error => error.Contains("objective"));
+        Assert.Contains(missing.Errors, error => error.Contains("inScope"));
+        Assert.Contains(missing.Errors, error => error.Contains("verify"));
+        var complete = task with { Objective = "Ship the change", InScope = ["src/A.cs"], Verify = "dotnet test" };
+        Assert.True(PlanValidator.Validate(new Plan([complete]), Workers, qualityGates: true).IsValid);
+        Assert.False(PlanValidator.Validate(new Plan([complete with { Acceptance = "" }]), Workers, qualityGates: true).IsValid);
+    }
+
     private static readonly string[] Workers = ["dsh", "codex"];
 
     private static Subtask S(string id, string[]? files = null, string[]? dependsOn = null, string worker = "dsh") =>
@@ -196,7 +211,7 @@ public class PlanValidatorTests
             Capataz.Core.CapatazJson.Options)!;
         Assert.Null(plan.Subtasks[0].Decisions);
         Assert.Null(plan.Subtasks[0].ContextFiles);
-        Assert.Equal(4, PlanSchema.Version);
+        Assert.Equal(5, PlanSchema.Version);
 
         foreach (var schema in new[] { PlanSchema.For(Workers), PlanSchema.ForStrict(Workers) })
         {

@@ -14,8 +14,14 @@ public static class EffectivePlan
         {
             if (e.Type == JobEventTypes.PlanCreated)
                 plan = e.GetPayload<PlanCreated>().Plan;
+            else if (e.Type == JobEventTypes.PlanEdited)
+                plan = e.GetPayload<PlanEdited>().Plan;
             else if (e.Type == JobEventTypes.PlanAmended && plan is not null)
                 plan = PlanAmender.Apply(plan, e.GetPayload<PlanAmendment>());
+            else if (e.Type == JobEventTypes.PlanApproved && plan is not null
+                && e.GetPayload<PlanApproved>().Workers is { Count: > 0 } workers)
+                plan = plan with { Subtasks = plan.Subtasks.Select(task => workers.TryGetValue(task.Id, out var worker)
+                    ? task with { Worker = worker } : task).ToArray() };
         }
         return plan;
     }

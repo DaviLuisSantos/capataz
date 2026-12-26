@@ -8,11 +8,83 @@ namespace Capataz.Core.Jobs;
 /// </summary>
 public sealed class SwarmBoard
 {
-    private enum State { Pending, Running, Succeeded, Failed, Skipped }
+    private enum State { Pending, Claimed, Running, Succeeded, Failed, Skipped, Cancelled }
 
     private Plan _plan;
     private IReadOnlyList<string> _priority;
     private readonly Dictionary<string, State> _states;
+    private readonly Dictionary<string, int> _attempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _attemptIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _assignees = new(StringComparer.Ordinal);
+    private readonly object _sync = new();
+
+    /// <summary>Claims a ready task, with at most one active task per member.</summary>
+    public string? Claim(string subtaskId, string assignee)
+    {
+        lock (_sync)
+        {
+            if (string.IsNullOrWhiteSpace(assignee) || !IsPending(subtaskId)
+                || !_plan.Subtasks.Any(s => s.Id == subtaskId && s.DependsOn.All(Succeeded))
+                || _assignees.Any(pair => pair.Value == assignee && _states[pair.Key] is State.Claimed or State.Running))
+                return null;
+            _attempts[subtaskId] = _attempts.GetValueOrDefault(subtaskId) + 1;
+            var attemptId = Guid.NewGuid().ToString("N");
+            _attemptIds[subtaskId] = attemptId;
+            _assignees[subtaskId] = assignee;
+            _states[subtaskId] = State.Claimed;
+            return attemptId;
+        }
+    }
+
+    public string? AttemptId(string id) { lock (_sync) return _attemptIds.GetValueOrDefault(id); }
+    public int Attempt(string id) { lock (_sync) return _attempts.GetValueOrDefault(id); }
+    public string? Assignee(string id) { lock (_sync) return _assignees.GetValueOrDefault(id); }
+
+    /// <summary>Revokes the active token before making the task available again.</summary>
+    public bool Revoke(string id)
+    {
+        lock (_sync)
+        {
+            if (!_states.ContainsKey(id)) return false;
+            _attemptIds.Remove(id);
+            _states[id] = State.Pending;
+            return true;
+        }
+    }
+
+    public bool Start(string id, string attemptId)
+    {
+        lock (_sync)
+        {
+            if (_states.GetValueOrDefault(id) != State.Claimed || AttemptId(id) != attemptId) return false;
+            _states[id] = State.Running;
+            return true;
+        }
+    }
+
+    public bool Succeed(string id, string attemptId)
+    {
+        lock (_sync)
+        {
+            if (!IsActive(id, attemptId)) return false;
+            _states[id] = State.Succeeded;
+            return true;
+        }
+    }
+
+    public bool Fail(string id, string attemptId)
+    {
+        lock (_sync)
+        {
+            if (!IsActive(id, attemptId)) return false;
+            _states[id] = State.Failed;
+            return true;
+        }
+    }
+
+    private bool IsActive(string id, string attemptId) =>
+        _attemptIds.TryGetValue(id, out var current) && current == attemptId
+        && _states[id] is State.Claimed or State.Running;
 
     /// <param name="priority">The ids of the plan in the order the ready ones start.</param>
     /// <param name="alreadySucceeded">Subtasks of a resumed job that finished before it stopped.</param>
@@ -29,10 +101,10 @@ public sealed class SwarmBoard
     public IReadOnlyList<string> Pending => In(State.Pending);
 
     /// <summary>Neither succeeded, failed nor skipped: a job that ends with any of them did not do its plan.</summary>
-    public IReadOnlyList<string> Unfinished => In(State.Pending, State.Running);
+    public IReadOnlyList<string> Unfinished => In(State.Pending, State.Claimed, State.Running);
 
     /// <summary>What the job did not deliver, whatever the reason.</summary>
-    public IReadOnlyList<string> Missing => In(State.Pending, State.Running, State.Failed, State.Skipped);
+    public IReadOnlyList<string> Missing => In(State.Pending, State.Claimed, State.Running, State.Failed, State.Skipped, State.Cancelled);
 
     /// <summary>The pending subtasks whose dependencies all succeeded, the first to start first.</summary>
     public IReadOnlyList<string> Ready()
@@ -46,10 +118,10 @@ public sealed class SwarmBoard
     public bool Succeeded(string id) => _states.GetValueOrDefault(id, State.Failed) == State.Succeeded;
 
     /// <summary>It failed or will not run: nothing may wait for it.</summary>
-    public bool Lost(string id) => _states.GetValueOrDefault(id, State.Pending) is State.Failed or State.Skipped;
+    public bool Lost(string id) => _states.GetValueOrDefault(id, State.Pending) is State.Failed or State.Skipped or State.Cancelled;
 
     /// <summary>It ended, well or not, or will not run.</summary>
-    public bool Ended(string id) => _states.GetValueOrDefault(id, State.Failed) is State.Succeeded or State.Failed or State.Skipped;
+    public bool Ended(string id) => _states.GetValueOrDefault(id, State.Failed) is State.Succeeded or State.Failed or State.Skipped or State.Cancelled;
 
     public void Start(string id) => _states[id] = State.Running;
 
@@ -78,6 +150,15 @@ public sealed class SwarmBoard
 
     public void Skip(string id) => _states[id] = State.Skipped;
 
+    public void Cancel(string id)
+    {
+        lock (_sync)
+        {
+            _attemptIds.Remove(id);
+            _states[id] = State.Cancelled;
+        }
+    }
+
     /// <summary>
     /// Goes on with <paramref name="plan"/>: its new subtasks are pending and the ones it already had stay as they are.
     /// </summary>
@@ -89,7 +170,7 @@ public sealed class SwarmBoard
         foreach (var s in plan.Subtasks)
             _states.TryAdd(s.Id, State.Pending);
         if (again is not null)
-            _states[again] = State.Pending;
+            Revoke(again);
     }
 
     /// <summary>Where each subtask stands, in the word the lead reads.</summary>
@@ -98,6 +179,8 @@ public sealed class SwarmBoard
         {
             State.Succeeded => "done",
             State.Running => "running",
+            State.Claimed => "claimed",
+            State.Cancelled => "cancelled",
             State.Failed => "failed",
             State.Skipped => "will not run",
             _ => "pending",

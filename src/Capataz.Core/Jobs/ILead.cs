@@ -49,7 +49,8 @@ public sealed record LeadRequest(
     IReadOnlyList<string>? CentralFiles = null /* CouplingMap.Central; null when Swarm:Mode is off */,
     bool NoTools = false /* the lead is one call to a model: it cannot open or search the repository */,
     string? Amendment = null /* asks for new subtasks of a running plan, see AmendmentPrompt; replaces the whole prompt of a plan */,
-    string? Standards = null /* RepoStandardsLoader.Catalog; null when RepoStandards is off and for a question */);
+    string? Standards = null /* RepoStandardsLoader.Catalog; null when RepoStandards is off and for a question */,
+    TeamProfile? Team = null);
 
 /// <summary>
 /// A null <see cref="Plan"/> means the answer was unreadable; <see cref="Error"/> says why. <see cref="HitMaxTurns"/>:

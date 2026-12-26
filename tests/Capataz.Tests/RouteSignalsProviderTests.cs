@@ -224,4 +224,35 @@ public class RouteSignalsProviderTests
         var claude = Assert.Single(signals.Quotas, q => q.Worker == "claude");
         Assert.Equal(35, claude.UsedPercent);
     }
+
+    [Fact]
+    public async Task Emits100PercentForOpenCodeOnlyWhenAllConfiguredFreeModelsAreBlocked()
+    {
+        var options = new CapatazOptions
+        {
+            OpenCode = new OpenCodeOptions
+            {
+                Models = ["opencode/deepseek-v4.1-flash-free", "opencode/big-pickle", "openrouter/google/gemma-4-31b-it:free"],
+            },
+        };
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options));
+        quota.RecordAttempt("opencode", "opencode/deepseek-v4.1-flash-free", 0, rateLimited: true, dailyExhausted: true);
+
+        var provider = Build.RouteSignalsProvider(
+            new Dictionary<string, IUsageSource>(),
+            new EmptyHistory(),
+            options,
+            freeQuota: quota);
+
+        var partial = await provider.GetAsync("C:\\repo", CancellationToken.None);
+        var partialSignal = Assert.Single(partial.Quotas, q => q.Worker == "opencode");
+        Assert.True(partialSignal.UsedPercent < 100.0);
+
+        quota.RecordAttempt("opencode", "opencode/big-pickle", 0, rateLimited: true, dailyExhausted: true);
+        quota.RecordAttempt("openrouter", "google/gemma-4-31b-it:free", 0, rateLimited: true, dailyExhausted: true);
+
+        var full = await provider.GetAsync("C:\\repo", CancellationToken.None);
+        var fullSignal = Assert.Single(full.Quotas, q => q.Worker == "opencode");
+        Assert.Equal(100.0, fullSignal.UsedPercent);
+    }
 }

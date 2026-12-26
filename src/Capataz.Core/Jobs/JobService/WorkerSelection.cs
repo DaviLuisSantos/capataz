@@ -81,7 +81,7 @@ internal sealed class WorkerSelection(
         return new Eligibility(fit, excluded);
 
         bool IsLimit(string reason) =>
-            WorkerExclusions.CanComeBack(reason) || reason == WorkerExclusions.CircuitOpen
+            WorkerExclusions.CanComeBack(reason)
             || (named && reason == WorkerExclusions.QuotaExhausted);
     }
 

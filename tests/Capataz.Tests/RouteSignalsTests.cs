@@ -106,7 +106,7 @@ public sealed class RouteSignalsTests
 
         Assert.IsType<RouteSignalsProvider>(provider);
         // No subscription readings without the real CLIs; only the (zero) free-tier signals come back (FF-T06).
-        Assert.All(signals.Quotas, q => Assert.True(q.Worker is "openrouter" or "gemini"));
+        Assert.All(signals.Quotas, q => Assert.True(q.Worker is "openrouter" or "gemini" or "opencode"));
         Assert.DoesNotContain(signals.Quotas, q => q.Worker is "claude" or "codex");
         Assert.Empty(signals.History);
     }

@@ -4,7 +4,7 @@ using Capataz.Core.Workers;
 
 namespace Capataz.Core.Events;
 
-public static class JobEventTypes
+public static partial class JobEventTypes
 {
     public const string JobCreated = "job.created";
     public const string PlanRequested = "plan.requested";
@@ -12,6 +12,7 @@ public static class JobEventTypes
     public const string PlanRejected = "plan.rejected";
     public const string PlanReplan = "plan.replan";
     public const string PlanApproved = "plan.approved";
+    public const string PlanEdited = "plan.edited";
     /// <summary>The plan of a running job changed: see <see cref="Contracts.PlanAmendment"/>.</summary>
     public const string PlanAmended = "plan.amended";
     /// <summary>What a subtask asked for was refused: see <see cref="Events.SubtaskBlocked"/>.</summary>
@@ -200,7 +201,10 @@ public sealed record JobCreated(
     /// <summary>Existing test files the caller said may change; also those of the unaccepted work the job continues.</summary>
     IReadOnlyList<string>? TestsMayChange = null,
     /// <inheritdoc cref="CreateJobRequest.Swarm"/>
-    string? Swarm = null)
+    string? Swarm = null,
+    string? Profile = null,
+    string? Approval = null,
+    TeamProfile? Team = null)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -405,6 +409,8 @@ public sealed record JobResumed(IReadOnlyList<string> ReusedSubtasks);
 
 /// <summary>Written after a job.completed (PlanOnly) when the user approves executing the saved plan.</summary>
 public sealed record PlanApproved(IReadOnlyDictionary<string, string>? Workers = null);
+
+public sealed record PlanEdited(Plan Plan, string Source);
 
 /// <param name="DeliveryChanged">
 /// The merge of the base changed a file the job delivers, so nobody read what it says now. Only said of a job that delivers text.
@@ -668,7 +674,7 @@ public sealed record TestsUpdated(string Commit, IReadOnlyList<string> Files, st
 public sealed record McpSkipped(string Worker, IReadOnlyList<string> Servers, string? Reason = null);
 
 /// <summary>A worker claimed a subtask from the shared task list.</summary>
-public sealed record SubtaskClaimed(string SubtaskId, string WorkerName);
+public sealed record SubtaskClaimed(string SubtaskId, string WorkerName, string? AttemptId = null, int Attempt = 0, string? Assignee = null);
 
 /// <summary>Progress update for a claimed subtask.</summary>
 public sealed record SubtaskProgress(string SubtaskId, SubtaskExecutionStatus Status, string? Note);

@@ -38,7 +38,8 @@ public sealed record RepoConfig(
     RepoHooks? Hooks = null,
     string? PreviewCommand = null,
     string? PreviewUrl = null,
-    IReadOnlyList<VisualCheck>? VisualChecks = null)
+    IReadOnlyList<VisualCheck>? VisualChecks = null,
+    TeamOptions? Team = null)
 {
     public const string FileName = ".capataz.json";
 

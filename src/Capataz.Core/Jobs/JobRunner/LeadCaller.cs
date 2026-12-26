@@ -86,6 +86,7 @@ internal sealed class LeadCaller(
                     ProjectContext: WorkspaceAttachments.WorktreeNote(await attachments(job, ct).ConfigureAwait(false), inputs.HasTexts),
                     KindRules: kinds.Resolve(JobKinds.Normalize(job.Kind), null).LeadRules,
                     CentralFiles: inputs.CentralFiles,
+                    Team: job.Team,
                     Amendment: amendment,
                     // Read from the base checkout, never from a worktree a worker may have edited.
                     Standards: !job.Question && RepoStandardsLoader.Load(job.RepoPath, options.Value.RepoStandards) is { } standards

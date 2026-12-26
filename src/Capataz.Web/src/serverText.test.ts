@@ -119,3 +119,21 @@ it('reads the usage texts of the server, keeping them as they were in Portuguese
   } as unknown as UsageEntry;
   expect(usageEntry(entry)).toMatchObject(entry);
 });
+
+it('translates OpenCode Free usage details in English', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'en' });
+  vi.resetModules();
+  const { usageEntry: englishUsage } = await import('./serverText');
+  vi.unstubAllGlobals();
+
+  const entry = {
+    name: 'OpenCode Free',
+    windows: [{ label: 'Hoje', usedPercent: 33.3, ring: true, detail: '2 de 3 modelos livres · 5 chamadas' }],
+    note: 'Esgotados hoje: big-pickle',
+    breakdown: [],
+  } as unknown as UsageEntry;
+  expect(englishUsage(entry)).toMatchObject({
+    windows: [{ label: 'Today', detail: '2 of 3 free models · 5 calls' }],
+    note: 'Exhausted today: big-pickle',
+  });
+});
