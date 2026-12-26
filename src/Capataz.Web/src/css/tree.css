@@ -1,0 +1,48 @@
+/* The tree of the agents (.tree-). The keyframes are the ones of flow.css. */
+.tree-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.tree-canvas { position: relative; margin: 0 auto; }
+.tree-lines { position: absolute; inset: 0; pointer-events: none; }
+
+.tree-link, .tree-card { --tone: var(--fio); }
+.tree-link.is-run, .tree-card.is-run { --tone: var(--run); }
+.tree-link.is-ok, .tree-card.is-ok { --tone: var(--ok); }
+.tree-link.is-wait, .tree-card.is-wait { --tone: var(--vezt); }
+.tree-link.is-bad, .tree-card.is-bad { --tone: var(--bad); }
+
+.tree-link { transition: opacity .15s ease; }
+.tree-link.is-dim { opacity: .2; }
+.tree-edge { fill: none; stroke: var(--tone); stroke-width: 1.8; }
+.tree-edge.is-solid { stroke-dasharray: 1 1; animation: flow-grow .7s ease both; }
+.tree-edge.is-ahead { stroke-dasharray: 3 5; animation: flow-fade .4s ease both; }
+.tree-dot { fill: var(--tone); animation: flow-move 1.8s linear infinite; }
+
+.tree-card, .tree-group { position: absolute; box-sizing: border-box; display: flex; margin: 0; padding: 0; overflow: hidden; background: var(--g1); border: 1px solid var(--ln); border-radius: var(--r-md); color: var(--ink); font: inherit; font-size: calc(var(--k, 1) * 11.5px); line-height: 1.25; cursor: pointer; transition: opacity .15s ease; }
+.tree-card { flex-direction: column; text-align: left; }
+.tree-card:hover, .tree-group:hover { background: var(--g2); }
+.tree-card.is-dim, .tree-group.is-dim { opacity: .35; }
+.tree-card.is-root { border: 2px solid var(--run); }
+.tree-card[aria-pressed="true"] { background: var(--g3); box-shadow: 0 0 0 2px var(--tone); }
+.tree-card:focus-visible, .tree-group:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+
+.tree-head { flex: none; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 8px 0; }
+.tree-id { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.tree-name, .tree-who, .tree-foot { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-name { font-weight: 600; }
+.tree-who { color: var(--i3); font-size: calc(var(--k, 1) * 10.5px); }
+.tree-time { flex: none; align-self: flex-start; color: var(--i3); font-size: calc(var(--k, 1) * 10.5px); }
+/* The body gives way when the text is enlarged, so the footer is never cut. */
+.tree-body { flex: 1; min-height: 0; overflow: hidden; padding: 5px 8px 0; }
+.tree-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--i2); overflow-wrap: anywhere; }
+.tree-foot { flex: none; padding: 4px 8px; border-top: 1px solid var(--ln); background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); font-size: calc(var(--k, 1) * 11px); }
+.tree-card.is-idle .tree-foot { color: var(--i3); }
+
+.tree-group { flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-style: dashed; }
+.tree-group-count { color: var(--ok); font-weight: 600; }
+.tree-group-act { display: inline-flex; align-items: center; gap: 3px; color: var(--i3); font-size: calc(var(--k, 1) * 11px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-link, .tree-card, .tree-group { transition: none; }
+  .tree-edge.is-solid, .tree-edge.is-ahead { animation: none; }
+  .tree-edge.is-solid { stroke-dasharray: none; }
+  .tree-dot { display: none; }
+}

@@ -1,23 +1,23 @@
-// The agents of a request in the team tab: the orbit, or the plumb line when it has no room, and the details of one of them.
+// The agents of a request in the team tab: the tree, or the plumb line when it has no room, and the details of one of them.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { STATE_LABEL, agentName, agentRows, agentWho, graphItems, isOver, type AgentRow } from '../../agents';
-import { dur, providerModelLabel, routeFor } from '../../fmt';
+import { STATE_LABEL, agentName, agentRows, agentWho, isOver, type AgentRow } from '../../agents';
+import { providerModelLabel, routeFor } from '../../fmt';
 import { t } from '../../i18n';
 import { jobData } from '../../store';
 import type { JobState } from '../../types';
 import { passed, useNow, useWidth } from '../../visualizer/common';
-import { orbitLayout } from '../../visualizer/orbitLayout';
-import { Orbit } from '../../visualizer/Orbit';
 import { PlumbLine } from '../../visualizer/PlumbLine';
 import { bigOrbit, setBigOrbit } from '../../visualizer/state';
-import { blockers, chain, notesOf, stageOf, swarmLine, type TeamItem } from '../teamGraph';
+import { litChain, treeLayout } from '../../visualizer/tree';
+import { TreeGraph } from '../../visualizer/TreeGraph';
+import { blockers, notesOf, stageOf, swarmLine, type TeamItem } from '../teamGraph';
 
 interface Props {
   k: string;
   job: JobState;
   items: TeamItem[];
   onOpen: (id: string) => void;
-  /** Inside the orbit that covers the conversation, which has its own header. */
+  /** Inside the drawing that covers the conversation, which has its own header. */
   big?: boolean;
 }
 
@@ -40,7 +40,7 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
     if (!pinnedId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-      // Under the big orbit this selection is out of sight, so the Esc is not for it.
+      // Under the big drawing this selection is out of sight, so the Esc is not for it.
       if (!big && bigOrbit.peek()[k]) return;
       const root = wrapRef.current;
       if (!root) return;
@@ -59,22 +59,13 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
 
   const activeId = pinnedId ?? hoveredId;
   const selected = activeId ? byRow.get(activeId) ?? null : null;
-  let lit: Set<string> | null = null;
-  if (selected) {
-    const { up, down } = chain(graphItems(rows), selected.id);
-    lit = new Set([selected.id, ...up, ...down]);
-  }
-
-  const counted = rows.filter((r) => r.role !== 'scout');
-  const percent = counted.length > 0 ? (counted.filter((r) => r.state === 'done').length / counted.length) * 100 : 0;
-  const time = dur(isOver(job) ? job.durationMs : Math.max(0, now - Date.parse(job.createdAt)));
   // Before the box is measured there is nothing to decide between the two.
-  const fits = width > 0 && orbitLayout(rows, width, !!big).fits;
+  const fits = width > 0 && treeLayout(rows, width).fits;
   const visual = {
     rows,
     selected: pinnedId,
     onSelect: (id: string) => setPinnedId((cur) => (cur === id ? null : id)),
-    lit,
+    lit: litChain(rows, activeId),
     onHover: setHoveredId,
   };
 
@@ -96,7 +87,7 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
 
       <div ref={boxRef} class="team-orbit">
         {width > 0 && (fits
-          ? <Orbit {...visual} width={width} big={big} percent={percent} time={time} />
+          ? <TreeGraph {...visual} width={width} />
           : <PlumbLine {...visual} />)}
       </div>
 

@@ -9,10 +9,10 @@ import type { JobState } from '../types';
 import { Elapsed, Icon } from '../ui';
 import { AgentRetry } from './AgentRetry';
 import { useWidth } from './common';
-import { flowLayout } from './flow';
-import { FlowGraph } from './FlowGraph';
 import { PlumbLine } from './PlumbLine';
 import { progress, setViewChoice, setVisualInView, titleOf, viewChoice } from './state';
+import { treeLayout } from './tree';
+import { TreeGraph } from './TreeGraph';
 
 /** The element of the drawing of a request in a pane, for who wants to scroll to it. */
 export const visualId = (k: string, jobId: string): string => `viz-${k}-${jobId}`;
@@ -80,7 +80,7 @@ function Card({ job, rows, over, onSelect, onClose }: {
   const width = useWidth(box);
   const [selected, setSelected] = useState<string | null>(null);
   // Not measured yet, a width of 0 would say the graph does not fit: no view is picked nor can one be chosen.
-  const fits = width > 0 && flowLayout(rows, width).fits;
+  const fits = width > 0 && treeLayout(rows, width).fits;
   const view = width === 0 ? null : fits ? viewChoice.value.fits : viewChoice.value.tight;
   const otherView = t(view === 'graph' ? 'shell.agentMap.view.thread' : 'shell.agentMap.view.graph');
   const pick = (id: string) => setSelected((cur) => (cur === id ? null : id));
@@ -102,7 +102,7 @@ function Card({ job, rows, over, onSelect, onClose }: {
         </button>
       </div>
       <div ref={box} class="viz-body">
-        {view === 'graph' && <FlowGraph rows={rows} width={width} selected={selected} onSelect={pick} />}
+        {view === 'graph' && <TreeGraph rows={rows} width={width} selected={selected} onSelect={pick} />}
         {view === 'thread' && <PlumbLine rows={rows} selected={selected} onSelect={pick} />}
       </div>
       <Footer job={job} row={footerRow(rows, selected)} onSelect={onSelect} onPin={setSelected} />

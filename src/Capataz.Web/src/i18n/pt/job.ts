@@ -390,7 +390,7 @@ export default {
   'job.planReview.back': 'Voltar ao chat para revisar',
   'job.planReview.discardPlan': 'Descartar plano',
   'job.teamGraphView.title': 'Quem está trabalhando',
-  'job.teamGraphView.desc': 'Cada bolinha é um agente. Clique para ver quem ele espera e o que libera.',
+  'job.teamGraphView.desc': 'Cada cartão é um agente. Clique para ver quem ele espera e o que libera.',
   'job.teamGraphView.enlarge': 'Ampliar',
   'job.teamGraphView.reduce': 'Reduzir',
   'job.teamGraphView.addedFor': 'Pedida por {id}',
