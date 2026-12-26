@@ -234,11 +234,165 @@ public sealed class ModelTiersTests : IAsyncLifetime
         Assert.All(result.Ranked, r => Assert.DoesNotContain(r.Candidate.Effort, new[] { "xhigh", "max" }));
     }
 
+    [Theory]
+    [InlineData("gemini", ModelTaskKind.ShortText, null, 1, "gemini-3.5-flash-lite", null)]
+    [InlineData("gemini", ModelTaskKind.Subtask, "trivial", 1, "gemini-3.5-flash-lite", null)]
+    [InlineData("gemini", ModelTaskKind.Subtask, "moderate", 1, "gemini-4-hydrogen", null)]
+    [InlineData("gemini", ModelTaskKind.Subtask, "complex", 1, "gemini-4-carbon", null)]
+    [InlineData("gemini", ModelTaskKind.Subtask, "simple", 2, "gemini-4-carbon", null)]
+    [InlineData("codex", ModelTaskKind.ShortText, null, 1, "gpt-6-luna", null)]
+    [InlineData("codex", ModelTaskKind.Subtask, "trivial", 1, "gpt-6-luna", "low")]
+    [InlineData("codex", ModelTaskKind.Subtask, "moderate", 1, "gpt-6-luna", "medium")]
+    [InlineData("codex", ModelTaskKind.Subtask, "complex", 1, "gpt-5.6-terra", "high")]
+    [InlineData("codex", ModelTaskKind.Subtask, "simple", 2, "gpt-5.6-terra", "high")]
+    [InlineData("dsh", ModelTaskKind.ShortText, null, 1, "deepseek-flash", null)]
+    [InlineData("dsh", ModelTaskKind.Subtask, "trivial", 1, "deepseek-flash", null)]
+    [InlineData("dsh", ModelTaskKind.Subtask, "moderate", 1, "deepseek-flash", null)]
+    [InlineData("dsh", ModelTaskKind.Subtask, "complex", 1, "deepseek-v4-pro", null)]
+    [InlineData("dsh", ModelTaskKind.Subtask, "simple", 2, "deepseek-v4-pro", null)]
+    [InlineData("claude", ModelTaskKind.ShortText, null, 1, "haiku", null)]
+    [InlineData("claude", ModelTaskKind.Subtask, "trivial", 1, "haiku", "low")]
+    [InlineData("claude", ModelTaskKind.Subtask, "moderate", 1, "sonnet", "medium")]
+    [InlineData("claude", ModelTaskKind.Subtask, "complex", 1, "opus", "high")]
+    [InlineData("claude", ModelTaskKind.Subtask, "simple", 2, "opus", "high")]
+    public void Every_provider_follows_the_task_with_the_efforts_it_supports(
+        string provider, ModelTaskKind kind, string? complexity, int attempt, string model, string? effort)
+    {
+        var pick = ModelTiers.Pick(provider, kind, complexity, attempt, new CapatazOptions());
+
+        Assert.Equal((model, effort), (pick.Model, pick.Effort));
+    }
+
+    [Fact]
+    public void The_free_tier_of_gemini_never_picks_the_paid_model()
+    {
+        var options = new CapatazOptions { Gemini = { FreeTierOnly = true } };
+        string?[] complexities = [null, .. Complexities.All];
+        var picks =
+            (from kind in Enum.GetValues<ModelTaskKind>()
+             from complexity in complexities
+             from attempt in new[] { 1, 2, 3 }
+             select ModelTiers.Pick("gemini", kind, complexity, attempt, options, 100_000)).ToList();
+
+        Assert.All(picks, p => Assert.Contains(p.Model, new[] { "gemini-3.5-flash-lite", "gemini-4-hydrogen" }));
+        Assert.All(picks, p => Assert.Null(p.Effort));
+        Assert.Contains(picks, p => p is { Tier: ModelTier.Strong, Model: "gemini-4-hydrogen" });
+    }
+
+    [Theory]
+    [InlineData("gemini")]
+    [InlineData("codex")]
+    [InlineData("dsh")]
+    [InlineData("claude")]
+    public void The_router_switch_and_the_anthropic_one_are_independent(string provider)
+    {
+        var routerOff = new CapatazOptions { Router = { AutoSelectModel = false } };
+        Assert.False(ModelTiers.IsAutoEnabled(provider, routerOff));
+        Assert.All(Enum.GetValues<ModelTaskKind>(), kind => Assert.Equal(
+            new TierChoice(ModelTier.Balanced, null, null), ModelTiers.Pick(provider, kind, "complex", 1, routerOff)));
+        Assert.True(ModelTiers.IsAutoEnabled("anthropic", routerOff));
+        Assert.Equal(Haiku, ModelTiers.Pick("anthropic", ModelTaskKind.Subtask, "trivial", 1, routerOff).Model);
+
+        var anthropicOff = new CapatazOptions { Anthropic = { AutoSelectModel = false } };
+        Assert.True(ModelTiers.IsAutoEnabled(provider, anthropicOff));
+        Assert.False(ModelTiers.IsAutoEnabled("anthropic", anthropicOff));
+    }
+
+    [Theory]
+    [InlineData("gemini", "simple", 1, "gemini-4-hydrogen", null, RouteReasons.Plan)]
+    [InlineData("gemini", "complex", 1, "gemini-4-carbon", null, RouteReasons.Plan)]
+    [InlineData("gemini", "simple", 2, "gemini-4-carbon", null, RouteReasons.EscalationModel)]
+    [InlineData("codex", "simple", 1, "gpt-6-luna", "low", RouteReasons.Plan)]
+    [InlineData("codex", "complex", 1, "gpt-5.6-terra", "high", RouteReasons.Plan)]
+    [InlineData("codex", "simple", 2, "gpt-5.6-terra", "high", RouteReasons.EscalationModel)]
+    [InlineData("dsh", "simple", 1, "deepseek-flash", null, RouteReasons.Plan)]
+    [InlineData("dsh", "complex", 1, "deepseek-v4-pro", null, RouteReasons.Plan)]
+    [InlineData("dsh", "simple", 2, "deepseek-v4-pro", null, RouteReasons.EscalationModel)]
+    public async Task The_policy_picks_the_tier_of_the_other_leads(
+        string lead, string complexity, int attempt, string model, string? effort, string reason)
+    {
+        // LeadSelector.ComplexityTier leaves these leads to the policy.
+        Assert.Null(JobRunner.ComplexityTier(_options, lead, complexity));
+
+        var choice = await ChooseAsync(Lead(lead, complexity, attempt));
+
+        Assert.True(choice.Proceed, choice.StopReason);
+        Assert.Equal((lead, model, effort, reason),
+            (choice.Route.Worker, choice.Route.Model, choice.Route.Effort, choice.Route.Reason));
+        Assert.Equal(0, _budget.ClaudeChecks);
+    }
+
+    [Theory]
+    [InlineData("gemini")]
+    [InlineData("codex")]
+    [InlineData("dsh")]
+    public async Task With_the_router_switch_off_the_other_leads_keep_their_own_model(string lead)
+    {
+        _options.Router.AutoSelectModel = false;
+
+        var choice = await ChooseAsync(Lead(lead, "complex", 1));
+
+        Assert.True(choice.Proceed, choice.StopReason);
+        Assert.Equal(lead, choice.Route.Worker);
+        Assert.Null(choice.Route.Model);
+        Assert.Null(choice.Route.Effort);
+    }
+
+    [Theory]
+    [InlineData("gemini", "trivial", "gemini-3.5-flash-lite", null)]
+    [InlineData("gemini", "moderate", "gemini-4-hydrogen", null)]
+    [InlineData("gemini", "complex", "gemini-4-carbon", null)]
+    [InlineData("codex", "trivial", "gpt-6-luna", "low")]
+    [InlineData("codex", "moderate", "gpt-6-luna", "medium")]
+    [InlineData("codex", "complex", "gpt-5.6-terra", "high")]
+    [InlineData("dsh", "trivial", "deepseek-flash", null)]
+    [InlineData("dsh", "moderate", "deepseek-flash", null)]
+    [InlineData("dsh", "complex", "deepseek-v4-pro", null)]
+    [InlineData("claude", "trivial", "haiku", "low")]
+    [InlineData("claude", "moderate", "sonnet", "medium")]
+    [InlineData("claude", "complex", "opus", "high")]
+    public async Task The_subtask_of_every_provider_takes_the_tier_of_its_complexity(
+        string worker, string complexity, string model, string? effort)
+    {
+        await CreateJobAsync(new RouteDecision(false, worker, "router-model", null, true, "r", "haiku", Complexity: complexity));
+
+        var choice = await ChooseAsync(Subtask(1, worker));
+
+        Assert.True(choice.Proceed, choice.StopReason);
+        Assert.Equal((worker, model, effort), (choice.Route.Worker, choice.Route.Model, choice.Route.Effort));
+    }
+
+    [Theory]
+    [InlineData("gemini", true, true)]
+    [InlineData("codex", true, true)]
+    [InlineData("dsh", true, true)]
+    [InlineData("claude", true, true)]
+    // Not pinned, with the automatic choice off.
+    [InlineData("gemini", false, false)]
+    [InlineData("codex", false, false)]
+    [InlineData("dsh", false, false)]
+    [InlineData("claude", false, false)]
+    public async Task The_subtask_of_every_provider_keeps_a_pinned_model_and_any_model_with_the_switch_off(
+        string worker, bool auto, bool pinned)
+    {
+        _options.Router.AutoSelectModel = auto;
+        await CreateJobAsync(new RouteDecision(false, worker, "named-model", "low", true, "r", "haiku",
+            Complexity: "complex", ModelPinned: pinned));
+
+        var choice = await ChooseAsync(Subtask(1, worker));
+
+        Assert.True(choice.Proceed, choice.StopReason);
+        Assert.Equal((worker, "named-model", "low"), (choice.Route.Worker, choice.Route.Model, choice.Route.Effort));
+    }
+
     private Task<PolicyChoice> ChooseAsync(PolicyRequest request) =>
         Build.ModelPolicy(_store, Options.Create(_options), _budget).ChooseAsync(request, CancellationToken.None);
 
-    private static PolicyRequest Subtask(int attempt) =>
-        new(CallRole.Subtask, "job", "A", attempt, 0, "anthropic", null, null, ["anthropic"], false, RouteReasons.Plan);
+    private static PolicyRequest Lead(string lead, string complexity, int attempt) =>
+        new(CallRole.Lead, "job", null, attempt, 0, lead, null, null, [], false, RouteReasons.Plan, Complexity: complexity);
+
+    private static PolicyRequest Subtask(int attempt, string worker = "anthropic") =>
+        new(CallRole.Subtask, "job", "A", attempt, 0, worker, null, null, [worker], false, RouteReasons.Plan);
 
     private Task CreateJobAsync(RouteDecision decision) => _store.AppendAsync(
         "job", JobEventTypes.JobCreated,
