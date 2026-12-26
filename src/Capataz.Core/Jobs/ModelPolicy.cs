@@ -277,12 +277,15 @@ public sealed class ModelPolicy(
         var isAnthropic = Is(request.PlannedWorker, AnthropicName);
         // Any lead not named above counts as Claude.
         var isClaude = !other && !isAnthropic;
-        var autoTier = isAnthropic && Current.Anthropic.AutoSelectModel;
+        var tiered = other && ModelTiers.IsAutoEnabled(request.PlannedWorker, Current) && !LeadModelConfigured(request.PlannedWorker);
+        // Without a complexity the other leads keep their own model, on every attempt.
+        var autoTier = isAnthropic ? Current.Anthropic.AutoSelectModel
+            : tiered && !string.IsNullOrWhiteSpace(request.Complexity);
         var planned = request with
         {
             PlannedModel = isClaude ? request.PlannedModel ?? lead.Model
                 : autoTier ? request.PlannedModel ?? PlanTier(request, 1).Model
-                : isAnthropic ? request.PlannedModel
+                : isAnthropic || tiered ? request.PlannedModel
                 : null,
         };
 
@@ -346,19 +349,31 @@ public sealed class ModelPolicy(
             escalate ? RouteReasons.EscalationModel : request.PlannedReason);
     }
 
-    /// <summary>The tier of the Anthropic lead on an attempt.</summary>
+    /// <summary>The tier of the planned lead on an attempt.</summary>
     private TierChoice PlanTier(PolicyRequest request, int attempt) =>
-        ModelTiers.Pick(AnthropicName, ModelTaskKind.Plan, request.Complexity, attempt, Current);
+        ModelTiers.Pick(request.PlannedWorker, ModelTaskKind.Plan, request.Complexity, attempt, Current);
 
     /// <summary>
-    /// The model and effort of a repair by the Anthropic API with the automatic choice on; nulls (the worker's own
-    /// settings) otherwise.
+    /// The configuration names the model of this lead, so no tier replaces it. The dsh lead always has a model: only one
+    /// other than the default counts.
+    /// </summary>
+    private bool LeadModelConfigured(string name) =>
+        Is(name, CodexName) ? !string.IsNullOrWhiteSpace(Current.Lead.CodexModel)
+        : Is(name, GeminiName) ? !string.IsNullOrWhiteSpace(Current.Lead.GeminiModel)
+        : Is(name, DshName) && !string.IsNullOrWhiteSpace(Current.Lead.DshModel)
+            && !Is(Current.Lead.DshModel.Trim(), _defaults.Lead.DshModel);
+
+    /// <summary>
+    /// The model and effort of a repair with the automatic choice on: by the Anthropic API, and by gemini, codex or dsh
+    /// when the complexity is known; nulls (the worker's own settings) otherwise.
     /// </summary>
     private (string? Model, string? Effort) RepairTier(PolicyRequest request, string worker, ModelTaskKind rung)
     {
-        if (!Is(worker, AnthropicName) || !Current.Anthropic.AutoSelectModel)
+        var tiered = Is(worker, AnthropicName)
+            || (Is(worker, GeminiName) || Is(worker, CodexName) || Is(worker, DshName)) && !string.IsNullOrWhiteSpace(request.Complexity);
+        if (!tiered || !ModelTiers.IsAutoEnabled(worker, Current))
             return (null, null);
-        var pick = ModelTiers.Pick(AnthropicName, rung, request.Complexity, request.Attempt, Current);
+        var pick = ModelTiers.Pick(worker, rung, request.Complexity, request.Attempt, Current);
         return (pick.Model, pick.Effort);
     }
 
@@ -400,7 +415,10 @@ public sealed class ModelPolicy(
         var planned = SettingsOf(request.PlannedWorker);
         var chosen = SettingsOf(worker);
         // The router's model is only a guess: the tier of the task replaces it unless the request named the model.
-        if (Is(worker, AnthropicName) && Current.Anthropic.AutoSelectModel && route?.ModelPinned != true)
+        // Only the Anthropic API gets a tier without a complexity too.
+        var complexity = route?.Complexity ?? request.Complexity;
+        if (route?.ModelPinned != true && ModelTiers.IsAutoEnabled(worker, Current)
+            && (Is(worker, AnthropicName) || !string.IsNullOrWhiteSpace(complexity)))
         {
             var kind = ActionOf(CallRole.Subtask, created) switch
             {
@@ -408,8 +426,8 @@ public sealed class ModelPolicy(
                 RouteAction.Direct => ModelTaskKind.Direct,
                 _ => ModelTaskKind.Subtask,
             };
-            var pick = ModelTiers.Pick(AnthropicName, kind, route?.Complexity ?? request.Complexity, request.Attempt, Current);
-            chosen = (pick.Model, route?.EffortPinned == true ? chosen.Effort : pick.Effort ?? chosen.Effort);
+            var pick = ModelTiers.Pick(worker, kind, complexity, request.Attempt, Current);
+            chosen = (pick.Model ?? chosen.Model, route?.EffortPinned == true ? chosen.Effort : pick.Effort ?? chosen.Effort);
         }
         return Go(request with { PlannedModel = planned.Model, PlannedEffort = planned.Effort },
             worker, chosen.Model, chosen.Effort, reason);

@@ -46,12 +46,14 @@ internal sealed class LeadSelector(
             && !ReservedWorkers.Blocks(fallbackLead.Name, options.Value, job.Decision?.Complexity, job.ForceClaude)
             && await ReserveLeadAllowedAsync(jobId, job.ForceClaude, ct).ConfigureAwait(false))
             active = fallbackLead;
+        // The model belongs to the routed lead: another one that takes its place uses its own.
+        var model = string.Equals(active.Name, choice.Route.Worker, StringComparison.OrdinalIgnoreCase) ? choice.Route.Model : null;
 
         // A lead that failed on the provider (quota, rate limit, auth, infrastructure), wrote an invalid plan or whose circuit
         // is open does not get the next attempt: the reserve lead takes it, with a model of its own.
         var providerOut = failedLeads.ContainsKey(active.Name) || health?.IsAvailable(active.Name) == false;
         if (!providerOut && !rejected.Contains(active.Name))
-            return new LeadChoice(active, choice.Route.Model, choice);
+            return new LeadChoice(active, model, choice);
 
         var next = await NextLeadAsync(jobId, job, [.. failedLeads.Keys, .. rejected], active.Name, providerOut, ct).ConfigureAwait(false);
         if (next is null && providerOut)
@@ -62,7 +64,7 @@ internal sealed class LeadSelector(
                 && (back.ComesBack || IsOutOfQuota(active.Name, failedLeads)))
                 return new LeadChoice(null, null, choice, back);
         }
-        return next is null ? new LeadChoice(active, choice.Route.Model, choice) : new LeadChoice(next, null, choice);
+        return next is null ? new LeadChoice(active, model, choice) : new LeadChoice(next, null, choice);
     }
 
     /// <summary>
@@ -189,7 +191,8 @@ internal sealed class LeadSelector(
 
     /// <summary>
     /// Model/effort of the first attempt for the complexity the router estimated. Claude: the configured one, null without a
-    /// complexity. Anthropic API: the one of <see cref="ModelTiers"/>, also without a complexity. Null for any other lead.
+    /// complexity. Anthropic API: the one of <see cref="ModelTiers"/>, also without a complexity. Null for any other lead:
+    /// <see cref="ModelPolicy"/> picks the tier of gemini, codex and dsh from the complexity of the request.
     /// </summary>
     internal static LeadTier? ComplexityTier(CapatazOptions root, string leadName, string? complexity)
     {
