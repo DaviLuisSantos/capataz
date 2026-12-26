@@ -43,7 +43,7 @@ public sealed class AnthropicCompletion(
 
         var model = AnthropicPricing.ModelId(WorkerValues.Clean(request.Model) ?? options.Model);
         // At least two characters per token, and about 5000 tokens for the largest image.
-        var input = (request.Prompt.Length + request.JsonSchema.Length) / 2 + 5_000L * (request.Images?.Count ?? 0) + 1_000;
+        var input = (request.Prompt.Length + (request.SystemPrompt?.Length ?? 0) + request.JsonSchema.Length) / 2 + 5_000L * (request.Images?.Count ?? 0) + 1_000;
         decimal Most(long output) => AnthropicPricing.Cost(model, new TokenUsage(input, 0, 0, output, 0));
         using var room = spend.Reserve(Most(MaxTokens), partial: false, out var refusal);
         if (room is null)
@@ -65,14 +65,16 @@ public sealed class AnthropicCompletion(
             try
             {
                 message = await client.Beta.Messages.Create(
-                    Params(model, request.Prompt, images, request.Effort, Schema(request.JsonSchema)), limit.Token).ConfigureAwait(false);
+                    Params(model, request.SystemPrompt, request.Prompt, images, request.Effort, Schema(request.JsonSchema)),
+                    limit.Token).ConfigureAwait(false);
             }
             catch (AnthropicApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest
                 && ex.Message.Contains("schema", StringComparison.OrdinalIgnoreCase))
             {
                 // The API refuses schemas that are too complex (a refused request costs nothing): the schema goes in the prompt.
                 message = await client.Beta.Messages.Create(
-                    Params(model, JsonText.WithSchema(request.Prompt, request.JsonSchema), images, request.Effort, null),
+                    Params(model, request.SystemPrompt, JsonText.WithSchema(request.Prompt, request.JsonSchema), images,
+                        request.Effort, null),
                     limit.Token).ConfigureAwait(false);
             }
 
@@ -107,7 +109,7 @@ public sealed class AnthropicCompletion(
     }
 
     private static MessageCreateParams Params(
-        string model, string prompt, List<BetaContentBlockParam> images, string? effort, BetaJsonOutputFormat? format)
+        string model, string? system, string prompt, List<BetaContentBlockParam> images, string? effort, BetaJsonOutputFormat? format)
     {
         var output = new BetaOutputConfig();
         if (format is not null)
@@ -126,6 +128,15 @@ public sealed class AnthropicCompletion(
                 },
             ],
         };
+        // The cache mark ends the prefix that calls with the same system prompt share.
+        if (!string.IsNullOrWhiteSpace(system))
+            parameters = parameters with
+            {
+                System = new List<BetaTextBlockParam>
+                {
+                    new() { Text = system, CacheControl = new BetaCacheControlEphemeral() },
+                },
+            };
         if (format is not null || effort is not null)
             parameters = parameters with { OutputConfig = output };
         // A request the safety classifiers decline is answered by the model Anthropic recommends, in the same call.
