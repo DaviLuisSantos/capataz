@@ -1,6 +1,6 @@
 ﻿import { describe, expect, it } from 'vitest';
 import type { AgentRow } from '../agents';
-import { CARD_MIN_W, treeLayout } from './tree';
+import { treeLayout } from './tree';
 
 const row = (id: string, over: Partial<AgentRow> = {}): AgentRow => ({
   id,
