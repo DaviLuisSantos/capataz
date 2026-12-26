@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Capataz.Core.Contracts;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -210,13 +211,14 @@ public sealed partial class OpenCodeWorker(
         var usedUp = 0;
         string? otherError = null;
         var lockedStarts = 0;
+        var apiCalls = ApiCallMetrics.Zero;
 
         for (var i = 0; i < ready.Count; i++)
         {
             var remaining = limit - clock.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
                 return new WorkerResult(-1, tokens, null, TimedOut: true, Cancelled: false, clock.GetElapsedTime(started),
-                    EstimatedCostUsd: 0m, ErrorTail: lastError);
+                    EstimatedCostUsd: 0m, ErrorTail: lastError, ApiCalls: apiCalls);
 
             // A model asked for by name goes first; otherwise the runs in parallel spread over the list.
             var current = TakeModel(ready, i, keepOrder: i == 0 && WorkerValues.Clean(settings?.Model) is not null);
@@ -290,6 +292,7 @@ public sealed partial class OpenCodeWorker(
                 remaining,
                 giveUp.Token).ConfigureAwait(false);
 
+            apiCalls = apiCalls.Add(lane?.Snapshot());
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
             // Several OpenCode processes starting together dispute its database, and the loser exits before calling the model.
@@ -303,6 +306,8 @@ public sealed partial class OpenCodeWorker(
                 i--;
                 continue;
             }
+            if (i > 0)
+                apiCalls = apiCalls with { Retries = apiCalls.Retries + 1 };
             var dailyLimit = free && run.DailyFreeLimit;
             if (dailyLimit)
                 usedUp++;
@@ -353,7 +358,8 @@ public sealed partial class OpenCodeWorker(
                 clock.GetElapsedTime(started),
                 EstimatedCostUsd: 0m,
                 ErrorTail: run.ErrorTail,
-                FailureReason: reason);
+                FailureReason: reason,
+                ApiCalls: apiCalls);
         }
 
         // Skipped models count as out of their allowance only when that is why they are cooling down.
@@ -361,6 +367,7 @@ public sealed partial class OpenCodeWorker(
         var all = string.Join(", ", models);
         return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
             EstimatedCostUsd: 0m, ErrorTail: lastError,
+            ApiCalls: apiCalls,
             FailureReason: spent == models.Count
                 ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({all}). Last error: {lastError}"
                 : dead >= MaxDeadModelsPerRun
@@ -384,7 +391,7 @@ public sealed partial class OpenCodeWorker(
 
     private static WorkerResult Failed(string reason) =>
         new(1, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, EstimatedCostUsd: 0m,
-            ErrorTail: reason, FailureReason: reason);
+            ErrorTail: reason, FailureReason: reason, ApiCalls: ApiCallMetrics.Zero);
 
     /// <summary>What one run of the CLI said, read line by line; unknown events and fields are ignored.</summary>
     private sealed class Transcript

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Core.Workers;
 
@@ -37,6 +38,21 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         private readonly string _id;
         private readonly CancellationTokenSource _closed = new();
         private int _waiting;
+        private int _requests;
+        private int _rateLimitHits;
+        private int _errors;
+
+        internal void RecordRequest() => Interlocked.Increment(ref _requests);
+
+        internal void RecordError(bool rateLimited = false)
+        {
+            Interlocked.Increment(ref _errors);
+            if (rateLimited)
+                Interlocked.Increment(ref _rateLimitHits);
+        }
+
+        public ApiCallMetrics Snapshot() => new(Volatile.Read(ref _requests),
+            RateLimitHits: Volatile.Read(ref _rateLimitHits), Errors: Volatile.Read(ref _errors));
 
         internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
         {
@@ -201,11 +217,13 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         HttpResponseMessage response;
         try
         {
+            lane.RecordRequest();
             response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, lane.Closed).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // Sent or not, the slot is spent, and the request counts for the day.
+            lane.RecordError();
             if (free)
                 quota.RecordAttempt(Provider, model, 0, rateLimited: false, dailyExhausted: false);
             if (ex is not HttpRequestException)
@@ -219,7 +237,10 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             var status = (int)response.StatusCode;
             byte[]? error = null;
             if (!response.IsSuccessStatusCode)
+            {
+                lane.RecordError(status == 429);
                 error = await response.Content.ReadAsByteArrayAsync(lane.Closed).ConfigureAwait(false);
+            }
             if (free)
             {
                 var limited = status == 429;

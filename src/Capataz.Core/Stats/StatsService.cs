@@ -24,7 +24,8 @@ internal sealed record UsageRecord(
     bool HasUsage = true,
     string? ApiKeyHash = null,
     string Provider = "",
-    string? JobId = null);
+    string? JobId = null,
+    Contracts.ApiCallMetrics? ApiCalls = null);
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -131,7 +132,7 @@ internal static class UsageCollector
                     }
                     records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
                         string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options,
-                        ExtractApiKeyHash(e.Payload)));
+                        ExtractApiKeyHash(e.Payload)) with { ApiCalls = p.ApiCalls });
                     break;
                 }
                 // The advisor is always Claude on the subscription: it counts as a Claude call.
@@ -338,14 +339,45 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         return UsageCollector.SumByKeyHash(usage);
     }
 
-    public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    public async Task<RequestEfficiencyReport> GetEfficiencyAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var (events, usage) = await ReadUsageAsync(from, to, ct).ConfigureAwait(false);
+        var (approved, failed, _) = CountJobs(events);
+        var jobs = approved + failed;
+        var roles = Buckets(usage.GroupBy(u => u.Role switch
+        {
+            UsageRole.Lead => "planner",
+            UsageRole.Worker => "worker",
+            UsageRole.Visual or UsageRole.Text => "reviewer",
+            UsageRole.Escalation => "escalation",
+            UsageRole.Advisor => "advisor",
+            _ => throw new InvalidOperationException($"Unknown usage role: {u.Role}"),
+        }));
+        var providers = Buckets(usage.GroupBy(u => UsageCollector.NormalizeProvider(u.Provider)));
+        var requests = roles.Sum(bucket => bucket.ApiRequests);
+        return new(from, to, jobs, approved, failed, jobs == 0 ? 0 : (double)approved / jobs,
+            requests, approved == 0 ? 0 : (double)requests / approved, roles, providers);
+    }
+
+    private static RequestEfficiencyBucket[] Buckets(IEnumerable<IGrouping<string, UsageRecord>> groups) =>
+        groups.OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => new RequestEfficiencyBucket(
+            group.Key, group.Count(), group.Sum(u => u.ApiCalls?.Requests ?? 1), group.Sum(u => u.ApiCalls?.Retries ?? 0),
+            group.Sum(u => u.ApiCalls?.RateLimitHits ?? 0), group.Sum(u => u.ApiCalls?.Errors ?? 0),
+            group.Sum(u => u.InputTokens), group.Sum(u => u.OutputTokens), group.Sum(u => u.CachedInputTokens),
+            group.Sum(u => u.DurationMs))).ToArray();
+
+    private async Task<(IReadOnlyList<TaskEvent> Events, List<UsageRecord> Usage)> ReadUsageAsync(
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         var events = await store.ReadByTypesAsync(EventTypesRead, from, to, ct).ConfigureAwait(false);
         // The worker.started of a finished task may precede the range slightly.
         var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), to, ct).ConfigureAwait(false);
 
-        var usage = UsageCollector.Collect(events, started, options.Value);
+        return (events, UsageCollector.Collect(events, started, options.Value));
+    }
 
+    private static (int Approved, int Failed, Dictionary<string, int> CompletedByDay) CountJobs(IReadOnlyList<TaskEvent> events)
+    {
         var completedByDay = new Dictionary<string, int>();
         var approved = 0;
         var failed = 0;
@@ -368,6 +400,13 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
             completedByDay[key] = completedByDay.GetValueOrDefault(key) + 1;
         }
 
+        return (approved, failed, completedByDay);
+    }
+
+    public async Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        var (events, usage) = await ReadUsageAsync(from, to, ct).ConfigureAwait(false);
+        var (approved, failed, completedByDay) = CountJobs(events);
         var jobs = approved + failed;
         var byWorker = usage
             .GroupBy(u => u.Worker, StringComparer.OrdinalIgnoreCase)
@@ -396,7 +435,9 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
                 Sum(usage.Where(u => u.Role == UsageRole.Lead)),
                 Sum(usage.Where(u => u.Role == UsageRole.Worker)),
                 Sum(usage.Where(u => u.Role == UsageRole.Escalation)),
-                usage.Any(u => u.Role == UsageRole.Advisor) ? Sum(usage.Where(u => u.Role == UsageRole.Advisor)) : null),
+                usage.Any(u => u.Role == UsageRole.Advisor) ? Sum(usage.Where(u => u.Role == UsageRole.Advisor)) : null,
+                usage.Any(u => u.Role is UsageRole.Visual or UsageRole.Text)
+                    ? Sum(usage.Where(u => u.Role is UsageRole.Visual or UsageRole.Text)) : null),
             byWorker,
             byDay,
             BuildLeadStats(events),

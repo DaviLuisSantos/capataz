@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Core.Contracts;
 using Capataz.Core.Git;
 using Capataz.Core.Workers;
 
@@ -122,7 +123,8 @@ public sealed record WorkerFinished(
     // Trajectory signals of the run (tool calls, file changes, errors) and the early-escalation rule's verdict.
     TrajectorySummary? Trajectory = null,
     string? SessionId = null, string? SessionDir = null, string? SessionKey = null, string? ResumedFrom = null,
-    bool SessionCompacted = false)
+    bool SessionCompacted = false,
+    ApiCallMetrics? ApiCalls = null)
 {
     /// <summary>The later run, with the tokens, cost and time of both: a warm repair adds runs to its task.</summary>
     public static WorkerFinished Accumulate(WorkerFinished? earlier, WorkerFinished later) => earlier is null
@@ -132,6 +134,7 @@ public sealed record WorkerFinished(
             Tokens = earlier.Tokens is null ? later.Tokens : later.Tokens is null ? earlier.Tokens : earlier.Tokens.Add(later.Tokens),
             EstimatedCostUsd = earlier.EstimatedCostUsd is null ? later.EstimatedCostUsd : earlier.EstimatedCostUsd + (later.EstimatedCostUsd ?? 0),
             DurationMs = earlier.DurationMs + later.DurationMs,
+            ApiCalls = earlier.ApiCalls?.Add(later.ApiCalls) ?? later.ApiCalls,
         };
 }
 
