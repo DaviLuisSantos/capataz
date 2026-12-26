@@ -491,7 +491,9 @@ internal sealed class JobPreparer(
             Caller: caller,
             TestBase: validated.TestBase,
             TestsMayChange: validated.TestsMayChange,
-            Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm));
+            Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm),
+            Profile: request.Profile,
+            Approval: request.Approval);
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

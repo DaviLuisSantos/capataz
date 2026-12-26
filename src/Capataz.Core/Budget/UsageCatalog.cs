@@ -132,6 +132,7 @@ public sealed class UsageCatalog
         entries.AddRange(Antigravity(workers));
         entries.Add(Guard(() => Gemini(workers), () => Empty("gemini", "Gemini", "Gemini", "gemini", "free")));
         entries.Add(Guard(() => OpenRouter(workers), () => Empty("openrouter", "OpenRouter", "OpenRtr", "openrouter", "free")));
+        entries.Add(Guard(() => OpenCode(workers), () => Empty("opencode", "OpenCode Free", "OpenCode", "opencode", "free")));
         entries.Add(Guard(() => DeepSeek(workers), () => Empty("deepseek", "DeepSeek", "DeepSeek", "deepseek", "api")));
         entries.Add(Guard(() => AnthropicApi(workers), () => Empty("anthropic", "Anthropic API", "API", "claude", "api")));
         try
@@ -341,6 +342,54 @@ public sealed class UsageCatalog
             Workers = workers.Where(w => Uses(w, "openrouter")).Select(w => w.Name).ToList(),
             FetchedAt = reading?.FetchedAt ?? (windows.Count > 0 ? _time.GetUtcNow() : null),
             Error = reading?.Error,
+        };
+    }
+
+    private UsageEntry OpenCode(IReadOnlyList<WorkerEntry> workers)
+    {
+        var freeModels = _options.OpenCode.Models
+            .Select(m => m?.Trim())
+            .Where(OpenCodeWorker.IsOpenCodeFreeModel)
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var active = _options.OpenCode.Enabled && freeModels.Count > 0;
+        var snapshots = _freeQuota.GetAllSnapshots()
+            .Where(s => string.Equals(s.Provider, "opencode", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var whole = snapshots.FirstOrDefault(s => s.Model is null);
+        var windows = new List<UsageWindow>();
+        string? note = null;
+
+        if (freeModels.Count > 0 && (active || whole is { UsedRequestsToday: > 0 } || whole is { DailyExhausted: true }))
+        {
+            var exhaustedModels = whole?.DailyExhausted == true
+                ? freeModels
+                : freeModels.Where(m => snapshots.Any(s => string.Equals(s.Model, m, StringComparison.OrdinalIgnoreCase) && s.DailyExhausted)).ToList();
+            var available = Math.Max(0, freeModels.Count - exhaustedModels.Count);
+            var usedPercent = Math.Clamp(exhaustedModels.Count * 100.0 / freeModels.Count, 0, 100);
+            var usedToday = whole?.UsedRequestsToday ?? 0;
+            var utc = _time.GetUtcNow().UtcDateTime;
+            var resetsAt = whole?.ResetsAt ?? new DateTimeOffset(new DateTime(utc.Year, utc.Month, utc.Day, 0, 0, 0, DateTimeKind.Utc).AddDays(1));
+            var modelsText = freeModels.Count == 1
+                ? $"{Count(available)} de 1 modelo livre"
+                : $"{Count(available)} de {Count(freeModels.Count)} modelos livres";
+            var callsText = usedToday == 1 ? "1 chamada" : $"{Count(usedToday)} chamadas";
+            windows.Add(new UsageWindow("Hoje", usedPercent, resetsAt, $"{modelsText} · {callsText}"));
+            if (exhaustedModels.Count > 0)
+            {
+                var shortNames = exhaustedModels.Select(m => m.StartsWith("opencode/", StringComparison.OrdinalIgnoreCase) ? m["opencode/".Length..] : m);
+                note = $"Esgotados hoje: {string.Join(", ", shortNames)}";
+            }
+        }
+
+        return Empty("opencode", "OpenCode Free", "OpenCode", "opencode", "free") with
+        {
+            Active = active,
+            Windows = windows,
+            Workers = workers.Where(w => Uses(w, "opencode")).Select(w => w.Name).ToList(),
+            FetchedAt = windows.Count > 0 ? _time.GetUtcNow() : null,
+            Note = note,
         };
     }
 

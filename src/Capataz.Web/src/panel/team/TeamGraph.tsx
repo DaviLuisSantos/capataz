@@ -19,9 +19,10 @@ interface Props {
   onOpen: (id: string) => void;
   /** Inside the drawing that covers the conversation, which has its own header. */
   big?: boolean;
+  onSelectTask?: (id: string) => void;
 }
 
-export function TeamGraph({ k, job, items, onOpen, big }: Props) {
+export function TeamGraph({ k, job, items, onOpen, big, onSelectTask }: Props) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const wrapRef = useRef<HTMLElement>(null);
@@ -64,7 +65,7 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
   const visual = {
     rows,
     selected: pinnedId,
-    onSelect: (id: string) => setPinnedId((cur) => (cur === id ? null : id)),
+    onSelect: (id: string) => { setPinnedId((cur) => (cur === id ? null : id)); onSelectTask?.(id); },
     lit: litChain(rows, activeId),
     onHover: setHoveredId,
   };
@@ -90,6 +91,10 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
           ? <TreeGraph {...visual} width={width} />
           : <PlumbLine {...visual} />)}
       </div>
+      <div class="team-chips">{job.plan?.subtasks.filter(task => task.kind || job.verdicts?.[task.id]).map(task =>
+        <button key={task.id} class="team-chip" onClick={() => { setPinnedId(task.id); onSelectTask?.(task.id); }}>
+          {task.id} <span class="badge">{task.kind}</span> <span class="badge">{job.verdicts?.[task.id]?.verdict}</span>
+        </button>)}</div>
 
       {selected && <Detail job={job} items={items} row={selected} rows={rows} onOpen={onOpen} />}
     </section>

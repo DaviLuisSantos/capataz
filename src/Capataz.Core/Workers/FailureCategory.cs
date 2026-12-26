@@ -40,6 +40,7 @@ public static partial class FailureCategoryClassifier
         "daily free limit reached",
         "free quota blocked",
         "free-models-per-day",
+        "free usage limit reached",
         "rate limit exceeded: free",
         "weekly rate limit",
         "100% used",

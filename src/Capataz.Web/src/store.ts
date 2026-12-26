@@ -27,7 +27,7 @@ import {
 } from './workspaces';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, UpdateAvailability, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
-  RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry, JobBody,
+  RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry, JobBody, Plan,
 } from './types';
 
 // ---------------------------------------------------------------- small persistence helpers
@@ -1638,17 +1638,18 @@ export async function sendPrompt(
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const opts = options ?? getPaneOptions(key);
+  const profile = opts.profile?.trim();
   // The folder decides the kind of the message: without one it is a conversation (chat), with one the mode does.
   const folder = sessionFolder(key);
   const change = pendingFolderChange(key);
-  const read = mode === 'read';
-  const plan = planOverride ?? getSessionPlan(key);
+  const read = !profile && mode === 'read';
+  const plan = profile ? 'plan' : planOverride ?? getSessionPlan(key);
   const worker = workerOverride ?? getPaneWorker(key);
-  if (!folder && !read && (mode === 'change' || plan !== 'auto' || review)) throw new Error(NEEDS_FOLDER);
+  if (!folder && (profile || !read && (mode === 'change' || plan !== 'auto' || review))) throw new Error(NEEDS_FOLDER);
   // A race does not plan: it takes neither a plan nor "plan only".
   const race = folder && !read && opts.race && opts.race >= 2 && plan !== 'plan-only' && plan !== 'plan' ? opts.race : 0;
   const body: JobBody = folder
-    ? { prompt, chat: false, origin: { channel: 'ui' }, ...turnBody(mode, plan, race) }
+    ? { prompt, chat: false, origin: { channel: 'ui' }, ...turnBody(profile ? 'change' : mode, plan, race) }
     : { prompt, chat: true, origin: { channel: 'ui' } };
   if (review) body.review = true;
   if (folder && !read) Object.assign(body, kindBody(getPaneKind(key)));
@@ -1658,6 +1659,8 @@ export async function sendPrompt(
   if (folder && !read && opts.reproTest) body.reproTest = true;
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
+  if (profile) body.profile = profile;
+  if (opts.approval) body.approval = opts.approval;
   // Absent inherits the workspace's MCPs; an empty array disables them for this turn.
   if (opts.mcpServers !== undefined) body.mcpServers = opts.mcpServers;
   if (worker !== 'auto') body.allowedWorkers = [worker];
@@ -1799,6 +1802,13 @@ export async function resumeJob(id: string) {
 
 /** Workers chosen in place of the planned ones, per planned job: jobId -> (subtaskId -> worker). */
 export const planWorkers = signal<Record<string, Record<string, string>>>({});
+/** Full staged edits shared by the editor and its approval controls. */
+export const planDrafts = signal<Record<string, Plan>>({});
+
+export async function editPlan(id: string, plan: Plan) {
+  await sendJson('PATCH', '/jobs/' + encodeURIComponent(id) + '/plan', plan);
+  await refreshJob(id);
+}
 /** Picks the worker of one subtask of a plan waiting for approval; `null` goes back to the planned one. */
 export function setPlanWorker(jobId: string, subtaskId: string, worker: string | null) {
   const { [subtaskId]: _, ...rest } = planWorkers.value[jobId] ?? {};
@@ -1809,11 +1819,14 @@ export function setPlanWorker(jobId: string, subtaskId: string, worker: string |
 
 /** Executes the saved plan. `workers` (default: the swaps picked in the plan card) maps subtaskId -> worker. */
 export async function executePlan(id: string, workers: Record<string, string> | undefined = planWorkers.value[id]) {
+  if (planDrafts.value[id]) await editPlan(id, planDrafts.value[id]);
   const url = '/jobs/' + encodeURIComponent(id) + '/execute';
   if (workers && Object.keys(workers).length > 0) await sendJson('POST', url, { workers });
   else await api(url, { method: 'POST' });
   const { [id]: _done, ...left } = planWorkers.value;
   planWorkers.value = left;
+  const { [id]: _draft, ...otherDrafts } = planDrafts.value;
+  planDrafts.value = otherDrafts;
   closeStream(id);
   await refreshJob(id);
   openStream(id);
