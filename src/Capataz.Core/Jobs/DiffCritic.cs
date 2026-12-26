@@ -43,9 +43,6 @@ public sealed class DiffCritic(
     IWorkerCatalog catalog,
     TextCompletionRegistry completions) : IDiffCritic
 {
-    /// <summary>The default of <see cref="GeminiOptions.CriticModel"/>: any other value was configured and is kept.</summary>
-    private const string DefaultGeminiCriticModel = "gemini-4-hydrogen";
-
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private static readonly string ReviewSchema = JsonSerializer.Serialize(new
@@ -260,8 +257,7 @@ public sealed class DiffCritic(
         {
             AnthropicOptions.ProviderName => true,
             "gemini" => diffChars is not null && ModelTiers.IsAutoEnabled(provider, o)
-                && (WorkerValues.Clean(o.Gemini.CriticModel) is not { } configured
-                    || string.Equals(configured, DefaultGeminiCriticModel, StringComparison.OrdinalIgnoreCase)),
+                && WorkerValues.Clean(o.Gemini.CriticModel) is null,
             "claude" or "codex" or "dsh" => diffChars is not null && ModelTiers.IsAutoEnabled(provider, o),
             _ => false,
         };
