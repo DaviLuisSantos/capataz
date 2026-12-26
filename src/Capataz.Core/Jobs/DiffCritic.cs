@@ -204,7 +204,7 @@ public sealed class DiffCritic(
             var result = completion is null
                 ? null
                 : await completion.CompleteAsync(
-                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, model, executable), ct)
+                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, model, executable, request.Diff.Length), ct)
                     .ConfigureAwait(false);
             // A cancelled CLI comes back as a failed call, which is not a failure of the provider.
             ct.ThrowIfCancellationRequested();
@@ -242,15 +242,21 @@ public sealed class DiffCritic(
 
     /// <summary>
     /// The read-only call of the critic on one provider: the model, the reasoning level and the executable the
-    /// configuration gives it. <paramref name="executable"/> replaces the configured one of a CLI.
+    /// configuration gives it. <paramref name="executable"/> replaces the configured one of a CLI. Without a
+    /// <paramref name="model"/>, the Anthropic API gets the tier for the size of the whole diff.
     /// </summary>
+    /// <param name="diffChars">Size of the whole diff under review; null when the call reviews none.</param>
     private TextCompletionRequest CompletionRequest(
-        string provider, string repoPath, string prompt, string schema, string? model, string? executable)
+        string provider, string repoPath, string prompt, string schema, string? model, string? executable, int? diffChars = null)
     {
         var o = options.Value;
         provider = provider.ToLowerInvariant();
+        var tier = provider == AnthropicOptions.ProviderName && string.IsNullOrWhiteSpace(model)
+            ? ModelTiers.Pick(provider, ModelTaskKind.Review, null, 1, o, diffChars)
+            : null;
         var chosen = provider switch
         {
+            AnthropicOptions.ProviderName => tier?.Model ?? model,
             "claude" => model ?? o.Lead.Model,
             "gemini" => string.IsNullOrWhiteSpace(model) ? gemini?.CriticModel : model.Trim(),
             "openrouter" => string.IsNullOrWhiteSpace(o.OpenRouter.CriticModel) ? null : o.OpenRouter.CriticModel.Trim(),
@@ -259,7 +265,7 @@ public sealed class DiffCritic(
         return new TextCompletionRequest(
             prompt, schema, TimeSpan.FromSeconds(Math.Max(5, o.Critic.TimeoutSeconds)),
             Model: chosen, WorkingDirectory: repoPath, Executable: string.IsNullOrWhiteSpace(executable) ? null : executable,
-            Effort: provider == "gemini" ? gemini?.CriticEffort : null, StablePrefix: true);
+            Effort: provider == "gemini" ? gemini?.CriticEffort : tier?.Effort, StablePrefix: true);
     }
 
     /// <summary>

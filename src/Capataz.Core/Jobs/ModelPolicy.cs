@@ -52,6 +52,7 @@ public sealed class ModelPolicy(
     private const string OpenRouterName = "openrouter";
     private const string OpenCodeName = "opencode";
     private const string ClaudeName = "claude";
+    private const string AnthropicName = AnthropicOptions.ProviderName;
 
     private readonly CapatazOptions _defaults = new();
 
@@ -272,7 +273,18 @@ public sealed class ModelPolicy(
         // A lead of another provider never gets a Claude model name.
         var other = Is(request.PlannedWorker, CodexName) || Is(request.PlannedWorker, DshName) || Is(request.PlannedWorker, GeminiName)
             || Is(request.PlannedWorker, OpenRouterName) || Is(request.PlannedWorker, OpenCodeName);
-        var planned = request with { PlannedModel = other ? null : request.PlannedModel ?? lead.Model };
+        // The Anthropic API is billed to its key: it has models of its own and never uses the calls of the subscription.
+        var isAnthropic = Is(request.PlannedWorker, AnthropicName);
+        // Any lead not named above counts as Claude.
+        var isClaude = !other && !isAnthropic;
+        var autoTier = isAnthropic && Current.Anthropic.AutoSelectModel;
+        var planned = request with
+        {
+            PlannedModel = isClaude ? request.PlannedModel ?? lead.Model
+                : autoTier ? request.PlannedModel ?? PlanTier(request, 1).Model
+                : isAnthropic ? request.PlannedModel
+                : null,
+        };
 
         // The lead is out (circuit open, quota): the reserve lead takes the attempt, on any attempt, instead of
         // escalating to a provider that only adds cost.
@@ -308,7 +320,7 @@ public sealed class ModelPolicy(
         }
 
         // Only a call to Claude is gated by the budget.
-        if (budget is not null && !other)
+        if (budget is not null && isClaude)
         {
             var decision = await budget.CheckClaudeCallAsync(request.JobId, request.ForceClaude, ct).ConfigureAwait(false);
             if (decision.Action == BudgetAction.Refuse)
@@ -320,9 +332,34 @@ public sealed class ModelPolicy(
             }
         }
 
-        var escalate = !other && request.Attempt > 1 && lead.EscalationModel is not null;
+        if (autoTier && (request.PlannedModel is null || request.Attempt > 1))
+        {
+            var pick = PlanTier(request, request.Attempt);
+            var stronger = request.Attempt > 1 && !Is(pick.Model, planned.PlannedModel);
+            return Go(planned, request.PlannedWorker, pick.Model,
+                request.Attempt > 1 ? pick.Effort : request.PlannedEffort ?? pick.Effort,
+                stronger ? RouteReasons.EscalationModel : request.PlannedReason);
+        }
+
+        var escalate = isClaude && request.Attempt > 1 && lead.EscalationModel is not null;
         return Go(planned, request.PlannedWorker, escalate ? lead.EscalationModel : planned.PlannedModel, request.PlannedEffort,
             escalate ? RouteReasons.EscalationModel : request.PlannedReason);
+    }
+
+    /// <summary>The tier of the Anthropic lead on an attempt.</summary>
+    private TierChoice PlanTier(PolicyRequest request, int attempt) =>
+        ModelTiers.Pick(AnthropicName, ModelTaskKind.Plan, request.Complexity, attempt, Current);
+
+    /// <summary>
+    /// The model and effort of a repair by the Anthropic API with the automatic choice on; nulls (the worker's own
+    /// settings) otherwise.
+    /// </summary>
+    private (string? Model, string? Effort) RepairTier(PolicyRequest request, string worker, ModelTaskKind rung)
+    {
+        if (!Is(worker, AnthropicName) || !Current.Anthropic.AutoSelectModel)
+            return (null, null);
+        var pick = ModelTiers.Pick(AnthropicName, rung, request.Complexity, request.Attempt, Current);
+        return (pick.Model, pick.Effort);
     }
 
     private async Task<PolicyChoice> SubtaskAsync(PolicyRequest request, CancellationToken ct)
@@ -353,7 +390,8 @@ public sealed class ModelPolicy(
         }
 
         // The decision's model and effort belong to the worker it chose; checked after a budget or quota swap.
-        var route = await JobDecisionAsync(request.JobId).ConfigureAwait(false);
+        var created = await CreatedAsync(request.JobId).ConfigureAwait(false);
+        var route = created?.Decision;
         (string? Model, string? Effort) SettingsOf(string name) =>
             route is not null && Is(route.Worker, name) ? (route.Model, route.Effort)
             : Is(name, request.PlannedWorker) ? (request.PlannedModel, request.PlannedEffort)
@@ -361,6 +399,18 @@ public sealed class ModelPolicy(
 
         var planned = SettingsOf(request.PlannedWorker);
         var chosen = SettingsOf(worker);
+        // The router's model is only a guess: the tier of the task replaces it unless the request named the model.
+        if (Is(worker, AnthropicName) && Current.Anthropic.AutoSelectModel && route?.ModelPinned != true)
+        {
+            var kind = ActionOf(CallRole.Subtask, created) switch
+            {
+                RouteAction.Answer => ModelTaskKind.Answer,
+                RouteAction.Direct => ModelTaskKind.Direct,
+                _ => ModelTaskKind.Subtask,
+            };
+            var pick = ModelTiers.Pick(AnthropicName, kind, route?.Complexity ?? request.Complexity, request.Attempt, Current);
+            chosen = (pick.Model, route?.EffortPinned == true ? chosen.Effort : pick.Effort ?? chosen.Effort);
+        }
         return Go(request with { PlannedModel = planned.Model, PlannedEffort = planned.Effort },
             worker, chosen.Model, chosen.Effort, reason);
     }
@@ -575,7 +625,8 @@ public sealed class ModelPolicy(
             return Go(request, worker, repair.ClaudeRung1Model, repair.ClaudeRung1Effort, reason) with { Value = value };
         }
 
-        return Go(request, worker, null, null, reason) with { Value = value };
+        var tier = RepairTier(request, worker, ModelTaskKind.RepairRung1);
+        return Go(request, worker, tier.Model, tier.Effort, reason) with { Value = value };
     }
 
     /// <summary>
@@ -656,10 +707,11 @@ public sealed class ModelPolicy(
                 return Stop(request, decision.Reason ?? JobScheduler.BudgetExceeded);
         }
 
-        var rung2 = Profiles.IsClaudeOnly(Current) && Is(request.PlannedWorker, ClaudeName);
+        var (model, effort) = Profiles.IsClaudeOnly(Current) && Is(request.PlannedWorker, ClaudeName)
+            ? (repair.ClaudeRung2Model, repair.ClaudeRung2Effort)
+            : RepairTier(request, request.PlannedWorker, ModelTaskKind.RepairRung2);
         return await TryReserveClaudeCallAsync(request.JobId, repair.MaxClaudeCalls, ct).ConfigureAwait(false)
-            ? Go(request, request.PlannedWorker,
-                rung2 ? repair.ClaudeRung2Model : null, rung2 ? repair.ClaudeRung2Effort : null, request.PlannedReason)
+            ? Go(request, request.PlannedWorker, model, effort, request.PlannedReason)
             : Stop(request, $"the job's limit of {repair.MaxClaudeCalls} Claude repair calls is exhausted");
     }
 
