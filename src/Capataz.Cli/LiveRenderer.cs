@@ -48,6 +48,10 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     /// </summary>
     public static readonly IReadOnlySet<string> StatusOnly = new HashSet<string>(StringComparer.Ordinal)
     {
+        JobEventTypes.PlanEdited, JobEventTypes.TeamCreated, JobEventTypes.TeamMemberAdded, JobEventTypes.TeamMemberRemoved,
+        JobEventTypes.SubtaskReassigned, JobEventTypes.TeamTaskCreated, JobEventTypes.TeamTaskUpdated,
+        JobEventTypes.TeamMessageSent, JobEventTypes.TeamMessageRead, JobEventTypes.TeamMemberSession,
+        JobEventTypes.TaskVerdictRecorded, JobEventTypes.TeamHalted, JobEventTypes.TeamResumed, JobEventTypes.TeamEscalated,
         JobEventTypes.JobCreated, JobEventTypes.JobEscalated, // special lines in Milestone
         JobEventTypes.PlanRequested, JobEventTypes.SubtaskScheduled, JobEventTypes.SubtaskSkipped,
         JobEventTypes.ScoutStarted,

@@ -28,6 +28,9 @@ public sealed class TaskState
     public required string Worker { get; init; }
     public string? Model { get; init; }
     public string? Effort { get; init; }
+    public string? MemberId { get; init; }
+    public string? ResumeSession { get; init; }
+    public bool KeepSession { get; init; }
     public string? TestCommand { get; init; }
     /// <summary>Compile check run in the live worktree before the task ends; null = none.</summary>
     public string? CheckCommand { get; init; }
@@ -109,6 +112,9 @@ public static class TaskProjection
                 Worker = c.Worker,
                 Model = c.Model,
                 Effort = c.Effort,
+                MemberId = c.MemberId,
+                ResumeSession = c.ResumeSession,
+                KeepSession = c.KeepSession,
                 TestCommand = c.TestCommand,
                 CheckCommand = c.CheckCommand,
                 TimeoutSeconds = c.TimeoutSeconds,

@@ -4,7 +4,7 @@ import type { JobState } from '../../types';
 import { Dot } from '../../ui';
 import { byWorker, stageOf, stageTone, statusLabel, type TeamItem } from '../teamGraph';
 
-export function TeamMembers({ job, items, onOpen }: { job: JobState; items: TeamItem[]; onOpen: (id: string) => void }) {
+export function TeamMembers({ job, items, onOpen, highlightedMemberId }: { job: JobState; items: TeamItem[]; onOpen: (id: string) => void; highlightedMemberId?: string | null }) {
   const groups = byWorker(items);
 
   return (
@@ -21,7 +21,7 @@ export function TeamMembers({ job, items, onOpen }: { job: JobState; items: Team
           const model = firstRoute ? modelEffortLabel(firstRoute.model, firstRoute.effort) : '';
 
           return (
-            <details key={g.worker} class="team-worker" open>
+            <details key={g.worker} class={`team-worker ${job.plan?.subtasks.some(task => task.worker === g.worker && task.assignee === highlightedMemberId) ? 'selected' : ''}`} open>
               <summary>
                 <span class="team-worker-who">
                   <Dot tone={running ? 'run' : 'muted'} />

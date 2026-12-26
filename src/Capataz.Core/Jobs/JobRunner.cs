@@ -76,6 +76,7 @@ public sealed class JobRunner
     private readonly RaceFinisher raceFinisher;
     private readonly IStageRunner stageRunner;
     private readonly ICommandRunner commands;
+    private readonly TeamProfileResolver teamProfiles;
 
     public JobRunner(
         ILead lead,
@@ -121,6 +122,7 @@ public sealed class JobRunner
         ArtifactExporter exporter,
         ICommandRunner commands,
         SubtaskSteerer steerer,
+        TeamProfileResolver teamProfiles,
         TimeProvider time,
         CodexAppServerClient? codexThreads = null,
         Func<string, ILead?>? resolveLead = null,
@@ -138,6 +140,7 @@ public sealed class JobRunner
         this.codexThreads = codexThreads;
         this.stageRunner = stageRunner;
         this.commands = commands;
+        this.teamProfiles = teamProfiles;
 
         Task<IReadOnlyList<WorkspaceAttachment>> AttachmentsAsync(JobCreated job, CancellationToken ct) =>
             WorkspaceAttachments.ListAsync(workspaces, paths, job.WorkspaceId, ct, job.Kind, job.RepoPath, job.BaseCommit, logger);
@@ -250,6 +253,19 @@ public sealed class JobRunner
         var earlyHanded = false;
         try
         {
+            if (job.Profile is { } profileName)
+            {
+                var history = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+                var previousTeam = history.LastOrDefault(e => e.Type == JobEventTypes.TeamCreated)?.GetPayload<TeamCreated>();
+                var snapshot = previousTeam?.Lead ?? new LeadSnapshot(options.Value.Lead.Provider,
+                    options.Value.Lead.Model, options.Value.Lead.Effort, options.Value.Lead.Fallback);
+                var profile = previousTeam?.Profile ?? teamProfiles.Resolve(profileName, snapshot, RepoConfig.Load(job.RepoPath));
+                job = job with { Team = profile, Approval = job.Approval ?? profile.Approval };
+                if (previousTeam is null)
+                    await eventLog.AppendAsync(jobId, JobEventTypes.TeamCreated, new TeamCreated(profile, snapshot)).ConfigureAwait(false);
+            }
+            if (resume is null && JobPlanner.ShouldStage(job, options.Value.Swarm))
+                job = job with { PlanOnly = true };
             if (job.GitSync is not null)
             {
                 await SyncAsync(jobId, job, ct).ConfigureAwait(false);
@@ -326,9 +342,10 @@ public sealed class JobRunner
                 ? await preparation.RepoMapAsync(job, ct).ConfigureAwait(false)
                 : null;
 
+            var timeoutSeconds = job.Question ? options.Value.QuestionTimeoutSeconds : options.Value.SubtaskTimeoutSeconds;
             var result = await scheduler.RunAsync(
                 jobId, job.Question ? plan : await issues.WithCitedIssuesAsync(job, plan, ct).ConfigureAwait(false),
-                work, options.Value.SubtaskTimeoutSeconds, ct, resume?.Succeeded, repoMap, context,
+                work, timeoutSeconds, ct, resume?.Succeeded, repoMap, context,
                 await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown,
                 await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false),
                 await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false)).ConfigureAwait(false);

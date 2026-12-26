@@ -29,7 +29,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'antigravity', name: 'Antigravity', kind: SUBSCRIPTION, enabledPath: null, modelPath: null, usageId: 'agy' },
   { id: 'openrouter', name: 'OpenRouter', kind: API, enabledPath: 'OpenRouter.Enabled', modelPath: 'OpenRouter.Models', usageId: 'openrouter' },
   { id: 'ollama', name: 'Ollama', kind: LOCAL, enabledPath: 'Ollama.Enabled', modelPath: 'Ollama.Model', usageId: null },
-  { id: 'opencode', name: 'OpenCode', kind: API, enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: null },
+  { id: 'opencode', name: 'OpenCode', kind: API, enabledPath: 'OpenCode.Enabled', modelPath: 'OpenCode.Models', usageId: 'opencode' },
   { id: 'copilot', name: 'GitHub Copilot', kind: SUBSCRIPTION, enabledPath: 'Copilot.Enabled', modelPath: 'Copilot.Model', usageId: null },
   { id: 'dsh', name: 'DeepSeek', kind: API, enabledPath: 'Workers.dsh.Enabled', modelPath: 'Dsh.Model', usageId: 'deepseek' },
   // Presets of OpenAiCompatible: text calls only (router, titles, memory), not code workers.

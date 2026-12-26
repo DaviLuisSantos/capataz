@@ -6,6 +6,21 @@ namespace Capataz.Tests;
 public class CliArgsTests
 {
     [Fact]
+    public void Team_profile_parses_for_run_and_chat_and_forces_planning()
+    {
+        var run = CliArgs.Parse(["run", "Implement the feature", "--profile", "reviewed"]);
+        Assert.Null(run.Error);
+        Assert.Equal("reviewed", run.Get("profile"));
+        var settings = RunSettings.Resolve(run, null);
+        Assert.Equal("reviewed", settings.Profile);
+        Assert.True(settings.ForcePlan);
+        Assert.False(settings.SkipPlan);
+        var chat = CliArgs.Parse(["chat", "--profile=reviewed"]);
+        Assert.Null(chat.Error);
+        Assert.Equal("reviewed", RunSettings.Resolve(chat, null).Profile);
+    }
+
+    [Fact]
     public void Run_parses_prompt_values_and_flags()
     {
         var a = CliArgs.Parse(["run", "fix the bug", "--test", "dotnet test", "--build=dotnet build",
