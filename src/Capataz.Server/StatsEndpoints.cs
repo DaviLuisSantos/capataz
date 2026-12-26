@@ -17,6 +17,7 @@ public static class StatsEndpoints
     public static IEndpointRouteBuilder MapStatsEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/stats", GetStatsAsync);
+        app.MapGet("/stats/efficiency", GetEfficiencyAsync);
         app.MapGet("/stats/advisor", GetAdvisorAsync);
         app.MapGet("/jobs/{id}/timing", GetTimingAsync);
         app.MapGet("/stats/key-spend", GetKeySpendAsync);
@@ -57,6 +58,13 @@ public static class StatsEndpoints
         if (!TryParsePeriod(from, to, time, out var start, out var end, out var problem))
             return problem!;
         return Results.Ok(await stats.GetAsync(start, end, ct));
+    }
+
+    private static async Task<IResult> GetEfficiencyAsync(string? from, string? to, IStatsService stats, TimeProvider time, CancellationToken ct)
+    {
+        if (!TryParsePeriod(from, to, time, out var start, out var end, out var problem))
+            return problem!;
+        return Results.Ok(await stats.GetEfficiencyAsync(start, end, ct));
     }
 
     private static async Task<IResult> GetTimingAsync(string id, IEventStore store, CancellationToken ct)

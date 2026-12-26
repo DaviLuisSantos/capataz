@@ -20,7 +20,16 @@ public sealed record ProviderStats(string Provider, bool Paid, Totals Totals);
 /// <summary>Date is yyyy-MM-dd (UTC).</summary>
 public sealed record DayStats(string Date, Totals Totals, int Jobs);
 
-public sealed record RoleStats(Totals Lead, Totals Workers, Totals Escalation, Totals? Advisor = null);
+public sealed record RoleStats(Totals Lead, Totals Workers, Totals Escalation, Totals? Advisor = null, Totals? Reviewer = null);
+
+public sealed record RequestEfficiencyBucket(
+    string Key, int Invocations, int ApiRequests, int Retries, int RateLimitHits, int Errors,
+    long InputTokens, long OutputTokens, long CachedInputTokens, long DurationMs);
+
+public sealed record RequestEfficiencyReport(
+    DateTimeOffset From, DateTimeOffset To, int Jobs, int ApprovedJobs, int FailedJobs,
+    double SuccessRate, int TotalApiRequests, double RequestsPerApprovedJob,
+    IReadOnlyList<RequestEfficiencyBucket> ByRole, IReadOnlyList<RequestEfficiencyBucket> ByProvider);
 
 public sealed record LeadStats(
     int Plans,
@@ -67,4 +76,5 @@ public sealed record StatsReport(
 public interface IStatsService
 {
     Task<StatsReport> GetAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+    Task<RequestEfficiencyReport> GetEfficiencyAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
 }
