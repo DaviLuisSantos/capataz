@@ -264,7 +264,8 @@ public sealed class CliRunner(
             client, Input ?? ConsoleStreams.Input(), stdout, stderr,
             new SessionSettings(
                 WorkingDirectory, settings.TestCommand, settings.BuildCommand, settings.Workers,
-                settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay, settings.LacksTests));
+                settings.ForceClaude, settings.DetectedKind, live, ReconnectDelay, settings.LacksTests,
+                Profile: settings.Profile));
         return await session.RunAsync().ConfigureAwait(false);
     }
 
@@ -275,6 +276,14 @@ public sealed class CliRunner(
         var prompt = args.PositionalText;
         if (string.IsNullOrWhiteSpace(prompt))
             return Usage(Texts.T("cli-run.run.needsRequest"));
+        if (args.Get("profile") is not null)
+        {
+            if (string.IsNullOrWhiteSpace(args.Get("profile")))
+                return Usage(Texts.T("cli-run.args.needsValue", ("name", "profile")));
+            foreach (var incompatible in new[] { "worker", "race", "skip-plan", "question" })
+                if (args.Get(incompatible) is not null || args.Has(incompatible))
+                    return Usage(Texts.T("cli-run.useEither", ("first", "--profile"), ("second", "--" + incompatible)));
+        }
         if (continuesFrom is not null)
         {
             if (args.Get("worker") is not null)
@@ -435,7 +444,8 @@ public sealed class CliRunner(
     {
         workspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim();
         // A project whose sessions are chats does not make a chat of a run; a continued job stays what it is.
-        bool? chat = workspaceId is null || continuesFrom is not null ? null : false;
+        bool? chat = s.Profile is not null ? false : workspaceId is null || continuesFrom is not null ? null : false;
+        if (s.Profile is not null) question = false;
         var request = continuesFrom is not null
             ? new CreateJobRequest(
                 null, prompt, null, null, s.ExplicitWorkers ? s.Workers : null, null,
@@ -443,14 +453,14 @@ public sealed class CliRunner(
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 ContinuesFrom: continuesFrom, Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null, WorkspaceId: workspaceId, Chat: chat,
-                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null)
+                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null, Profile: s.Profile)
             : new CreateJobRequest(
                 WorkingDirectory, prompt, s.TestCommand, s.BuildCommand, (question is true || race is not null) && !s.ExplicitWorkers ? null : s.Workers, baseRef,
                 s.PlanOnly ? true : null, s.ForceClaude ? true : null,
                 s.SkipPlan ? true : s.ForcePlan ? false : null, s.SkipPlan ? true : null,
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null, WorkspaceId: workspaceId, Chat: chat,
-                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null);
+                Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null, Profile: s.Profile);
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null
             ? Texts.T("cli-run.job.continues", ("id", created.Id), ("from", continuesFrom))

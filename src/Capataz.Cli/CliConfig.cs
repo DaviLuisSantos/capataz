@@ -24,7 +24,8 @@ public sealed record RunSettings(
     string? Model = null,
     string? Effort = null,
     bool AdoptFolder = false,
-    string? Kind = null)
+    string? Kind = null,
+    string? Profile = null)
 {
     /// <summary>Whether a job with these settings ends without verification for lack of a test command.</summary>
     public bool LacksTests => TestCommand is null && JobKinds.VerifiedByTests(Kind);
@@ -53,12 +54,13 @@ public sealed record RunSettings(
             args.Has("force-claude"),
             args.Has("skip-plan"),
             kind,
-            args.Has("plan"),
+            args.Has("plan") || !string.IsNullOrWhiteSpace(args.Get("profile")),
             CliArgs.SplitList(args.Get("workers")) is not null,
             Pick(args.Get("model"), null),
             Pick(args.Get("effort"), null),
             args.Has("adopt-folder"),
-            Pick(args.Get("kind"), repo?.Kind));
+            Pick(args.Get("kind"), repo?.Kind),
+            Pick(args.Get("profile"), null)?.Trim());
     }
 
     private static string? Pick(string? cli, string? repo) =>

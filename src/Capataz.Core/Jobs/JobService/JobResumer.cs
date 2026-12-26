@@ -99,6 +99,9 @@ internal sealed class JobResumer(
         var created = createdEvent.GetPayload<JobCreated>() with { PlanOnly = state.PlanOnly };
         await store.AppendAsync(jobId, JobEventTypes.JobResumed, new JobResumed(kept),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        if (state.TeamProfile is not null)
+            await store.AppendAsync(jobId, JobEventTypes.TeamResumed, new TeamResumed("resume"),
+                new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         host.Start(jobId, created, new JobResume(plan, kept, continues));
         return new JobResumeResult(JobResumeStatus.Resumed, kept);
     }

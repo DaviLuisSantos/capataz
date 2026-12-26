@@ -17,7 +17,8 @@ public sealed record SessionSettings(
     string? DetectedKind,
     bool Live,
     TimeSpan ReconnectDelay,
-    bool LacksTests);
+    bool LacksTests,
+    string? Profile = null);
 
 /// <summary>
 /// The conversational CLI: every line is a job request (or a slash command). While the last job of the session is
@@ -54,6 +55,7 @@ public sealed class InteractiveSession(
     private string? _model;
     private string? _effort;
     private bool _review;
+    private string? _profileNext;
 
     /// <summary>Id of the job the next request would continue (null: the next one starts from the repository HEAD).</summary>
     public string? ContinuesFrom => _continuesFrom;
@@ -196,6 +198,7 @@ public sealed class InteractiveSession(
                 _continuesFrom = null;
                 _planNext = false;
                 _questionNext = null;
+                _profileNext = null;
                 stdout.WriteLine(Text("newConversation"));
                 break;
             case "planejar":
@@ -206,6 +209,9 @@ public sealed class InteractiveSession(
                     stdout.WriteLine(Text("nextPlanned"));
                 else
                     await RequestAsync(arg).ConfigureAwait(false);
+                break;
+            case "team":
+                await TeamAsync(arg).ConfigureAwait(false);
                 break;
             case "pergunta":
                 _questionNext = true;
@@ -314,6 +320,37 @@ public sealed class InteractiveSession(
         // Line by line, so each one ends with the line break of the platform.
         foreach (var line in Text("help").Split('\n'))
             stdout.WriteLine(line);
+        stdout.WriteLine(Text("teamHelp"));
+    }
+
+    private async Task TeamAsync(string? arg)
+    {
+        var tokens = (arg ?? "").Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length < 2 || tokens[0] != "--profile" || tokens[1].StartsWith('-'))
+        {
+            stderr.WriteLine(Text("teamUsage"));
+            return;
+        }
+        var available = await client.GetTeamProfilesAsync(settings.RepoPath, CancellationToken.None).ConfigureAwait(false);
+        if (!available.TryGetProperty("slashCommand", out var enabled) || enabled.ValueKind != System.Text.Json.JsonValueKind.True)
+        {
+            stderr.WriteLine(Text("teamDisabled"));
+            return;
+        }
+        var name = tokens[1];
+        if (!available.TryGetProperty("profiles", out var profiles) || !profiles.EnumerateArray().Any(profile =>
+            profile.TryGetProperty("name", out var value) && string.Equals(value.GetString(), name, StringComparison.OrdinalIgnoreCase)))
+        {
+            stderr.WriteLine(Text("teamUnknown", ("profile", name)));
+            return;
+        }
+        _profileNext = name;
+        _planNext = true;
+        _questionNext = false;
+        if (tokens.Length > 2)
+            await RequestAsync(string.Join(' ', tokens.Skip(2))).ConfigureAwait(false);
+        else
+            stdout.WriteLine(Text("teamNext", ("profile", name)));
     }
 
     private string? RequireJobId(string? arg, string command)
@@ -515,10 +552,12 @@ public sealed class InteractiveSession(
 
     private async Task RequestAsync(string prompt)
     {
+        var profile = _profileNext ?? settings.Profile;
+        _profileNext = null;
         var continuing = _continuesFrom is not null;
-        bool? skipPlan = _planNext ? false : null;
+        bool? skipPlan = _planNext || profile is not null ? false : null;
         _planNext = false;
-        var question = _questionNext;
+        var question = profile is not null ? false : _questionNext;
         _questionNext = null;
 
         if (!continuing)
@@ -531,13 +570,13 @@ public sealed class InteractiveSession(
             ? new CreateJobRequest(null, prompt, null, null, null, null, null,
                 settings.ForceClaude ? true : null, skipPlan, null, _continuesFrom, question,
                 Model: _model, Effort: _effort, Review: _review ? true : null,
-                Origin: new JobOrigin("cli", null, null))
+                Origin: new JobOrigin("cli", null, null), Profile: profile, Chat: profile is not null ? false : null)
             : new CreateJobRequest(settings.RepoPath, prompt, settings.TestCommand, settings.BuildCommand,
                 // Configured workers are for changes: a question goes to the server default (DeepSeek, read-only).
                 question is true ? null : settings.Workers, null, null,
                 settings.ForceClaude ? true : null, skipPlan, Question: question,
                 Model: _model, Effort: _effort, Review: _review ? true : null,
-                Origin: new JobOrigin("cli", null, null));
+                Origin: new JobOrigin("cli", null, null), Profile: profile, Chat: profile is not null ? false : null);
 
         var created = await client.CreateJobAsync(request, CancellationToken.None).ConfigureAwait(false);
         _lastJobId = created.Id;

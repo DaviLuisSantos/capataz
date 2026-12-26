@@ -24,6 +24,9 @@ export interface RequestOptions {
   chat?: boolean;
   /** MCP servers for this request: absent inherits the workspace's, an empty array disables MCPs for the turn. */
   mcpServers?: string[];
+  /** Named team profile for a planned team run. */
+  profile?: string;
+  approval?: 'automatic' | 'staged';
 }
 
 export interface WorkerInfo {
@@ -195,6 +198,24 @@ export interface PlanSubtask {
   files?: string[];
   dependsOn?: string[];
   acceptance?: string;
+  verifyAlone?: boolean;
+  decisions?: string[] | null;
+  contextFiles?: string[] | null;
+  filesGuessed?: boolean;
+  model?: string | null;
+  effort?: string | null;
+  rolePrompt?: string | null;
+  assignee?: string | null;
+  kind?: string | null;
+  objective?: string | null;
+  inScope?: string[] | null;
+  verify?: string | null;
+}
+
+export interface Plan {
+  subtasks: PlanSubtask[];
+  summary?: string | null;
+  atomic?: boolean;
 }
 
 export interface CriticFinding {
@@ -318,7 +339,7 @@ export interface JobState extends JobSummary {
   answerResumedFrom?: string | null;
   testCommand?: string | null;
   buildCommand?: string | null;
-  plan?: { subtasks: PlanSubtask[]; summary?: string | null; atomic?: boolean } | null;
+  plan?: Plan | null;
   planAttempts: { model?: string | null; provider?: string | null }[];
   subtasks: SubtaskState[];
   tokens: TokenUsage;

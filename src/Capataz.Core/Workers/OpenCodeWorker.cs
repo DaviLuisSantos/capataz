@@ -35,7 +35,7 @@ public sealed partial class OpenCodeWorker(
     private const int MaxLockedStarts = 5;
 
     /// <summary>Dead models (no tokens, stalled or only failed calls) that end the list: each costs a whole wait, and the service is down.</summary>
-    private const int MaxDeadModelsPerRun = 2;
+    private const int MaxDeadModelsPerRun = 4;
 
     /// <summary>How long a model that just failed is left out of the next runs, while another one is not cooling down.</summary>
     private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);

@@ -28,6 +28,11 @@ public static partial class ServiceCollectionExtensions
     private static void AddJobs(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<TaskEventHub>();
+        services.AddSingleton<TeamProfileResolver>();
+        services.AddSingleton<TeamRoster>();
+        services.AddSingleton<MemberPool>();
+        services.AddSingleton<TeamMailbox>();
+        services.AddSingleton<QualityGateEngine>();
         services.AddSingleton<JobSummaryCache>();
         // The tail must be able to hold what the repair prompts and job.verify.finished report.
         services.AddSingleton(sp => new Verifier(sp.GetRequiredService<WorktreeManager>())
@@ -140,6 +145,9 @@ public static partial class ServiceCollectionExtensions
             contract: sp.GetRequiredService<ContractPreparer>(),
             retries: sp.GetRequiredService<SubtaskRetryRegistry>(),
             time: sp.GetRequiredService<TimeProvider>(),
+            teams: sp.GetRequiredService<TeamRoster>(),
+            members: sp.GetRequiredService<MemberPool>(),
+            mailbox: sp.GetRequiredService<TeamMailbox>(),
             logger: sp.GetRequiredService<ILogger<JobScheduler>>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
@@ -207,6 +215,7 @@ public static partial class ServiceCollectionExtensions
                     : null;
             return new JobRunner(
                 lead: lead,
+                teamProfiles: sp.GetRequiredService<TeamProfileResolver>(),
                 scheduler: sp.GetRequiredService<JobScheduler>(),
                 store: sp.GetRequiredService<IEventStore>(),
                 options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
