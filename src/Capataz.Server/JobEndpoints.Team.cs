@@ -2,7 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using Capataz.Core.Contracts;
 using Capataz.Core.Jobs;
+using Capataz.Core;
+using Capataz.Core.Events;
+using Capataz.Core.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
@@ -36,6 +40,7 @@ public static partial class JobEndpoints
                 await mailbox.MarkReadAsync(id, msgId, sender, ct);
                 return new { read = msgId };
             }));
+        jobs.MapGet("/{id}/team-status", async (string id, IEventStore store, TeamRoster roster, TeamMailbox mailbox, IOptions<CapatazOptions> options, CancellationToken ct) => TeamStatusAsync(id, store, roster, mailbox, options, ct));
         jobs.MapGet("/{id}/member-context", async (string id, HttpContext context, TeamRoster roster, CancellationToken ct) =>
             await TeamResult(async () =>
             {
@@ -76,5 +81,34 @@ public static partial class JobEndpoints
         catch (TeamConflictException ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
         catch (UnauthorizedAccessException ex) { return Results.Json(new { error = ex.Message }, statusCode: 403); }
+    }
+
+    internal static async Task<IResult> TeamStatusAsync(string id, IEventStore store, TeamRoster roster, TeamMailbox mailbox, IOptions<CapatazOptions> options, CancellationToken ct)
+    {
+        try
+        {
+            var events = await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false);
+            if (events.Count == 0 || events[0].Type is not (JobEventTypes.JobCreated or JobEventTypes.JobAccepted)) throw new KeyNotFoundException($"Job '{id}' not found.");
+            var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+            var teamQuality = QualityGateProjection.Fold(events);
+            var run = await roster.GetAsync(id, ct);
+
+            var unreadMessages = await mailbox.UnreadAsync(id, "captain", ct).ConfigureAwait(false);
+
+            return Results.Ok(new
+            {
+                teamStatus = teamQuality.TeamStatus,
+                reviewRound = teamQuality.ReviewRound,
+                maxReviewRounds = options.Value.Swarm.MaxReviewRounds,
+                verdicts = teamQuality.Verdicts,
+                coverageMatrix = teamQuality.Verdicts,
+                members = run.Members,
+                unreadMessages = unreadMessages,
+            });
+        }
+        catch (KeyNotFoundException)
+        {
+            return Results.NotFound(new { error = $"Job '{id}' not found." });
+        }
     }
 }

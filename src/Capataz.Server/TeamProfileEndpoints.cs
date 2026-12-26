@@ -12,7 +12,7 @@ public static class TeamProfileEndpoints
         try
         {
             var repo = string.IsNullOrWhiteSpace(repoPath) ? null : RepoConfig.Load(repoPath);
-            var names = options.Value.Team.Profiles.Keys.Concat(repo?.Team?.Profiles.Keys ?? [])
+            var names = options.Value.Team.Profiles.Keys.Concat((IEnumerable<string>?)repo?.Team?.Profiles.Keys ?? [])
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
             var lead = new Capataz.Core.Contracts.LeadSnapshot(options.Value.Lead.Provider, options.Value.Lead.Model, options.Value.Lead.Effort);
             return Results.Ok(new
