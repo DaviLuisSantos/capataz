@@ -107,9 +107,10 @@ public static class WorkerDefaults
             WorkerBilling.Subscription, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 90, QuotaSource: "claude",
             NeedsPlan: false, Direct: true, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000,
             Mcp: McpSupport.Gated),
-        // The same CLI billed to an API key. Enablement follows Capataz:Anthropic (see Resolve).
+        // The same CLI billed to an API key. Enablement follows Capataz:Anthropic (see Resolve). The efforts stop at
+        // high, so an automatic choice never spends xhigh or max on the key.
         new(AnthropicOptions.ProviderName, "Claude Code billed per token to an Anthropic API key. Only when asked for by name. Has no shell and no network access.",
-            WorkerBilling.Money, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high", "xhigh", "max"], CostRank: 95, QuotaSource: null,
+            WorkerBilling.Money, Shell: false, Network: false, Models: ["haiku", "sonnet", "opus"], Efforts: ["low", "medium", "high"], CostRank: 95, QuotaSource: null,
             NeedsPlan: false, Direct: false, CheapRepair: false, AnswersInPlace: true, ModelFamily: "anthropic", MaxContextTokens: 1_000_000,
             Mcp: McpSupport.Gated),
     ];
