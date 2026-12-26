@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Completions;
+using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
 
 namespace Capataz.Tests;
@@ -86,6 +87,46 @@ public sealed class AnthropicProviderTests : IDisposable
         Assert.Contains("refused the key", result.Error);
         Assert.Equal(0m, spend.SpentUsd);
     }
+
+    private const string Refused = """{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}""";
+
+    [Fact]
+    public async Task The_system_prompt_goes_apart_and_is_cached()
+    {
+        // The answer does not matter here: only what was sent.
+        var handler = new Handler(HttpStatusCode.Unauthorized, Refused);
+        var api = Api(Spend(10m), handler);
+
+        await api.CompleteAsync(Request with { SystemPrompt = "Stable rules." }, default);
+        await api.CompleteAsync(Request, default);
+
+        Assert.Equal(2, handler.Bodies.Count);
+        var with = JsonDocument.Parse(handler.Bodies[0]).RootElement;
+        var block = Assert.Single(with.GetProperty("system").EnumerateArray());
+        Assert.Equal("Stable rules.", block.GetProperty("text").GetString());
+        Assert.Equal("ephemeral", block.GetProperty("cache_control").GetProperty("type").GetString());
+        Assert.Equal("Name this thread.", UserText(with));
+        Assert.False(JsonDocument.Parse(handler.Bodies[1]).RootElement.TryGetProperty("system", out _));
+    }
+
+    [Fact]
+    public async Task The_lead_sends_the_stable_prefix_as_the_cached_system_prompt()
+    {
+        var handler = new Handler(HttpStatusCode.Unauthorized, Refused);
+        var request = new LeadRequest("repo", "Edit a.cs", ["codex"], null, null, RepoMap: "src/Map.cs");
+
+        await new AnthropicLead(Api(Spend(10m), handler), new CapatazOptions()).PlanAsync(request, default);
+
+        var sent = JsonDocument.Parse(Assert.Single(handler.Bodies)).RootElement;
+        var system = Assert.Single(sent.GetProperty("system").EnumerateArray());
+        var blind = request with { NoTools = true };
+        Assert.Equal(LeadPrompt.StablePrefix(blind), system.GetProperty("text").GetString());
+        Assert.Equal("ephemeral", system.GetProperty("cache_control").GetProperty("type").GetString());
+        Assert.Equal(LeadPrompt.JobPart(blind), UserText(sent));
+    }
+
+    private static string? UserText(JsonElement sent) =>
+        Assert.Single(sent.GetProperty("messages")[0].GetProperty("content").EnumerateArray()).GetProperty("text").GetString();
 
     [Fact]
     public void Runs_in_parallel_share_what_is_left()
