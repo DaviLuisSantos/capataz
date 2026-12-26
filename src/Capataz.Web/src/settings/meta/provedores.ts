@@ -139,15 +139,30 @@ export const META: Record<string, PartialMeta> = {
     label: 'Limite por execução de código (US$)',
     description: 'A execução para ao chegar neste valor. Vazio = até o limite do mês.',
   },
+  'Anthropic.AutoSelectModel': {
+    group: 'Modelos', tier: 'essential', control: 'switch',
+    label: 'Escolher o modelo pela tarefa',
+    description: 'Usa o modelo rápido, o equilibrado ou o principal conforme a tarefa; desligado = sempre o principal.',
+  },
+  'Anthropic.FastModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo rápido',
+    description: 'Modelo do nível rápido; vazio = o modelo principal. O modelo dos textos curtos, quando definido, toma o lugar dele.',
+  },
+  'Anthropic.BalancedModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo equilibrado',
+    description: 'Modelo do nível equilibrado; vazio = o modelo principal.',
+  },
   'Anthropic.Model': {
     group: 'Modelos', tier: 'essential', control: 'text',
-    label: 'Modelo principal',
-    description: 'Modelo dos planos, das revisões e do código.',
+    label: 'Modelo principal (forte)',
+    description: 'Modelo do nível forte; é o único usado quando a escolha pela tarefa está desligada, salvo o dos textos curtos.',
   },
   'Anthropic.TextModel': {
     group: 'Modelos', tier: 'advanced', control: 'text',
     label: 'Modelo dos textos curtos',
-    description: 'Modelo do roteador, dos títulos, da memória e das instruções; vazio = o modelo principal.',
+    description: 'Modelo do roteador, dos títulos, da memória, das instruções e do nível rápido; vazio = o modelo rápido, ou o principal nos textos curtos quando a escolha pela tarefa está desligada.',
   },
   'Gemini.Enabled': {
     group: 'Acesso', tier: 'essential', control: 'switch',
