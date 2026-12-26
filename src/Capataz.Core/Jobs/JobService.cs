@@ -31,7 +31,11 @@ public enum JobResumeStatus { Resumed, NotFound, NotResumable, AlreadyRunning }
 /// <param name="Detail">Why the job cannot be resumed.</param>
 public sealed record JobResumeResult(JobResumeStatus Status, IReadOnlyList<string> Reused, string? Detail = null);
 
-public enum JobExecutePlanStatus { Started, NotFound, NotPlanned, AlreadyRunning }
+public enum JobExecutePlanStatus { Started, NotFound, NotPlanned, AlreadyRunning, InvalidPlan }
+
+public enum JobEditPlanStatus { Edited, NotFound, NotPlanned, InvalidPlan }
+
+public sealed record JobEditPlanResult(JobEditPlanStatus Status, string? Detail = null);
 
 /// <param name="Detail">Why the job plan cannot be executed.</param>
 public sealed record JobExecutePlanResult(JobExecutePlanStatus Status, string? Detail = null);
@@ -435,6 +439,13 @@ public sealed class JobService
         string jobId, IReadOnlyDictionary<string, string>? workers, CancellationToken ct = default) =>
         planExecutor.ExecutePlanAsync(jobId, workers, ct);
 
+    public Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers,
+        IReadOnlyDictionary<string, SubtaskOverride>? overrides, CancellationToken ct = default) =>
+        planExecutor.ExecutePlanAsync(jobId, workers, overrides, ct);
+
+    public Task<JobEditPlanResult> EditPlanAsync(string jobId, Plan plan, string source = "ui", CancellationToken ct = default) =>
+        planExecutor.EditPlanAsync(jobId, plan, source, ct);
+
     /// <summary>Cancels a running job, or one still being prepared.</summary>
     public async Task<CancelOutcome> CancelAsync(string jobId, CancellationToken ct = default)
     {
@@ -475,6 +486,9 @@ public sealed class JobService
         // caller's token, so a request given up halfway does not leave one without the other.
         await store.AppendAsync(jobId, JobEventTypes.JobPauseRequested, new JobPauseRequested(source),
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        if (state.TeamProfile is not null)
+            await store.AppendAsync(jobId, JobEventTypes.TeamHalted, new TeamHalted(source),
+                new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         return new PauseResponse(await CancelAsync(jobId, CancellationToken.None).ConfigureAwait(false) switch
         {
             CancelOutcome.CancellationRequested => "requested",
