@@ -50,6 +50,13 @@ export function TeamSummary({ items }: { items: TeamItem[] }) {
             {c.bad > 0 && <span class="team-stat-sub t-bad">{t('job.teamSummary.bad', { n: c.bad })}</span>}
           </div>
         </div>
+
+        <div class="team-stat">
+          <div class="team-stat-body">
+            <span class="team-stat-label">{t('job.teamSummary.coverage')}</span>
+            <span class="team-stat-val mono">{t('job.teamSummary.coveragePct', { n: (pct * 100).toFixed(0) })}</span>
+          </div>
+        </div>
       </div>
 
       <div class="team-seg" role="img" aria-label={t('job.teamSummary.distribution', { n: c.total })}>

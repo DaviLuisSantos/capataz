@@ -10,6 +10,8 @@ import { TeamMembers, TeamProgress } from './team/TeamMembers';
 import { TeamSummary } from './team/TeamSummary';
 import { teamItems } from './teamGraph';
 
+import { TeamConsoleHeader } from './team/TeamConsoleHeader';
+
 export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
   const id = state.jobId ?? thread?.jobs.at(-1)?.id;
   const d = id ? jobData.value[id] : undefined;
@@ -33,18 +35,35 @@ export function TeamTab({ k, thread, state }: { k: string; thread: Thread | null
     return <p class="muted">{t('job.teamTab.empty')}</p>;
   }
 
+  const [highlightedMemberId, setHighlightedMemberId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+
   const onOpen = (sub: string) => {
     setActivityFilter(k, id, sub);
     openPanel(k, { ...state, jobId: id, tab: 'activity' });
   };
 
+  const onSelectMember = (memberId: string) => {
+    setHighlightedMemberId(memberId);
+    setSelectedTaskId(memberId);
+    onOpen(memberId);
+  };
+
+  const onSelectTask = (taskId: string) => {
+    setSelectedTaskId(taskId);
+    const memberId = items.find((it) => it.id === taskId)?.worker ?? null;
+    if (memberId) setHighlightedMemberId(memberId);
+    onOpen(taskId);
+  };
+
   return (
     <div class="team-panel">
+      <TeamConsoleHeader k={k} thread={thread} state={state} />
       <PlanReview job={job} />
       <TeamSummary items={items} />
-      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} />
-      <TeamMembers job={job} items={items} onOpen={onOpen} />
-      <TeamProgress items={items} onOpen={onOpen} />
+      <TeamGraph key={job.id} k={k} job={job} items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
+      <TeamMembers job={job} items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
+      <TeamProgress items={items} onOpen={onOpen} selectedTaskId={selectedTaskId} highlightedMemberId={highlightedMemberId} onSelectMember={onSelectMember} onSelectTask={onSelectTask} />
       <PlanActions job={job} k={k} />
     </div>
   );

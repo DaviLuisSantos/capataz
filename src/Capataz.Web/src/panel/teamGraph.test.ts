@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobState } from '../types';
-import { blockers, byWorker, chain, counts, levels,markOf, notesOf, stageOf, teamItems, type TeamItem } from './teamGraph';
+import { blockers, byWorker, chain, counts, levels, mailboxCountForWorker, markOf, notesOf, stageOf, teamItems, type TeamItem } from './teamGraph';
 
 const item = (id: string, dependsOn: string[] = [], status: TeamItem['status'] = 'pending', worker = 'codex'): TeamItem => ({
   id,
@@ -171,5 +171,64 @@ describe('byWorker', () => {
       { worker: 'codex', items: [items[0], items[2]], done: 1 },
       { worker: 'dsh', items: [items[1]], done: 0 },
     ]);
+  });
+});
+
+describe('mailboxCountForWorker', () => {
+  it('counts pending questions for a worker', () => {
+    const items = [
+      item('t1', [], 'pending', 'codex'),
+      item('t2', [], 'running', 'dsh'),
+      item('t3', [], 'pending', 'codex'),
+    ];
+    const job: JobState = {
+      id: 'j1',
+      status: 'planned',
+      repoPath: '/repo',
+      prompt: 'test',
+      estimatedCostUsd: 0,
+      durationMs: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+      isTerminal: false,
+      planAttempts: [],
+      subtasks: [],
+      tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      costByRole: { lead: 0, workers: 0, escalation: 0, repair: 0 },
+      completedSubtasks: [],
+      lastTestOutput: [],
+      lastEventId: 0,
+      pendingQuestions: [
+        { questionId: 'q1', subtaskId: 't1', question: '?' },
+        { questionId: 'q2', subtaskId: 't3', question: '??' },
+        { questionId: 'q3', subtaskId: 't2', question: '???' },
+      ],
+    };
+    expect(mailboxCountForWorker('codex', items, job.pendingQuestions)).toBe(2);
+    expect(mailboxCountForWorker('dsh', items, job.pendingQuestions)).toBe(1);
+    expect(mailboxCountForWorker('unknown', items, job.pendingQuestions)).toBe(0);
+  });
+
+  it('returns 0 when there are no pending questions', () => {
+    const items = [
+      item('t1', [], 'pending', 'codex'),
+    ];
+    const job: JobState = {
+      id: 'j1',
+      status: 'planned',
+      repoPath: '/repo',
+      prompt: 'test',
+      estimatedCostUsd: 0,
+      durationMs: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+      isTerminal: false,
+      planAttempts: [],
+      subtasks: [],
+      tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      costByRole: { lead: 0, workers: 0, escalation: 0, repair: 0 },
+      completedSubtasks: [],
+      lastTestOutput: [],
+      lastEventId: 0,
+    };
+    expect(mailboxCountForWorker('codex', items, job.pendingQuestions)).toBe(0);
   });
 });

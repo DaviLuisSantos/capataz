@@ -19,9 +19,13 @@ interface Props {
   onOpen: (id: string) => void;
   /** Inside the drawing that covers the conversation, which has its own header. */
   big?: boolean;
+  selectedTaskId?: string;
+  highlightedMemberId?: string;
+  onSelectMember?: (memberId: string) => void;
+  onSelectTask?: (taskId: string) => void;
 }
 
-export function TeamGraph({ k, job, items, onOpen, big }: Props) {
+export function TeamGraph({ k, job, items, onOpen, big, selectedTaskId, highlightedMemberId, onSelectMember, onSelectTask }: Props) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const wrapRef = useRef<HTMLElement>(null);
@@ -61,13 +65,30 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
   const selected = activeId ? byRow.get(activeId) ?? null : null;
   // Before the box is measured there is nothing to decide between the two.
   const fits = width > 0 && treeLayout(rows, width).fits;
+  const qualityGate = job.checks?.some((c) => c.stage === 'review' && c.passed === false)
+    ? 'failed'
+    : job.checks?.some((c) => c.stage === 'review')
+      ? 'passed'
+      : 'running';
+
+  const qualityTone = qualityGate === 'passed' ? 'ok' : qualityGate === 'failed' ? 'bad' : 'run';
+
   const visual = {
     rows,
     selected: pinnedId,
     onSelect: (id: string) => setPinnedId((cur) => (cur === id ? null : id)),
     lit: litChain(rows, activeId),
     onHover: setHoveredId,
+    onSelectMember,
+    onSelectTask,
+    highlightedMemberId,
+    selectedTaskId,
+    qualityGate,
+    qualityTone,
   };
+
+  const halted = job.status === 'failed' && !job.escalatedTo;
+  const escalated = !!job.escalatedTo;
 
   return (
     <section ref={wrapRef} class="team-sec" aria-label={t('job.teamGraphView.title')}>
@@ -79,9 +100,25 @@ export function TeamGraph({ k, job, items, onOpen, big }: Props) {
               onClick={() => { setPinnedId(null); setBigOrbit(k, true); }}>
               {t('job.teamGraphView.enlarge')}
             </button>
+            {halted && (
+              <div class="team-halted-banner">
+                <span>{t('job.halted')}</span>
+                <button type="button" class="btn btn-link btn-sm mt-1" onClick={() => onSelectTask(job.id ?? '')}>{t('job.haltedResume')}</button>
+              </div>
+            )}
+            {escalated && (
+              <div class="team-escalated-banner">
+                <span>{t('job.escalated')}</span>
+                <span>{t('job.escalatedBlocking', { n: job.unverified ?? 0 })}</span>
+              </div>
+            )}
           </div>
           <p class="team-desc">{t('job.teamGraphView.desc')}</p>
           {swarmLine(job) && <p class="team-desc">{swarmLine(job)}</p>}
+          <div class="team-quality-badge {qualityTone}">
+              {t(`job.teamGraph.quality${qualityGate.charAt(0).toUpperCase() + qualityGate.slice(1)}`}
+            }
+          </div>
         </>
       )}
 

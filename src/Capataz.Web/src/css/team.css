@@ -50,6 +50,44 @@
 .team-detail-meta { font-size: calc(var(--k, 1) * 11px); color: var(--i2); }
 .team-detail-rel { display: flex; flex-direction: column; gap: 2px; font-size: calc(var(--k, 1) * 11.5px); color: var(--i2); }
 
+/* ---------- quality gate badge ---------- */
+.team-quality-badge {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  font-size: calc(var(--k, 1) * 10px);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.team-quality-badge.ok { color: var(--ok); background: var(--ok2); }
+.team-quality-badge.bad { color: var(--bad); background: var(--bad2); }
+.team-quality-badge.run { color: var(--run); background: var(--run2); }
+
+/* ---------- status banners ---------- */
+.team-halted-banner {
+  background: var(--bad);
+  color: var(--ok);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: calc(var(--k, 1) * 11px);
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.team-halted-banner .btn { margin: 0; }
+.team-escalated-banner {
+  background: var(--i3);
+  color: var(--g0);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: calc(var(--k, 1) * 11px);
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* ---------- executores ---------- */
 .team-workers { display: flex; flex-direction: column; gap: 6px; }
 .team-worker { border: 1px solid var(--ln); border-radius: var(--r-sm); background: var(--g1); padding: 6px 8px; }
