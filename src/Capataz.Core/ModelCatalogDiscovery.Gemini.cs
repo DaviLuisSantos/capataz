@@ -8,7 +8,7 @@ namespace Capataz.Core;
 
 /// <summary>
 /// Adapter that discovers models from the Gemini API.
-/// Queries GET /models/{model}:streamGenerateContent to list models.
+/// Queries GET /models to list models.
 /// </summary>
 public sealed class GeminiAdapter : IModelCatalogDiscovery
 {
@@ -49,18 +49,24 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
         try
         {
             var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "https://generativelanguage.googleapis.com/v1beta";
-            var resp = await _http.GetAsync($"{baseUrl}/models", ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/models");
+            req.Headers.Add("x-goog-api-key", apiKey);
+
+            var body = await ModelCatalogHttp.ReadBodyAsync(_http, req, _options.Value.TimeoutSeconds, ct).ConfigureAwait(false);
+            if (body is null)
             {
                 _cache.Set("gemini", System.Array.Empty<DiscoveredModel>());
                 return System.Array.Empty<DiscoveredModel>();
             }
 
-            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             var models = ParseModels(body);
 
             _cache.Set("gemini", models);
             return models;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -104,18 +110,24 @@ public sealed class GeminiAdapter : IModelCatalogDiscovery
 
             foreach (var el in modelsArray.EnumerateArray())
             {
-                var model = el.GetProperty("model").GetString();
+                if (el.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                // The API identifies a model only by its resource name, "models/{id}"; "model" is optional.
+                var resourceName = ModelCatalogHttp.Text(el, "name");
+                var model = ModelCatalogHttp.Text(el, "model") ?? resourceName;
+                if (model is not null && model.StartsWith("models/", StringComparison.Ordinal))
+                    model = model["models/".Length..];
                 if (string.IsNullOrWhiteSpace(model))
                     continue;
 
-                var name = el.GetProperty("name").GetString();
-                var contextTokens = el.TryGetProperty("context", out var ct) && ct.ValueKind == JsonValueKind.Number
-                    ? ct.GetInt32()
-                    : (int?)null;
-                var isFree = el.TryGetProperty("free", out var free) && free.GetBoolean();
+                var name = ModelCatalogHttp.Text(el, "displayName") ?? resourceName;
+                var contextTokens = ModelCatalogHttp.Integer(el, "context") ?? ModelCatalogHttp.Integer(el, "inputTokenLimit");
+                var isFree = ModelCatalogHttp.IsTrue(el, "free");
                 var supportsTools = el.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array;
-                var supportsReasoning = el.TryGetProperty("reasoning", out var reasoning)
-                    && (reasoning.ValueKind == JsonValueKind.Object || reasoning.GetBoolean());
+                var supportsReasoning = ModelCatalogHttp.IsTrue(el, "thinking")
+                    || (el.TryGetProperty("reasoning", out var reasoning)
+                        && reasoning.ValueKind is JsonValueKind.Object or JsonValueKind.True);
 
                 models.Add(new DiscoveredModel
                 {

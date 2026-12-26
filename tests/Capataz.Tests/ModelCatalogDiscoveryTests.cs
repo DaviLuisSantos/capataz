@@ -12,6 +12,139 @@ namespace Capataz.Tests;
 /// </summary>
 public class ModelCatalogDiscoveryTests
 {
+    private const string TestKeyVariable = "CAPATAZ_TEST_MODEL_CATALOG_KEY";
+
+    static ModelCatalogDiscoveryTests() => Environment.SetEnvironmentVariable(TestKeyVariable, "test-key");
+
+    private sealed class StubHandler(string json) : HttpMessageHandler
+    {
+        public HttpRequestMessage? Request { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Request = request;
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json) });
+        }
+    }
+
+    private static OpenRouterAdapter OpenRouter(StubHandler handler) => new(
+        Options.Create(new OpenRouterOptions { Enabled = true, ApiKeyVariable = TestKeyVariable }),
+        new HttpClient(handler));
+
+    private static GeminiAdapter Gemini(StubHandler handler) => new(
+        Options.Create(new GeminiOptions { Enabled = true, ApiKeyVariable = TestKeyVariable }),
+        new HttpClient(handler));
+
+    [Fact]
+    public async Task OpenRouter_reads_capabilities_from_supported_parameters()
+    {
+        var handler = new StubHandler("""
+            {"data":[
+              {"id":"a/tools","pricing":{"prompt":"0.000001","completion":"0.000002"},"supported_parameters":["temperature","tools"]},
+              {"id":"a/reasoning","supported_parameters":["reasoning"]},
+              {"id":"a/include-reasoning","supported_parameters":["include_reasoning"]},
+              {"id":"a/both","supported_parameters":["tools","reasoning"]},
+              {"id":"a/missing"},
+              {"id":"a/null","supported_parameters":null},
+              {"id":"a/not-array","supported_parameters":"tools reasoning"},
+              {"id":"a/vision","supported_parameters":["temperature"]}
+            ]}
+            """);
+
+        var models = await OpenRouter(handler).GetProviderModelsAsync("openrouter");
+
+        Assert.Equal(
+            new[]
+            {
+                ("a/tools", true, false),
+                ("a/reasoning", false, true),
+                ("a/include-reasoning", false, true),
+                ("a/both", true, true),
+                ("a/missing", false, false),
+                ("a/null", false, false),
+                ("a/not-array", false, false),
+                ("a/vision", false, false),
+            },
+            models.Select(m => (m.Model, m.SupportsTools, m.SupportsReasoning)).ToArray());
+        Assert.True(models.Single(m => m.Model == "a/vision").AcceptsImages);
+        Assert.Equal("https://openrouter.ai/api/v1/models", handler.Request!.RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task Gemini_parses_the_models_list_of_the_api()
+    {
+        var handler = new StubHandler("""
+            {"models":[
+              {"name":"models/gemini-think","displayName":"Gemini Think","inputTokenLimit":1000,"thinking":true},
+              {"name":"models/gemini-plain","free":null,"reasoning":"none"},
+              {"model":"gemini-custom","name":"Custom","context":2000,"free":true,"tools":[],"reasoning":{}}
+            ]}
+            """);
+
+        var models = await Gemini(handler).GetProviderModelsAsync("gemini");
+
+        Assert.Equal(
+            new[]
+            {
+                new DiscoveredModel { Provider = "gemini", Model = "gemini-think", Name = "Gemini Think", ContextTokens = 1000, SupportsReasoning = true },
+                new DiscoveredModel { Provider = "gemini", Model = "gemini-plain", Name = "models/gemini-plain" },
+                new DiscoveredModel
+                {
+                    Provider = "gemini", Model = "gemini-custom", Name = "Custom", ContextTokens = 2000, IsFree = true,
+                    SupportsTools = true, SupportsReasoning = true, InputPerMillion = 0m, OutputPerMillion = 0m,
+                },
+            },
+            models.ToArray());
+        Assert.Equal("test-key", handler.Request!.Headers.GetValues("x-goog-api-key").Single());
+    }
+
+    [Fact]
+    public async Task OpenCode_cli_failure_yields_an_empty_list()
+    {
+        var adapter = new OpenCodeAdapter(
+            Options.Create(new OpenCodeOptions { Enabled = true }),
+            runCli: _ => Task.FromException<string>(new InvalidOperationException("cli failed")));
+
+        Assert.Empty(await adapter.GetProviderModelsAsync("opencode"));
+    }
+
+    [Fact]
+    public async Task OpenCode_parses_the_cli_output()
+    {
+        var adapter = new OpenCodeAdapter(
+            Options.Create(new OpenCodeOptions { Enabled = true }),
+            runCli: _ => Task.FromResult("""[{"model":"a/one"},{"other":1}]"""));
+
+        Assert.Equal("a/one", Assert.Single(await adapter.GetProviderModelsAsync("opencode")).Model);
+    }
+
+    [Theory]
+    [InlineData("openrouter")]
+    [InlineData("gemini")]
+    [InlineData("ollama")]
+    [InlineData("opencode")]
+    public async Task Caller_cancellation_is_propagated_and_not_cached(string provider)
+    {
+        var cache = new ModelCatalogCache();
+        var http = new HttpClient(new StubHandler("{}"));
+        IModelCatalogDiscovery adapter = provider switch
+        {
+            "openrouter" => new OpenRouterAdapter(
+                Options.Create(new OpenRouterOptions { Enabled = true, ApiKeyVariable = TestKeyVariable }), http, cache),
+            "gemini" => new GeminiAdapter(
+                Options.Create(new GeminiOptions { Enabled = true, ApiKeyVariable = TestKeyVariable }), http, cache),
+            "ollama" => new OllamaAdapter(Options.Create(new OllamaOptions { Enabled = true }), http, cache),
+            _ => new OpenCodeAdapter(
+                Options.Create(new OpenCodeOptions { Enabled = true }), cache, runCli: ct => Task.FromCanceled<string>(ct)),
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => adapter.GetProviderModelsAsync(provider, new CancellationToken(canceled: true)));
+
+        Assert.Null(cache.Get(provider));
+    }
+
     [Fact]
     public void ModelCatalogDiscoveryService_DiscoverModels_aggregates_models_from_all_providers()
     {

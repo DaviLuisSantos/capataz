@@ -18,8 +18,8 @@ public sealed class OpenRouterAdapter : IModelCatalogDiscovery
     private readonly ModelCatalogCache _cache;
     private readonly TimeProvider _time;
 
-    /// <summary>The endpoint used to list models from OpenRouter.</summary>
-    private const string ModelsEndpoint = "/api/v1/models";
+    /// <summary>The path that lists models, relative to the base URL (which already ends in /api/v1).</summary>
+    private const string ModelsEndpoint = "/models";
 
     public OpenRouterAdapter(
         IOptions<OpenRouterOptions> options,
@@ -54,26 +54,29 @@ public sealed class OpenRouterAdapter : IModelCatalogDiscovery
         try
         {
             var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "https://openrouter.ai/api/v1";
-            var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}{ModelsEndpoint}");
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}{ModelsEndpoint}");
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
             req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
 
-            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            var body = await ModelCatalogHttp.ReadBodyAsync(_http, req, _options.Value.TimeoutSeconds, ct).ConfigureAwait(false);
+            if (body is null)
             {
                 // Models endpoint may not be available; return empty rather than fail
                 _cache.Set("openrouter", System.Array.Empty<DiscoveredModel>());
                 return System.Array.Empty<DiscoveredModel>();
             }
 
-            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var models = ParseModels(body, _options.Value);
+            var models = ParseModels(body);
 
             // Cache the result
             _cache.Set("openrouter", models);
 
             return models;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -106,7 +109,25 @@ public sealed class OpenRouterAdapter : IModelCatalogDiscovery
             : Environment.GetEnvironmentVariable(varName);
     }
 
-    private static List<DiscoveredModel> ParseModels(string jsonBody, OpenRouterOptions options)
+    /// <summary>
+    /// Whether supported_parameters lists the parameter; false when the field is missing, null or not an array.
+    /// </summary>
+    private static bool SupportsParameter(JsonElement model, string parameter)
+    {
+        if (!model.TryGetProperty("supported_parameters", out var parameters)
+            || parameters.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var item in parameters.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.ValueEquals(parameter))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static List<DiscoveredModel> ParseModels(string jsonBody)
     {
         var models = new System.Collections.Generic.List<DiscoveredModel>();
 
@@ -120,21 +141,19 @@ public sealed class OpenRouterAdapter : IModelCatalogDiscovery
 
             foreach (var el in dataArray.EnumerateArray())
             {
-                var modelId = el.TryGetProperty("id", out var id) ? id.GetString() : null;
+                if (el.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var modelId = ModelCatalogHttp.Text(el, "id");
                 if (string.IsNullOrWhiteSpace(modelId))
                     continue;
 
-                // Extract capability hints from the model info
-                var name = el.TryGetProperty("name", out var n) ? n.GetString() : null;
-                var maxTokens = el.TryGetProperty("context", out var ct) && ct.ValueKind == JsonValueKind.Number
-                    ? ct.GetInt32()
-                    : (int?)null;
-                var isFree = el.TryGetProperty("free", out var free) && free.GetBoolean();
+                var name = ModelCatalogHttp.Text(el, "name");
+                var maxTokens = ModelCatalogHttp.Integer(el, "context");
+                var isFree = ModelCatalogHttp.IsTrue(el, "free");
 
-                // Detect capability hints from provider metadata
-                var supportsTools = el.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array;
-                var supportsReasoning = el.TryGetProperty("reasoning", out var reasoning)
-                    && (reasoning.ValueKind == JsonValueKind.Object || reasoning.GetBoolean());
+                var supportsTools = SupportsParameter(el, "tools");
+                var supportsReasoning = SupportsParameter(el, "reasoning") || SupportsParameter(el, "include_reasoning");
 
                 // OpenRouter model IDs often follow provider/model patterns
                 // e.g. "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"

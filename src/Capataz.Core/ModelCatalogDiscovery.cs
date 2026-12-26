@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Text.Json;
@@ -63,13 +64,54 @@ public interface IModelCatalogDiscovery
     Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default);
 }
 
+/// <summary>HTTP and JSON helpers shared by the catalog adapters.</summary>
+internal static class ModelCatalogHttp
+{
+    /// <summary>
+    /// Sends the request and returns the response body, or null when the status is not a success.
+    /// The call is cancelled after <paramref name="timeoutSeconds"/> (0 or less = no limit), since the shared
+    /// HttpClient has no timeout of its own.
+    /// </summary>
+    public static async Task<string?> ReadBodyAsync(
+        HttpClient http, HttpRequestMessage request, int timeoutSeconds, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (timeoutSeconds > 0)
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        using var response = await http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>The string property of a JSON object, or null when it is missing or not a string.</summary>
+    public static string? Text(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    /// <summary>The integer property of a JSON object, or null when it is missing or not an Int32.</summary>
+    public static int? Integer(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var number)
+            ? number
+            : null;
+
+    /// <summary>Whether the property of a JSON object is the literal true.</summary>
+    public static bool IsTrue(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
+}
+
 /// <summary>
 /// Caching wrapper that avoids re-querying providers on every discovery call.
+/// Safe for concurrent use: the adapters of a service share one instance.
 /// </summary>
 public sealed class ModelCatalogCache
 {
     private readonly TimeSpan _cacheDuration;
-    private readonly Dictionary<string, IReadOnlyList<DiscoveredModel>> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<DiscoveredModel>> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public ModelCatalogCache(TimeSpan? cacheDuration = null)
     {
@@ -101,7 +143,7 @@ public sealed class ModelCatalogCache
     /// </summary>
     public void Invalidate(string provider)
     {
-        _cache.Remove(provider);
+        _cache.TryRemove(provider, out _);
     }
 
     /// <summary>

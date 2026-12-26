@@ -45,18 +45,23 @@ public sealed class OllamaAdapter : IModelCatalogDiscovery
         try
         {
             var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "http://127.0.0.1:11434";
-            var resp = await _http.GetAsync($"{baseUrl}/api/tags", ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/tags");
+
+            var body = await ModelCatalogHttp.ReadBodyAsync(_http, req, _options.Value.TimeoutSeconds, ct).ConfigureAwait(false);
+            if (body is null)
             {
                 _cache.Set("ollama", System.Array.Empty<DiscoveredModel>());
                 return System.Array.Empty<DiscoveredModel>();
             }
 
-            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             var models = ParseModels(body);
 
             _cache.Set("ollama", models);
             return models;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception)
         {
