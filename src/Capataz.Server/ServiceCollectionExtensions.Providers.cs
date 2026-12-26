@@ -103,6 +103,19 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp => new ClaudeWorker(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
             live: sp.GetRequiredService<ClaudeLiveSessions>()));
+        // Model catalog discovery service for discovering available models from providers
+        services.AddSingleton<IModelCatalogDiscovery>(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<CapatazOptions>>().Value;
+            return new ModelCatalogDiscoveryService(
+                openRouterOptions: o.OpenRouter.Enabled ? sp.GetRequiredService<IOptions<OpenRouterOptions>>() : null,
+                geminiOptions: o.Gemini.Enabled ? sp.GetRequiredService<IOptions<GeminiOptions>>() : null,
+                ollamaOptions: o.Ollama.Enabled ? sp.GetRequiredService<IOptions<OllamaOptions>>() : null,
+                openCodeOptions: o.OpenCode.Enabled ? sp.GetRequiredService<IOptions<OpenCodeOptions>>() : null);
+        });
+        services.AddSingleton(sp => new ClaudeWorker(
+            options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
+            live: sp.GetRequiredService<ClaudeLiveSessions>()));
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>

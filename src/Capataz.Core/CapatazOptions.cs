@@ -110,6 +110,9 @@ public sealed class CapatazOptions
     /// <summary>Hard limit for one subtask (worker run), in seconds.</summary>
     public int SubtaskTimeoutSeconds { get; set; } = 900;
 
+    /// <summary>Time limit for read-only question runs so simple questions cannot linger for 15 minutes.</summary>
+    public int QuestionTimeoutSeconds { get; set; } = 180;
+
     /// <summary>Question jobs reuse one worktree per repository.</summary>
     public bool ReuseQuestionWorktree { get; set; } = true;
 
@@ -208,6 +211,8 @@ public sealed class CapatazOptions
     public AntigravityOptions Antigravity { get; set; } = new();
 
     public CopilotOptions Copilot { get; set; } = new();
+
+    public ModelCatalogDiscoveryOptions ModelCatalogDiscovery { get; set; } = new();
 
     public OllamaOptions Ollama { get; set; } = new();
 
@@ -319,6 +324,31 @@ public sealed class McpServerConfig
 
     /// <summary>Every tool of this server runs without asking. Only for a server that cannot do harm.</summary>
     public bool Trusted { get; set; }
+}
+
+/// <summary>Options for model catalog discovery (how models are discovered from providers).</summary>
+public sealed class ModelCatalogDiscoveryOptions
+{
+    /// <summary>Enable/disable automatic model catalog discovery.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Cache duration in minutes for discovered models.</summary>
+    public int CacheDurationMinutes { get; set; } = 30;
+
+    /// <summary>Whether to include OpenRouter models in discovery.</summary>
+    public bool IncludeOpenRouter { get; set; } = true;
+
+    /// <summary>Whether to include Gemini models in discovery.</summary>
+    public bool IncludeGemini { get; set; } = true;
+
+    /// <summary>Whether to include Ollama models in discovery.</summary>
+    public bool IncludeOllama { get; set; } = true;
+
+    /// <summary>Whether to include OpenCode CLI models in discovery.</summary>
+    public bool IncludeOpenCode { get; set; } = true;
+
+    /// <summary>Maximum number of models to return per provider.</summary>
+    public int MaxModelsPerProvider { get; set; } = 100;
 }
 
 /// <summary>One provider in the <c>Providers</c> catalog (unified model providers).</summary>
