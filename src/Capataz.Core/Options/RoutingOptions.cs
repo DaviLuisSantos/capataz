@@ -29,7 +29,8 @@ public sealed class MultidimensionalRoutingOptions
     /// </summary>
     public Dictionary<string, Dictionary<string, double>> QualityPriors { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["claude"] = new() { ["*"] = 0.80, ["sonnet"] = 0.80, ["opus"] = 0.88 },
+        ["claude"] = new() { ["*"] = 0.80, ["haiku"] = 0.66, ["sonnet"] = 0.80, ["opus"] = 0.88 },
+        ["anthropic"] = new(StringComparer.OrdinalIgnoreCase) { ["*"] = 0.80, ["haiku"] = 0.66, ["sonnet"] = 0.80, ["opus"] = 0.88 },
         ["codex"] = new() { ["*"] = 0.80, ["luna"] = 0.76, ["terra"] = 0.82 },
         ["gemini"] = new() { ["*"] = 0.76, ["hydrogen"] = 0.80, ["carbon"] = 0.72 },
         ["dsh"] = new() { ["*"] = 0.68, ["flash"] = 0.64, ["v4-pro"] = 0.74 },
@@ -43,6 +44,7 @@ public sealed class MultidimensionalRoutingOptions
     public Dictionary<string, Dictionary<string, double>> ModelCostWeights { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ["claude"] = new(StringComparer.OrdinalIgnoreCase) { ["haiku"] = 0.25, ["sonnet"] = 1.0, ["opus"] = 2.5 },
+        ["anthropic"] = new(StringComparer.OrdinalIgnoreCase) { ["haiku"] = 0.05, ["sonnet"] = 1.0, ["opus"] = 2.0 },
         ["dsh"] = new(StringComparer.OrdinalIgnoreCase) { ["flash"] = 0.4, ["pro"] = 1.0 },
         ["gemini"] = new(StringComparer.OrdinalIgnoreCase) { ["hydrogen"] = 0.4, ["carbon"] = 1.0 },
         ["codex"] = new(StringComparer.OrdinalIgnoreCase) { ["luna"] = 0.7, ["terra"] = 1.0 }

@@ -368,11 +368,16 @@ public sealed class UnifiedRouteSelector(
             return [(pinned, Math.Max(0, entry.Models.ToList().FindIndex(m => Same(m, pinned))))];
         if (entry.Models.Count == 0)
             return [(null, 0)];
-        var all = policy.WeighAllModels
+        // Haiku only competes when the whole list is weighed: first in it, it would push opus out of the first two.
+        var withHaiku = policy.WeighAllModels
+                        || Same(entry.Name, AnthropicOptions.ProviderName)
+                        || request.Action is RouteAction.Triage or RouteAction.Scout or RouteAction.Answer
+                        || Same(request.Complexity, Complexities.Trivial)
+                        || Same(request.Complexity, Complexities.Simple);
+        var all = withHaiku
                   || request.Action == RouteAction.Review
                   || (request.Action is RouteAction.Plan or RouteAction.Repair && request.Attempt >= 2);
-        // Haiku only competes when every model is weighed: first in the list, it would push opus out of the first two.
-        var models = policy.WeighAllModels
+        var models = withHaiku
             ? entry.Models
             : entry.Models.Where(m => !string.Equals(m, "haiku", StringComparison.OrdinalIgnoreCase)).ToList();
         return models.Select((m, i) => ((string?)m, i)).Take(all ? models.Count : 2);

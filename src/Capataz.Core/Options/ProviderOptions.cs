@@ -320,14 +320,41 @@ public sealed class AnthropicOptions
     /// <summary>What one code run may spend, in US$; the run ends when it gets there. Empty = up to the monthly limit.</summary>
     public decimal? MaxRunUsd { get; set; } = 2m;
 
-    /// <summary>Model for plans, reviews and code.</summary>
+    /// <summary>The main model: the strong tier, and the only one when <see cref="AutoSelectModel"/> is off.</summary>
     public string Model { get; set; } = "claude-opus-5-6";
 
-    /// <summary>Model for the short text calls (router, titles, memory, instructions); empty = the main one.</summary>
+    /// <summary>Picks the model by the task (see <see cref="Routing.ModelTiers"/>); false = always <see cref="Model"/>.</summary>
+    public bool AutoSelectModel { get; set; } = true;
+
+    /// <summary>Model of the fast tier; empty = the main one. <see cref="TextModel"/> takes its place when set.</summary>
+    public string FastModel { get; set; } = "claude-haiku-5-5";
+
+    /// <summary>Model of the balanced tier; empty = the main one.</summary>
+    public string BalancedModel { get; set; } = "claude-sonnet-5-6";
+
+    /// <summary>
+    /// Model for the short text calls (router, titles, memory, instructions) and the fast tier; empty =
+    /// <see cref="FastModel"/> for both, or the main model for the text calls when <see cref="AutoSelectModel"/> is off.
+    /// </summary>
     public string TextModel { get; set; } = "";
 
+    /// <summary>The model of the fast tier.</summary>
+    public string EffectiveFastModel() =>
+        !string.IsNullOrWhiteSpace(TextModel) ? TextModel.Trim()
+        : !string.IsNullOrWhiteSpace(FastModel) ? FastModel.Trim()
+        : Model;
+
+    /// <summary>The model of the balanced tier.</summary>
+    public string EffectiveBalancedModel() => string.IsNullOrWhiteSpace(BalancedModel) ? Model : BalancedModel.Trim();
+
+    /// <summary>The model of the strong tier.</summary>
+    public string EffectiveStrongModel() => Model;
+
     /// <summary>The model of the short text calls.</summary>
-    public string EffectiveTextModel() => string.IsNullOrWhiteSpace(TextModel) ? Model : TextModel.Trim();
+    public string EffectiveTextModel() =>
+        !string.IsNullOrWhiteSpace(TextModel) ? TextModel.Trim()
+        : AutoSelectModel ? EffectiveFastModel()
+        : Model;
 }
 
 public sealed class ClaudeWorkerOptions
