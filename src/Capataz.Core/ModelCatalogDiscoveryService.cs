@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading;
@@ -18,7 +19,6 @@ public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
     private readonly OllamaAdapter? _ollamaAdapter;
     private readonly OpenCodeAdapter? _openCodeAdapter;
     private readonly ModelCatalogCache _cache;
-    private readonly TimeProvider _time;
 
     /// <summary>
     /// Initializes a new instance of the ModelCatalogDiscoveryService.
@@ -33,78 +33,93 @@ public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
         bool includeGemini = true,
         bool includeOllama = true,
         bool includeOpenCode = true,
-        int maxModelsPerProvider = 100)
+        int maxModelsPerProvider = 100,
+        HttpClient? httpClient = null,
+        TimeProvider? time = null,
+        Func<CancellationToken, Task<string>>? openCodeCliOutput = null)
     {
-        _time = TimeProvider.System;
-        _cache = new ModelCatalogCache(TimeSpan.FromMinutes(cacheDurationMinutes));
+        var timeProvider = time ?? TimeProvider.System;
+        _cache = new ModelCatalogCache(TimeSpan.FromMinutes(cacheDurationMinutes), timeProvider);
 
-        var httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        httpClient ??= new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 
         _openRouterAdapter = includeOpenRouter && openRouterOptions is not null
-            ? new OpenRouterAdapter(openRouterOptions, httpClient, _cache)
+            ? new OpenRouterAdapter(openRouterOptions, httpClient, _cache, timeProvider)
             : null;
 
         _geminiAdapter = includeGemini && geminiOptions is not null
-            ? new GeminiAdapter(geminiOptions, httpClient, _cache)
+            ? new GeminiAdapter(geminiOptions, httpClient, _cache, timeProvider)
             : null;
 
         _ollamaAdapter = includeOllama && ollamaOptions is not null
-            ? new OllamaAdapter(ollamaOptions, httpClient, _cache)
+            ? new OllamaAdapter(ollamaOptions, httpClient, _cache, timeProvider)
             : null;
 
         _openCodeAdapter = includeOpenCode && openCodeOptions is not null
-            ? new OpenCodeAdapter(openCodeOptions, _cache)
+            ? new OpenCodeAdapter(openCodeOptions, _cache, timeProvider, openCodeCliOutput)
             : null;
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default)
+    public Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default) =>
+        GetProviderModelsAsync(provider, refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(
+        string? provider, bool refresh, CancellationToken ct = default)
     {
-        return provider switch
+        if (string.IsNullOrWhiteSpace(provider))
+            return await DiscoverModelsAsync(refresh, ct).ConfigureAwait(false);
+
+        return provider.Trim().ToLowerInvariant() switch
         {
             "openrouter" => _openRouterAdapter is not null
-                ? await _openRouterAdapter.GetProviderModelsAsync("openrouter", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
+                ? await _openRouterAdapter.GetProviderModelsAsync("openrouter", refresh, ct).ConfigureAwait(false)
+                : Array.Empty<DiscoveredModel>(),
             "gemini" => _geminiAdapter is not null
-                ? await _geminiAdapter.GetProviderModelsAsync("gemini", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
+                ? await _geminiAdapter.GetProviderModelsAsync("gemini", refresh, ct).ConfigureAwait(false)
+                : Array.Empty<DiscoveredModel>(),
             "ollama" => _ollamaAdapter is not null
-                ? await _ollamaAdapter.GetProviderModelsAsync("ollama", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
+                ? await _ollamaAdapter.GetProviderModelsAsync("ollama", refresh, ct).ConfigureAwait(false)
+                : Array.Empty<DiscoveredModel>(),
             "opencode" => _openCodeAdapter is not null
-                ? await _openCodeAdapter.GetProviderModelsAsync("opencode", ct).ConfigureAwait(false)
-                : System.Array.Empty<DiscoveredModel>(),
-            _ => System.Array.Empty<DiscoveredModel>()
+                ? await _openCodeAdapter.GetProviderModelsAsync("opencode", refresh, ct).ConfigureAwait(false)
+                : Array.Empty<DiscoveredModel>(),
+            _ => Array.Empty<DiscoveredModel>()
         };
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default) =>
+        DiscoverModelsAsync(refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(
+        bool refresh, CancellationToken ct = default)
     {
         var all = new List<DiscoveredModel>();
 
-        // Discover from enabled providers in order
         if (_openRouterAdapter is not null)
         {
-            var orModels = await _openRouterAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
+            var orModels = await _openRouterAdapter.DiscoverModelsAsync(refresh, ct).ConfigureAwait(false);
             all.AddRange(orModels);
         }
 
         if (_geminiAdapter is not null)
         {
-            var geminiModels = await _geminiAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
+            var geminiModels = await _geminiAdapter.DiscoverModelsAsync(refresh, ct).ConfigureAwait(false);
             all.AddRange(geminiModels);
         }
 
         if (_ollamaAdapter is not null)
         {
-            var ollamaModels = await _ollamaAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
+            var ollamaModels = await _ollamaAdapter.DiscoverModelsAsync(refresh, ct).ConfigureAwait(false);
             all.AddRange(ollamaModels);
         }
 
         if (_openCodeAdapter is not null)
         {
-            var opencodeModels = await _openCodeAdapter.DiscoverModelsAsync(ct).ConfigureAwait(false);
+            var opencodeModels = await _openCodeAdapter.DiscoverModelsAsync(refresh, ct).ConfigureAwait(false);
             all.AddRange(opencodeModels);
         }
 
@@ -123,4 +138,22 @@ public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
 
         return deduped;
     }
+
+    /// <inheritdoc />
+    public bool IsProviderEnabled(string provider) => string.IsNullOrWhiteSpace(provider)
+        ? false
+        : provider.Trim().ToLowerInvariant() switch
+        {
+            "openrouter" => _openRouterAdapter?.IsProviderEnabled("openrouter") == true,
+            "gemini" => _geminiAdapter?.IsProviderEnabled("gemini") == true,
+            "ollama" => _ollamaAdapter?.IsProviderEnabled("ollama") == true,
+            "opencode" => _openCodeAdapter?.IsProviderEnabled("opencode") == true,
+            _ => false
+        };
+
+    /// <inheritdoc />
+    public ModelCatalogCacheStatus GetCacheStatus(string provider) =>
+        string.IsNullOrWhiteSpace(provider) || !IsProviderEnabled(provider)
+            ? new ModelCatalogCacheStatus(false, false, null)
+            : _cache.GetStatus(provider.Trim());
 }

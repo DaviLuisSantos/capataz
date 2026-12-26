@@ -24,6 +24,8 @@ public sealed record ProviderSummary(
 
 public static class ModelsEndpoints
 {
+    private static readonly string[] Providers = ["openrouter", "gemini", "ollama", "opencode"];
+
     public static IEndpointRouteBuilder MapModelsEndpoints(this IEndpointRouteBuilder app)
     {
         var models = app.MapGroup("/api/models");
@@ -32,30 +34,42 @@ public static class ModelsEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetAllModels(ModelCatalogDiscoveryService catalog, HttpRequest request, CancellationToken ct)
+    private static async Task<IResult> GetAllModels(
+        IModelCatalogDiscovery catalog,
+        bool? refresh,
+        HttpRequest request,
+        CancellationToken ct)
     {
-        var providers = new[] { "openrouter", "gemini", "ollama", "opencode" };
         var summaries = new List<ProviderSummary>();
+        var shouldRefresh = refresh.GetValueOrDefault(false);
 
-        foreach (var provider in providers)
+        foreach (var provider in Providers)
         {
-            // Discover models to get actual count, or use 0 if not available
+            var enabled = catalog.IsProviderEnabled(provider);
             IReadOnlyList<DiscoveredModel>? models = null;
-            try
+
+            if (enabled)
             {
-                models = await catalog.GetProviderModelsAsync(provider, ct);
-            }
-            catch
-            {
-                // If discovery fails, model count stays 0
+                try
+                {
+                    models = await catalog.GetProviderModelsAsync(provider, shouldRefresh, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // If discovery fails, model count stays 0.
+                }
             }
 
+            var status = catalog.GetCacheStatus(provider);
             summaries.Add(new ProviderSummary(
                 Provider: provider,
-                Enabled: true,
-                HasCache: true,
-                ModelCount: models?.Count ?? 0
-            ));
+                Enabled: enabled,
+                HasCache: status.HasCache,
+                ModelCount: models?.Count ?? 0));
         }
 
         return Results.Ok(summaries);
@@ -63,7 +77,7 @@ public static class ModelsEndpoints
 
     private static async Task<IResult> GetProviderModels(
         string provider,
-        ModelCatalogDiscoveryService catalog,
+        IModelCatalogDiscovery catalog,
         bool? freeOnly,
         bool? toolsOnly,
         bool? noReasoning,
@@ -71,44 +85,43 @@ public static class ModelsEndpoints
         HttpRequest request,
         CancellationToken ct)
     {
-        // If refresh is true, we don't use cached data
-        bool fromCache = !refresh.GetValueOrDefault(false);
+        var shouldRefresh = refresh.GetValueOrDefault(false);
+        var before = catalog.GetCacheStatus(provider);
 
-        var models = await catalog.GetProviderModelsAsync(provider, ct);
-
-        // Apply filters
-        var filtered = models.Where(m =>
-        {
-            // freeOnly filter
-            if (freeOnly.HasValue && m.IsFree != freeOnly.Value)
-                return false;
-
-            // toolsOnly filter - filter by SupportsTools
-            if (toolsOnly.HasValue && m.SupportsTools != toolsOnly.Value)
-                return false;
-
-            // noReasoning filter - if noReasoning=true, keep models without InputPerMillion (no pricing = no reasoning)
-            // if noReasoning=false, keep models with InputPerMillion (has pricing = has reasoning)
-            if (noReasoning.HasValue)
-            {
-                bool hasPricing = m.InputPerMillion.HasValue;
-                if (noReasoning.Value && !hasPricing)
-                    return false;
-                if (!noReasoning.Value && hasPricing)
-                    return false;
-            }
-
-            return true;
-        }).ToList();
+        var models = await catalog.GetProviderModelsAsync(provider, shouldRefresh, ct);
+        var filtered = ApplyFilters(models, freeOnly, toolsOnly, noReasoning);
+        var status = catalog.GetCacheStatus(provider);
 
         var viewModel = new ModelDiscoveryViewModel(
             Provider: provider,
-            FetchedAt: DateTimeOffset.UtcNow.ToString("o"),
-            FromCache: fromCache,
-            Stale: false,
-            Models: filtered
-        );
+            FetchedAt: (status.FetchedAt ?? DateTimeOffset.UtcNow).ToString("o"),
+            FromCache: !shouldRefresh && before.HasCache && !before.Stale,
+            Stale: status.Stale,
+            Models: filtered);
 
         return Results.Ok(viewModel);
+    }
+
+    /// <summary>Applies the catalog's quick filters to a model list.</summary>
+    public static IReadOnlyList<DiscoveredModel> ApplyFilters(
+        IEnumerable<DiscoveredModel> models,
+        bool? freeOnly,
+        bool? toolsOnly,
+        bool? noReasoning)
+    {
+        return models.Where(m =>
+        {
+            if (freeOnly.HasValue && m.IsFree != freeOnly.Value)
+                return false;
+
+            if (toolsOnly.HasValue && m.SupportsTools != toolsOnly.Value)
+                return false;
+
+            // noReasoning=true keeps models without reasoning; false keeps models with reasoning.
+            if (noReasoning.HasValue && m.SupportsReasoning == noReasoning.Value)
+                return false;
+
+            return true;
+        }).ToList();
     }
 }

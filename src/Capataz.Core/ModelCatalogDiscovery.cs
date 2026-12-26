@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Options;
 
 namespace Capataz.Core;
 
@@ -42,6 +39,12 @@ public sealed record DiscoveredModel
     public bool SupportsReasoning { get; init; }
 }
 
+/// <summary>The state of a provider's cache entry.</summary>
+public sealed record ModelCatalogCacheStatus(bool HasCache, bool Stale, DateTimeOffset? FetchedAt);
+
+/// <summary>A cache entry together with whether it has expired.</summary>
+public sealed record ModelCatalogCacheEntry(IReadOnlyList<DiscoveredModel> Models, DateTimeOffset FetchedAt, bool Stale);
+
 /// <summary>
 /// Interface for discovering model catalogs from various AI providers.
 /// Each adapter queries the provider's API to list available models
@@ -61,6 +64,29 @@ public interface IModelCatalogDiscovery
     /// <param name="provider">The provider name ("openrouter", "gemini", "ollama", "opencode").</param>
     /// <param name="ct">Cancellation token.</param>
     Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default);
+
+    /// <summary>
+    /// Discover all models from the configured providers.
+    /// </summary>
+    /// <param name="refresh">When true, ignore the cache and query the providers again.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(bool refresh, CancellationToken ct = default) =>
+        DiscoverModelsAsync(ct);
+
+    /// <summary>
+    /// Get available models from a specific provider.
+    /// </summary>
+    /// <param name="provider">The provider name ("openrouter", "gemini", "ollama", "opencode"); null or empty means all.</param>
+    /// <param name="refresh">When true, ignore the cache and query the provider again.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string? provider, bool refresh, CancellationToken ct = default) =>
+        GetProviderModelsAsync(provider!, ct);
+
+    /// <summary>Whether the provider is configured and enabled.</summary>
+    bool IsProviderEnabled(string provider) => true;
+
+    /// <summary>The cache state for the provider, including whether it is stale.</summary>
+    ModelCatalogCacheStatus GetCacheStatus(string provider) => new(false, false, null);
 }
 
 /// <summary>
@@ -69,23 +95,53 @@ public interface IModelCatalogDiscovery
 public sealed class ModelCatalogCache
 {
     private readonly TimeSpan _cacheDuration;
-    private readonly Dictionary<string, IReadOnlyList<DiscoveredModel>> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TimeProvider _time;
+    private readonly object _lock = new();
+    private readonly Dictionary<string, (IReadOnlyList<DiscoveredModel> Models, DateTimeOffset FetchedAt)> _cache =
+        new(StringComparer.OrdinalIgnoreCase);
 
-    public ModelCatalogCache(TimeSpan? cacheDuration = null)
+    public ModelCatalogCache(TimeSpan? cacheDuration = null, TimeProvider? time = null)
     {
         _cacheDuration = cacheDuration ?? TimeSpan.FromMinutes(30);
+        _time = time ?? TimeProvider.System;
     }
+
+    /// <summary>The time a cached entry remains fresh.</summary>
+    public TimeSpan Duration => _cacheDuration;
 
     /// <summary>
     /// Get cached models for a provider, or null if not cached or expired.
     /// </summary>
     public IReadOnlyList<DiscoveredModel>? Get(string provider)
     {
-        if (_cache.TryGetValue(provider, out var cached))
+        var entry = GetEntry(provider);
+        return entry is { Stale: false } ? entry.Models : null;
+    }
+
+    /// <summary>
+    /// Get the cache entry for a provider, including expired entries marked as stale.
+    /// </summary>
+    public ModelCatalogCacheEntry? GetEntry(string provider)
+    {
+        lock (_lock)
         {
-            return cached;
+            if (!_cache.TryGetValue(provider, out var cached))
+                return null;
+
+            var age = _time.GetUtcNow() - cached.FetchedAt;
+            return new ModelCatalogCacheEntry(cached.Models, cached.FetchedAt, age >= _cacheDuration);
         }
-        return null;
+    }
+
+    /// <summary>
+    /// The cache state for a provider.
+    /// </summary>
+    public ModelCatalogCacheStatus GetStatus(string provider)
+    {
+        var entry = GetEntry(provider);
+        return entry is null
+            ? new ModelCatalogCacheStatus(false, false, null)
+            : new ModelCatalogCacheStatus(true, entry.Stale, entry.FetchedAt);
     }
 
     /// <summary>
@@ -93,7 +149,10 @@ public sealed class ModelCatalogCache
     /// </summary>
     public void Set(string provider, IReadOnlyList<DiscoveredModel> models)
     {
-        _cache[provider] = models;
+        lock (_lock)
+        {
+            _cache[provider] = (models, _time.GetUtcNow());
+        }
     }
 
     /// <summary>
@@ -101,7 +160,10 @@ public sealed class ModelCatalogCache
     /// </summary>
     public void Invalidate(string provider)
     {
-        _cache.Remove(provider);
+        lock (_lock)
+        {
+            _cache.Remove(provider);
+        }
     }
 
     /// <summary>
@@ -109,6 +171,9 @@ public sealed class ModelCatalogCache
     /// </summary>
     public void Clear()
     {
-        _cache.Clear();
+        lock (_lock)
+        {
+            _cache.Clear();
+        }
     }
 }

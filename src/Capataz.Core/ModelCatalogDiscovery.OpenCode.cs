@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
@@ -19,114 +17,221 @@ public sealed class OpenCodeAdapter : IModelCatalogDiscovery
 {
     private readonly IOptions<OpenCodeOptions> _options;
     private readonly ModelCatalogCache _cache;
-    private readonly TimeProvider _time;
+    private readonly Func<CancellationToken, Task<string>>? _runCli;
 
     public OpenCodeAdapter(
         IOptions<OpenCodeOptions> options,
         ModelCatalogCache? cache = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Func<CancellationToken, Task<string>>? runCli = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _cache = cache ?? new ModelCatalogCache();
-        _time = time ?? TimeProvider.System;
+        _cache = cache ?? new ModelCatalogCache(time: time);
+        _runCli = runCli;
     }
 
-    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default)
+    /// <inheritdoc />
+    public Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default) =>
+        GetProviderModelsAsync(provider, refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(
+        string? provider, bool refresh, CancellationToken ct = default)
     {
-        if (provider != "opencode")
-            return System.Array.Empty<DiscoveredModel>();
+        if (!string.Equals(provider, "opencode", StringComparison.OrdinalIgnoreCase))
+            return Array.Empty<DiscoveredModel>();
 
         if (!_options.Value.Enabled)
-            return System.Array.Empty<DiscoveredModel>();
+            return Array.Empty<DiscoveredModel>();
 
-        // Check cache first
-        var cached = _cache.Get("opencode");
-        if (cached is not null)
-            return cached;
+        var cached = _cache.GetEntry("opencode");
+        if (!refresh && cached is { Stale: false })
+            return cached.Models;
 
         try
         {
-            // Use OpenCode CLI to list models
-            var models = await ListModelsViaCliAsync(ct).ConfigureAwait(false);
+            var models = ParseModels(await ListModelsViaCliAsync(ct).ConfigureAwait(false));
             _cache.Set("opencode", models);
             return models;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
-            _cache.Set("opencode", System.Array.Empty<DiscoveredModel>());
-            return System.Array.Empty<DiscoveredModel>();
+            return cached?.Models ?? Array.Empty<DiscoveredModel>();
         }
     }
 
-    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default)
+    /// <inheritdoc />
+    public Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default) =>
+        DiscoverModelsAsync(refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(
+        bool refresh, CancellationToken ct = default)
     {
-        var all = new System.Collections.Generic.List<DiscoveredModel>();
-
-        var opencodeModels = await GetProviderModelsAsync("opencode", ct).ConfigureAwait(false);
-        all.AddRange(opencodeModels);
-
-        return all;
+        return await GetProviderModelsAsync("opencode", refresh, ct).ConfigureAwait(false);
     }
 
-    private async Task<List<DiscoveredModel>> ListModelsViaCliAsync(CancellationToken ct)
-    {
-        var models = new List<DiscoveredModel>();
+    /// <inheritdoc />
+    public bool IsProviderEnabled(string provider) =>
+        string.Equals(provider, "opencode", StringComparison.OrdinalIgnoreCase) && _options.Value.Enabled;
 
-        // Use OpenCode CLI to list models in JSON format
+    /// <inheritdoc />
+    public ModelCatalogCacheStatus GetCacheStatus(string provider) =>
+        IsProviderEnabled(provider)
+            ? _cache.GetStatus("opencode")
+            : new ModelCatalogCacheStatus(false, false, null);
+
+    private Task<string> ListModelsViaCliAsync(CancellationToken ct) =>
+        _runCli is not null ? _runCli(ct) : RunCliAsync(ct);
+
+    private async Task<string> RunCliAsync(CancellationToken ct)
+    {
         var startInfo = new ProcessStartInfo
         {
             FileName = _options.Value.Executable,
             Arguments = "list --format json",
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
+            CreateNoWindow = true,
+            WorkingDirectory = Environment.CurrentDirectory
         };
 
-        using var process = Process.Start(startInfo);
-        if (process is null)
-            return models;
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("OpenCode CLI did not start.");
 
-        string output = await process.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-        string error = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
+        try
         {
-            // If CLI fails, return empty
-            return models;
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // The process may have exited before stdin was closed.
         }
 
         try
         {
-            using var doc = JsonDocument.Parse(output);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                return models;
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
 
-            foreach (var el in doc.RootElement.EnumerateArray())
+            return process.ExitCode == 0 ? await stdoutTask.ConfigureAwait(false) : "";
+        }
+        catch (OperationCanceledException)
+        {
+            try
             {
-                var modelName = el.TryGetProperty("model", out var m) ? m.GetString() : null;
-                if (string.IsNullOrWhiteSpace(modelName))
-                    continue;
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // Already exited.
+            }
+            throw;
+        }
+    }
 
-                models.Add(new DiscoveredModel
-                {
-                    Provider = "opencode",
-                    Model = modelName,
-                    Name = modelName,
-                    IsFree = true,  // OpenCode models are free
-                    SupportsTools = false,
-                    SupportsReasoning = false,
-                    InputPerMillion = 0m,
-                    OutputPerMillion = 0m,
-                });
+    private static List<DiscoveredModel> ParseModels(string output)
+    {
+        var models = new List<DiscoveredModel>();
+        if (string.IsNullOrWhiteSpace(output))
+            return models;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(output);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in doc.RootElement.EnumerateArray())
+                    AddModel(el, models);
+            }
+            else if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("models", out var modelsArray)
+                && modelsArray.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in modelsArray.EnumerateArray())
+                    AddModel(el, models);
             }
         }
-        catch (Exception)
+        catch (JsonException)
         {
             // Malformed JSON; return what we have
         }
 
         return models;
     }
+
+    private static void AddModel(JsonElement el, List<DiscoveredModel> models)
+    {
+        string? modelName;
+        var supportsTools = false;
+        var supportsReasoning = false;
+        var isFree = true;
+
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            modelName = el.GetString();
+        }
+        else if (el.ValueKind == JsonValueKind.Object)
+        {
+            modelName = ReadString(el, "model") ?? ReadString(el, "id") ?? ReadString(el, "name");
+
+            var parameters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var propertyName in new[] { "supported_parameters", "capabilities" })
+            {
+                if (el.TryGetProperty(propertyName, out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in list.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String && item.GetString() is { } value)
+                            parameters.Add(value);
+                    }
+                }
+            }
+
+            supportsTools = parameters.Contains("tools") || parameters.Contains("tool")
+                || ReadBool(el, "tools") == true
+                || ReadBool(el, "supportsTools") == true;
+            supportsReasoning = parameters.Contains("reasoning") || parameters.Contains("thinking")
+                || ReadBool(el, "reasoning") == true
+                || ReadBool(el, "supportsReasoning") == true;
+            isFree = ReadBool(el, "free") ?? true;
+        }
+        else
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(modelName))
+            return;
+
+        models.Add(new DiscoveredModel
+        {
+            Provider = "opencode",
+            Model = modelName,
+            Name = modelName,
+            IsFree = isFree,
+            SupportsTools = supportsTools,
+            SupportsReasoning = supportsReasoning,
+            InputPerMillion = isFree ? 0m : null,
+            OutputPerMillion = isFree ? 0m : null,
+        });
+    }
+
+    private static string? ReadString(JsonElement el, string property) =>
+        el.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static bool? ReadBool(JsonElement el, string property) =>
+        el.TryGetProperty(property, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
 }

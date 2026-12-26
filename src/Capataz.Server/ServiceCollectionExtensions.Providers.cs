@@ -113,9 +113,6 @@ public static partial class ServiceCollectionExtensions
                 ollamaOptions: o.Ollama.Enabled ? sp.GetRequiredService<IOptions<OllamaOptions>>() : null,
                 openCodeOptions: o.OpenCode.Enabled ? sp.GetRequiredService<IOptions<OpenCodeOptions>>() : null);
         });
-        services.AddSingleton(sp => new ClaudeWorker(
-            options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.ClaudeWorker, telemetry: sp.GetRequiredService<RateLimitTelemetry>(),
-            live: sp.GetRequiredService<ClaudeLiveSessions>()));
         services.AddKeyedSingleton<IWorker>(EscalationWorkerKey, (sp, _) => sp.GetRequiredService<ClaudeWorker>());
         services.AddSingleton<ILeadExplorer>(sp => sp.GetRequiredService<Scout>());
         services.AddSingleton(sp =>

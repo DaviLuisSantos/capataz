@@ -15,7 +15,6 @@ public sealed class OllamaAdapter : IModelCatalogDiscovery
     private readonly IOptions<OllamaOptions> _options;
     private readonly HttpClient _http;
     private readonly ModelCatalogCache _cache;
-    private readonly TimeProvider _time;
 
     public OllamaAdapter(
         IOptions<OllamaOptions> options,
@@ -25,59 +24,73 @@ public sealed class OllamaAdapter : IModelCatalogDiscovery
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        _cache = cache ?? new ModelCatalogCache();
-        _time = time ?? TimeProvider.System;
+        _cache = cache ?? new ModelCatalogCache(time: time);
     }
 
-    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default)
+    /// <inheritdoc />
+    public Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default) =>
+        GetProviderModelsAsync(provider, refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(
+        string? provider, bool refresh, CancellationToken ct = default)
     {
-        if (provider != "ollama")
-            return System.Array.Empty<DiscoveredModel>();
+        if (!string.Equals(provider, "ollama", StringComparison.OrdinalIgnoreCase))
+            return Array.Empty<DiscoveredModel>();
 
         if (!_options.Value.Enabled)
-            return System.Array.Empty<DiscoveredModel>();
+            return Array.Empty<DiscoveredModel>();
 
-        // Check cache first
-        var cached = _cache.Get("ollama");
-        if (cached is not null)
-            return cached;
+        var cached = _cache.GetEntry("ollama");
+        if (!refresh && cached is { Stale: false })
+            return cached.Models;
 
         try
         {
-            var baseUrl = _options.Value.BaseUrl?.TrimEnd('/') ?? "http://127.0.0.1:11434";
-            var resp = await _http.GetAsync($"{baseUrl}/api/tags", ct).ConfigureAwait(false);
+            var baseUrl = (_options.Value.BaseUrl ?? "http://127.0.0.1:11434").TrimEnd('/');
+            using var resp = await _http.GetAsync($"{baseUrl}/api/tags", ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
-            {
-                _cache.Set("ollama", System.Array.Empty<DiscoveredModel>());
-                return System.Array.Empty<DiscoveredModel>();
-            }
+                return cached?.Models ?? Array.Empty<DiscoveredModel>();
 
             var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             var models = ParseModels(body);
-
             _cache.Set("ollama", models);
             return models;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
-            _cache.Set("ollama", System.Array.Empty<DiscoveredModel>());
-            return System.Array.Empty<DiscoveredModel>();
+            return cached?.Models ?? Array.Empty<DiscoveredModel>();
         }
     }
 
-    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default)
+    /// <inheritdoc />
+    public Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(CancellationToken ct = default) =>
+        DiscoverModelsAsync(refresh: false, ct);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DiscoveredModel>> DiscoverModelsAsync(
+        bool refresh, CancellationToken ct = default)
     {
-        var all = new System.Collections.Generic.List<DiscoveredModel>();
-
-        var ollamaModels = await GetProviderModelsAsync("ollama", ct).ConfigureAwait(false);
-        all.AddRange(ollamaModels);
-
-        return all;
+        return await GetProviderModelsAsync("ollama", refresh, ct).ConfigureAwait(false);
     }
+
+    /// <inheritdoc />
+    public bool IsProviderEnabled(string provider) =>
+        string.Equals(provider, "ollama", StringComparison.OrdinalIgnoreCase) && _options.Value.Enabled;
+
+    /// <inheritdoc />
+    public ModelCatalogCacheStatus GetCacheStatus(string provider) =>
+        IsProviderEnabled(provider)
+            ? _cache.GetStatus("ollama")
+            : new ModelCatalogCacheStatus(false, false, null);
 
     private static List<DiscoveredModel> ParseModels(string jsonBody)
     {
-        var models = new System.Collections.Generic.List<DiscoveredModel>();
+        var models = new List<DiscoveredModel>();
 
         try
         {
@@ -89,20 +102,37 @@ public sealed class OllamaAdapter : IModelCatalogDiscovery
 
             foreach (var el in modelsArray.EnumerateArray())
             {
-                var name = el.TryGetProperty("name", out var n) ? n.GetString() : null;
+                if (el.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var name = el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+                    ? n.GetString()
+                    : null;
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
 
-                var modelName = el.TryGetProperty("model", out var m) ? m.GetString() : name;
+                var modelName = el.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String
+                    ? m.GetString()
+                    : name;
+
+                var capabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (el.TryGetProperty("capabilities", out var caps) && caps.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var capability in caps.EnumerateArray())
+                    {
+                        if (capability.ValueKind == JsonValueKind.String && capability.GetString() is { } value)
+                            capabilities.Add(value);
+                    }
+                }
 
                 models.Add(new DiscoveredModel
                 {
                     Provider = "ollama",
-                    Model = modelName ?? name,
+                    Model = string.IsNullOrWhiteSpace(modelName) ? name : modelName,
                     Name = name,
                     IsFree = true,  // Local models are free
-                    SupportsTools = false,  // Ollama base API doesn't expose tools info
-                    SupportsReasoning = false,  // Ollama base API doesn't expose reasoning info
+                    SupportsTools = capabilities.Contains("tools") || capabilities.Contains("tool"),
+                    SupportsReasoning = capabilities.Contains("thinking") || capabilities.Contains("reasoning"),
                     InputPerMillion = 0m,
                     OutputPerMillion = 0m,
                 });

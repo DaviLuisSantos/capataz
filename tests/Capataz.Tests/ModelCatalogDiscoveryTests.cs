@@ -1,248 +1,450 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Capataz.Core;
-using Capataz.Core.Completions;
-using Capataz.Core.Routing;
+using Capataz.Server;
 using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Capataz.Tests;
 
 /// <summary>
-/// Tests for ModelCatalogDiscovery: parser logic, cache TTL behavior, and filter support.
-/// Covers OpenRouter, Gemini, Ollama, OpenCode CLI parser logic, cache TTL, and filters (freeOnly, toolsOnly, noReasoning).
+/// Tests for ModelCatalogDiscovery: parser logic, cache TTL/refresh, and filter support.
+/// All provider responses are local fixtures, so no network or CLI is touched.
 /// </summary>
-public class ModelCatalogDiscoveryTests
+public class ModelCatalogDiscoveryTests : IDisposable
 {
-    [Fact]
-    public void ModelCatalogDiscoveryService_DiscoverModels_aggregates_models_from_all_providers()
+    private const string OpenRouterKeyVariable = "CAPATAZ_TEST_OPENROUTER_KEY";
+    private const string GeminiKeyVariable = "CAPATAZ_TEST_GEMINI_KEY";
+
+    private const string OpenRouterJson = """
+        {
+          "data": [
+            {
+              "id": "openrouter/free-tools",
+              "name": "Free Tools",
+              "context_length": 8192,
+              "pricing": { "prompt": "0", "completion": "0" },
+              "supported_parameters": ["tools"]
+            },
+            {
+              "id": "vendor/paid-reasoner",
+              "name": "Paid Reasoner",
+              "context_length": 32768,
+              "pricing": { "prompt": "0.000001", "completion": "0.000002" },
+              "supported_parameters": ["tools", "reasoning"]
+            }
+          ]
+        }
+        """;
+
+    private const string GeminiJson = """
+        {
+          "models": [
+            {
+              "name": "models/gemini-4-hydrogen",
+              "displayName": "Gemini 4 Hydrogen",
+              "inputTokenLimit": 1048576,
+              "supportedGenerationMethods": ["generateContent"]
+            },
+            {
+              "name": "models/gemini-3.8-flash",
+              "displayName": "Gemini 3.8 Flash",
+              "inputTokenLimit": 1048576,
+              "supportedGenerationMethods": ["generateContent"]
+            }
+          ]
+        }
+        """;
+
+    private const string OllamaJson = """
+        {
+          "models": [
+            {
+              "name": "qwen3:8b",
+              "model": "qwen3:8b",
+              "capabilities": ["tools", "thinking"]
+            }
+          ]
+        }
+        """;
+
+    private const string OpenCodeJson = """
+        [
+          {
+            "model": "openrouter/free",
+            "supportsTools": true,
+            "supportsReasoning": false
+          }
+        ]
+        """;
+
+    public ModelCatalogDiscoveryTests()
     {
-        // Arrange: Setup ModelCatalogDiscoveryService with all providers enabled
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }),
-            geminiOptions: Options.Create(new GeminiOptions { Enabled = true }),
-            ollamaOptions: Options.Create(new OllamaOptions { Enabled = true }),
-            openCodeOptions: Options.Create(new OpenCodeOptions { Enabled = true }));
+        Environment.SetEnvironmentVariable(OpenRouterKeyVariable, "test-key");
+        Environment.SetEnvironmentVariable(GeminiKeyVariable, "test-key");
+    }
 
-        // Act: Discover all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
-
-        // Assert: Should return a non-empty list of models
-        Assert.NotNull(models);
-        Assert.True(models.Count > 0, "Should discover at least some models");
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(OpenRouterKeyVariable, null);
+        Environment.SetEnvironmentVariable(GeminiKeyVariable, null);
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_GetProviderModels_works_for_specific_providers()
+    public async Task ModelCatalogDiscoveryService_DiscoverModels_aggregates_models_from_all_providers()
     {
-        // Arrange: Setup ModelCatalogDiscoveryService
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }),
-            geminiOptions: Options.Create(new GeminiOptions { Enabled = true }),
-            ollamaOptions: Options.Create(new OllamaOptions { Enabled = true }),
-            openCodeOptions: Options.Create(new OpenCodeOptions { Enabled = true }));
+        var service = CreateAllProvidersService(CreateDefaultHandler());
 
-        // Act: Get models from specific providers
-        var openRouterModels = discoveryService.GetProviderModelsAsync("openrouter").Result;
-        var geminiModels = discoveryService.GetProviderModelsAsync("gemini").Result;
-        var ollamaModels = discoveryService.GetProviderModelsAsync("ollama").Result;
-        var opencodeModels = discoveryService.GetProviderModelsAsync("opencode").Result;
+        var models = await service.DiscoverModelsAsync();
 
-        // Assert: Each provider should return models
-        Assert.NotNull(openRouterModels);
-        Assert.NotNull(geminiModels);
-        Assert.NotNull(ollamaModels);
-        Assert.NotNull(opencodeModels);
-
-        Assert.True(openRouterModels.Count > 0, "OpenRouter should return models");
-        Assert.True(geminiModels.Count > 0, "Gemini should return models");
-        Assert.True(ollamaModels.Count > 0, "Ollama should return models");
-        Assert.True(opencodeModels.Count > 0, "OpenCode should return models");
+        Assert.NotEmpty(models);
+        Assert.Contains(models, m => m.Provider == "openrouter");
+        Assert.Contains(models, m => m.Provider == "gemini");
+        Assert.Contains(models, m => m.Provider == "ollama");
+        Assert.Contains(models, m => m.Provider == "opencode");
+        Assert.Equal(models.Count, models.Select(m => $"{m.Provider}:{m.Model}").Distinct().Count());
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_Cache_ttl_behavior_10min()
+    public async Task ModelCatalogDiscoveryService_GetProviderModels_works_for_specific_providers()
     {
-        // Arrange: Setup discovery service with 10-minute TTL
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }),
-            geminiOptions: Options.Create(new GeminiOptions { Enabled = true }));
+        var service = CreateAllProvidersService(CreateDefaultHandler());
 
-        // Act: First discovery
-        var models1 = discoveryService.DiscoverModelsAsync().Result;
+        string[] providers = ["openrouter", "gemini", "ollama", "opencode"];
+        foreach (var provider in providers)
+        {
+            var models = await service.GetProviderModelsAsync(provider);
+            Assert.NotEmpty(models);
+            Assert.All(models, m => Assert.Equal(provider, m.Provider));
+            Assert.True(service.IsProviderEnabled(provider));
+        }
+    }
 
-        // Act: Second discovery (should use cache)
-        var models2 = discoveryService.DiscoverModelsAsync().Result;
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Cache_ttl_behavior_10min()
+    {
+        var calls = 0;
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(
+            $$"""{"data":[{"id":"vendor/model-{{Interlocked.Increment(ref calls)}}","pricing":{"prompt":"0","completion":"0"}}]}"""));
+        var time = new TestTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var service = CreateOpenRouterService(handler, time, cacheDurationMinutes: 10);
 
-        // Assert: Both should return models and cache should return same results
-        Assert.NotNull(models1);
-        Assert.NotNull(models2);
-        Assert.Equal(models1.Count, models2.Count);
+        var models1 = await service.GetProviderModelsAsync("openrouter");
+        var models2 = await service.GetProviderModelsAsync("openrouter");
+
+        Assert.Equal("vendor/model-1", Assert.Single(models1).Model);
+        Assert.Equal("vendor/model-1", Assert.Single(models2).Model);
+        Assert.Equal(1, calls);
+        var fresh = service.GetCacheStatus("openrouter");
+        Assert.True(fresh.HasCache);
+        Assert.False(fresh.Stale);
+        Assert.NotNull(fresh.FetchedAt);
+
+        time.Advance(TimeSpan.FromMinutes(11));
+        var stale = service.GetCacheStatus("openrouter");
+        Assert.True(stale.HasCache);
+        Assert.True(stale.Stale);
+
+        var models3 = await service.GetProviderModelsAsync("openrouter");
+        Assert.Equal("vendor/model-2", Assert.Single(models3).Model);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Refresh_bypasses_cache()
+    {
+        var calls = 0;
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(
+            $$"""{"data":[{"id":"vendor/model-{{Interlocked.Increment(ref calls)}}","pricing":{"prompt":"0","completion":"0"}}]}"""));
+        var service = CreateOpenRouterService(handler);
+
+        var first = await service.GetProviderModelsAsync("openrouter");
+        var cached = await service.GetProviderModelsAsync("openrouter");
+        var refreshed = await service.GetProviderModelsAsync("openrouter", refresh: true);
+
+        Assert.Equal("vendor/model-1", Assert.Single(first).Model);
+        Assert.Equal("vendor/model-1", Assert.Single(cached).Model);
+        Assert.Equal(1, calls);
+        Assert.Equal("vendor/model-2", Assert.Single(refreshed).Model);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Canceled_fetch_is_not_cached()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var service = CreateOpenRouterService(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json("{}")));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.GetProviderModelsAsync("openrouter", cts.Token));
+
+        var status = service.GetCacheStatus("openrouter");
+        Assert.False(status.HasCache);
+        Assert.False(status.Stale);
+        Assert.Null(status.FetchedAt);
     }
 
     [Fact]
     public void ModelCatalogDiscoveryService_Filter_freeOnly_respects_filtering()
     {
-        // Arrange: Setup discovery service with OpenRouter only
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var models = SampleModels();
 
-        // Act: Get all models
-        var allModels = discoveryService.DiscoverModelsAsync().Result;
+        var filtered = ModelsEndpoints.ApplyFilters(models, freeOnly: true, toolsOnly: null, noReasoning: null);
 
-        // Assert: Should return models (filtering is handled internally by adapters)
-        Assert.NotNull(allModels);
+        Assert.NotEmpty(filtered);
+        Assert.All(filtered, m => Assert.True(m.IsFree));
+        Assert.DoesNotContain(filtered, m => m.Model == "paid-reasoner");
     }
 
     [Fact]
     public void ModelCatalogDiscoveryService_Filter_toolsOnly_respects_filtering()
     {
-        // Arrange: Setup discovery service with OpenRouter only
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var models = SampleModels();
 
-        // Act: Get all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
+        var filtered = ModelsEndpoints.ApplyFilters(models, freeOnly: null, toolsOnly: true, noReasoning: null);
 
-        // Assert: Should return models
-        Assert.NotNull(models);
+        Assert.NotEmpty(filtered);
+        Assert.All(filtered, m => Assert.True(m.SupportsTools));
+        Assert.Contains(filtered, m => m.Model == "free-tools");
+        Assert.DoesNotContain(filtered, m => m.Model == "free-noreason");
     }
 
     [Fact]
     public void ModelCatalogDiscoveryService_Filter_noReasoning_respects_filtering()
     {
-        // Arrange: Setup discovery service with OpenRouter only
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var models = SampleModels();
 
-        // Act: Get all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
+        var noReasoning = ModelsEndpoints.ApplyFilters(models, freeOnly: null, toolsOnly: null, noReasoning: true);
+        var withReasoning = ModelsEndpoints.ApplyFilters(models, freeOnly: null, toolsOnly: null, noReasoning: false);
 
-        // Assert: Should return models
-        Assert.NotNull(models);
+        Assert.NotEmpty(noReasoning);
+        Assert.All(noReasoning, m => Assert.False(m.SupportsReasoning));
+        Assert.Contains(noReasoning, m => m.Model == "free-noreason");
+        Assert.DoesNotContain(noReasoning, m => m.Model == "paid-reasoner");
+
+        Assert.Equal("paid-reasoner", Assert.Single(withReasoning).Model);
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_Handles_invalid_provider_gracefully()
+    public async Task ModelCatalogDiscoveryService_Handles_invalid_provider_gracefully()
     {
-        // Arrange: Setup discovery service
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var service = CreateOpenRouterService(CreateDefaultHandler());
 
-        // Act: Get models for invalid provider
-        var invalidModels = discoveryService.GetProviderModelsAsync("invalid-provider").Result;
+        var invalidModels = await service.GetProviderModelsAsync("invalid-provider");
 
-        // Assert: Should return empty list
         Assert.NotNull(invalidModels);
         Assert.Empty(invalidModels);
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_Handles_null_provider_as_all()
+    public async Task ModelCatalogDiscoveryService_Handles_null_provider_as_all()
     {
-        // Arrange: Setup discovery service
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var service = CreateAllProvidersService(CreateDefaultHandler());
 
-        // Act: Get models for null provider
-        var allModels = discoveryService.GetProviderModelsAsync(null).Result;
+        var allModels = await service.GetProviderModelsAsync(null!);
 
-        // Assert: Should return all models
         Assert.NotNull(allModels);
-        Assert.True(allModels.Count > 0);
+        Assert.NotEmpty(allModels);
+        Assert.Contains(allModels, m => m.Provider == "openrouter");
+        Assert.Contains(allModels, m => m.Provider == "opencode");
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_Fallback_handles_http_failure()
+    public async Task ModelCatalogDiscoveryService_Fallback_handles_http_failure()
     {
-        // Arrange: Setup discovery service with OpenRouter that will fail
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }));
+        var service = CreateOpenRouterService(new StubHttpMessageHandler(
+            _ => new HttpResponseMessage(HttpStatusCode.InternalServerError)));
 
-        // Mock the HTTP client to simulate failure - this is implicitly tested by the existing try/catch in adapters
-        // The test verifies that even with HTTP failures, the service doesn't crash and returns empty list
-    }
+        var models = await service.GetProviderModelsAsync("openrouter");
 
-    [Fact]
-    public void ModelCatalogDiscoveryService_Fallback_handles_cli_failure()
-    {
-        // Arrange: Setup discovery service with OpenCode that will fail
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { Enabled = true, BaseUrl = "https://openrouter.ai/api/v1" }),
-            openCodeOptions: Options.Create(new OpenCodeOptions { Enabled = true }));
-
-        // Mock CLI failure - this is implicitly tested by the existing try/catch in adapters
-        // The test verifies that even with CLI failures, the service doesn't crash and returns empty list
-    }
-
-    [Fact]
-    public void ModelCatalogDiscoveryService_Parses_OpenRouter_identifies_IsFree_SupportsTools_SupportsReasoning()
-    {
-        // Arrange: Setup discovery service with OpenRouter
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openRouterOptions: Options.Create(new OpenRouterOptions { 
-                Enabled = true, 
-                BaseUrl = "https://openrouter.ai/api/v1",
-                Models = new List<string> { "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free" }
-            }));
-
-        // Act: Get all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
-
-        // Assert: Should return models with proper IsFree, SupportsTools, SupportsReasoning
         Assert.NotNull(models);
-        Assert.True(models.Count > 0);
+        Assert.Empty(models);
+        Assert.False(service.GetCacheStatus("openrouter").HasCache);
     }
 
     [Fact]
-    public void ModelCatalogDiscoveryService_Parses_Gemini_identifies_IsFree_SupportsTools_SupportsReasoning()
+    public async Task ModelCatalogDiscoveryService_Fallback_handles_cli_failure()
     {
-        // Arrange: Setup discovery service with Gemini options
-        var discoveryService = new ModelCatalogDiscoveryService(
-            geminiOptions: Options.Create(new GeminiOptions { 
+        var service = CreateOpenCodeService(
+            _ => throw new InvalidOperationException("opencode failed in test"));
+
+        var models = await service.GetProviderModelsAsync("opencode");
+
+        Assert.NotNull(models);
+        Assert.Empty(models);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Parses_OpenRouter_identifies_IsFree_SupportsTools_SupportsReasoning()
+    {
+        var service = CreateOpenRouterService(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(OpenRouterJson)));
+
+        var models = await service.GetProviderModelsAsync("openrouter");
+
+        Assert.Equal(2, models.Count);
+
+        var free = Assert.Single(models.Where(m => m.Model == "openrouter/free-tools"));
+        Assert.True(free.IsFree);
+        Assert.True(free.SupportsTools);
+        Assert.False(free.SupportsReasoning);
+        Assert.Equal(8192, free.ContextTokens);
+        Assert.Equal(0m, free.InputPerMillion);
+
+        var paid = Assert.Single(models.Where(m => m.Model == "vendor/paid-reasoner"));
+        Assert.False(paid.IsFree);
+        Assert.True(paid.SupportsTools);
+        Assert.True(paid.SupportsReasoning);
+        Assert.Equal(32768, paid.ContextTokens);
+        Assert.Equal(1m, paid.InputPerMillion);
+        Assert.Equal(2m, paid.OutputPerMillion);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Parses_Gemini_identifies_IsFree_SupportsTools_SupportsReasoning()
+    {
+        var service = CreateGeminiService(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(GeminiJson)));
+
+        var models = await service.GetProviderModelsAsync("gemini");
+
+        Assert.Equal(2, models.Count);
+        var model = Assert.Single(models.Where(m => m.Model == "gemini-4-hydrogen"));
+        Assert.Equal("Gemini 4 Hydrogen", model.Name);
+        Assert.Equal(1048576, model.ContextTokens);
+        Assert.True(model.IsFree);
+        Assert.True(model.SupportsTools);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Parses_Ollama_identifies_IsFree_SupportsTools_SupportsReasoning()
+    {
+        var service = CreateOllamaService(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(OllamaJson)));
+
+        var models = await service.GetProviderModelsAsync("ollama");
+
+        var model = Assert.Single(models);
+        Assert.Equal("qwen3:8b", model.Model);
+        Assert.True(model.IsFree);
+        Assert.True(model.SupportsTools);
+        Assert.True(model.SupportsReasoning);
+    }
+
+    [Fact]
+    public async Task ModelCatalogDiscoveryService_Parses_OpenCode_identifies_IsFree_SupportsTools_SupportsReasoning()
+    {
+        var service = CreateOpenCodeService(_ => Task.FromResult(OpenCodeJson));
+
+        var models = await service.GetProviderModelsAsync("opencode");
+
+        var model = Assert.Single(models);
+        Assert.Equal("openrouter/free", model.Model);
+        Assert.True(model.IsFree);
+        Assert.True(model.SupportsTools);
+        Assert.False(model.SupportsReasoning);
+    }
+
+    private static DiscoveredModel[] SampleModels() =>
+    [
+        new DiscoveredModel { Provider = "test", Model = "free-tools", IsFree = true, SupportsTools = true, SupportsReasoning = false },
+        new DiscoveredModel { Provider = "test", Model = "free-noreason", IsFree = true, SupportsTools = false, SupportsReasoning = false },
+        new DiscoveredModel { Provider = "test", Model = "paid-reasoner", IsFree = false, SupportsTools = true, SupportsReasoning = true },
+    ];
+
+    private static StubHttpMessageHandler CreateDefaultHandler() => new(request =>
+        request.RequestUri!.Host switch
+        {
+            "openrouter.test" => StubHttpMessageHandler.Json(OpenRouterJson),
+            "gemini.test" => StubHttpMessageHandler.Json(GeminiJson),
+            "ollama.test" => StubHttpMessageHandler.Json(OllamaJson),
+            _ => StubHttpMessageHandler.Json("{}"),
+        });
+
+    private static ModelCatalogDiscoveryService CreateAllProvidersService(StubHttpMessageHandler handler) =>
+        new(
+            openRouterOptions: Options.Create(new OpenRouterOptions
+            {
                 Enabled = true,
-                BaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-                Model = "gemini-4-hydrogen"
-            }));
+                BaseUrl = "https://openrouter.test/api/v1",
+                ApiKeyVariable = OpenRouterKeyVariable,
+                Models = ["nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"],
+            }),
+            geminiOptions: Options.Create(new GeminiOptions
+            {
+                Enabled = true,
+                BaseUrl = "https://gemini.test/v1beta",
+                ApiKeyVariable = GeminiKeyVariable,
+                Model = "gemini-4-hydrogen",
+            }),
+            ollamaOptions: Options.Create(new OllamaOptions { Enabled = true, BaseUrl = "https://ollama.test" }),
+            openCodeOptions: Options.Create(new OpenCodeOptions { Enabled = true, Executable = "unused-opencode" }),
+            httpClient: new HttpClient(handler),
+            openCodeCliOutput: _ => Task.FromResult(OpenCodeJson));
 
-        // Act: Try to discover models (Gemini API may not be available in test environment)
-        var models = discoveryService.DiscoverModelsAsync().Result;
+    private static ModelCatalogDiscoveryService CreateOpenRouterService(
+        StubHttpMessageHandler handler, TimeProvider? time = null, int cacheDurationMinutes = 30) =>
+        new(
+            openRouterOptions: Options.Create(new OpenRouterOptions
+            {
+                Enabled = true,
+                BaseUrl = "https://openrouter.test/api/v1",
+                ApiKeyVariable = OpenRouterKeyVariable,
+                Models = ["nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"],
+            }),
+            cacheDurationMinutes: cacheDurationMinutes,
+            httpClient: new HttpClient(handler),
+            time: time);
 
-        // Assert: Should not crash - models may be empty if API key is not configured
-        Assert.NotNull(models);
+    private static ModelCatalogDiscoveryService CreateGeminiService(StubHttpMessageHandler handler) =>
+        new(
+            geminiOptions: Options.Create(new GeminiOptions
+            {
+                Enabled = true,
+                BaseUrl = "https://gemini.test/v1beta",
+                ApiKeyVariable = GeminiKeyVariable,
+                Model = "gemini-4-hydrogen",
+            }),
+            httpClient: new HttpClient(handler));
+
+    private static ModelCatalogDiscoveryService CreateOllamaService(StubHttpMessageHandler handler) =>
+        new(
+            ollamaOptions: Options.Create(new OllamaOptions { Enabled = true, BaseUrl = "https://ollama.test" }),
+            httpClient: new HttpClient(handler));
+
+    private static ModelCatalogDiscoveryService CreateOpenCodeService(
+        Func<CancellationToken, Task<string>> openCodeCliOutput) =>
+        new(
+            openCodeOptions: Options.Create(new OpenCodeOptions { Enabled = true, Executable = "unused-opencode" }),
+            openCodeCliOutput: openCodeCliOutput);
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        public int CallCount { get; private set; }
+
+        public List<Uri> Requests { get; } = [];
+
+        public static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CallCount++;
+            Requests.Add(request.RequestUri!);
+            return Task.FromResult(responder(request));
+        }
     }
 
-    [Fact]
-    public void ModelCatalogDiscoveryService_Parses_Ollama_identifies_IsFree_SupportsTools_SupportsReasoning()
+    private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider
     {
-        // Arrange: Setup discovery service with Ollama
-        var discoveryService = new ModelCatalogDiscoveryService(
-            ollamaOptions: Options.Create(new OllamaOptions { 
-                Enabled = true,
-                BaseUrl = "http://127.0.0.1:11434"
-            }));
+        private DateTimeOffset _now = start;
 
-        // Act: Get all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
+        public override DateTimeOffset GetUtcNow() => _now;
 
-        // Assert: Should return models with proper IsFree, SupportsTools, SupportsReasoning
-        Assert.NotNull(models);
-        Assert.True(models.Count > 0);
-    }
-
-    [Fact]
-    public void ModelCatalogDiscoveryService_Parses_OpenCode_identifies_IsFree_SupportsTools_SupportsReasoning()
-    {
-        // Arrange: Setup discovery service with OpenCode
-        var discoveryService = new ModelCatalogDiscoveryService(
-            openCodeOptions: Options.Create(new OpenCodeOptions { 
-                Enabled = true,
-                Executable = "opencode"
-            }));
-
-        // Act: Get all models
-        var models = discoveryService.DiscoverModelsAsync().Result;
-
-        // Assert: Should return models with proper IsFree, SupportsTools, SupportsReasoning
-        Assert.NotNull(models);
-        Assert.True(models.Count > 0);
+        public void Advance(TimeSpan interval) => _now += interval;
     }
 }
