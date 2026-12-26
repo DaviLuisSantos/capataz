@@ -128,7 +128,7 @@ public class ModelCatalogDiscoveryTests : IDisposable
     {
         var calls = 0;
         var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(
-            $$"""{"data":[{"id":"vendor/model-{{{Interlocked.Increment(ref calls)}}}","pricing":{"prompt":"0","completion":"0"}}]}"""));
+            "{\"data\":[{\"id\":\"vendor/model-" + Interlocked.Increment(ref calls) + "\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}}]}"));
         var time = new TestTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var service = CreateOpenRouterService(handler, time, cacheDurationMinutes: 10);
 
@@ -158,7 +158,7 @@ public class ModelCatalogDiscoveryTests : IDisposable
     {
         var calls = 0;
         var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(
-            $$"""{"data":[{"id":"vendor/model-{{{Interlocked.Increment(ref calls)}}}","pricing":{"prompt":"0","completion":"0"}}]}"""));
+            "{\"data\":[{\"id\":\"vendor/model-" + Interlocked.Increment(ref calls) + "\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}}]}"));
         var service = CreateOpenRouterService(handler);
 
         var first = await service.GetProviderModelsAsync("openrouter");
