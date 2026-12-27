@@ -1,0 +1,54 @@
+import { it, expect, vi, beforeEach } from 'vitest';
+import { tryLocalGit } from './localGit';
+import { postJson } from './api';
+
+vi.mock('./api', () => ({
+  postJson: vi.fn(),
+}));
+
+const mockedPostJson = vi.mocked(postJson);
+
+const repoPath = '/repo';
+const prompt = 'comit e push tudo que tá só no local';
+
+const previewResponse = {
+  branch: 'main',
+  files: ['a.txt'],
+  remote: 'origin/main',
+  commits: [],
+  confirmation: 'token',
+  commit: null,
+  pushed: false,
+  partial: null,
+};
+
+const confirmMock = vi.fn();
+const alertMock = vi.fn();
+
+beforeEach(() => {
+  vi.mocked(postJson).mockReset();
+  confirmMock.mockReset();
+  alertMock.mockReset();
+  vi.stubGlobal('window', { confirm: confirmMock, alert: alertMock });
+});
+
+it('should return true and call mockedPostJson once when confirmation is false', async () => {
+  mockedPostJson.mockResolvedValueOnce(previewResponse);
+  confirmMock.mockReturnValueOnce(false);
+  expect(await tryLocalGit(repoPath, prompt)).toBe(true);
+  expect(mockedPostJson).toHaveBeenCalledTimes(1);
+});
+
+it('should call mockedPostJson with correct parameters and alert when network failure occurs', async () => {
+  confirmMock.mockReturnValueOnce(true);
+  mockedPostJson.mockResolvedValueOnce(previewResponse).mockResolvedValueOnce({ ...previewResponse, commit: 'abc', partial: 'falha de rede' });
+  await tryLocalGit(repoPath, prompt);
+  expect(mockedPostJson).toHaveBeenLastCalledWith('/ui/local-git', { repoPath, prompt, confirmation: 'token' });
+  expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('falha de rede'));
+});
+
+it('should return false and not call mockedPostJson for unrelated questions', async () => {
+  const result = await tryLocalGit(repoPath, 'como faço commit de tudo?');
+  expect(result).toBe(false);
+  expect(mockedPostJson).not.toHaveBeenCalled();
+});

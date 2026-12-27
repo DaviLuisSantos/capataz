@@ -34,6 +34,7 @@ public static class ProjectEndpoints
         var ui = app.MapGroup("/ui");
         ui.MapGet("/folders", GetFoldersAsync);
         ui.MapPost("/folders", PostFolderAsync);
+        ui.MapPost("/local-git", LocalGitAsync);
         ui.MapGet("/groups", GetGroupsAsync);
         ui.MapPut("/groups", PutGroupsAsync);
         ui.MapGet("/project", GetProjectAsync);
@@ -209,5 +210,68 @@ public static class ProjectEndpoints
         return Directory.Exists(path)
             ? store.GetProjectAsync(path, ct)
             : Task.FromResult(new ProjectInfo(path, Path.GetFileName(path.TrimEnd('\\', '/')), false, null, null, false));
+    }
+
+    private static async Task<IResult> LocalGitAsync(HttpContext context, LocalGitRequest request, ProjectStore store, CancellationToken ct)
+    {
+        try
+        {
+            if (!IsLocal(context))
+            {
+                return Results.BadRequest(new { detail = "Not local" });
+            }
+            if (!RemoteAccess.IsLoopbackHost(context.Request.Host.Host))
+            {
+                return Results.BadRequest(new { detail = "Host is not loopback" });
+            }
+            if (context.Request.Headers.TryGetValue("Origin", out var originValues) && originValues.Count > 0)
+            {
+                var origin = originValues[0];
+                if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+                {
+                    return Results.BadRequest(new { detail = "Invalid Origin header" });
+                }
+                if (!string.Equals(originUri.Scheme, context.Request.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(originUri.Authority, context.Request.Host.ToString(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return Results.BadRequest(new { detail = "Origin mismatch" });
+                }
+            }
+            var secFetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString();
+            if (!string.IsNullOrEmpty(secFetchSite) && string.Equals(secFetchSite, "cross-site", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { detail = "Cross-site request" });
+            }
+            if (!context.Request.HasJsonContentType())
+            {
+                return Results.BadRequest(new { detail = "JSON content type required" });
+            }
+            if (!Capataz.Core.Jobs.LocalCommitRequest.Matches(request.Prompt))
+            {
+                return Results.BadRequest(new { detail = "Invalid prompt" });
+            }
+            if (string.IsNullOrWhiteSpace(request.RepoPath) || !Path.IsPathRooted(request.RepoPath))
+            {
+                return Results.BadRequest(new { detail = "Invalid RepoPath" });
+            }
+            var folders = await store.GetFoldersAsync();
+            if (!folders.Recent.Contains(Path.GetFullPath(request.RepoPath)))
+            {
+                return Results.BadRequest(new { detail = "RepoPath not found" });
+            }
+            return Results.Ok(await LocalGit.RunAsync(request, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(new { detail = ex.Message });
+        }
+        catch (IOException ex)
+        {
+            return Results.BadRequest(new { detail = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new { detail = ex.Message });
+        }
     }
 }

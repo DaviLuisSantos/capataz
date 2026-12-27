@@ -5,6 +5,7 @@ import { brandSvg } from './brand';
 import { appearanceVars, iconColors, readAppearance } from './theme';
 import type { Appearance } from './theme';
 import { api, ApiError, getJson, postJson, sendJson } from './api';
+import { tryLocalGit } from './localGit';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
   parseView, startsRun,
@@ -1643,6 +1644,7 @@ export async function sendPrompt(
   const folder = sessionFolder(key);
   const change = pendingFolderChange(key);
   const read = !profile && mode === 'read';
+  if (folder && !read && !attachments.length && await tryLocalGit(folder, prompt)) return key;
   const plan = profile ? 'plan' : planOverride ?? getSessionPlan(key);
   const worker = workerOverride ?? getPaneWorker(key);
   if (!folder && (profile || !read && (mode === 'change' || plan !== 'auto' || review))) throw new Error(NEEDS_FOLDER);

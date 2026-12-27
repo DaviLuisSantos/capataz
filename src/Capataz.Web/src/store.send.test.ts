@@ -583,3 +583,25 @@ describe('attachments', () => {
     expect(s.getAttachments('1')).toEqual([{ name: 'a.md', text: 'oi' }]);
   });
 });
+
+it('should process a pending commit job and warn on its status', async () => {
+  const s = await boot();
+  const saved = done('1', { partial: 'commit pendente', unverified: true, noChanges: false });
+  listing = [saved];
+  details['1'] = saved;
+  await s.refreshJobs();
+  await s.refreshJob('1');
+  s.openSession('1');
+  expect(s.jobData.value['1']?.j?.partial).toBe('commit pendente');
+  const { statusOf, summaryOf } = await import('./derive');
+  expect(statusOf(summaryOf(s.jobData.value['1']!.j!)).tone).toBe('warn');
+});
+
+it('should fail to send prompt for local paths and track fetch calls', async () => {
+  const s = await boot();
+  s.newSession('C:\\repo');
+  const key = Object.keys(s.drafts.value).at(-1)!;
+  await expect(s.sendPrompt(key, 'comit e push tudo que tá só no local', 'change')).rejects.toThrow();
+  expect(posts()).toHaveLength(0);
+  expect(calls.some(c => c.url === '/ui/local-git')).toBe(true);
+});
