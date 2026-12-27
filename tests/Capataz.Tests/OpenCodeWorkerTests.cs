@@ -314,6 +314,18 @@ public class OpenCodeWorkerTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task TestOpenRouterDailyLimitSkipsOtherFreeModelButUsesIndependentOpencodeProvider()
+    {
+        using var dir = new TempDir("quota-scope");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var result = await RunAsync(Worker(exe, "openrouter/a/daily:free", "openrouter/b/daily:free", "opencode/good"), dir.Path);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(2, Calls(dir.Path).Length);
+        Assert.Equal("opencode/good", Calls(dir.Path)[1]);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task The_daily_free_limit_of_every_model_is_an_exhausted_quota()
     {
         using var dir = new TempDir("capataz-opencode-daily-only");
@@ -322,7 +334,7 @@ public class OpenCodeWorkerTests
         var result = await RunAsync(Worker(exe, "openrouter/a/daily:free", "openrouter/b/daily:free"), dir.Path);
 
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Equal(new[] { "openrouter/a/daily:free", "openrouter/b/daily:free" }, Calls(dir.Path));
+        Assert.Equal(new[] { "openrouter/a/daily:free" }, Calls(dir.Path));
         Assert.Contains("free-models-per-day", result.FailureReason);
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
     }
@@ -470,4 +482,19 @@ public class OpenCodeWorkerTests
     [InlineData("AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go")]
     public void OpenRouter_free_limits_are_classified_as_quota(string reason) =>
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(reason).Class);
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Exhausted_account_skips_all_free_models_until_reset()
+    {
+        using var dir = new TempDir("capataz-daily-repeat");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = Worker(exe, "openrouter/a/daily:free", "openrouter/b/daily:free");
+        var first = await RunAsync(worker, dir.Path);
+        var second = await RunAsync(worker, dir.Path);
+        Assert.NotEqual(0, first.ExitCode);
+        Assert.NotEqual(0, second.ExitCode);
+        Assert.Contains("free-models-per-day", second.FailureReason);
+        Assert.Single(Calls(dir.Path));
+    }
 }

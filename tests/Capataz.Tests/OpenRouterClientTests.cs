@@ -385,4 +385,22 @@ public sealed class OpenRouterClientTests
         Assert.True((await Chat(client)).Exhausted);
         Assert.Equal(3, models.Count);
     }
+
+    [Fact]
+    public void RetryAfterRespectsDeltaAndDate()
+    {
+        using var response = new HttpResponseMessage();
+        var now = DateTimeOffset.UnixEpoch;
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(94));
+        Assert.Equal(94, OpenRouterClient.RetrySeconds(response, now));
+    }
+
+    [Fact]
+    public void RetryAfterRespectsDeltaAndDate_WithOffset()
+    {
+        using var response = new HttpResponseMessage();
+        var now = DateTimeOffset.UnixEpoch;
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(now.AddSeconds(125));
+        Assert.Equal(125, OpenRouterClient.RetrySeconds(response, now));
+    }
 }

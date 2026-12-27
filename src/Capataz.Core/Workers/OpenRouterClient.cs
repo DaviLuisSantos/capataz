@@ -67,7 +67,14 @@ public sealed partial class OpenRouterClient(
     private readonly RequestRateWindow _rate = new(time ?? TimeProvider.System);
 
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
-    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null);
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null);
+
+    public static int RetrySeconds(HttpResponseMessage response, DateTimeOffset now)
+    {
+        var retry = response.Headers.RetryAfter;
+        var delay = retry?.Delta ?? (retry?.Date - now) ?? TimeSpan.FromSeconds(Random.Shared.Next(60, 71));
+        return (int)Math.Clamp(Math.Ceiling(delay.TotalSeconds), 1, 86400);
+    }
 
     public bool IsEnabled => options.Value.OpenRouter.Enabled && ResolveApiKey() is not null;
 
@@ -271,7 +278,7 @@ public sealed partial class OpenRouterClient(
                 freeQuota.RecordAttempt("openrouter", candidate, attempt.Tokens?.InputTokens ?? 0,
                     rateLimited: attempt.StatusCode == 429,
                     dailyExhausted: attempt.DailyFreeLimit,
-                    cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? 60 : null);
+                    cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? attempt.RetrySeconds ?? 60 : null);
 
             if (attempt.Error is null)
             {
@@ -414,7 +421,7 @@ public sealed partial class OpenRouterClient(
 
             var status = (int)resp.StatusCode;
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
-                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status);
+                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

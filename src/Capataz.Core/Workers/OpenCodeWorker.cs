@@ -183,8 +183,6 @@ public sealed partial class OpenCodeWorker(
         var limit = cap > TimeSpan.Zero && cap < timeLimit ? cap : timeLimit;
         var clock = time ?? TimeProvider.System;
         var started = clock.GetTimestamp();
-        // A model that failed moments ago would fail again and cost every run the same wait: it is left out. With all
-        // of them cooling down, only the one that is back first is tried.
         var now = clock.GetUtcNow();
         var ready = new List<string>();
         var cooling = new List<(string Model, DateTimeOffset Until, bool Daily)>();
@@ -198,11 +196,10 @@ public sealed partial class OpenCodeWorker(
             else
                 ready.Add(model);
         }
-        if (ready.Count == 0)
+        if (ready.Count == 0 && cooling.Count > 0)
         {
-            var soonest = cooling.MinBy(c => c.Until);
-            cooling.Remove(soonest);
-            ready.Add(soonest.Model);
+            string reason = (cooling.All(c => c.Daily) ? "quota exceeded: free-models-per-day" : "HTTP 429: all models cooling down") + " · nova tentativa a partir de " + cooling.Min(c => c.Until).ToString("O");
+            return new WorkerResult(1, null, null, false, false, clock.GetElapsedTime(started), EstimatedCostUsd: 0m, FailureReason: reason);
         }
         var skippedDaily = cooling.Count(c => c.Daily);
         var skippedBriefly = cooling.Count - skippedDaily;
@@ -339,7 +336,22 @@ public sealed partial class OpenCodeWorker(
                         rateLimited: run.RateLimitHits > 0, dailyExhausted: false);
             }
             if (dailyLimit)
+            {
                 usedUp++;
+                if (current.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase))
+                {
+                    for (var k = ready.Count - 1; k > i; k--)
+                    {
+                        if (!ready[k].StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) || !OpenRouterLimits.IsFreeModel(ready[k]))
+                        {
+                            continue;
+                        }
+                        _coolingUntil[ready[k]] = (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true);
+                        ready.RemoveAt(k);
+                        usedUp++;
+                    }
+                }
+            }
             var gaveUp = (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls || dailyLimit || stalled)
                 && !cancellationToken.IsCancellationRequested && !process.TimedOut;
             var interrupted = !gaveUp && (process.TimedOut || process.Cancelled);
@@ -359,7 +371,7 @@ public sealed partial class OpenCodeWorker(
                 // The free allowance comes back at 00:00 UTC: until then the model is left out.
                 _coolingUntil[ready[i]] = dailyLimit
                     ? (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
-                    : (clock.GetUtcNow() + ModelCooldown, false);
+                    : (clock.GetUtcNow() + ModelCooldown + TimeSpan.FromSeconds(Random.Shared.Next(0, 16)), false);
                 // A quick refusal (404, 429, an exit with an error) costs no wait: it neither counts nor clears the count.
                 if (!dailyLimit && run.Tokens is null && (stalled || run.FailedCalls >= MaxFailedCalls))
                     dead++;
