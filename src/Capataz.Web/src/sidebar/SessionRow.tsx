@@ -69,6 +69,7 @@ function Spinner() {
 
 function sessionGlyph(last: JobSummary, turn: boolean, running: boolean, reason: string) {
   if (running) return { cls: 'run', node: <Spinner /> };
+  if (last.partial) return { cls: 'turn', node: <Icon name="move" /> };
   if (turn) return { cls: 'turn', node: <Icon name={reason === 'falhou' ? 'close' : 'move'} /> };
   if (last.status === 'failed' && !last.escalatedTo) return { cls: 'bad', node: <Icon name="close" /> };
   if (last.chat || last.question) return { cls: 'idle', node: <Icon name="messageSquare" size={15} /> };

@@ -367,6 +367,24 @@ public class JobProjectionTests
     }
 
     [Theory]
+    [InlineData(false, "commit not made", "commit not made")]
+    [InlineData(true, null, null)]
+    [InlineData(false, null, null)]
+    public void Completed_job_distinguishes_partial_from_unverified(bool verified, string? partial, string? expected)
+    {
+        var events = new List<TaskEvent> {
+            Created(),
+            PlanCreated(new Plan(new List<Subtask> { new Subtask("main", "Commit", "desc", new List<string> { "a.txt" }, new List<string>(), "ok", "dsh") }), Lead(1, 1, 0m)),
+            E(EventTypes.TaskCompleted, new TaskCompleted(true, verified, Partial: partial), 3, "ta", "main"),
+            E(JobEventTypes.JobCompleted, new JobCompleted(false, new List<string> { "main" }, []), 5)
+        };
+        var s = JobProjection.Fold(events, T0);
+        Assert.Equal(partial, s.Subtasks[0].Partial);
+        Assert.Equal(expected, s.Partial);
+        Assert.Empty(s.Missing);
+    }
+
+    [Theory]
     [InlineData(null, false, "a: item 64")]
     [InlineData("", false, null)]
     [InlineData("o prazo", false, "o prazo")]
