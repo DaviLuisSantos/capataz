@@ -6,7 +6,7 @@ export async function tryLocalGit(repoPath: string, prompt: string): Promise<boo
     files: string[];
     remote: string | null;
     commits: string[];
-    confirmation: string | null;
+    confirmation?: string | null;
     commit: string | null;
     pushed: boolean;
     partial: string | null;
@@ -17,7 +17,7 @@ export async function tryLocalGit(repoPath: string, prompt: string): Promise<boo
 
   const initial = await postJson<LocalGitResponse>("/ui/local-git", { repoPath, prompt });
 
-  if (initial.confirmation === null) {
+  if (!initial.confirmation) {
     window.alert("Nada a fazer");
     return true;
   }

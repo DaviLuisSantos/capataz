@@ -52,3 +52,16 @@ it('should return false and not call mockedPostJson for unrelated questions', as
   expect(result).toBe(false);
   expect(mockedPostJson).not.toHaveBeenCalled();
 });
+
+it.each([{}, { confirmation: null }])(
+  "returns true without confirming when there is nothing to do",
+  async (param) => {
+    const { confirmation: _confirmation, ...rest } = previewResponse;
+    const response = { ...rest, files: [], commits: [], ...param };
+    mockedPostJson.mockResolvedValueOnce(response);
+    await expect(tryLocalGit(repoPath, prompt)).resolves.toBe(true);
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(alertMock).toHaveBeenCalledWith("Nada a fazer");
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+  },
+);
