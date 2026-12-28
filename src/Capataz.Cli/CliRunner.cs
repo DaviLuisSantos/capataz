@@ -12,6 +12,7 @@ using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Stats;
+using Capataz.Core.Workspaces;
 
 namespace Capataz.Cli;
 
@@ -339,7 +340,7 @@ public sealed class CliRunner(
             if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
                 return 2;
                 
-            var workspace = await client.GetWorkspaceAsync(workspaceId, ct);
+            var workspace = await ResolveWorkspaceAsync(client, workspaceId, ct).ConfigureAwait(false);
             if (workspace is null)
             {
                 stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", workspaceId)));
@@ -348,6 +349,7 @@ public sealed class CliRunner(
             
             // Apply workspace defaults where CLI args not explicitly provided
             var ws = workspace.Workspace;
+            workspaceId = ws.Id;
             if (ws.RepoPath is not null)
                 WorkingDirectory = Path.GetFullPath(ws.RepoPath, WorkingDirectory);
             
@@ -1071,7 +1073,7 @@ public sealed class CliRunner(
         return 0;
     }
 
-    /// <summary><c>capataz new motion|document|general &lt;folder> [--engine &lt;name>]</c>: needs no server.</summary>
+    /// <summary><c>capataz new motion|document|general &lt;folder> [--engine &lt;name>] [--install-skills]</c>: needs no server.</summary>
     private async Task<int> NewAsync(CliArgs args, CancellationToken ct)
     {
         if (args.Positionals is not [var kind, var folder] || !NewProject.Accepts(kind, args.Get("engine")))
@@ -1080,7 +1082,7 @@ public sealed class CliRunner(
         var engine = NewProject.EngineOf(kind, args.Get("engine"));
         stdout.WriteLine(Texts.T("cli-run.new.creating", ("kind", engine is null ? kind : $"{kind}, {engine}")));
         var path = Path.GetFullPath(folder, WorkingDirectory);
-        if (await NewProject.Default.CreateAsync(kind, engine, path, ct).ConfigureAwait(false) is { } problem)
+        if (await NewProject.Default.CreateAsync(kind, engine, path, ct, installSkills: args.Has("install-skills")).ConfigureAwait(false) is { } problem)
         {
             stderr.WriteLine(problem);
             return 1;
@@ -1918,6 +1920,34 @@ public sealed class CliRunner(
 
     // ---------------------------------------------------------------- workspaces
 
+    private static async Task<WorkspaceDetail?> ResolveWorkspaceAsync(CapatazClient client, string idOrName, CancellationToken ct)
+    {
+        var query = idOrName.Trim();
+        try
+        {
+            if (await client.GetWorkspaceAsync(query, ct).ConfigureAwait(false) is { } direct)
+                return direct;
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound)
+        {
+            // Not an ID: fall back to case-insensitive exact match by name.
+        }
+
+        var all = await client.ListWorkspacesAsync(includeArchived: true, ct).ConfigureAwait(false);
+        var match = all.FirstOrDefault(w => string.Equals(w.Workspace.Name, query, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+            return null;
+
+        try
+        {
+            return await client.GetWorkspaceAsync(match.Workspace.Id, ct).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
     private async Task<int> WorkspacesAsync(CliArgs args, CapatazClient client, CancellationToken ct)
     {
         if (args.Positionals.Count == 0)
@@ -1928,7 +1958,8 @@ public sealed class CliRunner(
         {
             "create" => await WorkspaceCreateAsync(args, client, ct).ConfigureAwait(false),
             "list" => await WorkspaceListAsync(args, client, ct).ConfigureAwait(false),
-            "get" => await WorkspaceGetAsync(args, client, ct).ConfigureAwait(false),
+            "get" or "show" => await WorkspaceGetAsync(args, client, ct).ConfigureAwait(false),
+            "refresh" => await WorkspaceRefreshAsync(args, client, ct).ConfigureAwait(false),
             "update" => await WorkspaceUpdateAsync(args, client, ct).ConfigureAwait(false),
             "delete" => await WorkspaceDeleteAsync(args, client, ct).ConfigureAwait(false),
             "context" => await WorkspaceContextAsync(args, client, ct).ConfigureAwait(false),
@@ -1995,7 +2026,7 @@ public sealed class CliRunner(
         if (args.Positionals.Count < 2)
             return Usage(Texts.T("cli-run.workspaces.getNeedsId"));
 
-        var detail = await client.GetWorkspaceAsync(args.Positionals[1], ct);
+        var detail = await ResolveWorkspaceAsync(client, args.Positionals[1], ct).ConfigureAwait(false);
         if (detail is null)
         {
             stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
@@ -2154,6 +2185,20 @@ public sealed class CliRunner(
         }
         stdout.WriteLine(Texts.T("cli-run.workspaces.itemRemoved", ("item", itemId)));
         return 0;
+    }
+
+    private async Task<int> WorkspaceRefreshAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage(Texts.T("cli-run.workspaces.refreshNeedsId"));
+
+        var detail = await ResolveWorkspaceAsync(client, args.Positionals[1], ct).ConfigureAwait(false);
+        if (detail is null)
+        {
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
+            return 1;
+        }
+        return await WorkspaceInstructionsRefreshAsync(args, client, ct, detail.Workspace.Id).ConfigureAwait(false);
     }
 
     private async Task<int> WorkspaceInstructionsAsync(CliArgs args, CapatazClient client, CancellationToken ct)

@@ -41,7 +41,7 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
 
     /// <summary>Null when the project was made, else why not.</summary>
     /// <param name="engine">A result of <see cref="EngineOf"/>; null for <c>general</c>.</param>
-    public async Task<string?> CreateAsync(string kind, string? engine, string folder, CancellationToken ct)
+    public async Task<string?> CreateAsync(string kind, string? engine, string folder, CancellationToken ct, bool installSkills = false)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (File.Exists(folder) || (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()))
@@ -55,12 +55,20 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
                 return Texts.T("cli-run.new.badName", ("name", name));
             var parent = Path.GetDirectoryName(folder)!;
             Directory.CreateDirectory(parent);
-            // The skills of HyperFrames go to the user's own folders and reach every project: installing them is the user's choice.
+            // The skills of HyperFrames go to the user's own folders and reach every project: installing them is opt-in (--install-skills).
             string[] scaffold = engine == HyperFramesEngine.EngineName
-                ? ["--yes", "hyperframes", "init", name, "--example", "blank", "--non-interactive", "--skip-skills"]
+                ? installSkills
+                    ? ["--yes", "hyperframes", "init", name, "--example", "blank", "--non-interactive"]
+                    : ["--yes", "hyperframes", "init", name, "--example", "blank", "--non-interactive", "--skip-skills"]
                 : ["--yes", "create-video@latest", "--yes", "--blank", name];
             if (await StepAsync("npx", scaffold, parent, ct).ConfigureAwait(false) is { } failed)
                 return failed;
+            if (installSkills && engine == RemotionEngine.EngineName)
+            {
+                Directory.CreateDirectory(folder);
+                if (await StepAsync("npx", ["--yes", "remotion", "skills", "add"], folder, ct).ConfigureAwait(false) is { } skillsFailed)
+                    return skillsFailed;
+            }
         }
 
         Directory.CreateDirectory(folder);
