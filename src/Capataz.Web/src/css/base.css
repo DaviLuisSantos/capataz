@@ -9,6 +9,10 @@
   --sidebar-width: 276px;
   --diff-w: 268px;
   --insp-w: 340px;
+  /* Every screen outside the session shares one measure and one gutter. */
+  --page-w: 1120px;
+  --page-x: 28px;
+  --ease: .14s ease;
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -20,12 +24,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 :focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
-h1, .set-card-title { font-family: var(--ft); }
+h1 { font-family: var(--ft); letter-spacing: .002em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* The page-level announcer sits after the full-height app: pinned, so it does not make the page scroll. */
 #announce { top: 0; left: 0; }
 .mono { font-family: var(--fm); font-variant-numeric: tabular-nums; }
-* { scrollbar-width: thin; scrollbar-color: var(--ln) transparent; }
+/* Thin bars without the arrows Windows draws; the standard properties would turn these rules off, so they are the fallback. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--r-pill); background: var(--ln) content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--fio); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--ln) transparent; } }
+/* One look for every select: the browser's own arrow and height differ from the other fields. */
+select:not([multiple]):not([size]) {
+  appearance: none; padding-right: 28px; text-overflow: ellipsis; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a9098' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 14px;
+}
+select:disabled { cursor: default; }
+option { background: var(--g1); color: var(--ink); }
+/* Values read as interface, not as terminal output: the mono face stays for code, paths and commands. */
+.card-meta.mono, .fbox-meta.mono, .th-meta.mono, .metrics.mono, .tl-time.mono, .foot-line .mono, .month-budget .mono { font-family: var(--fi); }
 .muted { color: var(--i3); }
 .grow { flex: 1; }
 .accent { color: var(--run); }

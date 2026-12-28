@@ -1,8 +1,9 @@
 /* ---------- modal ---------- */
-.modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / .5); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.modal { background: var(--g3); border: 1px solid var(--fio); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: var(--sh); }
+.modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / .55); animation: modal-in .12s ease; display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+@keyframes modal-in { from { opacity: 0; } }
+.modal { background: var(--g2); border: 1px solid var(--fio); border-radius: var(--r-lg); padding: 20px; max-width: 460px; box-shadow: var(--sh); }
 .modal p { margin: 0 0 16px; }
-.modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 /* WorkspaceCreateModal */
 .wc-field { display: flex; flex-direction: column; gap: 6px; }
@@ -10,9 +11,9 @@
 .wc-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--ln); border-radius: var(--r-md); background: var(--g0); }
 .wc-seg-btn { border: 0; background: transparent; color: var(--i2); font-size: calc(var(--k, 1) * 12px); padding: 4px 10px; border-radius: var(--r-sm); cursor: pointer; }
 .wc-seg-btn:hover:not(:disabled) { color: var(--ink); background: var(--g0); }
-.wc-seg-btn.sel { background: var(--g1); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fio); }
+.wc-seg-btn.sel { background: var(--g3); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fio); }
 .wc-seg-btn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
-.modal h3 { font-family: var(--ft); font-weight: 600; }
+.modal h3 { margin: 0 0 8px; font-size: calc(var(--k, 1) * 16px); font-weight: 600; }
 .wc-check { display: inline-flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); font-weight: 500; color: var(--ink); cursor: pointer; }
 .wc-check input { width: 14px; height: 14px; accent-color: var(--run); }
 .wc-repo-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -20,7 +21,7 @@
 .wc-mcp-list { display: flex; flex-direction: column; gap: 4px; }
 .wc-mcp-item { display: inline-flex; align-items: center; gap: 8px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); cursor: pointer; }
 .wc-mcp-item input { width: 14px; height: 14px; accent-color: var(--run); }
-.wc-hint { font-size: calc(var(--k, 1) * 11px); color: var(--i3); margin-top: 4px; }
+.wc-hint { font-size: calc(var(--k, 1) * 12px); color: var(--i3); margin: 0; }
 .wc-error { color: var(--bad); font-size: calc(var(--k, 1) * 12px); margin-top: 6px; }
 .scrim { display: none; }
 .modal.picker { width: 100%; max-width: 640px; height: min(560px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 14px; }

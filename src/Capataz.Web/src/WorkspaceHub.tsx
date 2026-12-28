@@ -98,15 +98,14 @@ function TabButton({ active, label, onClick, count }: { active: boolean; label: 
 }
 
 function ContextItemRow({ item, onRemove }: { item: WorkspaceContextItem; onRemove: () => void }) {
-  const kindLabel = item.kind === 'repo_path' ? '📁' : item.kind === 'file' ? '📎' : '📝';
+  const kindIcon = item.kind === 'repo_path' ? 'folder' : item.kind === 'file' ? 'paperclip' : 'note';
   const kindName = item.kind === 'repo_path' ? t('boards.hub.kindRepoPath') : item.kind === 'file' ? t('boards.hub.kindFile') : t('boards.hub.kindNote');
   return (
     <div class="hub-context-item">
-      <span class="hub-context-kind" title={kindName}>{kindLabel}</span>
+      <span class="hub-context-kind" title={kindName}><Icon name={kindIcon} /></span>
       <div class="hub-context-main">
-        <strong>{item.label}</strong>
+        <strong>{item.label}{item.pinned && <span class="hub-pin" role="img" aria-label={t('boards.hub.pinned')} title={t('boards.hub.pinned')}><Icon name="pin" size={13} /></span>}</strong>
         <span class="muted">{item.value}</span>
-        {item.pinned && <span class="hub-pin" title={t('boards.hub.pinned')}>📌</span>}
       </div>
       <button type="button" class="icon-btn" title={t('boards.hub.remove')} onClick={onRemove}><Icon name="close" size={13} /></button>
     </div>
@@ -716,7 +715,7 @@ export function WorkspaceHub({ id }: { id: string }) {
             <div class="modal" onClick={e => e.stopPropagation()}>
               <h3>{t('boards.hub.deleteQuestion')}</h3>
               <p class="muted">{t('boards.hub.deleteHelp')}</p>
-              <div class="modal-actions">
+              <div class="modal-btns">
                 <button type="button" class="btn" onClick={() => setShowDeleteConfirm(false)}>{t('boards.hub.cancel')}</button>
                 <button type="button" class="btn btn-danger" onClick={handleDelete}>{t('boards.hub.deleteConfirm')}</button>
               </div>
@@ -725,11 +724,11 @@ export function WorkspaceHub({ id }: { id: string }) {
         )}
 
         {/* Quick composer */}
-        <section class="hub-composer">
-          <h3>{t('boards.hub.composerTitle')}</h3>
+        <section class="hub-composer" aria-label={t('boards.hub.composerTitle')}>
           <div class="hub-composer-row">
-            <textarea class="hub-composer-text" placeholder={t('boards.hub.composerPlaceholder')}
+            <textarea class="hub-composer-text" aria-label={t('boards.hub.composerTitle')} placeholder={t('boards.hub.composerPlaceholder')}
               value={composerText} onInput={e => setComposerText(e.currentTarget.value)} onKeyDown={handleComposerKeyDown} rows={2} />
+            <div class="hub-composer-foot">
             <div class="hub-composer-pills">
               {ws.repoPath ? (
                 <MenuPill
@@ -756,8 +755,9 @@ export function WorkspaceHub({ id }: { id: string }) {
                 aria-label={t('boards.hub.worker')}
               />
             </div>
+            <button type="button" class="btn btn-primary" onClick={handleNewSession}>{t('boards.hub.newSession')}</button>
+            </div>
           </div>
-          <button type="button" class="btn btn-primary" onClick={handleNewSession}>{t('boards.hub.newSession')}</button>
         </section>
 
         {/* Context tabs */}
@@ -795,14 +795,14 @@ export function WorkspaceHub({ id }: { id: string }) {
                 <strong>{t('boards.hub.autoLead')}</strong> {t('boards.hub.autoHelp')}
               </p>
               <div class="hub-panel-actions">
-                <button type="button" class="btn btn-primary" disabled={refreshing} onClick={handleRefreshInstructions}>
+                <button type="button" class="btn" disabled={refreshing} onClick={handleRefreshInstructions}>
                   {refreshing ? t('boards.hub.refreshing') : t('boards.hub.refresh')}
                 </button>
                 {ws.previousInstructions != null && (
                   <button type="button" class="btn" disabled={instructionsBusy} onClick={() => handleInstructionsAction('revert')}>{t('boards.hub.revert')}</button>
                 )}
                 <span class="muted hub-settings-desc">
-                  {t('boards.hub.sinceUpdate', { n: ws.jobsSinceInstructionsUpdate ?? 0 })}
+                  {tn('boards.hub.sinceUpdate', ws.jobsSinceInstructionsUpdate ?? 0)}
                   {ws.instructionsUpdatedAt ? ` · ${formatDate(ws.instructionsUpdatedAt)}` : ''}
                 </span>
               </div>

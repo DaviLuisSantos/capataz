@@ -1,17 +1,17 @@
 /* ---------- botões ---------- */
-.btn { font-size: calc(var(--k, 1) * 12px); padding: 6px 12px; border-radius: var(--r-md); border: 1px solid var(--ln); background: var(--g1); color: var(--ink); }
+/* One neutral primary for every screen; amber (.btn-vez, .btn-green) only where the decision is the user's. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px; font-size: calc(var(--k, 1) * 12.5px); font-weight: 500; line-height: 1.3; border-radius: var(--r-sm); border: 1px solid var(--ln); background: var(--g2); color: var(--ink); transition: background-color var(--ease), border-color var(--ease), color var(--ease), filter var(--ease); }
+.btn > svg { flex: none; }
 a.btn, a.act-btn { text-decoration: none; }
-.btn:not(:disabled):hover { background: var(--ln); }
-.btn-sm { padding: 4px 10px; }
-.btn-primary { background: var(--run); border-color: var(--run); color: var(--on-accent); font-weight: 600; }
-.btn-primary:not(:disabled):hover { filter: brightness(1.08); background: var(--run); }
-.btn-green { background: var(--ok); border-color: var(--ok); color: var(--on-accent); font-weight: 600; }
-.btn-green:not(:disabled):hover { filter: brightness(1.08); background: var(--ok); }
-.btn-danger { color: var(--bad); border-color: var(--bad); background: none; }
-.btn-danger:not(:disabled):hover { background: color-mix(in srgb, var(--bad) 15%, transparent); }
+.btn:not(:disabled):hover { background: var(--g3); border-color: var(--fio); }
+.btn-sm { min-height: 28px; padding: 0 10px; font-size: calc(var(--k, 1) * 12px); }
+.btn-primary { background: var(--ink); border-color: var(--ink); color: var(--g1); font-weight: 600; }
+.btn-primary:not(:disabled):hover { background: var(--i2); border-color: var(--i2); }
+.btn-danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: none; }
+.btn-danger:not(:disabled):hover { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: var(--bad); }
 .btn-danger-solid { background: var(--bad); border-color: var(--bad); color: var(--on-accent); font-weight: 600; }
 
-.btn-vez { background: var(--vez); border-color: var(--vez); color: var(--onvez); font-weight: 600; }
-.btn-vez:not(:disabled):hover { filter: brightness(1.08); background: var(--vez); }
+.btn-vez, .btn-green { background: var(--vez); border-color: var(--vez); color: var(--onvez); font-weight: 600; }
+.btn-vez:not(:disabled):hover, .btn-green:not(:disabled):hover { filter: brightness(1.08); background: var(--vez); border-color: var(--vez); }
 .btn-quiet { background: none; border-color: transparent; color: var(--i2); }
-.btn-quiet:not(:disabled):hover { background: var(--g0); color: var(--ink); }
+.btn-quiet:not(:disabled):hover { background: var(--g3); border-color: transparent; color: var(--ink); }

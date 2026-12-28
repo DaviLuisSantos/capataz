@@ -5,7 +5,7 @@ import { t } from './i18n';
 import { listDetails, listMode, setListMode } from './shell';
 import { ProjectTree } from './sidebar/ProjectTree';
 import { SessionList } from './sidebar/SessionList';
-import { SidebarFooter } from './sidebar/SidebarFooter';
+import { SidebarFooter, SidebarNav } from './sidebar/SidebarFooter';
 import { newSession, paletteOpen, projectPanel, sidebarCollapsed, toggleSidebar } from './store';
 import { Icon } from './ui';
 
@@ -65,6 +65,8 @@ export function Sidebar() {
       <button type="button" class="new-btn" title={t('shell.shared.newSessionKey')} onClick={() => { newSession(); sideOpen.value = false; }}>
         <Icon name="plus" /> <span>{t('shell.shared.newSession')}</span> <kbd aria-hidden="true">Alt+N</kbd>
       </button>
+
+      <SidebarNav />
 
       <div class="side-modes">
         <div class="side-modes-switch" role="group" aria-label={t('shell.sidebar.organize')}>

@@ -29,6 +29,7 @@ export default {
   'shell.sidebar.label': 'Projetos e sessões',
   'shell.sidebar.search': 'Buscar e comandos (Ctrl K)',
   'shell.sidebar.collapse': 'Recolher a lista',
+  'shell.sidebarFooter.screens': 'Telas',
   'shell.sidebar.organize': 'Organizar a lista',
   'shell.sidebar.byState': 'Por estado',
   'shell.sidebar.byProject': 'Por projeto',

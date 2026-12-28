@@ -141,7 +141,7 @@ function WorkspaceCreateModalBody() {
             <div class="wc-repo-row">
               <input
                 id="wc-repo"
-                class="field mono wc-repo-input"
+                class={`field wc-repo-input${repoPath ? ' mono' : ''}`}
                 value={repoPath ?? ''}
                 readOnly
                 placeholder={repoPath ? '' : t('boards.create.noRepo')}
@@ -208,9 +208,9 @@ function WorkspaceCreateModalBody() {
           </div>
         </div>
 
-        <div class="modal-btns" style={{ marginTop: '20px', display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+        <div class="modal-btns">
           <button type="button" class="btn" onClick={close} disabled={submitting}>{t('boards.create.cancel')}</button>
-          <button type="button" class="btn btn-primary" onClick={() => handleSubmit(false)} disabled={submitting || !name.trim()}>
+          <button type="button" class="btn" onClick={() => handleSubmit(false)} disabled={submitting || !name.trim()}>
             {submitting ? t('boards.create.creating') : t('boards.create.createAndOpen')}
           </button>
           <button type="button" class="btn btn-primary" onClick={() => handleSubmit(true)} disabled={submitting || !name.trim()}>

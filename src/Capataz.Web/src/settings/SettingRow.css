@@ -1,8 +1,8 @@
-/* A setting row: text, control and the "more options" button. Lists, JSON and secret maps take the full width. */
+/* A setting row: text, the "more options" button and the control, so every control ends on the same edge. Lists, JSON and secret maps take the full width. */
 .set-row.set-field {
   display: grid; position: relative;
-  grid-template-columns: minmax(0, 1fr) auto 28px;
-  grid-template-areas: 'text control menu';
+  grid-template-columns: minmax(0, 1fr) 28px auto;
+  grid-template-areas: 'text menu control';
   align-items: center; column-gap: 12px; row-gap: 8px;
 }
 .set-row.set-field-wide {
@@ -14,6 +14,7 @@
 .set-field-extra { grid-column: 1 / -1; min-width: 0; }
 .set-field-md > .set-row-control { width: 220px; }
 .set-field-lg > .set-row-control { width: 300px; }
+.set-field-md .cfg-unit-wrap { align-items: flex-end; }
 .set-field-auto > .set-row-control { max-width: 360px; }
 .set-field-wide > .set-row-control { display: block; }
 .set-field-wide > .set-row-control > * { max-width: none; }

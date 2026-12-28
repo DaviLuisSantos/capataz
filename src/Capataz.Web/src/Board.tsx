@@ -1,8 +1,10 @@
+import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { mergeText, statusOf } from './derive';
 import { baseName, clip, dur, norm, usd4, whenShort, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import { ATTENTION_LABEL } from './labels';
+import { SpinIcon } from './Rail';
 import { serverText } from './serverText';
 import {
   addToGrid, announce, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, executePlan, jobData, liveSummary,
@@ -19,6 +21,14 @@ const COLS: { kind: AttentionKind; title: string; tone: Tone; empty: string }[] 
   { kind: 'idle', title: t('boards.board.recentDone'), tone: 'muted', empty: t('boards.board.emptyIdle') },
 ];
 
+function IconAction(p: { label: string; danger?: boolean; disabled?: boolean; onClick: () => void; children: ComponentChildren }) {
+  return (
+    <button type="button" class={`icon-btn${p.danger ? ' danger' : ''}`} title={p.label} aria-label={p.label} disabled={p.disabled} onClick={p.onClick}>
+      {p.children}
+    </button>
+  );
+}
+
 function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
   const last = liveSummary(thread.last);
   const st = statusOf(last, !!escalatedFrom.value[last.id]);
@@ -27,6 +37,7 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
   const costAll = thread.jobs.reduce((a, s) => a + (liveSummary(s).estimatedCostUsd || 0), 0);
   const worker = last.decision?.worker ? workerShort(last.decision.worker) : null;
   const failure = last.status === 'failed' && last.reason ? serverText(last.reason) : null;
+  const hasStep = kind === 'ready_merge' || kind === 'running' || last.status === 'planned' || interrupted;
   const partial = last.partial ? serverText(last.partial) : null;
   // A failed action stays on the card instead of vanishing.
   const [err, setErr] = useState('');
@@ -61,9 +72,9 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
   };
 
   return (
-    <article class={`card board-card b-${st.tone}`}>
+    <article class="card board-card">
       <div class="card-top">
-        <span class="chip">{proj}</span>
+        <span class="board-proj" title={proj}>{proj}</span>
         <span class={`state t-${st.tone}`}>
           <Dot tone={st.tone} /> {st.text}
           {!last.isTerminal && <> · <Elapsed since={last.createdAt} /></>}
@@ -72,12 +83,12 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
       <button type="button" class="board-prompt" title={thread.jobs[0].prompt} onClick={() => openSession(thread.rootId)}>
         {clip(thread.jobs[0].prompt, 120)}
       </button>
-      <div class="card-meta mono">
+      <div class="card-meta">
         {[worker, thread.jobs.length > 1 ? tn('boards.board.turns', thread.jobs.length) : null, costAll > 0 ? usd4(costAll) : null, last.isTerminal && last.durationMs > 0 ? dur(last.durationMs) : null, whenShort(last.createdAt)].filter(Boolean).join(' · ')}
       </div>
       {failure && (
         <>
-          <div class="card-meta t-bad">{clip(failure.text, 90)}</div>
+          {!st.text.includes(failure.text) && <div class="card-meta t-bad">{clip(failure.text, 90)}</div>}
           {failure.next && <div class="card-meta">{failure.next}</div>}
         </>
       )}
@@ -88,22 +99,12 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
         </>
       )}
       {err && <div class="card-meta t-bad" role="alert">{clip(err, 160)}</div>}
-      <div class="row-btns">
-        <button type="button" class="btn btn-sm" onClick={() => openSession(thread.rootId)}>{t('boards.board.open')}</button>
-        <button type="button" class="btn btn-sm" onClick={() => addToGrid(thread.rootId)}>{t('boards.board.addToGrid')}</button>
+      {/* The step that moves the session forward has a name; the side actions are icons on the right. */}
+      <div class={`board-actions${hasStep ? '' : ' bare'}`}>
         {kind === 'ready_merge' && (
           <>
-            <button type="button" class="btn btn-sm" onClick={() => openDiff(thread.rootId, last.id)}>{t('boards.board.diff')}</button>
-            <button type="button" class="btn btn-sm" disabled={busy || syncing}
-              onClick={() => attempt(async () => {
-                const res = await syncJobBase(last.id);
-                if (res.status !== 'ok') throw new Error(res.reason || t('boards.board.syncFailed'));
-                announce(res.reason || t('boards.board.synced'));
-              })}>
-              {syncing ? t('boards.board.syncing') : t('boards.board.sync')}
-            </button>
             <button type="button" class="btn btn-green btn-sm" onClick={askMerge}>{t('boards.board.merge')}</button>
-            <button type="button" class="btn btn-sm" onClick={askDiscard}>{t('boards.board.discard')}</button>
+            <button type="button" class="btn btn-quiet btn-sm" onClick={() => openDiff(thread.rootId, last.id)}>{t('boards.board.diff')}</button>
           </>
         )}
         {last.status === 'planned' && (
@@ -115,6 +116,21 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
         {interrupted && (
           <button type="button" class="btn btn-green btn-sm" disabled={busy} onClick={() => attempt(() => resumeJob(last.id))}>{t('boards.board.resume')}</button>
         )}
+        <span class="grow" />
+        {kind === 'ready_merge' && (
+          <>
+            <IconAction label={syncing ? t('boards.board.syncing') : t('boards.board.sync')} disabled={busy || syncing}
+              onClick={() => attempt(async () => {
+                const res = await syncJobBase(last.id);
+                if (res.status !== 'ok') throw new Error(res.reason || t('boards.board.syncFailed'));
+                announce(res.reason || t('boards.board.synced'));
+              })}>
+              {syncing ? <SpinIcon size={15} /> : <Icon name="refresh" size={15} />}
+            </IconAction>
+            <IconAction label={t('boards.board.discard')} danger onClick={askDiscard}><Icon name="trash" size={15} /></IconAction>
+          </>
+        )}
+        <IconAction label={t('boards.board.addToGrid')} onClick={() => addToGrid(thread.rootId)}><Icon name="split" size={15} /></IconAction>
       </div>
     </article>
   );

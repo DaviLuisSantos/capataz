@@ -1,4 +1,4 @@
-// Bottom of the session list: quotas, the screens as icons and the "Sistema" dot.
+// The screens by name, above the session list, and its bottom: quotas, settings and the "Sistema" dot.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, sendJson } from '../api';
 import { yourTurn } from '../attention';
@@ -166,29 +166,38 @@ function SystemButton() {
   );
 }
 
-export function SidebarFooter() {
+export function SidebarNav() {
   const badge = yourTurn(threads.value, threadMetaMap.value, attentionMap.value).total;
   const links = [
     { href: PROJECTS_HASH, icon: 'folder', label: t('shell.shared.projects'), on: projectsOpen.value, badge: 0 },
     { href: BOARD_HASH, icon: 'board', label: t('shell.shared.board'), on: boardOpen.value, badge },
     { href: STATS_HASH, icon: 'chart', label: t('shell.shared.stats'), on: statsOpen.value, badge: 0 },
-    { href: SETTINGS_HASH, icon: 'gear', label: t('shell.shared.settings'), on: settingsOpen.value, badge: 0 },
   ] as const;
+  return (
+    <nav class="side-nav" aria-label={t('shell.sidebarFooter.screens')}>
+      {links.map((l) => (
+        <a key={l.label} class={`side-nav-item${l.on ? ' sel' : ''}`} href={l.href}
+          aria-label={l.badge > 0 ? `${l.label} (${yourTurnText(l.badge)})` : undefined} title={l.badge > 0 ? yourTurnText(l.badge) : undefined}
+          aria-current={l.on ? 'page' : undefined} onClick={() => (sideOpen.value = false)}>
+          <Icon name={l.icon} />
+          <span>{l.label}</span>
+          {l.badge > 0 && <span class="side-nav-badge" aria-hidden="true">{l.badge}</span>}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+export function SidebarFooter() {
   return (
     <div class="side-foot">
       <UpdateNotice />
       <QuotaRings />
       <div class="side-screens">
-        {links.map((l) => {
-          const label = l.badge > 0 ? `${l.label} (${yourTurnText(l.badge)})` : l.label;
-          return (
-            <a key={l.label} class={`side-screen${l.on ? ' sel' : ''}`} href={l.href} title={label} aria-label={label}
-              aria-current={l.on ? 'page' : undefined} onClick={() => (sideOpen.value = false)}>
-              <Icon name={l.icon} />
-              {l.badge > 0 && <span class="side-screen-badge" aria-hidden="true">{l.badge}</span>}
-            </a>
-          );
-        })}
+        <a class={`side-screen${settingsOpen.value ? ' sel' : ''}`} href={SETTINGS_HASH}
+          aria-current={settingsOpen.value ? 'page' : undefined} onClick={() => (sideOpen.value = false)}>
+          <Icon name="gear" /> <span>{t('shell.shared.settings')}</span>
+        </a>
         <SystemButton />
       </div>
     </div>

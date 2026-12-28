@@ -31,6 +31,7 @@ export default {
   'shell.sidebar.label': 'Projects and sessions',
   'shell.sidebar.search': 'Search and commands (Ctrl K)',
   'shell.sidebar.collapse': 'Collapse the list',
+  'shell.sidebarFooter.screens': 'Screens',
   'shell.sidebar.organize': 'Organize the list',
   'shell.sidebar.byState': 'By state',
   'shell.sidebar.byProject': 'By project',

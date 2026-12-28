@@ -133,7 +133,7 @@ export function TeamPage() {
       </header>
       <section class="set-card" aria-labelledby="team-who">
         <h2 id="team-who" class="set-card-title">{t('settings.team.whoDoes')}</h2>
-        <div class="team-row team-head" aria-hidden="true">
+        <div class="team-row team-cols-head" aria-hidden="true">
           <span /><span>{t('settings.team.step')}</span><span>{t('settings.common.model')}</span><span>{t('settings.common.effort')}</span><span>{t('settings.team.reserve')}</span><span />
         </div>
         {rows.map((row, i) => <Row key={row.role} row={row} index={i} ctx={ctx} />)}

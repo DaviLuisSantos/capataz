@@ -15,7 +15,7 @@
 .tab-state.s-run { color: var(--run); }
 .tab-state.s-ok { color: var(--ok); }
 .tab-state.s-bad { color: var(--bad); }
-.tab-proj { font: calc(var(--k, 1) * 10px) var(--fm); color: var(--i2); background: var(--g3); border-radius: var(--r-sm); padding: 1px 5px; flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-proj { font: calc(var(--k, 1) * 11px) var(--fi); color: var(--i2); background: var(--g3); border-radius: var(--r-sm); padding: 1px 5px; flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-act { background: none; border: 0; color: var(--i3); padding: 4px; border-radius: var(--r-sm); display: inline-flex; flex: none; opacity: .55; }
 .tab:hover .tab-act, .tab-act:focus-visible, .tab.on .tab-act { opacity: 1; }
@@ -39,7 +39,11 @@
 .month-budget { display: grid; grid-template-columns: auto auto; column-gap: 6px; row-gap: 3px; align-items: baseline; font-size: calc(var(--k, 1) * 11px); color: var(--i3); white-space: nowrap; }
 .month-budget .mono { font-size: calc(var(--k, 1) * 11px); color: var(--ok); }
 .month-budget .bar { grid-column: 1 / -1; height: 3px; }
-.chip { font: calc(var(--k, 1) * 10px) var(--fm); padding: 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--ln); color: var(--i2); white-space: nowrap; }
-.chip.t-ok { border-color: var(--ok); } .chip.t-run { border-color: var(--run); } .chip.t-bad { border-color: var(--bad); }
-.chip.t-warn { border-color: var(--vezt); } .chip.t-info { border-color: var(--run); } .chip.t-muted { color: var(--i3); }
+.chip { font: 500 calc(var(--k, 1) * 11px) var(--fi); font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--ln); color: var(--i2); white-space: nowrap; }
+/* The text already carries the state: a tint says it without a second outline. */
+.chip.t-ok { border-color: transparent; background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.chip.t-run, .chip.t-info { border-color: transparent; background: color-mix(in srgb, var(--run) 13%, transparent); }
+.chip.t-bad { border-color: transparent; background: color-mix(in srgb, var(--bad) 13%, transparent); }
+.chip.t-warn { border-color: transparent; background: color-mix(in srgb, var(--vezt) 13%, transparent); }
+.chip.t-muted { color: var(--i3); }
 

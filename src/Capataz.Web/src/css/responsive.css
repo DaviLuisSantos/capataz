@@ -39,10 +39,21 @@
   .modal { max-width: 100%; max-height: calc(100dvh - 16px); overflow-y: auto; }
   .composer-row { align-items: flex-end; }
   .composer .pill { max-width: 100%; }
-  .composer-controls { overflow-x: auto; flex-wrap: nowrap; }
+  .composer-controls { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .composer-controls > * { flex: none; }
   .send { margin-left: auto; }
-  .board-inner, .stats-inner { padding: 12px; }
-  .board-filters .field { min-width: 0; flex: 1 1 140px; }
+  .board-inner, .stats-inner { padding: 16px 12px; }
+  /* Side by side makes no sense here, and the row menu has it anyway: the title gets the width. */
+  .srow-actions .icon-btn:not(:last-child) { display: none; }
+  .srow-actions, .srow-fold { align-self: center; margin-top: 0; }
+  .board-filters { width: 100%; }
+  .board-filters .search-box, .board-filters select.field { flex: 1 1 140px; min-width: 0; }
+  .board-filters .search-box .field { min-width: 0; flex: 1; }
+  .stats-head h1 { flex: 1 0 100%; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tiles .card { padding: 12px; }
+  .tile-value { font-size: calc(var(--k, 1) * 20px); }
+  .hub-composer .send, .hub-composer-foot > .btn { margin-left: auto; }
   .hub-search, .hub-knowledge-form .field, .hub-knowledge-form .field:nth-of-type(2) { min-width: 0; }
   .cfg-secret-inline .field, .cfg-kv-row .field { min-width: 0; }
   .cfg-two-col { grid-template-columns: minmax(0, 1fr); }
@@ -57,16 +68,16 @@
 @media (pointer: coarse), (max-width: 640px) {
   .btn, .pill.select, .send, .act-btn, .link-btn, .menu-opt, .slash-item, .picker-item,
   .new-btn, .side-modes-switch button, .sgroup-head, .srow-main, .srow-sub, .srow-menu [role='menuitem'], .ptree-main,
-  .sys-row, .sys-switch, .tab-new, .quota-summary-pill, .zen-btn, button.plan-bar-header, .plan-bar-item,
+  .sys-row, .sys-switch, .tab-new, .side-nav-item, .quota-summary-pill, .zen-btn, button.plan-bar-header, .plan-bar-item,
   button.th-head, .tl-seg button, .tl-filters button, .tl-group-head, .tl-check-head, .diff-file,
   .hub-tab, .cfg-seg-btn, .wc-seg-btn, .decision-pill,
   .set-nav-item, .set-nav-back, .set-more, .ap-select, select.field, input.field { min-height: 44px; }
-  .icon-btn, .tab-act, .menu-btn, .side-toggle, .side-screen, .sys-btn, .zen-toggle, .rail-btn, .set-menu-btn, .srow-fold {
+  .icon-btn, .tab-act, .menu-btn, .side-toggle, .side-screen, .sys-btn, .zen-toggle, .rail-btn, .set-menu-btn, .srow-fold, .board-actions .icon-btn {
     min-width: 44px; min-height: 44px; align-items: center; justify-content: center;
   }
   .tabbar { height: auto; min-height: 44px; }
   .side-screens { flex-wrap: wrap; }
-  .set-row.set-field { grid-template-columns: minmax(0, 1fr) auto 44px; }
+  .set-row.set-field { grid-template-columns: minmax(0, 1fr) 44px auto; }
   .set-row.set-field-wide { grid-template-columns: minmax(0, 1fr) 44px; }
   .set-row.set-prov-row { grid-template-columns: minmax(0, 1fr) 44px 16px; }
   .cfg-switch { position: relative; }

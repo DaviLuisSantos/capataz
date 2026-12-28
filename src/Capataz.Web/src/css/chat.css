@@ -23,7 +23,7 @@
 .project-recent { margin: 0 0 14px; padding-top: 12px; border-top: 1px solid var(--ln); }
 .project-recent > .muted { margin: 0 0 8px; font-size: calc(var(--k, 1) * 12px); }
 .project-recent .empty-chips { margin: 0; }
-.project-recent .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-recent .btn { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container pane (max-width: 520px) {
   .empty.project-welcome { padding: 18px 16px 20px; }
 }

@@ -102,15 +102,16 @@ export function ProjectsPage() {
     <div class="projects">
       <div class="projects-inner">
         <header class="projects-head">
-          <h1>{t('boards.projects.title')}</h1>
+          <div>
+            <h1>{t('boards.projects.title')}</h1>
+            <p>{t('boards.projects.intro')}</p>
+          </div>
           <div class="projects-actions">
             <button type="button" class="btn" onClick={() => openPicker(newSession)}>{t('boards.projects.addFolder')}</button>
-            <button type="button" class="btn" onClick={openCreateWorkspaceModal}>{t('boards.projects.newProject')}</button>
+            <button type="button" class="btn btn-primary" onClick={openCreateWorkspaceModal}>{t('boards.projects.newProject')}</button>
           </div>
         </header>
-        <section>
-          <h2>{t('boards.projects.title')}</h2>
-          <p>{t('boards.projects.intro')}</p>
+        <section aria-label={t('boards.projects.title')}>
           {current.length > 0
             ? <ul class="projects-list">{current.map(row)}</ul>
             : <p class="projects-note">{t('boards.projects.none')}</p>}

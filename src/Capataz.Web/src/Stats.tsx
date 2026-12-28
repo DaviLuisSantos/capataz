@@ -329,21 +329,17 @@ function Budget() {
             </div>
           )}
           <div class="tiles">
-            <Limit label={b.month ? t('boards.stats.moneyInMonthOf', { month: b.month }) : t('boards.stats.moneyInMonth')}
+            <Limit label={t('boards.stats.moneyInMonth')}
               used={b.moneySpentUsd} limit={b.moneyLimitUsd} format={(n) => t('common.fmt.usd', { value: dec2(n) })} />
             <Limit label={t('boards.stats.claudeToday')} used={b.claudeCallsToday} limit={b.claudeCallsPerDay} format={num} />
             <Limit label={t('boards.stats.claudeWeek')} used={b.claudeCallsThisWeek} limit={b.claudeCallsPerWeek} format={num} />
             <Tile label={t('boards.stats.subscriptionMonth')} value={usd2(b.subscriptionEquivalentUsd)} />
+            {b.moneyByProvider?.map((p) => (
+              <Tile key={p.provider} label={t('boards.stats.providerMonth', { provider: providerLabel(p.provider) })} value={usd2(p.spentUsd)}>
+                {tn('boards.stats.callCount', p.calls, { n: num(p.calls) })}
+              </Tile>
+            ))}
           </div>
-          {b.moneyByProvider && b.moneyByProvider.length > 0 && (
-            <div class="tiles">
-              {b.moneyByProvider.map((p) => (
-                <Tile key={p.provider} label={t('boards.stats.providerMonth', { provider: providerLabel(p.provider) })} value={usd2(p.spentUsd)}>
-                  {tn('boards.stats.callCount', p.calls, { n: num(p.calls) })}
-                </Tile>
-              ))}
-            </div>
-          )}
         </>
       ) : <p class="muted">{t('boards.stats.budgetUnavailable')}</p>}
       {hasNormal() && <p class="muted">{t('boards.stats.normalMark')}</p>}

@@ -81,7 +81,7 @@
 .final-title { font-weight: 600; }
 .branch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .branch-row .branch { flex: 1; min-width: 0; }
-.branch { color: var(--run); background: var(--g0); padding: 6px 9px; border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 11px); overflow-wrap: anywhere; display: block; }
+.branch { color: var(--ink); background: var(--g0); padding: 6px 9px; border-radius: var(--r-sm); font-size: calc(var(--k, 1) * 11px); overflow-wrap: anywhere; display: block; }
 .msg-res { margin: 0; font-size: calc(var(--k, 1) * 12px); }
 .fail-out { margin: 0; background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); padding: 8px 10px; font: calc(var(--k, 1) * 11px)/1.6 var(--fm); max-height: 180px; overflow: auto; color: var(--i2); white-space: pre-wrap; }
 

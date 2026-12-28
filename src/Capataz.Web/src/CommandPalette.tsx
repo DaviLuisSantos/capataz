@@ -14,7 +14,7 @@ import { toggleZen, zen } from './shell';
 import { PRESETS } from './theme';
 import type { ThemeId } from './theme';
 import { SETTINGS_CATEGORIES } from './settings/meta';
-import { basicHash, basicPage, settingsHash, settingsMode } from './settings/route';
+import { basicPage, settingsMode } from './settings/route';
 import type { BasicPageId } from './settings/types';
 
 const BASIC_PAGES: { id: BasicPageId; title: string; words: string }[] = [
@@ -91,32 +91,32 @@ function PaletteModal() {
       run: () => { close(); openPicker(newSession); },
     },
     {
-      id: 'act:projects', group: actionsGroup, label: tr('shell.palette.openProjects'), meta: '#/projetos',
+      id: 'act:projects', group: actionsGroup, label: tr('shell.palette.openProjects'),
       search: tr('shell.palette.projectsWords'),
       run: () => { close(); openProjects(); },
     },
     {
-      id: 'act:board', group: actionsGroup, label: tr('shell.palette.openBoard'), meta: '#/quadro',
+      id: 'act:board', group: actionsGroup, label: tr('shell.palette.openBoard'),
       search: tr('shell.palette.boardWords'),
       run: () => { close(); openBoard(); },
     },
     {
-      id: 'act:stats', group: actionsGroup, label: tr('shell.palette.openStats'), meta: '#/estatisticas',
+      id: 'act:stats', group: actionsGroup, label: tr('shell.palette.openStats'),
       search: tr('shell.palette.statsWords'),
       run: () => { close(); openStats(); },
     },
     {
-      id: 'act:settings', group: actionsGroup, label: tr('shell.shared.settings'), meta: '#/config',
+      id: 'act:settings', group: actionsGroup, label: tr('shell.shared.settings'),
       search: tr('shell.palette.settingsWords'),
       run: () => { close(); openSettings(); },
     },
     ...BASIC_PAGES.map((b): PaletteItem => ({
-      id: 'act:settings:basico:' + b.id, group: actionsGroup, label: tr('shell.palette.settingsPage', { title: b.title }), meta: basicHash(b.id),
+      id: 'act:settings:basico:' + b.id, group: actionsGroup, label: tr('shell.palette.settingsPage', { title: b.title }),
       search: `${tr('shell.palette.basicWords')} ${b.id} ${b.title} ${b.words}`,
       run: () => { close(); openBasic(b.id); },
     })),
     ...SETTINGS_CATEGORIES.map((c): PaletteItem => ({
-      id: 'act:settings:' + c.id, group: actionsGroup, label: tr('shell.palette.settingsAdvanced', { title: c.title }), meta: settingsHash(c.id),
+      id: 'act:settings:' + c.id, group: actionsGroup, label: tr('shell.palette.settingsAdvanced', { title: c.title }),
       search: `${tr('shell.palette.advancedWords')} ${c.id} ${c.title} ${c.subtitle}`,
       run: () => { close(); openSettings(c.id); },
     })),
@@ -274,6 +274,11 @@ function PaletteModal() {
       search: tr('shell.palette.exportWords'),
       run: () => { close(); void exportConversation(curThread); },
     });
+    // The first row opens already selected, so what cancels or discards goes last: Ctrl+K and Enter must be harmless.
+    const order = ['resume', 'merge', 'diff', 'split', 'move', 'export', 'discard', 'cancel'];
+    const count = actions.filter((a) => a.group === focusedGroup).length;
+    const own = actions.splice(0, count);
+    actions.unshift(...own.sort((a, b) => order.indexOf(a.id.slice(4)) - order.indexOf(b.id.slice(4))));
   }
 
   const att = attentionMap.value;

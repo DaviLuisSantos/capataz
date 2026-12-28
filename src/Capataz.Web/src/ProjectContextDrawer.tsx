@@ -281,10 +281,10 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
     }
     setUploading(false);
     if (ok > 0) {
-      flash('ok', t('boards.drawer.filesSent', { n: ok }));
+      flash('ok', tn('boards.drawer.filesSent', ok));
       void refresh();
     }
-    if (failed > 0) flash('bad', t('boards.drawer.filesFailed', { n: failed }));
+    if (failed > 0) flash('bad', tn('boards.drawer.filesFailed', failed));
   };
 
   const paneOpts = getPaneOptions(paneKey);
