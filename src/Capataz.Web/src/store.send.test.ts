@@ -605,3 +605,59 @@ it('should fail to send prompt for local paths and track fetch calls', async () 
   expect(posts()).toHaveLength(0);
   expect(calls.some(c => c.url === '/ui/local-git')).toBe(true);
 });
+
+describe('webSearch', () => {
+  it('sends webSearch only in chat or question mode and never in code mode', async () => {
+    const s = await boot();
+    s.drafts.value = {
+      'draft:chat1': { projectPath: null, noFolder: true },
+      'draft:chat2': { projectPath: null, noFolder: true },
+    };
+    await s.sendPrompt('draft:chat1', 'pesquise isso', 'auto', undefined, undefined, undefined, { webSearch: true });
+    await s.sendPrompt('draft:chat2', 'sem busca', 'auto', undefined, undefined, undefined, { webSearch: false });
+    expect(sent(0)).toEqual({ prompt: 'pesquise isso', chat: true, webSearch: true });
+    expect(sent(1)).toEqual({ prompt: 'sem busca', chat: true });
+
+    s.drafts.value = { ...s.drafts.value, 'draft:q': { projectPath: 'C:\\repo' } };
+    await s.sendPrompt('draft:q', 'explique', 'read', undefined, undefined, undefined, { webSearch: true });
+    expect(sent(2)).toEqual({ prompt: 'explique', chat: false, question: true, repoPath: 'C:\\repo', webSearch: true });
+
+    const codeCases: Array<[mode: 'auto' | 'change' | 'read', plan: 'auto' | 'direct' | 'plan' | 'plan-only', profile?: string]> = [
+      ['change', 'auto'],
+      ['auto', 'auto'],
+      ['auto', 'direct'],
+      ['auto', 'plan'],
+      ['auto', 'plan-only'],
+      ['read', 'auto', 'team-a'],
+    ];
+    for (let i = 0; i < codeCases.length; i++) {
+      const [mode, plan, profile] = codeCases[i];
+      const key = `draft:code${i}`;
+      s.drafts.value = { ...s.drafts.value, [key]: { projectPath: 'C:\\repo' } };
+      await s.sendPrompt(key, 'altere o código', mode, plan, 'auto', false, { webSearch: true, ...(profile ? { profile } : {}) });
+      expect(posts().at(-1)!.body.webSearch).toBeUndefined();
+    }
+    expect(posts()).toHaveLength(3 + codeCases.length);
+  });
+
+  it('turns off webSearch automatically when switching to a code-change mode', async () => {
+    const s = await boot();
+    s.drafts.value = { 'draft:w': { projectPath: 'C:\\repo' } };
+    s.setPaneTurn('draft:w', 'talk');
+    s.setPaneOptions('draft:w', { webSearch: true });
+    expect(s.getPaneOptions('draft:w').webSearch).toBe(true);
+
+    s.setPaneTurn('draft:w', 'change');
+    expect(s.getPaneOptions('draft:w').webSearch).toBe(false);
+
+    s.setPaneTurn('draft:w', 'talk');
+    s.setPaneOptions('draft:w', { webSearch: true });
+    s.setPaneTurn('draft:w', 'plan');
+    expect(s.getPaneOptions('draft:w').webSearch).toBe(false);
+
+    s.setPaneTurn('draft:w', 'talk');
+    s.setPaneOptions('draft:w', { webSearch: true });
+    s.setPaneMode('draft:w', 'change');
+    expect(s.getPaneOptions('draft:w').webSearch).toBe(false);
+  });
+});

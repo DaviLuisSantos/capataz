@@ -15,7 +15,7 @@ const KINDS = 'Tools by kind of delivery';
 
 export const EN: Record<string, { label?: string; description?: string; group?: string }> = {
   'Team.Profiles': { group: PLAN, label: 'Team profiles', description: 'Named seed or captain teams, members, roles and initial tasks. Repositories may override profiles in .capataz.json.' },
-  'Team.ToolPolicies': { group: PLAN, label: 'Tools by role', description: 'Allowed and denied tool lists by role. Denials take precedence.' },
+  'Team.ToolPolicies': { group: PLAN, label: 'Tools by role', description: 'Allowed and denied tool lists by team role. Denials take precedence.' },
   // Planning
   'Lead.Provider': { group: PLAN, label: 'Who plans (Lead)', description: 'The Lead is the agent that splits the request into steps before execution; choose its provider here.' },
   'Lead.Fallback': { group: PLAN, label: 'Backup planner', description: 'Provider that plans when the budget refuses the call to Claude; empty means there is no backup.' },

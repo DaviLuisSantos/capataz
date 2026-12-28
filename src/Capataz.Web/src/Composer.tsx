@@ -11,13 +11,23 @@ import { ATTACH_EXT } from './messageDocs';
 import { parseInput, sessionCommands } from './commands';
 import { TURN_MODES, toTurnMode, type TurnMode } from './modes';
 import { workspaces, threadMetaMap, openWorkspaceHub, uploadWorkspaceFile } from './workspaces';
-import type { JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
+import type { ConfigView, JobState, ModeChoice, PlanChoice, RemoteBehind, RequestOptions, Thread, WorkerChoice } from './types';
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
 import { KINDS, continuedKind, needsTestCommand, type Kind } from './panel/previewState';
 import { getJson } from './api';
+import { fieldAt, view as configView } from './settings/state';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
+
+let configFetch: Promise<void> | null = null;
+function ensureConfigLoaded() {
+  if (configView.value || configFetch) return;
+  configFetch = getJson<ConfigView>('/config')
+    .then((v) => { if (!configView.value) configView.value = v; })
+    .catch(() => { /* offline or forbidden */ })
+    .finally(() => { configFetch = null; });
+}
 
 interface TeamProfileChoice { name: string; mode: string; approval?: string | null }
 
@@ -258,6 +268,15 @@ export function Composer({
   const turn = toTurnMode(mode, plan);
   // Without a folder the menu stays out of the way; it shows when a mode that needs a folder is picked, to undo it.
   const showTurn = !isChat || turn !== 'auto';
+  useEffect(() => { ensureConfigLoaded(); }, []);
+  const allowWebSearch = fieldAt('ClaudeWorker.AllowWebSearch')?.effective === true;
+  const canWebSearch = !options.profile && (turn === 'talk' || (isChat && turn === 'auto'));
+  const showWebSearch = allowWebSearch && canWebSearch && !!onOptions;
+  useEffect(() => {
+    if ((!canWebSearch || (configView.value !== null && !allowWebSearch)) && options.webSearch && onOptions) {
+      onOptions({ webSearch: false });
+    }
+  }, [canWebSearch, allowWebSearch, options.webSearch]);
   const continued = thread && pendingFolderChange(k) === undefined
     ? continuedKind(thread.jobs.map((s) => ({ question: s.question, kind: jobData.value[s.id]?.j?.kind }))) : null;
   const noTests = !isChat && mode !== 'read' && !!info && !info.testCommand && info.isRepo
@@ -488,6 +507,14 @@ export function Composer({
             <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title={t('session.composer.effortTitle')}
               options={EFFORT_OPTIONS} />
+          )}
+          {showWebSearch && (
+            <button type="button" class={`pill select${options.webSearch ? ' on' : ''}`}
+              aria-pressed={!!options.webSearch}
+              title={t('shell.composer.webSearchTitle')}
+              onClick={() => onOptions({ webSearch: !options.webSearch })}>
+              <Icon name="globe" size={13} /> {t('shell.composer.webSearch')}
+            </button>
           )}
           {mcpServers.map((name) => (
             <button type="button" key={name} class="pill select"

@@ -16,6 +16,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Claude Code executable',
     description: 'Command or path of the program used to start Claude Code.',
   },
+  'ClaudeWorker.AllowWebSearch': {
+    group: 'Access',
+    label: 'Allow web search (chat/question)',
+    description: 'Allows only the WebSearch tool on Claude in chat or question mode when enabled on the message; WebFetch remains denied.',
+  },
   'ClaudeWorker.MaxBudgetUsd': {
     group: 'Limits',
     label: 'Spending cap per run',

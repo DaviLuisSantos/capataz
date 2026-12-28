@@ -32,7 +32,7 @@ const EFFORT_LABELS = {
 
 export const META: Record<string, PartialMeta> = {
   'Team.Profiles': { group: PLAN, tier: 'advanced', control: 'json', label: 'Perfis de equipe', description: 'Equipes nomeadas com modo seed ou captain, membros, papéis e tarefas iniciais. O repositório pode sobrescrever os perfis em .capataz.json.' },
-  'Team.ToolPolicies': { group: PLAN, tier: 'expert', control: 'json', label: 'Ferramentas por papel', description: 'Listas de ferramentas permitidas e negadas por papel. As negações têm prioridade.' },
+  'Team.ToolPolicies': { group: PLAN, tier: 'advanced', control: 'json', label: 'Ferramentas por papel', description: 'Listas de ferramentas permitidas e negadas por papel na equipe. As negações têm prioridade.' },
   // Planejamento
   'Lead.Provider': { group: PLAN, tier: 'essential', control: 'segmented', label: 'Quem planeja (Lead)', description: 'O Lead é o agente que divide o pedido em etapas antes da execução; aqui se escolhe o provedor dele.' },
   'Lead.Fallback': { group: PLAN, tier: 'essential', control: 'select', label: 'Planejador reserva', description: 'Provedor que planeja quando o orçamento recusa a chamada ao Claude; vazio, não há reserva.' },

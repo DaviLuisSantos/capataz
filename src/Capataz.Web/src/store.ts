@@ -1208,13 +1208,16 @@ export function setSessionFolder(k: string, path: string | null) {
   if (d) {
     drafts.value = { ...drafts.value, [k]: { ...d, projectPath: path, noFolder: path === null } };
     if (path) { activeProject.value = path; ensureProject(path); }
-    return;
+  } else {
+    const current = threadOfKey(k)?.last.repoPath || null;
+    const { [k]: _, ...rest } = folderChanges.value;
+    const same = path === null ? current === null : !!current && norm(current) === norm(path);
+    folderChanges.value = same ? rest : { ...rest, [k]: path };
+    if (path) ensureProject(path);
   }
-  const current = threadOfKey(k)?.last.repoPath || null;
-  const { [k]: _, ...rest } = folderChanges.value;
-  const same = path === null ? current === null : !!current && norm(current) === norm(path);
-  folderChanges.value = same ? rest : { ...rest, [k]: path };
-  if (path) ensureProject(path);
+  if (path !== null && getPaneMode(k) !== 'read' && panePrefs.value[k]?.options?.webSearch) {
+    setPaneOptions(k, { webSearch: false });
+  }
 }
 
 export const FOLDER_LOCKED: string = tr('shell.store.folderLocked');
@@ -1450,18 +1453,45 @@ function defaultPaneMode(k: string): ModeChoice {
 }
 export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? defaultPaneMode(k);
 export const setPaneMode = (k: string, mode: ModeChoice) => {
-  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], mode } };
+  const cur = panePrefs.value[k];
+  const clearWebSearch = !!cur?.options?.webSearch && mode !== 'read' && (mode === 'change' || !!sessionFolder(k));
+  panePrefs.value = {
+    ...panePrefs.value,
+    [k]: {
+      ...cur,
+      mode,
+      ...(clearWebSearch ? { options: { ...cur.options, webSearch: false } } : {}),
+    },
+  };
 };
 export const getPanePlan = (k: string): PlanChoice => panePrefs.value[k]?.plan ?? planChoice.value;
 /** The plan a session uses: without a folder only a plan picked in the session counts, never the saved default. */
 export const getSessionPlan = (k: string): PlanChoice =>
   sessionFolder(k) ? getPanePlan(k) : panePrefs.value[k]?.plan ?? 'auto';
 export const setPanePlan = (k: string, plan: PlanChoice) => {
-  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], plan } };
+  const cur = panePrefs.value[k];
+  const clearWebSearch = !!cur?.options?.webSearch && plan !== 'auto' && getPaneMode(k) !== 'read';
+  panePrefs.value = {
+    ...panePrefs.value,
+    [k]: {
+      ...cur,
+      plan,
+      ...(clearWebSearch ? { options: { ...cur.options, webSearch: false } } : {}),
+    },
+  };
 };
 /** The single mode menu of the composer: one choice writes both the mode and the plan. */
 export const setPaneTurn = (k: string, turn: TurnMode) => {
-  panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], ...fromTurnMode(turn) } };
+  const cur = panePrefs.value[k];
+  const clearWebSearch = !!cur?.options?.webSearch && turn !== 'talk' && (turn !== 'auto' || !!sessionFolder(k));
+  panePrefs.value = {
+    ...panePrefs.value,
+    [k]: {
+      ...cur,
+      ...fromTurnMode(turn),
+      ...(clearWebSearch ? { options: { ...cur.options, webSearch: false } } : {}),
+    },
+  };
 };
 export const getPaneWorker = (k: string): WorkerChoice => panePrefs.value[k]?.worker ?? workerChoice.value;
 export const setPaneWorker = (k: string, worker: WorkerChoice) => {
@@ -1477,6 +1507,7 @@ export const setPaneKind = (k: string, kind: Kind) => {
 export const getPaneOptions = (k: string): RequestOptions => panePrefs.value[k]?.options ?? {};
 export const setPaneOptions = (k: string, patch: RequestOptions) => {
   const options = { ...panePrefs.value[k]?.options, ...patch };
+  if (options.profile?.trim() && options.webSearch) options.webSearch = false;
   panePrefs.value = { ...panePrefs.value, [k]: { ...panePrefs.value[k], options } };
 };
 
@@ -1659,6 +1690,7 @@ export async function sendPrompt(
   if (folder && !read) body.includeUncommitted = true;
   if (race) body.race = race;
   if (folder && !read && opts.reproTest) body.reproTest = true;
+  if (opts.webSearch && !profile && !review && (!folder || read)) body.webSearch = true;
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
   if (profile) body.profile = profile;

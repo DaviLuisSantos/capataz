@@ -3,7 +3,7 @@ import { signal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getJson } from '../api';
 import { statusOf } from '../derive';
-import { baseName, whenShort, workerShort } from '../fmt';
+import { baseName, whenShort, workerChain, workerShort } from '../fmt';
 import { t as tr } from '../i18n';
 import { REASON_LABEL, SUB_STATE_LABEL } from '../labels';
 import { exportThread } from '../messageDocs';
@@ -292,6 +292,35 @@ function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; o
   );
 }
 
+function validWorker(w: string | null | undefined): string | null {
+  const s = w?.trim();
+  return s && s.toLowerCase() !== 'auto' ? s : null;
+}
+
+function primaryWorker(t: Thread, last: JobSummary, subtasks: SubtaskState[]): string | null {
+  const full = jobData.value[last.id]?.j;
+  if (full) {
+    const chain = workerChain(full).workers;
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const w = validWorker(chain[i]);
+      if (w) return w;
+    }
+  }
+  const sub = validWorker(
+    subtasks.find((s) => s.status === 'running' || s.status === 'verifying')?.worker
+      ?? subtasks.find((s) => s.status === 'succeeded')?.worker
+      ?? subtasks[0]?.worker,
+  );
+  if (sub) return sub;
+  const fromLast = validWorker(last.decision?.worker);
+  if (fromLast) return fromLast;
+  for (let i = t.jobs.length - 1; i >= 0; i--) {
+    const w = validWorker(liveSummary(t.jobs[i]).decision?.worker);
+    if (w) return w;
+  }
+  return null;
+}
+
 export function SessionRow({ t }: { t: Thread }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -324,6 +353,7 @@ export function SessionRow({ t }: { t: Thread }) {
   ].filter(Boolean).join(' · ');
 
   const subtasks = useSubtasks(last.id, running);
+  const worker = primaryWorker(t, last, subtasks);
   const foldId = `sub:${t.rootId}`;
   const subOpen = !foldedGroups.value[foldId];
 
@@ -347,6 +377,13 @@ export function SessionRow({ t }: { t: Thread }) {
           <span class={`srow-glyph ${glyph.cls}`} title={st.text}>{glyph.node}</span>
           <span class="srow-body">
             <span class="srow-line">
+              {worker && (
+                <span class="srow-provider" title={workerShort(worker)}
+                  style={{ display: 'inline-flex', alignItems: 'center', flex: 'none', alignSelf: 'center', color: 'var(--i3)', opacity: 0.85 }}>
+                  <ProviderMark worker={worker} size={12} />
+                  <span class="sr-only">{workerShort(worker)} </span>
+                </span>
+              )}
               <span class="srow-title">{title}</span>
               {isUnread && <span class="srow-unread" title={tr('shell.sessionRow.unread')}><span aria-hidden="true">●</span><span class="sr-only">{tr('shell.sessionRow.unreadText')}</span></span>}
               {meta?.pinned && <span class="srow-pin" title={tr('shell.sessionRow.pinned')}><Icon name="star" size={11} /><span class="sr-only">{tr('shell.sessionRow.pinnedText')}</span></span>}
