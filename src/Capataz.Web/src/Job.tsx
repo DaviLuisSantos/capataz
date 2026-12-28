@@ -41,7 +41,7 @@ interface JobBlockProps {
   sum: JobSummary;
   /** The last request of the session: if it failed, its activity opens by itself. */
   isLast?: boolean;
-  onDiff: (id: string, file?: string) => void;
+  onDiff: (id: string, file?: string, line?: number) => void;
   onError: (msg: string) => void;
   onRetryWithPlan?: (prompt: string, plan?: PlanChoice) => void;
   onAdjustPlan?: () => void;
@@ -162,7 +162,7 @@ export function JobBlock({
   const openFile = (job: JobState) => (delivered(job) ? (file: string) => onDiff(job.id, file) : undefined);
 
   // A file cited in an answer: this delivery, or else the conversation's last one.
-  const openRef = async (path: string) => {
+  const openRef = async (path: string, line: number) => {
     const id = j && delivered(j) ? j.id : lastDelivered(threadOfJob.value.get(sum.id) ?? null)?.id;
     if (!id) return false;
     const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -172,7 +172,7 @@ export function JobBlock({
     const near = names.filter((n) => n.endsWith(`/${want}`) || want.endsWith(`/${n}`));
     const name = names.find((n) => n === want) ?? (near.length === 1 ? near[0] : undefined);
     if (!name) return false;
-    onDiff(id, name);
+    onDiff(id, name, line);
     return true;
   };
 

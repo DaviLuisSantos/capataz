@@ -312,6 +312,25 @@ export interface ReproChecked {
   message: string;
 }
 
+export interface ContractPrepared {
+  durationSeconds: number;
+  scenes: number;
+  commit: string;
+  /** Only when the duration asked for differs from the one made. */
+  requestedSeconds?: number | null;
+}
+
+export interface TestStrengthChecked {
+  /** strong, weak, skipped or error. */
+  outcome: string;
+  tried: number;
+  caught: number;
+  /** "file:line: original -> swapped" of each break that no test caught. */
+  survivors: string[];
+  message: string;
+  elapsedMs?: number | null;
+}
+
 /** The last base sync that finished. */
 export interface JobSynced {
   baseRef: string;
@@ -373,6 +392,8 @@ export interface JobState extends JobSummary {
   raceSize?: number | null;
   repro?: ReproChecked | null;
   reproTest?: boolean;
+  contract?: ContractPrepared | null;
+  testStrength?: TestStrengthChecked | null;
   routes?: JobRoute[];
   advice?: AdvisorSuggestion | null;
   pendingApprovals?: ApprovalRequested[];

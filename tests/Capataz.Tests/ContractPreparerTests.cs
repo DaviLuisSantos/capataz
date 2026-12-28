@@ -120,19 +120,45 @@ public sealed class ContractPreparerTests : IAsyncLifetime
         Assert.Equal(ran, _narrator.Commands.Count);
     }
 
+    [Fact]
+    public async Task The_voice_is_committed_even_where_wav_files_are_ignored()
+    {
+        await CreateContractAsync(ignore: "*.wav\n");
+
+        Assert.Null((await PrepareAsync("job-1")).Failure);
+
+        await _repo.Git.RunCheckedAsync(_repo.Path, ["cat-file", "-e", $"{Branch}:narration/voice.wav"]);
+    }
+
+    [Fact]
+    public async Task A_voice_far_from_the_requested_duration_is_recorded()
+    {
+        await CreateContractAsync(duration: 10);
+
+        Assert.Null((await PrepareAsync("job-1")).Failure);
+
+        var prepared = Assert.Single(await _store.ReadJobAsync("job-1"), e => e.Type == JobEventTypes.ContractPrepared)
+            .GetPayload<ContractPrepared>();
+        Assert.Equal((2.0, 10.0), (prepared.DurationSeconds, prepared.RequestedSeconds));
+    }
+
     private Task<ContractPreparation> PrepareAsync(string jobId)
     {
         var job = new JobCreated(_repo.Path, "Make a video", null, null, ["fake"], "HEAD", _repo.InitialCommit, false, Kind: "motion");
         return _preparer.RunAsync(jobId, job, Branch, CancellationToken.None);
     }
 
-    private async Task CreateContractAsync(string? script = "# Video\n[s1] Hello world.\n[s2] Bye now.\n")
+    private async Task CreateContractAsync(string? script = "# Video\n[s1] Hello world.\n[s2] Bye now.\n",
+        string? ignore = null, int? duration = null)
     {
         var path = Path.Combine(_data.Path, "contract");
         await _worktrees.CreateBranchWorktreeAsync(_repo.Path, path, Branch, _repo.InitialCommit);
         await File.WriteAllTextAsync(Path.Combine(path, "package.json"), """{"dependencies":{"hyperframes":"1"}}""");
         await File.WriteAllTextAsync(Path.Combine(path, "timeline.json"),
-            """{"fps":30,"width":1920,"height":1080,"scenes":[{"id":"a","anchors":["s1"]},{"id":"b","anchors":["s2"]}]}""");
+            """{"fps":30,"width":1920,"height":1080,"scenes":[{"id":"a","anchors":["s1"]},{"id":"b","anchors":["s2"]}]}"""
+                .Replace("\"fps\"", duration is null ? "\"fps\"" : $"\"requestedDuration\":{duration},\"fps\""));
+        if (ignore is not null)
+            await File.WriteAllTextAsync(Path.Combine(path, ".gitignore"), ignore);
         if (script is not null)
         {
             Directory.CreateDirectory(Path.Combine(path, "narration"));
@@ -163,7 +189,10 @@ public sealed class ContractPreparerTests : IAsyncLifetime
             Commands.Add(arguments);
             var failed = FailOn is not null && arguments.Contains(FailOn);
             if (!failed)
+            {
                 await File.WriteAllTextAsync(Path.Combine(workingDirectory, "narration", "words.json"), Words, ct);
+                await File.WriteAllTextAsync(Path.Combine(workingDirectory, "narration", "voice.wav"), "voice", ct);
+            }
             return new CommandResult(failed ? 1 : 0, false, false, TimeSpan.Zero, "", failed ? "no voice\n" : "");
         }
     }

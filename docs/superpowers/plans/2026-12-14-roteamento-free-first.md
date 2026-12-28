@@ -1,5 +1,12 @@
 # Roteamento Free-First e Monitoramento de Cotas Gratuitas — Implementation Plan
 
+## Situação em 28/12/2026
+
+- Feito: Ondas 0 a 3: `Budget/FreeQuotaTracker.cs`, `Gemini:FreeTierOnly` no `doctor`, `FreeQuotas` no `/budget` (`StatsEndpoints.cs`),
+- testes `FreeFirst*`, `FreeQuotaTracker` e `FreeTierOptions`. `GET /free/usage` não existe no código com esse caminho.
+- Feito no plano de pendências (28/12, T2): limite diário dos provedores compatíveis e NVIDIA NIM (#56). Uso com chave real não confirmado.
+- Uso real do roteamento grátis e a economia obtida: não confirmado (medição).
+
 > **For agentic workers (inclusive modelos gratuitos):** Execute **uma tarefa por vez** (`FF-T01` → `FF-T08`), seguindo a ordem das ondas. Leia apenas os arquivos listados na tarefa e seus arquivos-modelo de referência. Ao terminar cada tarefa, rode o comando de verificação exato, marque `[x]` no checklist e faça **1 commit dedicado** antes de passar para a próxima.
 
 **Goal:** Priorizar automaticamente APIs gratuitas (**OpenRouter `:free`** com conta de 1.000 RPD e **Google AI Studio Free Tier** com `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) sempre que atenderem ao pedido — especialmente em tarefas simples e quando as subscriptions (**Antigravity** / **Claude** / **Codex**) estiverem sob pressão de cota — mantendo monitoramento persistente de RPM/TPM/RPD das APIs gratuitas e guardrail rígido contra cobrança acidental no AI Studio.

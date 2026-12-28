@@ -1,5 +1,13 @@
 # Capataz: plano e estado
 
+## Situação em 28/12/2026
+
+- Itens abertos por categoria (conferidos no HEAD `8e36930d`); o resto do arquivo é registro datado.
+- Medição: #89, #90, #91 e #92 (B2); guarda de orçamento com worker real (D); `Lead:Effort`/`MaxTurns` e lead Codex (E, lead mais barato).
+- Feito no plano de pendências (28/12): parte limitada do #92 (checagem de testes, T5, desligada por padrão). Falta código: envio de tarefa entre máquinas (E, não confirmado que exista).
+- Decisão do dono/uso real: ligar o assessor (F3, concordância registrada de 25%); Copilot sem plano que libere modelos (E).
+- Falta conferir: `serve` em segundo plano no Windows (D); `--include-uncommitted` já tem teste (`CliConfigPrecedenceTests`, `ContinuationAndMergeTests`).
+
 > Atualizado em 23/12/2026 (agente generalista: seções 3, 4, 5 e 7G). Cópia do plano mantido no vault Obsidian
 > (`03 - Carreira & Tech/Projetos/Roteador de IAs.md`). Em caso de divergência, vale o vault.
 > Marcadores: ✅ medido ou decidido · 💭 hipótese ou proposta · ❓ não definido ou sem prova.

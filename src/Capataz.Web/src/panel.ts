@@ -4,7 +4,7 @@ import { moveDoc } from './docState';
 // State of the right side panel, one per pane (keyed by the pane key).
 
 export type PanelTab = 'diff' | 'activity' | 'decisions' | 'context' | 'team' | 'doc' | 'preview';
-export interface PanelState { tab: PanelTab; jobId?: string; file?: string }
+export interface PanelState { tab: PanelTab; jobId?: string; file?: string; line?: number }
 
 export const panels: Signal<Record<string, PanelState | undefined>> = signal<Record<string, PanelState | undefined>>({});
 

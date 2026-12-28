@@ -1,6 +1,8 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Completions;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Core.Workers;
 
@@ -9,12 +11,12 @@ namespace Capataz.Core.Workers;
 /// Made by the registration for each entry of <see cref="CapatazOptions.OpenAiCompatible"/>, not resolved from the container.
 /// </summary>
 public sealed class OpenAiCompatibleClient(
-    string name, OpenAiCompatibleOptions options, TimeProvider time, Func<string, string?> environment, HttpClient http)
+    string name, OpenAiCompatibleOptions options, TimeProvider time, Func<string, string?> environment, HttpClient http,
+    IFreeQuotaTracker quota)
 {
-    private readonly RequestRateWindow _rate = new(time);
-
     /// <param name="TryNext">The next model may answer: this one is missing, rate limited or failing.</param>
-    private sealed record Attempt(ChatCompletion? Answer, string? Error, bool TryNext);
+    private sealed record Attempt(
+        ChatCompletion? Answer, string? Error, bool TryNext, bool RateLimited = false, int? RetryAfterSeconds = null);
 
     public string Name { get; } = name;
 
@@ -75,6 +77,7 @@ public sealed class OpenAiCompatibleClient(
         // A long call needs more than the limit of the short ones, and still leaves time for another model.
         var perAttempt = configured > total / 2 ? configured : total / 2;
         var endpoint = $"{options.BaseUrl.Trim().TrimEnd('/')}/chat/completions";
+        var estimated = text.Length / 4;
 
         string? lastModel = null;
         string? lastError = null;
@@ -86,15 +89,29 @@ public sealed class OpenAiCompatibleClient(
             if (remaining <= TimeSpan.Zero)
                 return Failure($"{Name} timed out after {(int)total.TotalSeconds}s", lastModel, started);
 
-            if (!_rate.TryTake(options.MaxRequestsPerMinute))
-                return Failure(
-                    $"{Name} limit of {options.MaxRequestsPerMinute} requests per minute reached",
-                    lastModel, started, exhausted: true);
+            // Takes the slot in the same step as the check: calls made at the same time cannot all see the last one free.
+            var gate = quota.TryStart(Name, candidate, estimated);
+            if (!gate.Allowed)
+            {
+                lastError = gate.Reason;
+                continue;
+            }
 
             lastModel = candidate;
-            var attempt = await SendAsync(
-                endpoint, apiKey, candidate, text, inline, jsonSchema, remaining < perAttempt ? remaining : perAttempt, ct)
-                .ConfigureAwait(false);
+            Attempt? attempt = null;
+            try
+            {
+                attempt = await SendAsync(
+                    endpoint, apiKey, candidate, text, inline, jsonSchema, remaining < perAttempt ? remaining : perAttempt, ct)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                // Once for every slot taken, a canceled call included: the request may have reached the provider.
+                quota.RecordAttempt(
+                    Name, candidate, attempt?.Answer?.Tokens?.InputTokens ?? estimated, attempt?.RateLimited ?? false,
+                    dailyExhausted: false, attempt?.RetryAfterSeconds);
+            }
 
             if (attempt.Answer is { } answer)
                 return new OpenRouterResponse(
@@ -130,8 +147,11 @@ public sealed class OpenAiCompatibleClient(
             var text = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
 
             if (!resp.IsSuccessStatusCode)
+            {
+                var limited = resp.StatusCode == HttpStatusCode.TooManyRequests;
                 return new Attempt(null, $"{Name} HTTP {(int)resp.StatusCode} ({model}): {ChatCompletionsProtocol.Clip(text)}",
-                    ChatCompletionsProtocol.IsRetryable(resp.StatusCode));
+                    ChatCompletionsProtocol.IsRetryable(resp.StatusCode), limited, limited ? RetryAfterSeconds(resp) : null);
+            }
 
             var parsed = ChatCompletionsProtocol.Parse(text);
             if (parsed.Error is not null)
@@ -152,6 +172,14 @@ public sealed class OpenAiCompatibleClient(
         {
             return new Attempt(null, $"{Name} failed ({model}): {ex.Message}", ex is HttpRequestException or IOException);
         }
+    }
+
+    /// <summary>The wait the <c>Retry-After</c> header asks for; null without one.</summary>
+    private int? RetryAfterSeconds(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta ?? (header?.Date - time.GetUtcNow());
+        return wait is { } w && w > TimeSpan.Zero ? (int)Math.Ceiling(w.TotalSeconds) : null;
     }
 
     private List<string> Candidates(string? preferred) =>

@@ -61,6 +61,8 @@ public static partial class JobEventTypes
     /// <summary>The verdict of a duel (a two-way race run on idle quota): see <see cref="Events.DuelRecorded"/>.</summary>
     public const string DuelRecorded = "duel.recorded";
     public const string JobRepro = "job.repro";
+    /// <summary>Whether the tests catch a deliberate break of the change: see <see cref="Events.TestStrengthChecked"/>.</summary>
+    public const string JobTestStrength = "job.test_strength";
     public const string ScoutStarted = "scout.started";
     public const string ScoutFinished = "scout.finished";
     public const string WaveReviewed = "wave.reviewed";
@@ -540,7 +542,8 @@ public sealed record TextFinished(CriticReview? Review, string? Skipped, bool Un
     public bool Verifies(string? delivered) => !Unverified && string.Equals(Commit, delivered, StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed record ContractPrepared(double DurationSeconds, int Scenes, string Commit);
+/// <summary><paramref name="RequestedSeconds"/>: the duration the draft asked for, when the voice made it differ by over 1 s.</summary>
+public sealed record ContractPrepared(double DurationSeconds, int Scenes, string Commit, double? RequestedSeconds = null);
 
 /// <summary><paramref name="Initialized"/>: the history was created now. <paramref name="LargeFiles"/> were left out of it.</summary>
 public sealed record FolderAdopted(string Root, string Commit, bool Initialized, int LargeFiles);
@@ -575,6 +578,15 @@ public static class ReproOutcomes
 
 public sealed record ReproChecked(string Outcome, IReadOnlyList<string> TestFiles, string? SyntheticCommit,
     IReadOnlyList<string> OutputTail, string Message, long? ElapsedMs = null);
+
+public static class TestStrengthOutcomes
+{
+    public const string Strong = "strong", Weak = "weak", Skipped = "skipped", Error = "error";
+}
+
+/// <summary>Survivors: "file:line: original -> swapped" of each break that no test caught.</summary>
+public sealed record TestStrengthChecked(string Outcome, int Tried, int Caught, IReadOnlyList<string> Survivors, string Message,
+    long? ElapsedMs = null);
 
 /// <summary>What the automatic merge did, written before job.completed. Status is one of the merge statuses.</summary>
 public sealed record JobAutoMerged(string Status, string Branch, string? Commit, string? Message);

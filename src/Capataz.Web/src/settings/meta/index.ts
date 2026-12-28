@@ -138,16 +138,19 @@ const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [
   [/^Dsh\./i, 'dsh'],
   [/^OpenAiCompatible\.groq\./i, 'groq'],
   [/^OpenAiCompatible\.cerebras\./i, 'cerebras'],
+  [/^OpenAiCompatible\.nvidia\./i, 'nvidia'],
 ];
+
+const COMPATIBLE_GROUPS: Record<string, string> = { groq: 'Groq', cerebras: 'Cerebras', nvidia: 'NVIDIA NIM' };
 
 const isProvidersCatalog = (path: string) => /^Providers(\.|$)/i.test(path);
 
 function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; group: string; defaultTier: SettingTier } {
   const root = path.split('.')[0];
   // The presets of OpenAiCompatible are providers of their own; the entries the user adds stay in System.
-  const compatible = /^OpenAiCompatible\.(groq|cerebras)(\.|$)/i.exec(path);
+  const compatible = /^OpenAiCompatible\.(groq|cerebras|nvidia)(\.|$)/i.exec(path);
   if (compatible) {
-    return { category: 'provedores', group: compatible[1].toLowerCase() === 'groq' ? 'Groq' : 'Cerebras', defaultTier: 'advanced' };
+    return { category: 'provedores', group: COMPATIBLE_GROUPS[compatible[1].toLowerCase()], defaultTier: 'advanced' };
   }
   switch (root) {
     case 'Profile':

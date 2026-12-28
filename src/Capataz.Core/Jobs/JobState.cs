@@ -244,6 +244,10 @@ public sealed record JobState
     public int? RaceSize { get; init; }
     /// <summary>The check that the reproduction test fails before the fix.</summary>
     public ReproChecked? Repro { get; init; }
+    /// <summary>The contract of the delivery as it was prepared: the duration of the voice and the one asked for.</summary>
+    public ContractPrepared? Contract { get; init; }
+    /// <summary>The check that the tests catch a deliberate break of the change.</summary>
+    public TestStrengthChecked? TestStrength { get; init; }
     /// <summary>The estimated size of the prompt, used to route by context window.</summary>
     public int? PromptTokens { get; init; }
     public bool ReproTest { get; init; }
@@ -341,6 +345,8 @@ public static class JobProjection
         RaceFinished? race = null;
         int? raceSize = created.Race;
         ReproChecked? repro = null;
+        ContractPrepared? contract = null;
+        TestStrengthChecked? testStrength = null;
         var mergedByEvent = false;
         var discarded = false;
         var pauseRequested = false;
@@ -514,6 +520,18 @@ public static class JobProjection
             }
 
             spoke |= e.Type == JobEventTypes.ContractPrepared;
+            if (e.Type == JobEventTypes.ContractPrepared)
+            {
+                contract = e.GetPayload<ContractPrepared>();
+                continue;
+            }
+
+            if (e.Type == JobEventTypes.JobTestStrength)
+            {
+                testStrength = e.GetPayload<TestStrengthChecked>();
+                continue;
+            }
+
             if (e.Type == JobEventTypes.VisualFinished)
             {
                 visual = e.GetPayload<VisualFinished>();
@@ -972,6 +990,8 @@ public static class JobProjection
             Race = race,
             RaceSize = raceSize,
             Repro = repro,
+            Contract = contract,
+            TestStrength = testStrength,
             PromptTokens = created.PromptTokens,
             ReproTest = created.ReproTest,
             ExecutesPlan = created.ExecutesPlan,

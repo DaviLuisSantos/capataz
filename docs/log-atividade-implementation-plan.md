@@ -1,5 +1,11 @@
 # Plano de Implementação: Log de Atividade (`ActivityLog`)
 
+## Situação em 28/12/2026
+
+- Substituído pela linha do tempo (`Timeline.tsx`, `job/Activity.tsx`, `GET /jobs/{id}/activity` em `JobEndpoints.cs`); não se executa.
+- Falta (código, pouco valor, fora do plano de pendências): filtro "Marcos" e botão "Limpar filtros".
+- Comportamento na tela (rolagem, "Ao vivo", cópia): não confirmado.
+
 > **Substituído** por `PLAN.md` (linha do tempo de atividade, branch `feat/timeline-atividade`). Este plano nunca foi executado; dele foram
 > aproveitados a releitura do log bruto, os filtros e o botão "↓ Ao vivo". Mantido só como histórico.
 

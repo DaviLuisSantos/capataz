@@ -27,6 +27,7 @@
 .dl { display: flex; align-items: stretch; padding: 0 12px 0 0; white-space: pre; min-width: max-content; }
 .dl.add, .sbs-cell.add { background: var(--addbg); }
 .dl.del, .sbs-cell.del { background: var(--delbg); }
+.dl.target, .sbs-cell.target { box-shadow: inset 0 0 0 1px var(--run); }
 .dl.hunk, .sbs-hunk { color: var(--i3); background: color-mix(in srgb, var(--i3) 15%, transparent); padding: 2px 14px; white-space: pre; }
 .ln { width: 44px; flex: none; text-align: right; padding-right: 8px; color: var(--i3); opacity: .65; user-select: none; font-variant-numeric: tabular-nums; }
 .dl-sig { width: 16px; flex: none; text-align: center; user-select: none; }

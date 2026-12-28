@@ -21,7 +21,7 @@ import type { ProviderId } from './types';
 import './base.css';
 import './BasicProvidersPage.css';
 
-const CONNECTABLE: readonly ProviderId[] = ['gemini', 'openrouter', 'opencode', 'groq', 'cerebras', 'ollama'];
+const CONNECTABLE: readonly ProviderId[] = ['gemini', 'openrouter', 'opencode', 'groq', 'cerebras', 'nvidia', 'ollama'];
 
 const GAIN: Partial<Record<ProviderId, string>> = {
   gemini: t('settings.basicProviders.gainGemini'),
@@ -30,6 +30,7 @@ const GAIN: Partial<Record<ProviderId, string>> = {
   ollama: t('settings.basicProviders.gainOllama'),
   groq: t('settings.basicProviders.gainFastText'),
   cerebras: t('settings.basicProviders.gainFastText'),
+  nvidia: t('settings.basicProviders.gainFastText'),
 };
 
 const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
@@ -39,6 +40,7 @@ const DEFAULT_VARIABLE: Partial<Record<ProviderId, string>> = {
   opencode: 'OPENROUTER_API_KEY',
   groq: 'GROQ_API_KEY',
   cerebras: 'CEREBRAS_API_KEY',
+  nvidia: 'NVIDIA_API_KEY',
 };
 
 function modelList(value: unknown): string[] {

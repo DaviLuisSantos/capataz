@@ -1,5 +1,12 @@
 # Plano de Implementação — Consolidação e Agente Generalista Completo
 
+## Situação em 28/12/2026
+
+- Feito: fases 1 a 3 (`CheckScore.cs`, `FactualAuditStep.cs`, `GeneralKind.cs`, `TextCritic.cs`), Fase 0 (anexos com GUID, `AccentFolding`,
+- orçamento no `VisualCritic`, `ContractGuard` no reparo; arquivo grande usa `LinkedOriginals`, não `ReadOnly`), 4.1 e 4.2 (`acceptedFolders`, `UiCapture.cs`).
+- Medição: rodadas em `docs/M-generalista/relatorio.md`, com Typst. As quantidades da 5.1 (5 HyperFrames, meta 4/5): não confirmado.
+- 4.3 (dois testes `Slow`): não confirmado por execução aqui; `c290d2a8` declara a suíte sem falhas e a Onda 3 do plano de pendências os roda.
+
 ## Premissas e Restrições Globais (mantidas do projeto)
 - **`kind = code` intacto**: nenhuma mudança em prompts, argumentos de worker, eventos ou chave de cache para jobs `code`.
 - **Direção de dependências**: `Kinds`, `Artifacts` e `Media` não dependem de `Jobs`, `Workers` nem `Budget` (`ArchitectureTests`).

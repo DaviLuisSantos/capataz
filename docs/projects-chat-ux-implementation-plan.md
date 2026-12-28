@@ -1,5 +1,12 @@
 # Plano de Implementação — Usabilidade do Modo Chat em Projects (Workspaces)
 
+## Situação em 28/12/2026
+
+- Feito: `WorkspaceCreateModal`, `WorkspaceHub`, `ProjectContextDrawer` com `context-budget` e MCP por sessão, starter prompts,
+- anexos por arrastar no `Composer`, editar pedido no `JobBlock`, exportar conversa.
+- Falta (código): Painel de Leitura (4.4), deixado fora pelo dono no `.claude/plans/2026-12-28-pendencias-pos-fechamento.md`.
+- Critérios visuais das fases (streaming sem salto, identidade, estados vazios): não confirmado.
+
 **Data:** 2026-12-15  
 **Escopo:** Melhorar a experiência conversacional (`Chat`) dentro de Projects (`Workspaces`) no Capataz, incorporando os melhores padrões de mercado (Claude Projects, ChatGPT Projects, LibreChat, NotebookLM e Cherry Studio) sem quebrar nem complicar o fluxo atual de `Code` e repositórios Git.
 

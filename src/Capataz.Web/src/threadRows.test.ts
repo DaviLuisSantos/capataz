@@ -108,6 +108,24 @@ describe('threadRows: what the cards show', () => {
     expect(row('reviewSkipped', 'review')).toMatchObject({ tone: 'muted', detail: 'o revisor está sem cota' });
   });
 
+  it('video duration and test strength', () => {
+    const { job, events } = FINALS.approved;
+    const rowOf = (extra: Partial<JobState>, id: string) => threadRows({ ...job, ...extra }, events).find((r) => r.id === id);
+    const contract = { durationSeconds: 42, scenes: 4, commit: 'a1b2c3d4', requestedSeconds: 30 };
+    expect(rowOf({ contract }, 'contract')).toMatchObject({ tone: 'warn', title: 'vídeo com 42 s, pedido 30 s' });
+    expect(rowOf({ contract: { ...contract, requestedSeconds: null } }, 'contract')).toBeUndefined();
+
+    const survivors = ['src/frete.ts:12: > -> >=', 'src/frete.ts:20: + -> -'];
+    const strength = (outcome: string) =>
+      rowOf({ testStrength: { outcome, tried: 5, caught: 3, survivors, message: '' } }, 'testStrength');
+    expect(strength('weak')).toMatchObject({
+      tone: 'warn', title: 'Testes fracos: pegaram 3 de 5 quebras de propósito', detail: survivors.join(' · '),
+    });
+    expect(strength('strong')).toMatchObject({ tone: 'ok' });
+    expect(strength('skipped')).toBeUndefined();
+    expect(strength('error')).toBeUndefined();
+  });
+
   it('notices', () => {
     expect(row('merged', 'merged')?.title).toBe('Merge feito na sua branch · a1b2c3d4.');
     const { job, events } = FINALS.merged;

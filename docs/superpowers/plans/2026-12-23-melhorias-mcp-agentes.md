@@ -1,5 +1,12 @@
 # Plano de Implementação — Capataz como Executor para Agentes Externos (MCP, Assertividade, Velocidade e Conexão)
 
+## Situação em 28/12/2026
+
+- Feito: fases 1 a 5 (`8ce30f12`): progresso e cancelamento no `McpServer`, `CallerPlan`, `capataz_job_activity`/`artifacts`/`ask_caller`,
+- `IsOverlayCompileMismatch`, login expirado, `LinkDirectories`, sessão viva no `ClaudeWorker`, `plugins/capataz-antigravity`.
+- Fase 6: rodada registrada em `docs/B4-mcp/relatorio.md`, uma execução por caso. A meta de ser mais rápido que o agente sozinho NÃO foi atingida.
+- Falta (medição): repetir a comparação de velocidade; chamadas MCP por job no uso por agente: não confirmado.
+
 ## Contexto
 
 Nos experimentos registrados em `docs/B3-velocidade/relatorio.md`, `docs/B3-velocidade/rodada-v3.md` e `docs/B3-velocidade/linha-de-base-v3.md`, o uso do Capataz por agentes externos (*Claude Code + Capataz*) ficou entre 1,3× e 4× mais lento que *Claude Code sozinho* e exigiu contorno manual de falhas. A base técnica já é sólida (`McpJobView`, diff em dois passos, deduplicação idempotente, bloqueio de recursão via `ProcessAncestry`, `capataz_create_batch` / `capataz_wait_all` e pools de processos quentes), mas ainda há gargalos claros em:

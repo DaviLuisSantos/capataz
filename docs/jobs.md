@@ -349,6 +349,21 @@ review anything: **the tests are the judge**.
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
    `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
 
+### Test strength
+
+With `Capataz:TestStrength:Enabled` (off by default), a job that has a `testCommand` and whose request asks for tests to
+be written gets one more check, after the critic and the repro check, on the final commit. For each new or edited test
+file, the code it covers is found by name (`FooTests.cs` → `Foo.cs`; `foo.test.ts(x)` and `foo.spec.ts(x)` →
+`foo.ts(x)`); without a single match, the file is left out. That code is then broken on purpose, one place at a time, up
+to `MaxMutants` places outside comments and strings: a comparison is changed (`<` to `<=`, `==` to `!=`), `&&` to `||`
+or `true` to `false`. Each break is a throwaway commit in a worktree of its own; neither the job's branches nor your
+checkout are touched. The tests run first on the unchanged commit and then on each break: a failing run means the break
+was caught; a break that does not compile or times out is not counted.
+
+`job.test_strength` (`testStrength` in the job state) reports `outcome` (`strong`: every break was caught; `weak`: some
+survived; `skipped`: nothing to break; `error`: nothing could be measured), `tried`, `caught` and `survivors`
+(`file:line: original -> replacement`). It only informs: it never fails the job nor holds the auto-merge.
+
 | Method | Path | Result |
 |---|---|---|
 | `GET` | `/jobs/{id}/diff` | `text/plain`, `git diff {baseCommit}..{integration branch}`; `404` without an integration branch, `409` while the job runs |

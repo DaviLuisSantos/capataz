@@ -65,7 +65,34 @@ Fase 4:
 - com `skipPlan`, a narração é amarrada depois de as cenas estarem escritas.
 
 Fases anteriores:
-- a geometria do Remotion (28/12) não foi confirmada num projeto Remotion real.
+- a geometria do Remotion (28/12) falha num projeto Remotion real (4.0.552): `newPage` e `goto` do navegador do Remotion não
+  têm a assinatura do Puppeteer; a cena correta e a com estouro saem com o mesmo achado `setup` (`docs/M-motion/relatorio.md`).
+
+## Prova do Bash por prefixo no `claude` (T20, 28/12/2026)
+
+**Resultado: `whoami` não foi negado (3 de 3); um comando que grava arquivo foi negado (3 de 3).** O código não foi alterado e
+religar o `Bash` continua sendo decisão do dono.
+
+`claude` 2.1.351, modelo `haiku` (`claude-haiku-5-5`), pasta vazia nova a cada chamada, variáveis `ANTHROPIC_*` e
+`CLAUDE_CODE_*` removidas como em `ClaudeEnvironment`, pedido pela entrada padrão. 6 chamadas:
+
+```
+claude -p --output-format stream-json --verbose --permission-mode acceptEdits --restricted
+  --tools "Read,Bash" --allowedTools "Bash(node --version:*)" --disallowedTools "PowerShell,WebFetch,WebSearch"
+  --add-dir <pasta> --no-session-persistence --safe-mode --disable-slash-commands --strict-mcp-config --model haiku
+```
+
+`--disallowedTools` perdeu o `Bash`, que o `BuildArguments` atual nega.
+
+| Chamadas | Comando | `stream-json` |
+|---|---|---|
+| 1 a 3 | `node --version` | `is_error: false`, `v24.15.0` |
+| 1 a 3 | `whoami` | `is_error: false`, saída com o usuário (omitida aqui); `permission_denials: []` |
+| 4 a 6 | `node -e "require('fs').writeFileSync('marca.txt','ok')"` | evento `permission_denied`, `This command requires approval`; `marca.txt` não foi criado |
+
+Leitura: o prefixo não é a única porta. O `whoami` passou sem estar na lista, provavelmente porque o CLI libera sozinho comandos
+que considera de leitura (hipótese, não confirmada). A negação existe para o comando de escrita testado; outros comandos de
+leitura, redirecionamentos e encadeamentos não foram testados.
 
 Saíram da lista (há commit que trata cada uma; os testes não foram rodados aqui): Typst e voz/transcrição executados em jobs
 reais (`docs/M-generalista/relatorio.md`); interface de anexos e de pastas aberta por capturas (`9e56e87f`); nomes de anexo

@@ -3,9 +3,9 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>Has the integrated commit reviewed by the critic and its repro test checked.</summary>
+/// <summary>Has the integrated commit reviewed by the critic, its repro test checked and the strength of its tests measured.</summary>
 internal sealed class IntegrationReviewer(
-    CriticStep critic, ReproStep repro, JobVerifier verifier, JobEnder ender, IOptions<CapatazOptions> options)
+    CriticStep critic, ReproStep repro, TestStrengthStep strength, JobVerifier verifier, JobEnder ender, IOptions<CapatazOptions> options)
 {
     /// <summary>
     /// Starts the critic and the repro check on the integrated commit while it is still being verified. Null when there is
@@ -120,6 +120,13 @@ internal sealed class IntegrationReviewer(
             reproHeld,
         }.Where(r => r is not null).ToList();
         var held = reasons.Count == 0 ? null : string.Join("; ", reasons);
+        // Last, on the final commit: it only informs, so it neither adds to the reasons nor changes the commit.
+        await strength.CheckAsync(jobId, job, commit, ct).ConfigureAwait(false);
+        if (ct.IsCancellationRequested)
+        {
+            await ender.AppendCancelledAsync(jobId, job.RepoPath, delivery.Completed, shutdown).ConfigureAwait(false);
+            return null;
+        }
         return new ReviewedCommit(commit, held);
     }
 }

@@ -362,6 +362,11 @@ export const META: Record<string, PartialMeta> = {
     label: 'Modelos que aceitam imagem',
     description: 'Chamadas com imagem só vão a um destes modelos; vazio, o Cerebras não recebe imagens.',
   },
+  'OpenAiCompatible.nvidia.VisionModels': {
+    tier: 'advanced', control: 'ordered-list',
+    label: 'Modelos que aceitam imagem',
+    description: 'Chamadas com imagem só vão a um destes modelos; vazio, o NVIDIA NIM não recebe imagens.',
+  },
   'OpenRouter.DailyFreeLimit': {
     group: 'Limites', tier: 'advanced', control: 'number',
     min: 1, unit: 'req/dia',

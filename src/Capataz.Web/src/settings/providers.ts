@@ -35,6 +35,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   // Presets of OpenAiCompatible: text calls only (router, titles, memory), not code workers.
   { id: 'groq', name: 'Groq', kind: API, enabledPath: 'OpenAiCompatible.groq.Enabled', modelPath: 'OpenAiCompatible.groq.Models', usageId: null },
   { id: 'cerebras', name: 'Cerebras', kind: API, enabledPath: 'OpenAiCompatible.cerebras.Enabled', modelPath: 'OpenAiCompatible.cerebras.Models', usageId: null },
+  { id: 'nvidia', name: 'NVIDIA NIM', kind: API, enabledPath: 'OpenAiCompatible.nvidia.Enabled', modelPath: 'OpenAiCompatible.nvidia.Models', usageId: null },
 ];
 
 /** Where to get what a provider needs: the page that creates its API key and the one that installs it. */
@@ -44,7 +45,7 @@ export interface ProviderLinks {
   keyAccount?: string;
   install?: string;
   /** The server endpoint that takes the pasted key (`POST /config/keys/<id>`), when it can be given on the screen. */
-  keyTarget?: 'gemini' | 'openrouter' | 'dsh' | 'groq' | 'cerebras' | 'anthropic';
+  keyTarget?: 'gemini' | 'openrouter' | 'dsh' | 'groq' | 'cerebras' | 'nvidia' | 'anthropic';
 }
 
 export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
@@ -61,6 +62,7 @@ export const PROVIDER_LINKS: Record<ProviderId, ProviderLinks> = {
   groq: { key: 'https://console.groq.com/keys', keyTarget: 'groq' },
   // Cerebras publishes no direct link to its keys page: the console opens on it, under "API Keys".
   cerebras: { key: 'https://cloud.cerebras.ai/', keyTarget: 'cerebras' },
+  nvidia: { key: 'https://build.nvidia.com/settings/api-keys', keyTarget: 'nvidia' },
 };
 
 /** Starts OpenRouter's OAuth on the server; it comes back to the providers page with the key saved. */
@@ -76,6 +78,7 @@ const KEY_VARIABLE_PATHS: Partial<Record<ProviderId, string>> = {
   dsh: 'Dsh.ApiKeyVariable',
   groq: 'OpenAiCompatible.groq.ApiKeyVariable',
   cerebras: 'OpenAiCompatible.cerebras.ApiKeyVariable',
+  nvidia: 'OpenAiCompatible.nvidia.ApiKeyVariable',
 };
 
 type Get = (path: string) => unknown;
@@ -205,6 +208,7 @@ export function providerStatus(
     case 'openrouter':
     case 'groq':
     case 'cerebras':
+    case 'nvidia':
       return key?.state === 'defined' ? ready : on;
     default:
       return on;

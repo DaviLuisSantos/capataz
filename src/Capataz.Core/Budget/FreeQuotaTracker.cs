@@ -17,7 +17,7 @@ public sealed record FreeQuotaUsageEvent(
 /// <summary>
 /// Thread-safe in-memory RPM/TPM/RPD counters for the free APIs, persisted as <see cref="EventTypes.FreeQuotaUsage"/>
 /// events in the stream "free-quota" (no EF migration) so today's usage survives a server restart. Daily windows reset
-/// at 00:00 UTC for OpenRouter and at 00:00 America/Los_Angeles for Gemini AI Studio.
+/// at 00:00 America/Los_Angeles for Gemini AI Studio and at 00:00 UTC for every other provider.
 /// </summary>
 public sealed class FreeQuotaTracker(
     IOptions<CapatazOptions> options,
@@ -85,7 +85,9 @@ public sealed class FreeQuotaTracker(
             var pending = IsGemini(state) && model is not null
                 ? state.Started.GetValueOrDefault(model)
                 : state.Started.Values.Sum();
-            if ((long)ModelUsedLocked(state, model) + pending >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
+            // The daily limit of an OpenAiCompatible entry is of the account: every model's requests count against it.
+            var used = _options.OpenAiCompatible.ContainsKey(state.Provider) ? state.UsedToday : ModelUsedLocked(state, model);
+            if ((long)used + pending >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
                 return new FreeQuotaGateResult(false, $"{state.Provider} daily free limit reached", state.ResetsAt);
             // Provider-wide cooldown blocks every model (and bare-provider checks);
             // a per-model cooldown blocks only that model.
@@ -404,6 +406,11 @@ public sealed class FreeQuotaTracker(
             state.DailyLimit = fallback.RequestsPerDay;
             state.RequestsPerMinuteLimit = fallback.RequestsPerMinute;
             state.TokensPerMinuteLimit = fallback.TokensPerMinute;
+        }
+        else if (_options.OpenAiCompatible.TryGetValue(state.Provider, out var compatible))
+        {
+            state.DailyLimit = compatible.DailyRequestLimit is > 0 ? compatible.DailyRequestLimit : null;
+            state.RequestsPerMinuteLimit = compatible.MaxRequestsPerMinute > 0 ? compatible.MaxRequestsPerMinute : null;
         }
     }
 

@@ -1,5 +1,10 @@
 # PlanValidator: criar arquivo .txt/.md Implementation Plan
 
+## Situação em 28/12/2026
+
+- Feito: `PlanValidator.Validate(..., fileExists)`, `ReferencedFilesReader.Exists` e o teste `Only_existing_files_count_as_referenced_docs`.
+- Falta: nada de código. O caso real do Step 5 (servidor isolado e `ola.txt`) e a execução dos Steps 2 e 4: não confirmado.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Um pedido que manda criar um `.txt` ou `.md` passa pela validação do plano e chega ao executor.
@@ -48,7 +53,7 @@ Descartado: pôr "crie" no `DocEditVerb`. Liberaria "Crie o endpoint descrito em
 - Produces: `PlanValidator.Validate(Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null)`
 - Produces: `public static bool ReferencedFilesReader.Exists(string repoRoot, string relativePath)`
 
-- [ ] **Step 1: Escrever os testes**, depois de `Doc_update_prompt_and_read_plus_implement_subtask_are_allowed`
+- [x] **Step 1: Escrever os testes**, depois de `Doc_update_prompt_and_read_plus_implement_subtask_are_allowed`
 
 ```csharp
 [Theory]
@@ -93,7 +98,7 @@ public void Referenced_file_exists_only_inside_the_repo()
 Run: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~PlanValidatorTests"`
 Expected: erro de compilação (`Validate` sem o 4º parâmetro, `Exists` não existe).
 
-- [ ] **Step 3: Implementar**
+- [x] **Step 3: Implementar**
 
 - `ReferencedFilesReader.Exists`: resolve `repoRoot` com `Path.GetFullPath` e reutiliza `TryResolveInsideRepo(...) is not null`.
 - `Validate`: repassa `fileExists` a `ReferencedDocOnlyPlanError`.

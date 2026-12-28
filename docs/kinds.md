@@ -45,7 +45,9 @@ project.
    silence is asked for. When the request speaks of a voice and none was made, the finished job says so in a warning. A film with a voice made here and no sound blocks (`audio_none` in `geometry`, `no_audio` after the
    render); in any other, silence is a note. The voice needs Python 3 with `kokoro-onnx` and `soundfile`: `capataz doctor` says
    whether they are there, and without them a plan with a script stops before any worker (`narration_voice_missing`), with the
-   command to install them.
+   command to install them. `narration/voice.wav` is committed even when the repository ignores audio. A draft of
+   `timeline.json` may carry the wanted length as `requestedDuration`, in seconds, at its root: when the voice ends more than 1 s away
+   from it, the job goes on and records both (`requestedSeconds` in `contract.prepared`).
 3. **Scenes or parts**, one file per subtask, in parallel; the last subtask puts them together.
 4. **`integration` stages** on the merged commit; blocking findings go to a repair. A repair that leaves the delivery worse is
    taken off the branch: more blocking findings or more warnings than the best commit so far, or an earlier stage that fails. It

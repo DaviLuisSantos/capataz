@@ -106,3 +106,35 @@ olhada.
 3. Reparo pode piorar o projeto: nada compara os achados de antes e depois.
 4. Documento: nada impede o worker de inventar dados que o pedido não traz.
 5. Casos narrado e de dados, e a linha de base, não rodaram.
+
+## Prova da geometria do Remotion em projeto real (28/12/2026)
+
+**Resultado: não funciona.** `remotion-geometry.mjs` falha nas duas cenas antes de medir qualquer quadro. O código não foi alterado.
+
+Ambiente: Windows 10, Node v24.15.0, npm 11.12.1; `remotion`, `@remotion/renderer`, `@remotion/bundler` e `@remotion/cli` 4.0.552,
+React 19.3.1. Projeto criado numa pasta temporária:
+
+```
+npx --yes create-video@latest --yes --blank prova
+npm install
+# script copiado para prova/.capataz/; frames.json = {"width":1280,"height":720,"samples":[0,30,59]}
+node .capataz/remotion-geometry.mjs MyComp .capataz/frames.json
+```
+
+Cena `MyComp`, 1280x720, um `h1` branco de 64 px sobre fundo escuro, `top: 300`: `left: 200` na correta e `left: 1100` na que estoura.
+
+| Cena | Esperado | Código de saída | Saída |
+|---|---|---|---|
+| correta | nenhum achado bloqueante | 1 | achado `setup` abaixo |
+| texto fora do quadro | `overflow` ou `clipped` | 1 | o mesmo achado |
+
+```
+{"findings":[{"severity":"blocking","rule":"setup","message":"Remotion geometry check failed: Cannot destructure property 'context' of 'undefined' as it is undefined."}]}
+```
+
+- Causa: `puppeteerBrowser.newPage()` é chamado sem argumento; o `HeadlessBrowser.newPage` do Remotion exige um objeto
+  (`context`, `logLevel`, `indent`, `pageIndex`, `onBrowserLog`, `onLog`). O navegador do Remotion não é o do Puppeteer.
+- Passar esses argumentos não basta. Numa cópia do script alterada só na pasta temporária, as duas cenas saíram com código 1 em
+  `Protocol error (Page.navigate): Invalid parameters Failed to deserialize params.url`: o `page.goto` do Remotion também tem
+  outra assinatura. O resto do script (medição no DOM, troca de quadro) continua sem prova.
+- Efeito: num projeto Remotion, o estágio devolveria um achado bloqueante `setup` mesmo com a cena correta.

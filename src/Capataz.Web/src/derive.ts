@@ -422,6 +422,12 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'race.finished': return mk(t('session.tag.race'), p.winner ? 'ok' : 'bad',
       p.winner ? t('session.event.winner', { worker: workerShort(p.winner) }) : clip(p.reason, 100));
     case 'job.repro': return mk(t('session.tag.repro'), p.outcome === 'reproduced' ? 'ok' : 'warn', clip(p.message, 120));
+    case 'contract.prepared': return mk(t('session.tag.contract'), p.requestedSeconds != null ? 'warn' : 'ok',
+      p.requestedSeconds != null
+        ? t('session.thread.videoDuration', { made: Math.round(p.durationSeconds), asked: Math.round(p.requestedSeconds) })
+        : t('session.event.contractPrepared', { made: Math.round(p.durationSeconds) }));
+    case 'job.test_strength': return mk(t('session.tag.testStrength'),
+      p.outcome === 'strong' ? 'ok' : p.outcome === 'skipped' ? 'muted' : p.outcome === 'error' ? 'bad' : 'warn', clip(p.message, 120));
     case 'worktree.setup': return mk(t('session.tag.setup'), p.succeeded ? 'ok' : 'warn',
       (p.succeeded ? t('session.event.setupReady', { sub }) : t('session.event.setupFailed', { sub, why: clip(p.error, 80) })).trim());
     case 'dependencies.synced': return mk(t('session.tag.dependencies'), p.succeeded ? 'ok' : 'warn',

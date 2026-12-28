@@ -1,5 +1,11 @@
 # Pesquisa e Plano de Implementação: Barra de Plano/To-dos acima do Chat (`PlanBar`)
 
+## Situação em 28/12/2026
+
+- Feito: `PlanBar.tsx` montada em `Pane.tsx`, com salto para o cartão `subtask-{id}` (`job/Cards.tsx`).
+- Falta: nada de código identificado.
+- Estados visuais da Etapa 5 (planejando, rodando, falha, concluído): não confirmado.
+
 > **Concluído**: a barra existe em `src/Capataz.Web/src/PlanBar.tsx`. O texto abaixo fica como registro.
 
 ## 1. Contexto e Análise Atual no Capataz

@@ -71,6 +71,18 @@ public sealed class ReproOptions
     public bool HoldOnCompileError { get; set; } = false;
 }
 
+/// <summary>For a job that asks for tests: break the code they cover and see whether they notice. It never fails the job.</summary>
+public sealed class TestStrengthOptions
+{
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>Breaks tried, one test run each.</summary>
+    public int MaxMutants { get; set; } = 5;
+
+    /// <summary>Time limit of the whole check; what was measured until then is kept. 0 = no limit.</summary>
+    public int TimeoutSeconds { get; set; } = 300;
+}
+
 /// <summary>
 /// Workers only edit files, so nobody would update a lockfile after a manifest change. After the worker's commit, for
 /// each changed manifest that has the rule's lockfile next to it, the backend runs the rule's command in that folder

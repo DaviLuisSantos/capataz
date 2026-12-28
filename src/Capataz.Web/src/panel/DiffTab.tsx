@@ -18,5 +18,5 @@ export function DiffTab({ k, thread, state }: { k: string; thread: Thread | null
   const named = state.jobId ? thread?.jobs.find((j) => j.id === state.jobId) : undefined;
   const id = named && !liveSummary(named).integrationBranch ? lastDelivered(thread)?.id : state.jobId ?? lastDelivered(thread)?.id;
   if (!id) return <p class="muted">{t('job.diffTab.empty')}</p>;
-  return <DiffContent key={`${k}:${id}`} paneKey={k} id={id} file={state.file} />;
+  return <DiffContent key={`${k}:${id}`} paneKey={k} id={id} file={state.file} line={state.line} />;
 }

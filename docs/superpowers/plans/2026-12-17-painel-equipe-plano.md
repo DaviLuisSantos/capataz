@@ -1,5 +1,12 @@
 # Painel Equipe: plano, dependências e time — Implementation Plan
 
+## Situação em 28/12/2026
+
+- Feito: `panel/teamGraph.ts` e teste; `panel/team/{PlanReview,TeamSummary,TeamGraph,TeamMembers}.tsx` (com `TeamProgress`), usados em
+- `TeamTab.tsx`, `css/team.css`. Depois a aba ganhou `TeamConsoleHeader` e `TeamRuntimePanel`, fora deste plano.
+- Falta: nada de código identificado. Task 7 (verificação visual nos três tamanhos de tela): não confirmado.
+- `[x]` só nos passos de implementação cujos arquivos existem; textos, interações e layout não foram conferidos na tela.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Reescrever a aba Equipe do painel lateral direito para mostrar resumo, revisão do plano, grafo de dependências, executores e progresso geral.
@@ -60,7 +67,7 @@
   - `layout(items: TeamItem[]): { nodes: Record<string, { x: number; y: number }>; width: number; height: number; w: number; h: number }`: nó 168×64, vão de coluna 56, vão de linha 12, margem 8; coluna = nível, linha = ordem do plano dentro do nível.
   - `byWorker(items: TeamItem[]): { worker: string; items: TeamItem[]; done: number }[]`: na ordem em que cada worker aparece no plano.
 
-- [ ] **Step 1: Escrever os testes que falham** em `teamGraph.test.ts`:
+- [x] **Step 1: Escrever os testes que falham** em `teamGraph.test.ts`:
   - `levels` de cadeia t1→t2→t3 é `{t1:0,t2:1,t3:2}`; de diamante (t2 e t3 dependem de t1, t4 de t2 e t3) dá t4 = 2.
   - `levels` com `dependsOn: ['x']` inexistente trata como sem pré-requisito (nível 0); com ciclo t1↔t2 termina e devolve os dois ids.
   - `chain(diamante, 't2')` = `up {t1}`, `down {t4}`.
@@ -70,7 +77,7 @@
   - `layout`: dois itens no mesmo nível ficam na mesma `x` e `y` diferentes; `width`/`height` cobrem todos os nós.
   - `byWorker` agrupa e conta `done`.
 - [ ] **Step 2: Rodar e ver falhar:** `npm test -- teamGraph`. Esperado: FAIL, módulo inexistente.
-- [ ] **Step 3: Implementar** as funções acima em `teamGraph.ts`. Níveis por busca com memo e um conjunto "em visita" para quebrar ciclo.
+- [x] **Step 3: Implementar** as funções acima em `teamGraph.ts`. Níveis por busca com memo e um conjunto "em visita" para quebrar ciclo.
 - [ ] **Step 4: Rodar e ver passar:** `npm test -- teamGraph`. Esperado: PASS.
 - [ ] **Step 5: Commit**
 ```bash
@@ -109,7 +116,7 @@ git commit -m "Aba Equipe também com o plano em revisão"
 - Consumes: `TeamItem`, `counts`, `stageOf`, `byWorker`.
 - Produces: `TeamSummary({ items }: { items: TeamItem[] })`.
 
-- [ ] **Step 1: Implementar `TeamSummary`:** título "Resumo", linha explicativa "Quantas tarefas o plano tem e como estão andando". Quatro cartões: Progresso (`done/total` + anel SVG com `stroke-dasharray`), Executores (`ativos/total`, onde ativos = workers com tarefa em andamento, e "N rodando"), Em andamento / aguardando (`running · waiting`), Entregues. Abaixo, barra com um `<span>` por tarefa, classe `s-${stageOf(...)}`, `title` com id e título.
+- [x] **Step 1: Implementar `TeamSummary`:** título "Resumo", linha explicativa "Quantas tarefas o plano tem e como estão andando". Quatro cartões: Progresso (`done/total` + anel SVG com `stroke-dasharray`), Executores (`ativos/total`, onde ativos = workers com tarefa em andamento, e "N rodando"), Em andamento / aguardando (`running · waiting`), Entregues. Abaixo, barra com um `<span>` por tarefa, classe `s-${stageOf(...)}`, `title` com id e título.
 - [ ] **Step 2: CSS** em `team.css`: grade 2×2, cartões com `--g1`/`--ln`, anel com `--ok`, segmentos coloridos por estado, tudo em `calc(var(--k, 1) * Npx)` como `timeline.css`. Importar em `styles.css`.
 - [ ] **Step 3: Verificar:** `npm run typecheck`. Esperado: sem erros. Ver o bloco montado só na Task 6.
 - [ ] **Step 4: Commit**
@@ -128,7 +135,7 @@ git commit -m "Painel Equipe: resumo e barra de progresso"
 - Consumes: `layout`, `chain`, `blockers`, `stageOf`, `TeamItem`; `providerModelLabel`, `routeFor` de `fmt`; `JobState`.
 - Produces: `TeamGraph({ job, items, onOpen }: { job: JobState; items: TeamItem[]; onOpen: (id: string) => void })`.
 
-- [ ] **Step 1: Renderizar** um contêiner com rolagem horizontal e um `<svg>` com as setas (curva cúbica da borda direita do pré-requisito à borda esquerda do dependente) por baixo dos nós, que são `<button>` posicionados em absoluto pelo `layout`. Nó: id, título (2 linhas com corte), executor curto e rótulo de estado, borda esquerda colorida pelo estado. Menos de 2 itens: não renderiza o grafo (a lista da Task 5 cobre).
+- [x] **Step 1: Renderizar** um contêiner com rolagem horizontal e um `<svg>` com as setas (curva cúbica da borda direita do pré-requisito à borda esquerda do dependente) por baixo dos nós, que são `<button>` posicionados em absoluto pelo `layout`. Nó: id, título (2 linhas com corte), executor curto e rótulo de estado, borda esquerda colorida pelo estado. Menos de 2 itens: não renderiza o grafo (a lista da Task 5 cobre).
 - [ ] **Step 2: Destaque e seleção.** Estado local `hover` e `pinned` (ids). Com `pinned ?? hover`, nós fora de `{id} ∪ up ∪ down` ficam esmaecidos e as setas da cadeia ganham realce. Clique no nó fixa (clique de novo solta) e chama `onOpen(id)`; `Esc` com algo fixado solta a seleção e chama `stopPropagation()` para não fechar o painel; sem seleção o `Esc` segue seu caminho normal.
 - [ ] **Step 3: Detalhe do nó selecionado** abaixo do grafo: id e título, executor e modelo (`routeFor(job.routes, 'subtask:'+id)`), "Espera por: …" (`blockers`, ou "nada" se vazio) e "Libera: …" (descendentes diretos, ou "nenhuma tarefa"), com o pré-requisito que falhou marcado.
 - [ ] **Step 4: Legenda** sob o título: "Da esquerda para a direita: o que vem antes libera o que vem depois. Passe o mouse para ver a cadeia de cada tarefa."
@@ -149,7 +156,7 @@ git commit -m "Painel Equipe: grafo de dependências com destaque e detalhe"
 - Consumes: `byWorker`, `stageOf`, `TeamItem`; `providerModelLabel`, `routeFor`, `secs`, `usd4` de `fmt`; `Dot` de `ui`.
 - Produces: `TeamMembers({ job, items, onOpen })` e `TeamProgress({ items, onOpen })`, ambos com a mesma forma de props do `TeamGraph` (`TeamProgress` sem `job`).
 
-- [ ] **Step 1: `TeamMembers`:** um `<details open>` por worker (árvore que recolhe). Resumo: nome curto, modelo da primeira rota do worker, estado ("rodando" se alguma tarefa roda, senão "parado"), `feitas/total`. Dentro, chips com os ids das tarefas (cor pelo estado) que chamam `onOpen`.
+- [x] **Step 1: `TeamMembers`:** um `<details open>` por worker (árvore que recolhe). Resumo: nome curto, modelo da primeira rota do worker, estado ("rodando" se alguma tarefa roda, senão "parado"), `feitas/total`. Dentro, chips com os ids das tarefas (cor pelo estado) que chamam `onOpen`.
 - [ ] **Step 2: `TeamProgress`:** lista rolável (altura máxima, rolagem vertical) com `Dot`, id, título, rótulo de estado em português, duração e custo quando existirem.
 - [ ] **Step 3: Verificar:** `npm run typecheck`. Esperado: sem erros.
 - [ ] **Step 4: Commit**
@@ -168,7 +175,7 @@ git commit -m "Painel Equipe: executores e progresso geral"
 - Consumes: `executePlan`, `discardJob`, `dialog`, `announce` de `store`; `JobState`.
 - Produces: `PlanReview({ job, k }: { job: JobState; k: string })`, renderizado só com `job.status === 'planned'`.
 
-- [ ] **Step 1: `PlanReview`:** passos "1 Revisar plano → 2 Executar" e a frase "Os executores só começam depois da aprovação. Aprovar cria N executores e agenda M tarefas." (N = workers distintos, considerando as trocas de `planWorkers`). Barra fixa no rodapé do painel (`position: sticky; bottom: 0`) com três botões:
+- [x] **Step 1: `PlanReview`:** passos "1 Revisar plano → 2 Executar" e a frase "Os executores só começam depois da aprovação. Aprovar cria N executores e agenda M tarefas." (N = workers distintos, considerando as trocas de `planWorkers`). Barra fixa no rodapé do painel (`position: sticky; bottom: 0`) com três botões:
   - **Aprovar e executar:** `executePlan(job.id)`; desabilita enquanto roda; erro vai para `announce`.
   - **Voltar ao chat para revisar:** foca o `textarea` do composer do mesmo pane (`document.querySelector('.pane textarea')` dentro do pane do painel) e não altera o job.
   - **Descartar plano:** `dialog.value` com `danger: true` e texto "Descartar este plano?"; no `onOk`, um segundo `dialog.value` ("Isso apaga as branches deste pedido. Não mexe na sua branch. Confirmar?") que então chama `discardJob(job.id)`.

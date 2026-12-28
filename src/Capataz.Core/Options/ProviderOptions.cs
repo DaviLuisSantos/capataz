@@ -213,6 +213,9 @@ public sealed class OpenAiCompatibleOptions
     public List<string> VisionModels { get; set; } = [];
 
     public int MaxRequestsPerMinute { get; set; } = 30;
+
+    /// <summary>Requests a day (UTC) this provider accepts; no request is sent past it. Null = no known daily limit.</summary>
+    public int? DailyRequestLimit { get; set; }
     public int TimeoutSeconds { get; set; } = 30;
 
     /// <summary>An estimated prompt (chars / 4) above this is not sent; null = no limit.</summary>

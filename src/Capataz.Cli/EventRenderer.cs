@@ -88,7 +88,10 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("repairUndone", ("commit", Short(Str(p, "commit"))));
             case JobEventTypes.ContractPrepared:
                 return Event("contractPrepared", ("scenes", Int(p, "scenes")), ("duration", Duration(SecondsAsMs(p, "durationSeconds"))),
-                    ("commit", Short(Str(p, "commit"))));
+                    ("commit", Short(Str(p, "commit"))))
+                    + (SecondsAsMs(p, "requestedSeconds") is > 0 and var requested
+                        ? Event("contractDuration", ("requested", Duration(requested)), ("duration", Duration(SecondsAsMs(p, "durationSeconds"))))
+                        : "");
             case JobEventTypes.FolderAdopted:
                 return Event("folderAdopted", ("root", Str(p, "root")), ("commit", Short(Str(p, "commit"))),
                     ("large", Int(p, "largeFiles")));
@@ -240,6 +243,12 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.JobRepro:
                 return Event("repro", ("outcome", Str(p, "outcome")))
                     + (Str(p, "message") is { Length: > 0 } msg ? $" - {msg.ReplaceLineEndings(" ")}" : "");
+            case JobEventTypes.JobTestStrength:
+                return Event("testStrength", ("outcome", Str(p, "outcome")), ("caught", Int(p, "caught")), ("tried", Int(p, "tried")))
+                    + (Str(p, "message") is { Length: > 0 } strengthMsg ? $" - {strengthMsg.ReplaceLineEndings(" ")}" : "")
+                    + (string.Join("; ", Strings(p, "survivors")) is { Length: > 0 } survivors
+                        ? Event("testSurvivors", ("survivors", survivors))
+                        : "");
             case JobEventTypes.JobAccepted:
                 return Event("jobAccepted");
             case JobEventTypes.JobDeferred:

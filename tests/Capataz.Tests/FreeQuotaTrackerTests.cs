@@ -185,6 +185,21 @@ public class FreeQuotaTrackerTests
     }
 
     [Fact]
+    public void A_compatible_provider_shares_its_daily_limit_across_models_until_midnight_utc()
+    {
+        var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 23, 55, 0, TimeSpan.Zero));
+        var tracker = Tracker(time, configure: o => o.OpenAiCompatible["groq"].DailyRequestLimit = 2);
+
+        tracker.RecordAttempt("groq", "a", 0, rateLimited: false, dailyExhausted: false);
+        Assert.True(tracker.TryStart("groq", "b").Allowed);
+        // "a" alone has used one of two; the account has none left, counting the call still open.
+        Assert.False(tracker.TryStart("groq", "a").Allowed);
+
+        time.Now = new DateTimeOffset(2026, 12, 15, 0, 1, 0, TimeSpan.Zero);
+        Assert.True(tracker.CanAccept("groq", "a").Allowed);
+    }
+
+    [Fact]
     public void GetAllSnapshots_returns_aggregate_plus_distinct_models_without_duplicates()
     {
         var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));

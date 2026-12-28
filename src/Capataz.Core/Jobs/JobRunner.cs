@@ -193,6 +193,7 @@ public sealed class JobRunner
             new IntegrationReviewer(
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
+                new TestStrengthStep(eventLog, worktrees, verifier, paths, options, logger),
                 verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,

@@ -338,6 +338,10 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Models that accept images',
     description: 'Calls with images only go to one of these models; empty means Cerebras gets no images.',
   },
+  'OpenAiCompatible.nvidia.VisionModels': {
+    label: 'Models that accept images',
+    description: 'Calls with images only go to one of these models; empty means NVIDIA NIM gets no images.',
+  },
   'OpenRouter.DailyFreeLimit': {
     group: 'Limits',
     label: 'Daily free limit',

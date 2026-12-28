@@ -8,6 +8,7 @@ const ADVISOR = 'Advisor';
 const QUESTIONS = 'Perguntas do worker';
 const SCOUT = 'Scout';
 const REPRO = 'Teste de reprodução';
+const STRENGTH = 'Força dos testes';
 const RACE = 'Corrida';
 const COSTS = 'Custos e limites';
 const VISUAL = 'Crítico visual';
@@ -22,6 +23,7 @@ const critic = { path: 'Critic.Enabled' };
 const advisor = { path: 'Advisor.Enabled' };
 const questions = { path: 'WorkerQuestions.Enabled' };
 const scout = { path: 'Scout.Enabled' };
+const strength = { path: 'TestStrength.Enabled' };
 const wave = { path: 'WaveReview.Enabled' };
 const visual = { path: 'VisualCritic.Enabled' };
 const text = { path: 'TextCritic.Enabled' };
@@ -134,6 +136,11 @@ export const META: Record<string, PartialMeta> = {
     choiceLabels: { auto: 'Automático', off: 'Desligado' },
   },
   'Repro.HoldOnCompileError': { group: REPRO, tier: 'advanced', control: 'switch', label: 'Segurar o job se o teste não compilar', description: 'Retém o job quando os testes novos nem compilam sem a correção.', dependsOn: { path: 'Repro.Mode', equals: 'auto' } },
+
+  // Força dos testes
+  'TestStrength.Enabled': { group: STRENGTH, tier: 'essential', control: 'switch', label: 'Conferir se os testes pegam defeito', description: 'Quando o pedido é criar testes, o código coberto é quebrado de propósito e os testes rodam em cada quebra. Só informa: não reprova o job.' },
+  'TestStrength.MaxMutants': { group: STRENGTH, tier: 'advanced', control: 'number', label: 'Máximo de quebras', description: 'Quantas quebras são tentadas, com uma execução dos testes para cada.', min: 1, step: 1, unit: 'quebras', dependsOn: strength },
+  'TestStrength.TimeoutSeconds': { group: STRENGTH, tier: 'advanced', control: 'duration', durationUnit: 's', label: 'Tempo máximo da conferência', description: 'Ao estourar, vale o que já foi medido; 0, sem limite.', min: 0, step: 30, dependsOn: strength },
 
   // Corrida
   'Race.MaxContestants': { group: RACE, tier: 'essential', control: 'number', label: 'Máximo de workers numa corrida', description: 'Numa corrida (Race) vários workers fazem a mesma tarefa e fica o melhor resultado; aqui, quantos no máximo.', min: 2, max: 6, step: 1, unit: 'workers' },

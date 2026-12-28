@@ -261,8 +261,8 @@ export function Pane({ k }: { k: string }) {
   const panelTab = panels.value[k]?.tab;
   const togglePanel = (tab: PanelTab) => (panelTab === tab ? closePanel(k) : openPanel(k, { tab }));
   // The diff opens in the side tab; full screen only when the tab has nothing to anchor on.
-  const showDiff = (id: string, file?: string) =>
-    (lastDelivered(thread) ? openPanel(k, { tab: 'diff', jobId: id, file }) : openDiff(k, id, file));
+  const showDiff = (id: string, file?: string, line?: number) =>
+    (lastDelivered(thread) ? openPanel(k, { tab: 'diff', jobId: id, file, line }) : openDiff(k, id, file, line));
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}

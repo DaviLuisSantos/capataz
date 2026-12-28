@@ -1,5 +1,12 @@
 # Especificação Técnica: Roteamento Multidimensional por Provider, Modelo, Esforço, Ação e Cota Atual
 
+## Situação em 28/12/2026
+
+- Feito: fases 1 a 4 em `Capataz.Core/Routing/`; modo em `Router.Multidimensional.Mode` (`ConfigSchema.cs`). Há `Stats/OffPolicy.cs` e
+- meia-vida no histórico (`HalfLifeDays`), parte da Fase 5.
+- Falta (medição): golden set ao vivo para validar `active` (o plano de pendências o deixa fora).
+- Falta (código, depois da medição): limpeza do legado. Fase 5 completa: não confirmado.
+
 Data: 11/12/2026  
 Base de código analisada: `src/Capataz.Core` (`HEAD`)  
 Pesquisa de origem: Roteamento de IA por provider, modelo, esforço, ação e cota atual

@@ -52,7 +52,8 @@ public sealed class CompletionImagesHttpTests : IDisposable
                 Models = ["text-model"],
                 VisionModels = [.. visionModels],
             },
-            TimeProvider.System, _ => "secret", new HttpClient(handler)));
+            TimeProvider.System, _ => "secret", new HttpClient(handler),
+            Build.FreeQuotaTracker(Options.Create(new CapatazOptions()), time: TimeProvider.System)));
 
     private TextCompletionRequest WithImage(string? model = null) => new(
         "hi", "", TimeSpan.FromSeconds(30), Model: model, Images: [new CompletionImage(_image, "image/png")]);

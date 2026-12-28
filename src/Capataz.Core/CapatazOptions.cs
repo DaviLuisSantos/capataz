@@ -213,6 +213,8 @@ public sealed class CapatazOptions
 
     public ReproOptions Repro { get; set; } = new();
 
+    public TestStrengthOptions TestStrength { get; set; } = new();
+
     public AntigravityOptions Antigravity { get; set; } = new();
 
     public CopilotOptions Copilot { get; set; } = new();
@@ -244,6 +246,17 @@ public sealed class CapatazOptions
             ApiKeyVariable = "GROQ_API_KEY",
             Models = ["openai/gpt-oss-20b"],
             MaxRequestsPerMinute = 10,
+            DailyRequestLimit = 100,
+        },
+        ["nvidia"] = new()
+        {
+            BaseUrl = "https://integrate.api.nvidia.com/v1",
+            ApiKeyVariable = "NVIDIA_API_KEY",
+            Models = ["nvidia/nemotron-3.5-lightning-30b-a3b"],
+            MaxRequestsPerMinute = 40,
+            DailyRequestLimit = 10_000,
+            // The API reference of this model does not list json_schema.
+            SchemaMode = "json_object",
         },
     };
 

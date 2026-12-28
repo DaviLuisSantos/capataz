@@ -1,5 +1,14 @@
 # Análise de Tendências de IA & Orquestramento (2026+) e Plano de Implementação — Capataz
 
+## Situação em 28/12/2026
+
+- Fases 1 a 6 em código, desligadas por padrão. Fase 0: falta medição (swarm 6.3 pausado e #89 sem decisão: `docs/B5-swarm`, `docs/B6-claude-direto`).
+- Ressalvas e `48a31895`: 1 PrWatcher resolvida (eventos novos, `ClosedPause` 1 h, `Origin.Reference`). 2 A2A: resposta na mesma task resolvida;
+- `A2A:Enabled` ainda pede reinício (de propósito). 3 GoldenEval resolvida. 4 acentos e siglas resolvidos; `CLAUDE.md` ainda duplica no lead `claude`
+- sem `Lean`, no worker `claude` com MCP (sem `--safe-mode`) e no `codex` via `AGENTS.md`. 5 sufixos, `KeepVariables` e corte de rede resolvidos;
+- no Windows ainda escapa o filho cujo pai já terminou. 6 Hooks resolvida (`hooks-cursor.json`, variáveis). 7 `FailOnConsoleError`/`FailOnHttp5xx` resolvida.
+- Falta (medição): o ganho das fases ligadas, não confirmado.
+
 > **Data:** 25/12/2026  
 > **Escopo:** Diagnóstico do Capataz hoje, síntese das tendências de mercado (Anthropic, OpenAI, Google, GitHub, Cursor, Factory e Linux Foundation AAIF) e plano de implementação incremental alinhado à arquitetura `.NET 10` / `Capataz.Core` / `Capataz.Server` / `Capataz.Web`.
 

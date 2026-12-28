@@ -9,15 +9,15 @@ import { announce, dialog, focused, panes, threadOfJob } from '../store';
 import { Icon } from '../ui';
 
 /** Opens the diff at a file an answer cites; false when no delivery has it, and the path is copied instead. */
-export const FileRefContext = createContext<((path: string) => Promise<boolean>) | null>(null);
+export const FileRefContext = createContext<((path: string, line: number) => Promise<boolean>) | null>(null);
 
-const FILE_REF = /^((?:[A-Za-z]:)?[\w./\\@()[\]-]*\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,8}):\d+(?:[:-]\d+)?$/;
+const FILE_REF = /^((?:[A-Za-z]:)?[\w./\\@()[\]-]*\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,8}):(\d+)(?:[:-]\d+)?$/;
 
-/** The path of a `file:line` reference, or null. A bare host with a port is not one. */
-export function fileRefPath(text: string): string | null {
-  const path = FILE_REF.exec(text.trim())?.[1];
+/** The path and first line of a `file:line` reference, or null. A bare host with a port is not one. */
+export function fileRef(text: string): { path: string; line: number } | null {
+  const [, path, line] = FILE_REF.exec(text.trim()) ?? [];
   if (!path || (!/[\\/]/.test(path) && /\.(com|net|org|io|br|local)$/i.test(path))) return null;
-  return path;
+  return { path, line: Number(line) };
 }
 
 export function MarkdownBody({ text }: { text: string }) {
@@ -29,7 +29,7 @@ export function MarkdownBody({ text }: { text: string }) {
     if (!ref.current) return;
     enhanceMarkdown(ref.current, () => announce(t('job.shared.codeCopied')));
     ref.current.querySelectorAll<HTMLElement>('code').forEach((code) => {
-      if (code.closest('pre, a') || !fileRefPath(code.textContent ?? '')) return;
+      if (code.closest('pre, a') || !fileRef(code.textContent ?? '')) return;
       code.classList.add('file-ref');
       code.setAttribute('role', 'button');
       code.tabIndex = 0;
@@ -39,11 +39,12 @@ export function MarkdownBody({ text }: { text: string }) {
 
   const follow = async (e: Event) => {
     const code = (e.target as Element).closest<HTMLElement>('code.file-ref');
-    const path = code && fileRefPath(code.textContent ?? '');
-    if (!code || !path) return;
+    const ref = code && fileRef(code.textContent ?? '');
+    if (!code || !ref) return;
+    const { path, line } = ref;
     e.preventDefault();
     // A diff that cannot be read still leaves the path to copy.
-    if (await openRef?.(path).catch(() => false)) return;
+    if (await openRef?.(path, line).catch(() => false)) return;
     try {
       await navigator.clipboard.writeText(path);
       code.classList.add('copied');

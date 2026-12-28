@@ -159,6 +159,17 @@ silence. After 90 seconds the worker is shown as silent (`worker.silent`, then `
 `MaxIdleSeconds` the subtask commits what was done and another worker goes on from there; when there is no other, the same
 one gets one more try. A worker stopped for a loop goes to the repair instead.
 
+## Test strength (`TestStrength`)
+
+For a job that asks for tests to be written, whether those tests catch a defect (see [jobs.md](jobs.md#test-strength)).
+It only informs: it never fails the job nor holds the auto-merge.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:TestStrength:Enabled` | bool | Runs the check on jobs that have a test command and ask for tests (default: `false`). |
+| `Capataz:TestStrength:MaxMutants` | int | Breaks tried, each with one run of the tests (default: `5`). |
+| `Capataz:TestStrength:TimeoutSeconds` | int | Time limit of the whole check; what was measured until then is kept. 0 = no limit (default: `300`). |
+
 ## Linked directories (`linkDirectories`)
 
 `linkDirectories` in the `.capataz.json` of a repository is a list of directories, relative to its root (for example
@@ -367,7 +378,7 @@ Parallel work stays inside the per-minute limits:
 
 Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
 `Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
-não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
+não a workers de código, lead ou crítico. `cerebras`, `groq` e `nvidia` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
 
 | Campo | Padrão | Significado |
 | --- | --- | --- |
@@ -377,13 +388,56 @@ não a workers de código, lead ou crítico. `cerebras` e `groq` vêm de fábric
 | `Models` | do preset | Tentados em ordem: 404, 429 e 5xx passam ao próximo. |
 | `RouterModel` | primeiro de `Models` | Modelo pedido pelo roteador. |
 | `MaxRequestsPerMinute` | `30` | Limite local de pedidos por minuto (janela de 1 min). |
+| `DailyRequestLimit` | do preset | Limite local de pedidos por dia, somados todos os modelos; o dia vira em UTC. Vazio = sem limite diário conhecido. |
 | `TimeoutSeconds` | `30` | Tempo de cada tentativa; também o prazo das chamadas de título e memória. |
 | `MaxContextTokens` | do preset | Prompt estimado (caracteres / 4) acima disso não é enviado. Vazio = sem limite. |
 | `SchemaMode` | `json_schema` | `json_object` põe o schema no prompt, para modelos sem `json_schema`. |
 
-Presets: `cerebras` (`https://api.cerebras.ai/v1`, `CEREBRAS_API_KEY`, `gpt-oss-120b`, 30 por minuto, contexto de 8192) e
-`groq` (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, `openai/gpt-oss-20b`, 10 por minuto). Os campos do preset são
-sobrepostos pela configuração. Um provider novo é uma entrada nova com `BaseUrl`, `ApiKeyVariable` e `Models`.
+Presets: `cerebras` (`https://api.cerebras.ai/v1`, `CEREBRAS_API_KEY`, `gpt-oss-120b`, 30 por minuto, contexto de 8192, sem
+limite diário), `groq` (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, `openai/gpt-oss-20b`, 10 por minuto, 100 por dia) e
+`nvidia` (NVIDIA NIM: `https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`, `nvidia/nemotron-3.5-lightning-30b-a3b`, 40 por
+minuto, 10.000 por dia, `json_object`). Os limites são os publicados em 28/12/2026 e variam por conta, plano e modelo: ajuste-os
+aos da sua. Um pedido acima deles não é enviado, e um 429 com `Retry-After` deixa o modelo de fora por esse tempo. Os campos do
+preset são sobrepostos pela configuração. Um provider novo é uma entrada nova com `BaseUrl`, `ApiKeyVariable` e `Models`.
+
+Mistral, SambaNova, Cloudflare Workers AI e Cohere funcionam só por configuração, sem preset. O nome da entrada e o da
+variável são livres; no endereço da Cloudflare, troque `<account-id>` pelo id da sua conta:
+
+```json
+{
+  "Capataz": {
+    "OpenAiCompatible": {
+      "mistral": {
+        "Enabled": true,
+        "BaseUrl": "https://api.mistral.ai/v1",
+        "ApiKeyVariable": "MISTRAL_API_KEY",
+        "Models": ["mistral-small-latest"]
+      },
+      "sambanova": {
+        "Enabled": true,
+        "BaseUrl": "https://api.sambanova.ai/v1",
+        "ApiKeyVariable": "SAMBANOVA_API_KEY",
+        "Models": ["gpt-oss-120b"]
+      },
+      "cloudflare": {
+        "Enabled": true,
+        "BaseUrl": "https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1",
+        "ApiKeyVariable": "CLOUDFLARE_API_TOKEN",
+        "Models": ["@cf/openai/gpt-oss-20b"]
+      },
+      "cohere": {
+        "Enabled": true,
+        "BaseUrl": "https://api.cohere.ai/compatibility/v1",
+        "ApiKeyVariable": "COHERE_API_KEY",
+        "Models": ["command-a-plus-05-2026"]
+      }
+    }
+  }
+}
+```
+
+Se o provider recusar o pedido por causa do schema, use `"SchemaMode": "json_object"`. Informe `MaxRequestsPerMinute` e
+`DailyRequestLimit` com os limites do seu plano.
 
 Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `CEREBRAS_API_KEY` definida):
 

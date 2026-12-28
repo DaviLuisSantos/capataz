@@ -12,7 +12,7 @@ import {
   activeDiff, announce, closeDiff, dialog, diffSidebarWidth, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
   jobData, liveSummary, mergeJob, openDiff, openSession, setDiffSidebarWidth, setDraftText, syncJobBase, threadOfJob,
 } from './store';
-import { closePanel } from './panel';
+import { closePanel, panels } from './panel';
 import type { DiffFile, DiffLine } from './types';
 import { Icon, startPointerResize } from './ui';
 
@@ -52,7 +52,7 @@ export function DiffView() {
   return (
     <div class="modal-back diff-back" onMouseDown={(e) => { if (e.target === e.currentTarget && !dialog.value) closeDiff(); }}>
       <div class="modal diffmodal" role="dialog" aria-modal="true" aria-label={t('session.diff.dialog')}>
-        <DiffContent key={`${req.key}:${req.id}`} paneKey={req.key} id={req.id} file={req.file} full />
+        <DiffContent key={`${req.key}:${req.id}`} paneKey={req.key} id={req.id} file={req.file} line={req.line} full />
       </div>
     </div>
   );
@@ -95,7 +95,9 @@ function normDiffPath(p: string): string {
 }
 
 /** The diff of one request, the same in the side panel tab and (with `full`) in the full screen view. */
-export function DiffContent({ paneKey, id, file, full = false }: { paneKey: string; id: string; file?: string; full?: boolean }) {
+export function DiffContent({ paneKey, id, file, line, full = false }: {
+  paneKey: string; id: string; file?: string; line?: number; full?: boolean;
+}) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [sel, setSel] = useState(0);
   const [filter, setFilter] = useState('');
@@ -167,6 +169,14 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
   const visible = words.length ? files.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))) : files;
   const safeSel = Math.min(sel, Math.max(0, visible.length - 1));
   const curFile = visible[safeSel] ?? null;
+  // The cited line, only while its file is the one shown.
+  const target = file && curFile && normDiffPath(curFile.name) === normDiffPath(file) ? line : undefined;
+  const mainRef = useRef<HTMLDivElement>(null);
+  // The panel state is a new object each time the panel is asked to open, so citing the same line again scrolls again.
+  const asked = panels.value[paneKey];
+  useEffect(() => {
+    if (target != null) mainRef.current?.querySelector('.target')?.scrollIntoView?.({ block: 'center' });
+  }, [target, curFile, mode, asked]);
 
   useEffect(() => {
     if (!full) return;
@@ -369,7 +379,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
             onPointerDown={startDiffResize} />
         )}
 
-        <div class="diff-main" tabIndex={0} aria-label={curFile ? t('session.diff.changesOf', { name: curFile.name }) : t('session.diff.changes')}>
+        <div class="diff-main" ref={mainRef} tabIndex={0} aria-label={curFile ? t('session.diff.changesOf', { name: curFile.name }) : t('session.diff.changes')}>
           {!curFile ? (
             <div class="panel-msg">{t('session.diff.noSelection')}</div>
           ) : (
@@ -391,7 +401,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
                     const spot = noteSpot(curFile.name, l);
                     return (
                       <Fragment key={`${curFile.name}:${i}`}>
-                        <div class={`dl ${l.k}`} onClick={lineClick(spot)}>
+                        <div class={`dl ${l.k}${target != null && l.newNum === target ? ' target' : ''}`} onClick={lineClick(spot)}>
                           {lineNumber(l.k === 'del' ? spot : null, l.oldNum)}
                           {lineNumber(l.k === 'del' ? null : spot, l.newNum)}
                           <span class="dl-sig">{sig}</span>
@@ -422,7 +432,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
                             <span class="dl-sig">{lc?.sig ?? ''}</span>
                             {lc ? <span class="dl-txt" dangerouslySetInnerHTML={{ __html: lc.html }} /> : <span class="dl-txt"> </span>}
                           </div>
-                          <div class={`sbs-cell ${R ? R.k : 'empty'}`} onClick={lineClick(rs)}>
+                          <div class={`sbs-cell ${R ? R.k : 'empty'}${target != null && R?.newNum === target ? ' target' : ''}`} onClick={lineClick(rs)}>
                             {lineNumber(rs, R?.newNum)}
                             <span class="dl-sig">{rc?.sig ?? ''}</span>
                             {rc ? <span class="dl-txt" dangerouslySetInnerHTML={{ __html: rc.html }} /> : <span class="dl-txt"> </span>}
@@ -476,7 +486,7 @@ export function DiffContent({ paneKey, id, file, full = false }: { paneKey: stri
             {modeSwitch}
             {totals}
             {copyButton}
-            <button type="button" class="btn btn-sm" onClick={() => openDiff(paneKey, id, curFile?.name ?? file)}>{t('session.diff.fullScreen')}</button>
+            <button type="button" class="btn btn-sm" onClick={() => openDiff(paneKey, id, curFile?.name ?? file, target)}>{t('session.diff.fullScreen')}</button>
           </>
         )}
       </div>

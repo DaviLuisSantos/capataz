@@ -1,5 +1,12 @@
 # Config padronizada (base + exceções + tela) Implementation Plan
 
+## Situação em 28/12/2026
+
+- Feito: camadas e base (`config/base.json`, `Config/{ConfigLayers,BaseConfig,LayeredConfig}.cs`), detecção (`MachineCapabilities.cs`),
+- listas de provedores (`CapatazOptions.cs`), API e tela (`ConfigEndpoints.cs`, `settings/`), reinício (`ServerRestart.cs`), linha do `doctor`.
+- Falta: nada de código identificado. Task 10 (instalar e migrar nas duas máquinas) e a conferência da tela: não confirmado (uso real do dono).
+- `[x]` só nos passos de implementação confirmados no HEAD `8e36930d`; FAIL/PASS e commits de cada passo não foram reexecutados.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Uma config base versionada no repo, igual nos dois PCs, com exceções mínimas por máquina, detecção do que a
@@ -70,7 +77,7 @@ camada e aceita patches; a tela em Preact consome essa API. Aplicar = reiniciar 
 ```
 
 - [ ] **Step 2:** `dotnet test tests/Capataz.Tests --filter ConfigLayersTests` → FAIL (tipo não existe).
-- [ ] **Step 3:** Implementar `Merge` recursivo com `JsonNode.DeepClone()`.
+- [x] **Step 3:** Implementar `Merge` recursivo com `JsonNode.DeepClone()`.
 - [ ] **Step 4:** Mesmo comando → PASS.
 - [ ] **Step 5:** Commit `feat(config): merge de camadas JSON com arrays substituindo`.
 
@@ -123,7 +130,7 @@ camada e aceita patches; a tela em Preact consome essa API. Aplicar = reiniciar 
 ```
 
 - [ ] **Step 2:** `dotnet test tests/Capataz.Tests --filter BaseConfigTests` → FAIL.
-- [ ] **Step 3:** Implementar `BaseConfig`, `LayeredConfig`, `ConfiguredLists`. No csproj:
+- [x] **Step 3:** Implementar `BaseConfig`, `LayeredConfig`, `ConfiguredLists`. No csproj:
   `<AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute"><_Parameter1>CapatazRepoRoot</_Parameter1><_Parameter2>$(MSBuildThisFileDirectory)..\..\</_Parameter2></AssemblyAttribute>`
   (normalizar com `Path.GetFullPath` em runtime) e `<EmbeddedResource Include="..\..\config\base.json" LogicalName="Capataz.base.json" />`.
   Override do caminho: `Capataz:BaseConfigPath` (lido da camada máquina ou env). Em `Program.cs`, trocar
@@ -174,7 +181,7 @@ camada e aceita patches; a tela em Preact consome essa API. Aplicar = reiniciar 
 ```
 
 - [ ] **Step 2:** `--filter MachineCapabilitiesTests` → FAIL.
-- [ ] **Step 3:** Implementar; `Program.cs` chama `CapabilityProbe.Probe` com `ExecutableResolver.Resolve` e um
+- [x] **Step 3:** Implementar; `Program.cs` chama `CapabilityProbe.Probe` com `ExecutableResolver.Resolve` e um
   `HttpClient` síncrono de curta duração.
 - [ ] **Step 4:** PASS + build.
 - [ ] **Step 5:** Commit `feat(config): camada detectada desliga o que a máquina não tem`.
@@ -289,7 +296,7 @@ camada e aceita patches; a tela em Preact consome essa API. Aplicar = reiniciar 
 ```
 
 - [ ] **Step 2:** `--filter ConfigEndpointsTests` → FAIL.
-- [ ] **Step 3:** Implementar.
+- [x] **Step 3:** Implementar.
 - [ ] **Step 4:** PASS + `dotnet test tests/Capataz.Tests`.
 - [ ] **Step 5:** Commit `feat(config): API /config com camadas, patch validado e limpeza de redundâncias`.
 

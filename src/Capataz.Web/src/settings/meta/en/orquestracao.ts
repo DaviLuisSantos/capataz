@@ -7,6 +7,7 @@ const ADVISOR = 'Advisor';
 const QUESTIONS = 'Worker questions';
 const SCOUT = 'Scout';
 const REPRO = 'Reproduction test';
+const STRENGTH = 'Test strength';
 const RACE = 'Race';
 const COSTS = 'Costs and limits';
 const VISUAL = 'Visual critic';
@@ -112,6 +113,11 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   // Reproduction test
   'Repro.Mode': { group: REPRO, label: 'Reproduction test (Repro)', description: 'Repro checks that the new tests fail without the fix, that is, that they reproduce the problem.' },
   'Repro.HoldOnCompileError': { group: REPRO, label: 'Hold the job if the test does not compile', description: 'Holds the job when the new tests do not even compile without the fix.' },
+
+  // Test strength
+  'TestStrength.Enabled': { group: STRENGTH, label: 'Check that the tests catch defects', description: 'When the request is to write tests, the code they cover is broken on purpose and the tests run on each break. It only informs: it does not fail the job.' },
+  'TestStrength.MaxMutants': { group: STRENGTH, label: 'Maximum breaks', description: 'How many breaks are tried, with one test run for each.' },
+  'TestStrength.TimeoutSeconds': { group: STRENGTH, label: 'Maximum time of the check', description: 'When it runs out, what was already measured stands; 0 means no limit.' },
 
   // Race
   'Race.MaxContestants': { group: RACE, label: 'Maximum workers in a race', description: 'In a race, several workers do the same task and the best result is kept; this is the maximum number of them.' },

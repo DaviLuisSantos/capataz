@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
@@ -26,6 +27,7 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
     private const string ScriptFile = "narration/script.md";
     private const string WordsFile = "narration/words.json";
     private const string TimelinePath = "timeline.json";
+    private const string VoiceFile = "narration/voice.wav";
 
     private static readonly ContractPreparation Nothing = new(null, null);
 
@@ -112,11 +114,16 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
 
             await File.WriteAllTextAsync(Path.Combine(worktree, TimelinePath), NarrationTimeline.Write(json, bound) + "\n", ct)
                 .ConfigureAwait(false);
-            var commit = await worktrees.CommitAllAsync(worktree, "bind the timeline to the narration", ct).ConfigureAwait(false);
+            CommitInfo? commit;
+            // The film needs its voice even where the repository ignores audio. Keyed by the whole branch, so the
+            // registration the job may have, by its prefix, stays.
+            using (worktrees.CommitIgnored(branch, [VoiceFile], []))
+                commit = await worktrees.CommitAllAsync(worktree, "bind the timeline to the narration", ct).ConfigureAwait(false);
             if (commit is null) return Failed("there is nothing to commit");
 
             await store.AppendAsync(jobId, JobEventTypes.ContractPrepared,
-                new ContractPrepared(bound.DurationSeconds, bound.Scenes.Count, commit.Commit), new EventScope(jobId, null), ct)
+                new ContractPrepared(bound.DurationSeconds, bound.Scenes.Count, commit.Commit, Requested(json, bound.DurationSeconds)),
+                new EventScope(jobId, null), ct)
                 .ConfigureAwait(false);
             return new ContractPreparation(commit.Commit, null);
         }
@@ -167,6 +174,15 @@ public sealed class ContractPreparer(WorktreeManager worktrees, ICommandRunner c
         {
             return null;
         }
+    }
+
+    /// <summary>The "requestedDuration" in seconds at the root of the draft, when the voice ended more than 1 s away from it.</summary>
+    private static double? Requested(string json, double spoken)
+    {
+        using var draft = JsonDocument.Parse(json);
+        return draft.RootElement.TryGetProperty("requestedDuration", out var value) && value.ValueKind == JsonValueKind.Number
+            && value.GetDouble() is > 0 and var asked && Math.Abs(asked - spoken) > 1
+            ? asked : null;
     }
 
     private static RepoConfig? Configuration(string repo)

@@ -1,5 +1,12 @@
 # Plano de Correções Pós-Medição — Agente Generalista (23/12/2026)
 
+## Situação em 28/12/2026
+
+- Feito: `FirstOutputTimeoutSeconds` e teto de modelos mortos (ficou 4, não 2), `DeclaredGaps.cs`, números rebaixados a `note`, contrato em
+- `.capataz-work/`, guarda no `ReviewStep` (`UndoAsync`), aviso do chat por `VerifiedByTests`. Rodada 3 registrada em `docs/M-generalista/relatorio.md`.
+- Feito no plano de pendências (28/12, T1): aviso quando o vídeo narrado sai com duração diferente da pedida (item 1 aberto da Rodada 3). Não confirmado em job real.
+- Falta (medição): guarda do crítico em job real e os 30 s até o primeiro evento com o serviço de pé: não confirmado.
+
 **Origem:** itens abertos em `docs/M-generalista/relatorio.md` e pontos críticos da análise pós-execução (96 commits em `2c779eb..df9b9fc`).
 
 **Objetivo:** resolver tudo que não ficou bom nas rodadas reais de medição — em especial a latência de ~9 min do `opencode` indisponível, o vazamento de "canais genéricos inventados" e contradições de fonte em documentos/textos, o lixo de arquivos de trabalho (`BRIEF.md` e `parts/`) na pasta do usuário, a regressão em reparos disparados por crítico, o ruído do `facts` e a validação real dos itens ainda não exercitados em campo.

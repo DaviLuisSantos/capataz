@@ -57,10 +57,10 @@ export const settingsOpen = signal(isSettingsHash(location.hash));
 if (settingsOpen.value) applySettingsHash(location.hash);
 export { workspaceHubId, WORKSPACE_HASH_PREFIX } from './workspaces';
 export const paletteOpen = signal(false);
-export const activeDiff = signal<{ key: string; id: string; file?: string } | null>(null);
+export const activeDiff = signal<{ key: string; id: string; file?: string; line?: number } | null>(null);
 
-export function openDiff(key: string, id: string, file?: string) {
-  activeDiff.value = file ? { key, id, file } : { key, id };
+export function openDiff(key: string, id: string, file?: string, line?: number) {
+  activeDiff.value = file ? { key, id, file, line } : { key, id };
 }
 
 export function closeDiff() {
@@ -496,7 +496,7 @@ const TYPES = [
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
   'worker.output', 'verify.output', 'answer.delta', 'tool.call',
-  'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro',
+  'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro', 'contract.prepared', 'job.test_strength',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'worker.question.asked', 'worker.question.answered', 'tests.updated', 'checkout.changed',

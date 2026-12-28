@@ -92,17 +92,19 @@ describe('team', () => {
     const fields = [
       f('Router.Providers', { type: 'list' }), f('Router.Provider'), f('Router.Fallback'),
       f('Memory.Providers', { type: 'list' }), f('Memory.UseOpenRouter'), f('Memory.UseOllama'),
-      ...compat('groq'), ...compat('cerebras'),
+      ...compat('groq'), ...compat('cerebras'), ...compat('nvidia'),
     ];
     const c = ctx({
       'Router.Provider': 'gemini', 'Router.Fallback': 'openrouter', 'Gemini.Enabled': true, 'OpenRouter.Enabled': true,
       'OpenAiCompatible.groq.Enabled': true, 'OpenAiCompatible.groq.ApiKeyVariable': 'GROQ_API_KEY',
       'OpenAiCompatible.cerebras.Enabled': false,
+      'OpenAiCompatible.nvidia.Enabled': true, 'OpenAiCompatible.nvidia.ApiKeyVariable': 'NVIDIA_API_KEY',
     }, fields);
 
     const route = row(c, 'route');
     expect(route.choice).toBe('gemini');
     expect(route.choices.map((x) => x.value)).toContain('groq');
+    expect(route.choices.map((x) => x.value)).toContain('nvidia');
     expect(route.choices.map((x) => x.value)).not.toContain('cerebras');
     expect(chooseModel(c, 'route', 'groq')).toEqual([{ path: 'Router.Providers', value: ['groq', 'gemini', 'openrouter'] }]);
 

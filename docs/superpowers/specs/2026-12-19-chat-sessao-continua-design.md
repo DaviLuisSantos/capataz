@@ -1,5 +1,11 @@
 # Sessão contínua do agente no chat
 
+## Situação em 28/12/2026
+
+- Feito: retomada da sessão do agente no turno seguinte (`6181dc39`; `AnswerSessions.cs`, `DirectAnswerer.cs`, `ResumeSession`). O "aguardando aprovação" está vencido.
+- Fora do escopo da entrega (código, se o dono quiser): retomada para Codex e ACP.
+- Falta: conferência em uso real de ramos, expiração de sessão e custo do cache: não confirmado.
+
 Data: 2026-12-19 · Status: proposta, aguardando aprovação
 
 ## Por quê

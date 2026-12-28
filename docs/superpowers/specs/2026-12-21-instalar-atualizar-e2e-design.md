@@ -1,5 +1,11 @@
 # Instalação pelo setup.exe e teste de ponta a ponta da atualização
 
+## Situação em 28/12/2026
+
+- Feito: `CAPATAZ_RELEASE_FEED`, `scripts/Test-InstallUpdate.ps1`, job no `release.yml` antes de publicar, `ReleaseFeedTests.cs`;
+- a release `v0.1.0-beta.4` já traz o `win-x64-setup.exe`.
+- Falta (dono, uso real): objetivo 3, publicar a beta.5 e clicar em Atualizar. Resultado do job de ponta a ponta numa tag: não confirmado.
+
 ## Por quê
 
 Soltar versões sem medo de quebrar quem já tem o Capataz instalado, e instalar por um `.exe` da release, não por script

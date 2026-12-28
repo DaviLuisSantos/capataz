@@ -1,5 +1,12 @@
 # RAG e memória no Capataz
 
+## Situação em 28/12/2026
+
+- Feito: memória v2 e busca FTS5 (migração `AddMemoryV2`, `Memory/{SqliteMemorySearch,MemoryRecall,MemoryGate,MemoryEvaluator}.cs`),
+- ferramenta `capataz_recall`; ver `docs/memory.md`.
+- Falta (medição): golden set e comparação com e sem memória (fases 1 e 4 do desenho): não confirmado.
+- Embeddings e índice vetorial: não existem, de propósito, até a medição mostrar ganho.
+
 Data: 2026-12-20 · Status: proposta, aguardando aprovação
 
 ## Conclusão

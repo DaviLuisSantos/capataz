@@ -11,7 +11,7 @@ import {
 } from './fmt';
 import type { JobEvent, JobState, RouteResolution, SubtaskState, Tone } from './types';
 
-export type RowKind = 'decision' | 'plan' | 'subtask' | 'swap' | 'integration' | 'tests' | 'review' | 'race' | 'repro' | 'notice';
+export type RowKind = 'decision' | 'plan' | 'subtask' | 'swap' | 'integration' | 'tests' | 'review' | 'race' | 'repro' | 'contract' | 'testStrength' | 'notice';
 
 export interface ThreadRow {
   id: string;
@@ -329,6 +329,27 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
       id: 'repro', kind: 'repro', tone, title, open: false,
       detail: join(j.repro.message, j.repro.testFiles.join(', ')),
     }, at >= 0 ? at : planPos + 0.05);
+  }
+
+  if (j.contract?.requestedSeconds != null) {
+    const at = lastIndex(events, (e) => e.type === 'contract.prepared');
+    add({
+      id: 'contract', kind: 'contract', tone: 'warn', open: false,
+      title: t('session.thread.videoDuration', {
+        made: Math.round(j.contract.durationSeconds), asked: Math.round(j.contract.requestedSeconds),
+      }),
+    }, at >= 0 ? at : planPos + 0.06);
+  }
+
+  const strength = j.testStrength;
+  if (strength && (strength.outcome === 'weak' || strength.outcome === 'strong')) {
+    const weak = strength.outcome === 'weak';
+    const at = lastIndex(events, (e) => e.type === 'job.test_strength');
+    add({
+      id: 'testStrength', kind: 'testStrength', tone: weak ? 'warn' : 'ok', open: false,
+      title: t(weak ? 'session.thread.testsWeak' : 'session.thread.testsStrong', { caught: strength.caught, tried: strength.tried }),
+      detail: weak ? join(...strength.survivors) : undefined,
+    }, at >= 0 ? at : END - 6);
   }
 
   if (!j.question && !j.noChanges && !j.chat && j.status !== 'planned') {
