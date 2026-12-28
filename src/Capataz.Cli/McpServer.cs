@@ -406,8 +406,12 @@ public sealed partial class McpServer(
         var readVariable = environment ?? Environment.GetEnvironmentVariable;
         var sessionId = SessionVariables.Select(readVariable).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? _connectionId;
         var workspaceId = OptionalString(args, "workspaceId");
+        var repoPath = OptionalString(args, "repoPath");
+        var continuesFrom = OptionalString(args, "continuesFrom");
+        if (string.IsNullOrWhiteSpace(repoPath) && string.IsNullOrWhiteSpace(continuesFrom))
+            throw new ArgumentException("Missing required argument 'repoPath'.");
         var req = new CreateJobRequest(
-            RepoPath: RequiredString(args, "repoPath"),
+            RepoPath: repoPath ?? "",
             Prompt: RequiredString(args, "prompt"),
             TestCommand: OptionalString(args, "testCommand"),
             BuildCommand: OptionalString(args, "buildCommand"),
@@ -418,7 +422,7 @@ public sealed partial class McpServer(
             Question: OptionalBool(args, "question"),
             // Off unless asked for, as the tool says: the caller reads the diff itself.
             Review: OptionalBool(args, "review") ?? false,
-            ContinuesFrom: OptionalString(args, "continuesFrom"),
+            ContinuesFrom: continuesFrom,
             Race: OptionalInt(args, "race"),
             ReproTest: OptionalBool(args, "reproTest"),
             Scout: OptionalBool(args, "scout"),
@@ -468,7 +472,7 @@ public sealed partial class McpServer(
                 Files = OptionalStringList(args, "files") ?? task.Files,
             }).ToArray(),
         };
-        return await client.EditPlanAsync(jobId, edited, ct).ConfigureAwait(false);
+        return await client.EditPlanAsync(jobId, edited, ct, source: "mcp").ConfigureAwait(false);
     }
 
     private async Task<string> ToolDiffJobAsync(JsonElement args, CancellationToken ct)

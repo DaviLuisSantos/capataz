@@ -88,9 +88,9 @@ public static partial class McpTools
         Tool("capataz_create_job",
             "Create and start a job: a worker does the request in an isolated worktree of a git repository. Returns at once with the job id; "
             + "then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
-            Effect.Write, ["repoPath", "prompt", "question"], new()
+            Effect.Write, ["prompt", "question"], new()
             {
-                ["repoPath"] = Text("Absolute path of the git repository, on the machine of the Capataz server."),
+                ["repoPath"] = Text("Absolute path of the git repository, on the machine of the Capataz server. May be omitted when continuesFrom is provided (inherits the continued job's repository)."),
                 ["prompt"] = Text("The complete request. The worker does not see your conversation: name the files, the expected result and what must not change."),
                 ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."),
                 ["buildCommand"] = Text("Build command run before the tests, e.g. \"dotnet build App.sln\"."),
