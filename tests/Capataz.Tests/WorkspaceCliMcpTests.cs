@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Capataz.Cli;
+using Capataz.Core.Jobs;
 using Capataz.Core.Workspaces;
 using Capataz.Tests.Support;
 
@@ -176,6 +177,80 @@ public class WorkspaceCliMcpTests
         var parsed = CliArgs.Parse(["workspaces", "instructions", "ws-1", "refresh"]);
         Assert.Null(parsed.Error);
         Assert.Equal("workspaces", parsed.Command);
+    }
+
+    [Fact]
+    public async Task Show_and_get_resolve_workspace_by_case_insensitive_name()
+    {
+        var (runner, server, stdout, _) = Setup();
+        server.Routes["GET workspaces"] = _ => FakeCapatazHandler.Json(new[]
+        {
+            new WorkspaceSummary(Workspace("ws-1"), ActiveThreads: 1, ContextItemCount: 0),
+        });
+        server.Routes["GET workspaces/ws-1"] = _ => FakeCapatazHandler.Json(Detail(Workspace("ws-1")));
+
+        var showCode = await runner.RunAsync(["workspaces", "show", "capataz"], CancellationToken.None);
+        var getCode = await runner.RunAsync(["workspaces", "get", "CAPATAZ"], CancellationToken.None);
+
+        Assert.Equal(0, showCode);
+        Assert.Equal(0, getCode);
+        Assert.Contains("Id:          ws-1", stdout.ToString());
+        Assert.Contains("Name:        Capataz", stdout.ToString());
+        Assert.Contains(
+            server.RequestsWithQuery,
+            r => r.Method == HttpMethod.Get && string.Equals(r.Path, "workspaces?includeArchived=True", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("GET workspaces/ws-1", server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+    }
+
+    [Fact]
+    public async Task Refresh_alias_resolves_workspace_by_name_and_forwards_force_apply()
+    {
+        var (runner, server, stdout, stderr) = Setup();
+        server.Routes["GET workspaces"] = _ => FakeCapatazHandler.Json(new[]
+        {
+            new WorkspaceSummary(Workspace("ws-1"), ActiveThreads: 0, ContextItemCount: 0),
+        });
+        server.Routes["GET workspaces/ws-1"] = _ => FakeCapatazHandler.Json(Detail(Workspace("ws-1")));
+        server.Routes["POST workspaces/ws-1/instructions/refresh"] = _ => FakeCapatazHandler.Json(
+            new InstructionsRefreshResult(true, true, "refreshed", "manual", "claude", Detail(Workspace("ws-1"))));
+
+        var ok = await runner.RunAsync(["workspaces", "refresh", "capataz", "--force-apply"], CancellationToken.None);
+        var missing = await runner.RunAsync(["workspaces", "refresh", "unknown-ws"], CancellationToken.None);
+
+        Assert.Equal(0, ok);
+        Assert.Contains("forceApply", server.BodyOf("POST", "workspaces/ws-1/instructions/refresh"));
+        Assert.Contains("Updated=True, Applied=True", stdout.ToString());
+        Assert.Equal(1, missing);
+        Assert.Contains("unknown-ws", stderr.ToString());
+    }
+
+    [Fact]
+    public async Task Run_with_workspace_resolves_case_insensitive_name_and_sends_resolved_id()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var (runner, server, stdout, _) = Setup();
+        runner.WorkingDirectory = repo.Path;
+        var ws = Workspace("ws-1") with { RepoPath = repo.Path, DefaultWorker = "codex" };
+        server.Routes["GET workspaces"] = _ => FakeCapatazHandler.Json(new[]
+        {
+            new WorkspaceSummary(ws, ActiveThreads: 0, ContextItemCount: 0),
+        });
+        server.Routes["GET workspaces/ws-1"] = _ => FakeCapatazHandler.Json(Detail(ws));
+        server.Routes["POST jobs"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed), HttpStatusCode.Accepted);
+        server.Routes["GET jobs/job-1"] = _ => FakeCapatazHandler.Json(
+            FakeCapatazHandler.Job("job-1", JobStatus.Completed));
+        server.Routes["GET jobs/job-1/events"] = _ => FakeCapatazHandler.Sse(
+            ("1", "job.completed", new { }));
+
+        var code = await runner.RunAsync(
+            ["run", "add feature", "--workspace", "cApAtAz", "--test", "true"],
+            CancellationToken.None);
+
+        Assert.Equal(0, code);
+        var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!).RootElement;
+        Assert.Equal("ws-1", body.GetProperty("workspaceId").GetString());
+        Assert.Contains("Using workspace 'Capataz' (ws-1)", stdout.ToString());
     }
 
     [Fact]
