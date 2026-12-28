@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -50,17 +51,6 @@ function parseFramesFile(filePath) {
 }
 
 function findEntryPoint(cwd) {
-  for (const configName of ['remotion.config.ts', 'remotion.config.mjs', 'remotion.config.js']) {
-    const configPath = path.join(cwd, configName);
-    if (!fs.existsSync(configPath)) continue;
-    const text = fs.readFileSync(configPath, 'utf8');
-    const match = text.match(/setEntryPoint\s*\(\s*['"]([^'"]+)['"]\s*\)/);
-    if (match) {
-      const configured = path.resolve(cwd, match[1]);
-      if (fs.existsSync(configured)) return configured;
-    }
-  }
-
   const candidates = [
     'src/index.ts',
     'src/index.tsx',
@@ -90,62 +80,38 @@ function findEntryPoint(cwd) {
   return null;
 }
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-};
+// Only the CLI reads remotion.config.* (webpack override, publicDir, entry point...), and the stills stage renders with it.
+// So the bundle measured here is made by it too: `remotion bundle` since 4.0.89, its config loader before that.
+async function bundleProject(cwd, outDir) {
+  const cliPackage = createRequire(path.join(cwd, 'package.json')).resolve('@remotion/cli/package.json');
+  const cliDir = path.dirname(cliPackage);
 
-function startStaticServer(rootDir) {
-  const resolvedRoot = path.resolve(rootDir);
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      try {
-        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-        let relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, '');
-        if (!relPath) relPath = 'index.html';
-        const fullPath = path.resolve(resolvedRoot, relPath);
-        if (!fullPath.startsWith(resolvedRoot + path.sep) && fullPath !== resolvedRoot) {
-          res.writeHead(403);
-          res.end('Forbidden');
-          return;
-        }
-        const target = fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()
-          ? path.join(fullPath, 'index.html')
-          : fullPath;
-        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-          res.writeHead(404);
-          res.end('Not found');
-          return;
-        }
-        const ext = path.extname(target).toLowerCase();
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-        fs.createReadStream(target).pipe(res);
-      } catch {
-        res.writeHead(500);
-        res.end('Internal error');
-      }
-    });
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      resolve({ server, url: `http://127.0.0.1:${address.port}` });
-    });
+  if (fs.existsSync(path.join(cliDir, 'dist', 'bundle.js'))) {
+    const args = [path.join(cliDir, 'remotion-cli.js'), 'bundle', `--out-dir=${outDir}`];
+    const run = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (run.error) throw run.error;
+    if (run.status !== 0) {
+      const output = `${run.stdout}${run.stderr}`.replace(/\u001b\[[0-9;]*m/g, '').trim();
+      throw new Error(`remotion bundle failed: ${output.slice(-2000)}`);
+    }
+    return outDir;
+  }
+
+  const fromCli = createRequire(cliPackage);
+  await fromCli(cliDir).CliInternals.loadConfig(cwd);
+  const { ConfigInternals } = fromCli('@remotion/cli/config');
+
+  const configured = ConfigInternals.getEntryPoint();
+  const entryPoint = configured ? path.resolve(cwd, configured) : findEntryPoint(cwd);
+  if (!entryPoint) throw new Error('Could not find a Remotion entry point (expected src/index.ts, src/index.tsx, or remotion.config.*).');
+
+  return fromCli('@remotion/bundler').bundle({
+    entryPoint,
+    outDir,
+    rootDir: cwd,
+    publicDir: ConfigInternals.getPublicDir(),
+    webpackOverride: ConfigInternals.getWebpackOverrideFn(),
+    onProgress: () => {},
   });
 }
 
@@ -451,6 +417,31 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
   return findings;
 }
 
+// renderStill does what the bundle needs to show a frame (composition mode, seek, delayRender, fonts), through an internal
+// protocol that changes between Remotion versions. So the page is never driven here: the DOM is read just before
+// renderStill closes the page it opened in our browser.
+function inspectPagesOnClose(browser) {
+  const newPage = browser.newPage.bind(browser);
+  const hook = { inspect: null, result: null };
+  browser.newPage = async (...args) => {
+    const page = await newPage(...args);
+    const close = page.close.bind(page);
+    page.close = async (...closeArgs) => {
+      if (hook.inspect && !hook.result) {
+        // Kept, never thrown here: Remotion does not always await the close.
+        hook.result = hook.inspect(page).then(
+          (findings) => ({ findings }),
+          (error) => ({ error }),
+        );
+        await hook.result;
+      }
+      return close(...closeArgs);
+    };
+    return page;
+  };
+  return hook;
+}
+
 async function main() {
   const [compositionId, framesPath] = process.argv.slice(2);
   if (!compositionId || !framesPath) {
@@ -471,111 +462,42 @@ async function main() {
     return;
   }
 
-  const cwd = process.cwd();
-  const entryPoint = findEntryPoint(cwd);
-  if (!entryPoint) {
-    emit([setupFinding('Could not find a Remotion entry point (expected src/index.ts, src/index.tsx, or remotion.config.*).')], 1);
-    return;
-  }
-
   // Keep stdout reserved exclusively for the JSON findings report.
   console.log = (...args) => console.error(...args);
 
-  let serverHandle = null;
-  let browserHandle = null;
-  let page = null;
-  let bundleDirToClean = null;
+  let browser = null;
+  let bundleDir = null;
 
   try {
     const renderer = await import('@remotion/renderer');
-    const { selectComposition, openBrowser } = renderer;
-    let bundle = renderer.bundle;
-    if (typeof bundle !== 'function') {
-      const bundler = await import('@remotion/bundler');
-      bundle = bundler.bundle;
-    }
+    const { selectComposition, openBrowser, renderStill } = renderer;
+    bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capataz-bundle-'));
+    // A folder that does not exist yet: the first `remotion bundle` refuses one that does, even when empty.
+    const serveUrl = await bundleProject(process.cwd(), path.join(bundleDir, 'bundle'));
 
-    const serveUrl = await bundle({ entryPoint, onProgress: () => {} });
-    if (typeof serveUrl === 'string' && !/^https?:\/\//i.test(serveUrl)) {
-      const resolvedBundle = path.resolve(serveUrl);
-      if (resolvedBundle.startsWith(path.resolve(os.tmpdir()))) {
-        bundleDirToClean = resolvedBundle;
-      }
-    }
+    browser = await openBrowser('chrome');
+    const hook = inspectPagesOnClose(browser);
 
-    const composition = await selectComposition({ serveUrl, id: compositionId });
+    const composition = await selectComposition({ serveUrl, id: compositionId, puppeteerInstance: browser });
     const canvasWidth = composition.width || parsedFrames.width || 1920;
     const canvasHeight = composition.height || parsedFrames.height || 1080;
     const fps = composition.fps || 30;
-
-    let baseUrl = serveUrl;
-    if (!/^https?:\/\//i.test(serveUrl)) {
-      serverHandle = await startStaticServer(serveUrl);
-      baseUrl = serverHandle.url;
-    }
-
-    browserHandle = await openBrowser('chrome');
-    const puppeteerBrowser =
-      typeof browserHandle?.newPage === 'function'
-        ? browserHandle
-        : typeof browserHandle?.getPuppeteerInstance === 'function'
-          ? browserHandle.getPuppeteerInstance()
-          : browserHandle?.browser ?? browserHandle;
-
-    page = await puppeteerBrowser.newPage();
-    await page.setViewport({ width: canvasWidth, height: canvasHeight, deviceScaleFactor: 1 });
-    await page.evaluateOnNewDocument((comp) => {
-      window.remotion_isStudio = false;
-      window.remotion_numberOfAudioTags = 0;
-      window.remotion_compositionId = comp.id;
-      window.remotion_initialFrame = 0;
-      window.remotion_frame = 0;
-      window.remotion_width = comp.width;
-      window.remotion_height = comp.height;
-      window.remotion_fps = comp.fps;
-      window.remotion_durationInFrames = comp.durationInFrames;
-      window.remotion_defaultProps = comp.defaultProps ?? {};
-      window.remotion_props = comp.props ?? comp.defaultProps ?? {};
-    }, composition);
-
-    const indexUrl = `${baseUrl.replace(/\/$/, '')}/index.html`;
-    await page.goto(indexUrl, { waitUntil: 'networkidle0', timeout: 60000 });
 
     const allFindings = [];
     for (const sample of parsedFrames.samples) {
       const frame = Math.min(Math.max(0, sample.frame), Math.max(0, (composition.durationInFrames || 1) - 1));
       const timeSeconds = Number((sample.seconds ?? frame / fps).toFixed(3));
 
-      const seeked = await page.evaluate(async (targetFrame) => {
-        if (typeof window.remotion_setFrame === 'function') {
-          window.remotion_setFrame(targetFrame);
-        } else if (typeof window.setFrame === 'function') {
-          window.setFrame(targetFrame);
-        } else if (window.remotion_renderInternals && typeof window.remotion_renderInternals.setFrame === 'function') {
-          window.remotion_renderInternals.setFrame(targetFrame);
-        } else {
-          return false;
-        }
-        if (document.fonts && document.fonts.ready) {
-          await document.fonts.ready;
-        }
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return true;
-      }, frame);
+      hook.result = null;
+      hook.inspect = (page) => page.evaluate(inspectDomInPage, { canvasWidth, canvasHeight, timeSeconds });
+      await renderStill({ composition, serveUrl, frame, output: null, puppeteerInstance: browser });
+      hook.inspect = null;
 
-      if (!seeked) {
-        const frameUrl = `${indexUrl}?composition=${encodeURIComponent(compositionId)}&frame=${frame}`;
-        await page.goto(frameUrl, { waitUntil: 'networkidle0', timeout: 60000 });
-        await page.evaluate(async () => {
-          if (document.fonts && document.fonts.ready) {
-            await document.fonts.ready;
-          }
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        });
-      }
-
-      const frameFindings = await page.evaluate(inspectDomInPage, { canvasWidth, canvasHeight, timeSeconds });
-      allFindings.push(...frameFindings);
+      // A frame nobody looked at must not pass as a frame without findings.
+      if (!hook.result) throw new Error(`Frame ${frame} was rendered but its page could not be inspected.`);
+      const { findings, error } = await hook.result;
+      if (error) throw error;
+      allFindings.push(...findings);
     }
 
     console.log = originalConsoleLog;
@@ -585,27 +507,13 @@ async function main() {
     emit([setupFinding(`Remotion geometry check failed: ${err?.message || err}`)], 1);
   } finally {
     try {
-      if (page) await page.close();
+      if (browser) await browser.close({ silent: true });
     } catch {
       // Ignore cleanup errors.
     }
-    try {
-      if (browserHandle && typeof browserHandle.close === 'function') {
-        await browserHandle.close({ silent: true });
-      }
-    } catch {
-      // Ignore cleanup errors.
-    }
-    try {
-      if (serverHandle?.server) {
-        await new Promise((resolve) => serverHandle.server.close(resolve));
-      }
-    } catch {
-      // Ignore cleanup errors.
-    }
-    if (bundleDirToClean) {
+    if (bundleDir) {
       try {
-        fs.rmSync(bundleDirToClean, { recursive: true, force: true });
+        fs.rmSync(bundleDir, { recursive: true, force: true });
       } catch {
         // Ignore temp bundle cleanup errors.
       }

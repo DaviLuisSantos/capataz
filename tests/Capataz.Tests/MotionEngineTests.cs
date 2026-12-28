@@ -79,6 +79,7 @@ public sealed class MotionEngineTests
         Assert.Contains("@remotion/renderer", script);
         Assert.Contains("selectComposition", script);
         Assert.Contains("openBrowser", script);
+        Assert.Contains("renderStill", script);
         Assert.Contains("overflow", script);
         Assert.Contains("clipped", script);
         Assert.Contains("overlap", script);

@@ -66,11 +66,11 @@ project.
 | Engine | `subtask` | `integration` | `final` |
 |---|---|---|---|
 | `hyperframes` | `lint` | `geometry`, `stills` | `render` |
-| `remotion` | `lint` | `types`, `stills` | `render` |
+| `remotion` | `lint` | `types`, `geometry`, `stills` | `render` |
 | `typst`, `marp` | | `compile`, `pages`, `facts` | `render` |
 | none (`general`) | | `outputs`, `facts` | |
 
-Only `geometry` measures the layout. Without it (Remotion and documents) nobody but a model looked at the result, so the job
+Only `geometry` measures the layout. Without it (documents) nobody but a model looked at the result, so the job
 ends with `unverified: true`. A video whose `geometry` stage passed and whose visual review approved it is verified, also without
 a `testCommand`; the automatic merge still asks for a `testCommand`.
 

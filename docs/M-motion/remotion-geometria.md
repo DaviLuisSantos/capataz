@@ -15,9 +15,22 @@ O estágio `geometry` do `RemotionEngine` executa uma inspeção determinística
    - O evento `check.started` continua registrando o comando original do estágio.
 3. **Execução do script** (`src/Capataz.Core/Kinds/Engines/remotion-geometry.mjs`):
    - Aceita `<composition> <frames-json-path>`.
-   - Localiza o ponto de entrada do projeto (`remotion.config.*` com `setEntryPoint`, `src/index.ts`, `src/index.tsx`, `src/index.js`, `src/index.jsx`, `src/remotion/index.ts`, `src/remotion/index.tsx` ou `main` em `package.json`).
-   - Faz o bundle do projeto com `bundle` (de `@remotion/renderer` ou `@remotion/bundler`), consulta metadados com `selectComposition`, serve o bundle localmente via HTTP efêmero (`127.0.0.1:0`) quando `serveUrl` é um diretório em disco, abre o Chromium via `openBrowser('chrome')`, ajusta o viewport para `width x height` e percorre cada frame listado.
+   - Faz o bundle com a configuração do projeto, a mesma do estágio `stills` (ver [Configuração do projeto](#configuração-do-projeto)).
+   - Abre o Chromium via `openBrowser('chrome')`, consulta metadados com `selectComposition` e chama `renderStill` para cada frame listado, nesse mesmo navegador. O DOM é medido logo antes de o `renderStill` fechar a página que abriu; um frame cuja página não pôde ser medida vira achado `setup`, nunca um frame sem achados.
+   - A página nunca é dirigida pelo script: modo de composição, troca de frame, `delayRender` e fontes usam um protocolo interno do Remotion que muda entre versões, e quem o fala é o `renderStill`.
+   - Testado com Remotion 4.0.0, 4.0.50, 4.0.88, 4.0.89, 4.0.200, 4.0.400 e 4.0.552.
    - Redireciona `console.log` para `stderr` durante bundle/navegação para manter `stdout` estritamente como `{ "findings": [...] }`.
+
+## Configuração do projeto
+
+`bundle()` da API Node não lê `remotion.config.*`; só a CLI lê. Por isso o bundle medido é feito por ela, e `overrideWebpackConfig` (Tailwind, por exemplo), `publicDir` e o ponto de entrada valem na medição como valem no `stills`.
+
+| `@remotion/cli` do projeto | Como o bundle é feito | Ponto de entrada |
+| :--- | :--- | :--- |
+| 4.0.89 ou mais novo | `remotion bundle --out-dir=<temporário>`, que aplica a configuração inteira | o que a CLI resolver |
+| anterior (sem o comando `bundle`) | o carregador de configuração da CLI, depois `bundle()` com `webpackOverride` e `publicDir` | `setEntryPoint`, `src/index.{ts,tsx,js,jsx}`, `src/remotion/index.{ts,tsx}` ou `main` em `package.json` |
+
+A escolha é pela presença do comando na CLI instalada, não pelo número da versão. A pasta temporária é apagada no fim.
 
 ## Formato de entrada e saída
 
@@ -67,12 +80,14 @@ Todas as regras inspecionam elementos visíveis (excluindo `display: none`, `vis
 | `text_below_floor` | `blocking` | Tamanho efetivo de fonte (`fontSize` multiplicado pela menor escala CSS acumulada via `transform`) abaixo de `28 * (height / 1080)` px (tolerância de `0.5px`). |
 | `contrast` | `blocking` | Contraste WCAG 2.1 AA entre a cor efetiva do texto e o fundo sólido composto pelos ancestrais abaixo de `4.5:1` (texto normal) ou `3.0:1` (texto grande: `>= 24px` ou `>= 18.67px` com `font-weight >= 700`). |
 
-Em caso de erro de configuração/execução (argumentos ausentes, entry point não encontrado, `@remotion/renderer` ou bundler indisponível, falha ao abrir o navegador), o script emite um achado `blocking` com `rule: "setup"` e sai com código `1`.
+Em caso de erro de configuração/execução (argumentos ausentes, entry point não encontrado, `@remotion/renderer` ou `@remotion/cli` indisponível, configuração do projeto que falha, erro no bundle, falha ao abrir o navegador), o script emite um achado `blocking` com `rule: "setup"` e sai com código `1`.
 
 ## Limitações conhecidas
 
-- **Dependências do projeto:** exige `@remotion/renderer` (e `@remotion/bundler`, quando `bundle` não é reexportado pelo renderer) e o binário de Chromium acessível ao Remotion no projeto.
+- **Dependências do projeto:** exige `@remotion/renderer` e `@remotion/cli` (que o estágio `stills` já usa) e o binário de Chromium acessível ao Remotion no projeto.
 - **Contraste em fundos não sólidos:** a checagem de `contrast` compõe apenas `background-color` CSS dos ancestrais. Quando o texto está sobre `background-image` (gradientes ou imagens), `<canvas>`, `<video>` ou `<svg>` sem uma camada sólida opaca intermediária, o fundo real não é amostrado por pixel e a regra de contraste é omitida para evitar falsos positivos (esses casos ficam cobertos pelo crítico visual).
 - **Texto fora do DOM HTML:** texto desenhado em `<canvas>`, rasterizado em `<img>`/`<video>` ou convertido em curvas `<path>` de SVG não possui nó de texto HTML e não é medido.
-- **Troca de frame no bundle:** o script usa `window.remotion_setFrame` (com fallback para `window.setFrame`, `window.remotion_renderInternals.setFrame` ou recarga por query `?composition=...&frame=...`). Animações que dependam de temporizadores de relógio real em vez de `useCurrentFrame()` podem não acompanhar o frame solicitado.
+- **Animações de relógio real:** animações que dependam de temporizadores em vez de `useCurrentFrame()` podem não acompanhar o frame solicitado.
+- **Opções de renderização:** só a configuração do bundle é aplicada. O que o `remotion.config.*` define para o navegador (`setChromiumOpenGlRenderer`, o limite do `delayRender`, `setBrowserExecutable`) e as variáveis do `.env` não chegam ao `renderStill` da medição. Uma cena que dependa disso para renderizar vira achado `setup`; uma que só mude de texto com o `.env` é medida sem ele.
+- **Tempo:** cada frame abre uma página (cerca de 0,7 s por frame numa cena simples em 1280x720).
 - **Sobreposição de caixas:** a detecção de `overlap` usa `getBoundingClientRect()` (retângulo envolvente alinhado aos eixos); elementos rotacionados podem produzir interseções de caixa maiores do que os glifos visuais.
