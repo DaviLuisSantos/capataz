@@ -346,9 +346,21 @@ public static partial class JobEndpoints
     public sealed record ExecutePlanRequest(Dictionary<string, string>? Workers = null,
         Dictionary<string, SubtaskOverride>? Overrides = null);
 
-    private static async Task<IResult> EditPlanAsync(string id, [FromBody] Plan plan, JobService service, CancellationToken ct)
+    /// <summary>The header that says who edited a plan when no query parameter is given.</summary>
+    internal const string SourceHeader = "X-Capataz-Source";
+
+    private static string ResolvePlanEditSource(string? source, HttpRequest request)
     {
-        var result = await service.EditPlanAsync(id, plan, "ui", ct);
+        var raw = !string.IsNullOrWhiteSpace(source)
+            ? source
+            : request.Headers[SourceHeader].FirstOrDefault();
+        return string.IsNullOrWhiteSpace(raw) ? "ui" : raw.Trim();
+    }
+
+    private static async Task<IResult> EditPlanAsync(
+        string id, string? source, [FromBody] Plan plan, HttpRequest request, JobService service, CancellationToken ct)
+    {
+        var result = await service.EditPlanAsync(id, plan, ResolvePlanEditSource(source, request), ct);
         return result.Status switch
         {
             JobEditPlanStatus.NotFound => JobNotFound(id),

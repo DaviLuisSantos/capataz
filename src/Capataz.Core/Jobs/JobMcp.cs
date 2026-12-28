@@ -80,7 +80,7 @@ public sealed class JobMcp(
 
     /// <summary>
     /// What a change of the job may use. Code, a question and a task without a job are not restricted and get no configured
-    /// server; a code subtask may get the Capataz server, through which it asks whoever created the job.
+    /// server; a code subtask or a team member subtask with a credential may get the Capataz server.
     /// </summary>
     public async Task<JobTools> ToolsAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
     {
@@ -94,16 +94,28 @@ public sealed class JobMcp(
 
     private async Task<ResolvedMcpServer?> CapatazServerAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
     {
-        var asking = options.Value.WorkerQuestions;
         // Without a catalog nothing is known of what the worker accepts.
-        if (!asking.Enabled || !asking.InjectCapatazMcp || capatazMcp.Exe.Length == 0 || catalog is null
+        if (capatazMcp.Exe.Length == 0 || catalog is null
             || string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
             return null;
         var events = await store.ReadAsync(jobId, 0, ct).ConfigureAwait(false);
         if (events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>() is not { Question: false, Chat: false } job
-            || !WorkerQuestionBroker.CanBeAnswered(events)
-            || JobKinds.Normalize(job.Kind) != JobKinds.Code
             || !McpAccess.CanUse(catalog.Get(worker).Mcp, trusted: true))
+            return null;
+        var asking = options.Value.WorkerQuestions;
+        var canAsk = asking.Enabled && asking.InjectCapatazMcp
+            && WorkerQuestionBroker.CanBeAnswered(events)
+            && JobKinds.Normalize(job.Kind) == JobKinds.Code;
+        string? memberId = null;
+        string? credential = null;
+        if (job.Team is not null)
+        {
+            var run = await teams.GetAsync(jobId, ct).ConfigureAwait(false);
+            memberId = run.Plan.Subtasks.FirstOrDefault(s => s.Id == subtaskId)?.Assignee;
+            credential = memberId is null ? null : run.TokenFor(memberId);
+        }
+        var hasTeamCredential = memberId is not null && credential is not null;
+        if (!canAsk && !hasTeamCredential)
             return null;
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -112,15 +124,10 @@ public sealed class JobMcp(
             // The server that runs the job, also when it does not listen on the default port.
             ["CAPATAZ_URL"] = $"http://127.0.0.1:{options.Value.Port}",
         };
-        if (job.Team is not null)
+        if (hasTeamCredential)
         {
-            var run = await teams.GetAsync(jobId, ct).ConfigureAwait(false);
-            var memberId = run.Plan.Subtasks.FirstOrDefault(s => s.Id == subtaskId)?.Assignee;
-            if (memberId is not null && run.TokenFor(memberId) is { } credential)
-            {
-                env["CAPATAZ_MEMBER_ID"] = memberId;
-                env["CAPATAZ_MEMBER_TOKEN"] = credential;
-            }
+            env["CAPATAZ_MEMBER_ID"] = memberId!;
+            env["CAPATAZ_MEMBER_TOKEN"] = credential!;
         }
         return new ResolvedMcpServer(McpAccess.CapatazServer, "stdio",
             Command: capatazMcp.Exe, Args: capatazMcp.Args, Env: env, Trusted: true);

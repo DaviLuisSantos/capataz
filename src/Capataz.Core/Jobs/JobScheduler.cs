@@ -502,8 +502,20 @@ public sealed class JobScheduler(
             }
         }
 
-        while (true)
+        Action<string, string>? onMemberWoken = null;
+        if (team is not null)
         {
+            onMemberWoken = (wokenJobId, _) =>
+            {
+                if (wokenJobId == jobId)
+                    team.Signal();
+            };
+            members.Woken += onMemberWoken;
+        }
+        try
+        {
+            while (true)
+            {
             if (team is not null)
             {
                 team.ResetSignal();
@@ -740,6 +752,12 @@ public sealed class JobScheduler(
                 continue;
             }
             await FailedAsync(subtaskId, attempt).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (onMemberWoken is not null)
+                members.Woken -= onMemberWoken;
         }
 
         var amended = ReferenceEquals(recorded, swarm?.Recorded) ? null : recorded;

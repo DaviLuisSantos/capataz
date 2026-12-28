@@ -15,8 +15,7 @@ public static partial class JobEndpoints
 
     private static void MapTeamRuntime(RouteGroupBuilder jobs)
     {
-        jobs.MapPost("/{id}/members", async (string id, [FromBody] TeamMemberSpec member, TeamRoster roster, CancellationToken ct) =>
-            await TeamResult(async () => { await roster.AddMemberAsync(id, member, ct); return member; }));
+        jobs.MapPost("/{id}/members", AddTeamMemberAsync);
         jobs.MapDelete("/{id}/members/{memberId}", async (string id, string memberId, TeamRoster roster, CancellationToken ct) =>
             await TeamResult(async () => { await roster.RemoveMemberAsync(id, memberId, ct); return new { removed = memberId }; }));
         jobs.MapPost("/{id}/subtasks", async (string id, [FromBody] Subtask task, TeamRoster roster, CancellationToken ct) =>
@@ -45,6 +44,15 @@ public static partial class JobEndpoints
                 return new { member.Id, member.Role, member.AllowedTools, member.DeniedTools, member.MaxDepth };
             }));
     }
+
+    public static Task<IResult> AddTeamMemberAsync(string id, [FromBody] TeamMemberSpec member, HttpContext context,
+        TeamRoster roster, CancellationToken ct) =>
+        TeamResult(async () =>
+        {
+            var addedBy = await AuthenticatedMemberAsync(id, context, roster, ct);
+            await roster.AddMemberAsync(id, member, ct, addedBy);
+            return (await roster.GetAsync(id, ct)).Members.Single(m => m.Id == member.Id);
+        });
 
     public static Task<IResult> UpdateTeamTaskAsync(string id, string sid, UpdateTeamTaskRequest body, TeamRoster roster, CancellationToken ct) =>
         TeamResult(async () =>

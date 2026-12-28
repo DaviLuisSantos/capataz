@@ -79,13 +79,24 @@ public sealed class TeamRoster(IEventStore store, IOptions<CapatazOptions> optio
         }
     }
 
-    public async Task AddMemberAsync(string jobId, TeamMemberSpec member, CancellationToken ct = default)
+    public async Task AddMemberAsync(string jobId, TeamMemberSpec member, CancellationToken ct = default, string? addedBy = null)
     {
         var run = await GetAsync(jobId, ct).ConfigureAwait(false);
         await run.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             CheckId(member.Id);
+            var resolvedMaxDepth = member.MaxDepth ?? options.Value.Swarm.MemberMaxDepth;
+            if (!string.IsNullOrWhiteSpace(addedBy) && addedBy != "captain")
+            {
+                if (!run.Roster.TryGetValue(addedBy, out var parent))
+                    throw new UnauthorizedAccessException("Unknown parent member.");
+                if ((parent.MaxDepth ?? 0) <= 0)
+                    throw new UnauthorizedAccessException("Member delegation depth exhausted.");
+                var parentLimit = parent.MaxDepth!.Value - 1;
+                var childDepth = Math.Min(member.MaxDepth ?? parentLimit, parentLimit);
+                resolvedMaxDepth = Math.Max(0, childDepth);
+            }
             var history = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
             var lead = history.LastOrDefault(item => item.Type == JobEventTypes.TeamCreated)?.GetPayload<TeamCreated>().Lead
                 ?? new LeadSnapshot(options.Value.Lead.Provider, options.Value.Lead.Model, options.Value.Lead.Effort);
@@ -93,7 +104,7 @@ public sealed class TeamRoster(IEventStore store, IOptions<CapatazOptions> optio
             member = member with
             {
                 Worker = member.Worker ?? lead.Worker, Model = member.Model ?? lead.Model, Effort = member.Effort ?? lead.Effort,
-                MaxDepth = member.MaxDepth ?? options.Value.Swarm.MemberMaxDepth,
+                MaxDepth = resolvedMaxDepth,
                 AllowedTools = member.AllowedTools is null ? policy?.AllowedTools : policy?.AllowedTools is null ? member.AllowedTools
                     : member.AllowedTools.Intersect(policy.AllowedTools, StringComparer.OrdinalIgnoreCase).ToArray(),
                 DeniedTools = (member.DeniedTools ?? []).Concat(policy?.DeniedTools ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
