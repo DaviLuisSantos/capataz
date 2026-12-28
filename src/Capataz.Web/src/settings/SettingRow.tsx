@@ -173,7 +173,10 @@ function useDraftEpoch(hasPending: boolean): number {
   return state.current.epoch;
 }
 
-export function SettingRow(p: { item: FieldItem; breadcrumb?: boolean }): JSX.Element {
+/** Content below a row's control that works on the same value. Not asked for on secret, locked or read-only rows. */
+export type RowExtra = (row: { item: FieldItem; value: unknown; onChange: (v: unknown) => void }) => JSX.Element | null;
+
+export function SettingRow(p: { item: FieldItem; breadcrumb?: boolean; extra?: RowExtra }): JSX.Element {
   const { f, meta } = p.item;
   const change = pending.value[f.path];
   const epoch = useDraftEpoch(change !== undefined);
@@ -188,6 +191,8 @@ export function SettingRow(p: { item: FieldItem; breadcrumb?: boolean }): JSX.El
     : valueOf(f, change, restartPending);
   const afterRestart = restartPending && !change && !isSameValue(currentOf(f, true), f.effective);
   const marked = change !== undefined || isModified(f);
+  const onChange = (v: unknown) => setPath(f.path, v);
+  const extra = secret || locked || readOnly.value ? null : p.extra?.({ item: p.item, value, onChange });
   const category = p.breadcrumb ? SETTINGS_CATEGORIES.find((c) => c.id === meta.category)?.title : undefined;
 
   return (
@@ -216,16 +221,17 @@ export function SettingRow(p: { item: FieldItem; breadcrumb?: boolean }): JSX.El
         <SemanticControl key={secret ? epoch : 0}
           f={secret && !f.secret ? { ...f, secret: true } : f} meta={meta}
           value={value} disabled={readOnly.value || locked}
-          onChange={(v) => setPath(f.path, v)} />
+          onChange={onChange} />
       </div>
       <RowMenu item={p.item} secret={secret} />
+      {extra && <div class="set-field-extra">{extra}</div>}
     </div>
   );
 }
 
 type Placement = 'essential' | 'more';
 
-export function SettingGroup(p: { group: GroupView }): JSX.Element {
+export function SettingGroup(p: { group: GroupView; extra?: RowExtra }): JSX.Element {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLElement>(null);
   const placed = useRef(new Map<string, Placement>());
@@ -255,7 +261,7 @@ export function SettingGroup(p: { group: GroupView }): JSX.Element {
   return (
     <section ref={root} class="set-card set-group" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`} class="set-card-title">{p.group.name}</h3>
-      {essential.map((it) => <SettingRow key={it.f.path} item={it} />)}
+      {essential.map((it) => <SettingRow key={it.f.path} item={it} extra={p.extra} />)}
       {more.length > 0 && (
         <>
           <button type="button" class="set-more" aria-expanded={open} aria-controls={`${id}-more`}
@@ -264,7 +270,7 @@ export function SettingGroup(p: { group: GroupView }): JSX.Element {
             {open ? t('settings.row.showLess') : t('settings.row.showMore', { n: more.length })}
           </button>
           <div id={`${id}-more`} class="set-group-more" hidden={!open}>
-            {open && more.map((it) => <SettingRow key={it.f.path} item={it} />)}
+            {open && more.map((it) => <SettingRow key={it.f.path} item={it} extra={p.extra} />)}
           </div>
         </>
       )}

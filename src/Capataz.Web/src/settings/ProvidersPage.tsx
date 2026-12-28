@@ -6,9 +6,11 @@ import { AntigravityProfilesEditor, SwitchControl } from '../SettingsControls';
 import { refreshHeader, usage } from '../store';
 import { Icon } from '../ui';
 import { KeyConnect } from './KeyConnect';
-import { SettingGroup } from './SettingRow';
+import { ModelPicker } from './ModelPicker';
+import { SettingGroup, type RowExtra } from './SettingRow';
 import { SETTINGS_CATEGORIES } from './meta';
 import { currentOf, groupFields, isLocked, isSecretField } from './logic';
+import { catalogProviderOf } from './modelCatalog';
 import {
   PROVIDERS, keyInfo, listedProviders, liveFields, modelLabel, pendingAwareGet, providerEnabled, providerOfPath,
   providerStatus, quotaUsed, usageEntriesFor, type KeyInfo, type ProviderInfo, type ProviderStatus,
@@ -104,6 +106,16 @@ function KeyCard({ info, provider }: { info: KeyInfo; provider: ProviderInfo }) 
   );
 }
 
+/** The catalog under every setting that holds model IDs of a provider that has one. */
+const modelPicker: RowExtra = ({ item, value, onChange }) => {
+  const catalog = catalogProviderOf(item.f.path);
+  if (!catalog) return null;
+  return (
+    <ModelPicker provider={catalog} label={item.meta.label} value={value}
+      list={item.meta.control === 'ordered-list'} onChange={onChange} />
+  );
+};
+
 function ProviderBody({ provider }: { provider: ProviderInfo }) {
   const get = pendingAwareGet(readPath, pending.value);
   const fields = liveFields(view.value?.fields ?? [], pending.value);
@@ -124,7 +136,7 @@ function ProviderBody({ provider }: { provider: ProviderInfo }) {
           <AntigravityProfilesEditor ctx={editorContext()} />
         </section>
       )}
-      {groups.map((g) => <SettingGroup key={g.name} group={g} />)}
+      {groups.map((g) => <SettingGroup key={g.name} group={g} extra={modelPicker} />)}
     </>
   );
 }

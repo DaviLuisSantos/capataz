@@ -11,6 +11,7 @@
 }
 .set-field > .set-row-text { grid-area: text; }
 .set-field > .set-row-control { grid-area: control; }
+.set-field-extra { grid-column: 1 / -1; min-width: 0; }
 .set-field-md > .set-row-control { width: 220px; }
 .set-field-lg > .set-row-control { width: 300px; }
 .set-field-auto > .set-row-control { max-width: 360px; }
