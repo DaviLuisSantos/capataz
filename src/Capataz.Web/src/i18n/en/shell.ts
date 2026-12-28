@@ -382,6 +382,9 @@ export default {
 
   'shell.desktop.ok': 'OK',
 
+  'shell.composer.webSearch': 'Web search',
+  'shell.composer.webSearchTitle': 'Allow internet search (WebSearch) for this chat or question message',
+
   'shell.store.worker.dsh': 'DeepSeek (pay per use)',
   'shell.store.worker.opencode': 'OpenCode (free OpenRouter models)',
   'shell.store.worker.codex': 'Codex CLI (subscription)',

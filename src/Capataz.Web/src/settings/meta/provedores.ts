@@ -17,6 +17,11 @@ export const META: Record<string, PartialMeta> = {
     label: 'Executável do Claude Code',
     description: 'Comando ou caminho do programa usado para iniciar o Claude Code.',
   },
+  'ClaudeWorker.AllowWebSearch': {
+    group: 'Acesso', tier: 'advanced', control: 'switch',
+    label: 'Permitir pesquisa na web (conversa/pergunta)',
+    description: 'Libera apenas a ferramenta WebSearch no Claude em modo conversa ou pergunta quando ativada na mensagem; WebFetch continua negado.',
+  },
   'ClaudeWorker.MaxBudgetUsd': {
     group: 'Limites', tier: 'essential', control: 'currency',
     min: 0, step: 0.25,

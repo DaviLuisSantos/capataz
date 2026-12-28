@@ -27,6 +27,8 @@ export interface RequestOptions {
   /** Named team profile for a planned team run. */
   profile?: string;
   approval?: 'automatic' | 'staged';
+  /** Allow Claude WebSearch for this chat/question turn (never sent on file-change turns). */
+  webSearch?: boolean;
 }
 
 export interface WorkerInfo {
@@ -443,6 +445,8 @@ export interface ProjectGroup {
 export interface JobBody extends Record<string, unknown> {
   /** The folder is not a git repository and the user chose to use it anyway. */
   adoptFolder?: boolean;
+  /** Allow Claude WebSearch for this chat/question turn. */
+  webSearch?: boolean;
 }
 
 export interface ProjectInfo {

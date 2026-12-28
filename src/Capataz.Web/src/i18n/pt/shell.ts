@@ -380,6 +380,9 @@ export default {
 
   'shell.desktop.ok': 'OK',
 
+  'shell.composer.webSearch': 'Pesquisar na web',
+  'shell.composer.webSearchTitle': 'Permite pesquisa na internet (WebSearch) nesta mensagem de conversa ou pergunta',
+
   'shell.store.worker.dsh': 'DeepSeek (pago por uso)',
   'shell.store.worker.opencode': 'OpenCode (modelos free do OpenRouter)',
   'shell.store.worker.codex': 'Codex CLI (assinatura)',
