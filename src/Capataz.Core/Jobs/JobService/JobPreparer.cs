@@ -266,6 +266,11 @@ internal sealed class JobPreparer(
 
         // A question only reads the repository: it never plans, verifies or escalates. Asking for a plan means a change.
         var question = chat || (!racing && (request.Question ?? (!declaredChange && askedSkipPlan != false && route?.Question == true)));
+        if (request.WebSearch == true && !chat && !question)
+        {
+            Error("webSearch", "WebSearch só é permitido em conversa (chat) ou pergunta (question), nunca em jobs que alteram arquivos.");
+            throw new JobValidationException(errors);
+        }
 
         // Without a router, the classifier skips planning for small single-action requests (and then also retries them
         // through the lead if they fail). A plan-only job exists to produce a plan, so it is never skipped.
@@ -493,7 +498,8 @@ internal sealed class JobPreparer(
             TestsMayChange: validated.TestsMayChange,
             Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm),
             Profile: request.Profile,
-            Approval: request.Approval);
+            Approval: request.Approval,
+            WebSearch: request.WebSearch == true && (chat || question) && (options?.Value ?? settings).ClaudeWorker.AllowWebSearch);
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

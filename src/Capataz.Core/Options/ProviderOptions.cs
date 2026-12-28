@@ -389,6 +389,9 @@ public sealed class ClaudeWorkerOptions
 
     /// <summary>How long a live conversation process waits for the next message before it is closed.</summary>
     public int LiveIdleSeconds { get; set; } = 600;
+
+    /// <summary>Allows the Claude CLI to use its built-in WebSearch tool on read-only chat or question runs when requested.</summary>
+    public bool AllowWebSearch { get; set; } = false;
 }
 
 public sealed class DshOptions

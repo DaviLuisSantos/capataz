@@ -204,7 +204,8 @@ public sealed record JobCreated(
     string? Swarm = null,
     string? Profile = null,
     string? Approval = null,
-    TeamProfile? Team = null)
+    TeamProfile? Team = null,
+    bool WebSearch = false)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

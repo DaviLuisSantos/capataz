@@ -119,4 +119,6 @@ public sealed record CreateJobRequest(
     /// <summary>One of <see cref="SwarmModes"/>, for this job; null keeps the configuration.</summary>
     string? Swarm = null,
     string? Profile = null,
-    string? Approval = null);
+    string? Approval = null,
+    /// <summary>Allows read-only chat or question runs to search the web when the server enables <c>ClaudeWorker:AllowWebSearch</c>.</summary>
+    bool? WebSearch = null);
