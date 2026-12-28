@@ -10,6 +10,33 @@
 
 **Spec:** [reports/Otimização de workflow e velocidade (v3 - pós-B3).md](../../../reports/Otimiza%C3%A7%C3%A3o%20de%20workflow%20e%20velocidade%20(v3%20-%20p%C3%B3s-B3).md)
 
+## Situação em 28/12/2026
+
+Conferido por leitura do código, dos testes e do `git log`; nenhum build ou teste foi rodado nesta conferência.
+
+| Tarefa | Situação | Evidência |
+| :--- | :--- | :--- |
+| T0 `stats --timing` | feito | `src/Capataz.Core/Stats/JobTiming.cs`, `JobTimingTests`, `docs/B3-velocidade/linha-de-base-v3.md`; `ff315c2c` |
+| T1 pesquisa web sob pedido | feito | `WebResearcher.cs`, `GeminiIntegrationTests.Research_is_needed_only_when_asked`; `93c7298c` |
+| T2 primer sem bloquear | feito | `LeadPrimers.cs`, `ClaudeLead.cs`, `LeadPrimerTests` |
+| T3 `RemoteChecker` fora do caminho | feito | `RemoteBehindNotifier.cs`, `RemoteBehindNotifierTests`, `docs/api.md` |
+| T4 `dotnet format` só quando pedido | feito | `FixCommands.LogAsksForFormat`, `DeterministicFixTests` |
+| T5 partes do crítico em paralelo | feito | `DiffCritic.cs` (`MaxParallelParts`), `DiffCriticTests` |
+| T6 repro só com os testes novos | feito | `ReproChecker.cs` (`focusFiles`), `ReproCheckerTests`, `FastGateTests` |
+| T7 crítico e repro em paralelo | feito | `SpeculativeReviewTests` |
+| T8 Context Packet | feito | `ContextPacketTests`, `PlanValidatorTests`, `BriefPromptTests` |
+| T9 reparo quente | feito; a medição do passo 7 não respondeu (fora de escopo) | `WarmRepairTests`, `CompileCheckTests`; `docs/B3-velocidade/rodada-v3.md` |
+| T10 sessão no reparo quente | feito | `IResumableWorker` (`IWorker.cs`); testes em `ClaudeWorkerTests`, `CodexWorkerArgsTests`, `AcpWorkerTests`, `GeminiWorkerTests` |
+| T11 remoção de worktree em O(1) | feito | `src/Capataz.Core/Git/WorktreeReaper.cs`, `WorktreeReaperTests` |
+| T12 integração sem worktree | feito | `WorktreeManager.MergeInMemoryAsync`, `JobIntegrator.cs`, `IntegrationTests` |
+| T13 primeiro token, hedge, troca de lead | feito | `Completions/Hedge.cs`, `HedgeTests`, `OpenRouterClientTests`, `JobRunnerTests.A_lead_whose_plan_is_invalid_...` |
+| T14a pré-busca lexical | feito (`LexicalSingleShot` segue desligado) | `LexicalPrefetch.cs`, `LexicalPrefetchTests` |
+| T14b stream em lead REST | feito | `GeminiLead.cs`, `OpenRouterLead.cs` (`PlanStreamParser.DeltaLine`), `PlanSchema.cs` |
+| T14c confiança do advisor (`< 600`) | fora de escopo (rejeitado por medição) | `RuleAdvisor.cs` mantém o corte de 250, anterior ao plano (`367ccdb4`) |
+| T15 `TaskWorktreePool` | fora de escopo (rejeitado por medição) | mediana de 0,88 s em `docs/B3-velocidade/linha-de-base-v3.md`; não há `TaskWorktreePool.cs` |
+| T16 modo executor no MCP | feito | `McpTools.cs`, `McpServerTests`, `SKILL.md`, `plugins/capataz/evals/` |
+| Fechos das fases (B3 de novo) | fora de escopo (medição) | só há a rodada parcial `docs/B3-velocidade/rodada-v3.md` |
+
 ## O que a conferência do código mudou em relação ao report
 
 Todas as citações de arquivo/linha do report batem com o fonte. Seis pontos que o report não diz e que decidem o desenho:
@@ -87,14 +114,14 @@ Fases (nome fixo → intervalo, somando quando o par se repete):
 
 `TotalMs` é do primeiro evento ao terminal. `verify`, `critic` e `repro` podem se sobrepor depois de T7: as fases **não** somam o total, e o relatório diz isso numa linha.
 
-- [ ] **Step 1: Teste que falha.** `Phases_are_measured_between_their_marker_events`: lista de `TaskEvent` com horários UTC fixos (`job.created` 0 s, `plan.requested` 2 s, `plan.created` 40 s, `integration.started` 100 s, `integration.merged` 101 s, `job.verify.started` 101 s, `job.verify.finished` 131 s, `job.completed` 133 s); assert `prepare=2000`, `plan=38000`, `workers=60000`, `merge=1000`, `verify=30000`, `TotalMs=133000`. Segundo teste `Two_verify_runs_are_summed_and_counted` (`Count == 2`). Terceiro `A_job_without_terminal_event_reports_what_it_has` (sem exceção, sem fase `tail`).
-- [ ] **Step 2:** `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~JobTimingTests"` → falha (`JobTiming` não existe).
-- [ ] **Step 3:** Acrescentar `long? ElapsedMs = null` no fim de `ReproChecked` (`Events/JobEvents.cs:312`) e preenchê-lo em `ReproStep.ReproAsync` com um `Stopwatch` em volta de `CheckReproAsync`.
-- [ ] **Step 4:** Implementar `JobTiming.Compute`.
-- [ ] **Step 5:** Endpoint, cliente e `StatsAsync`: `capataz stats --timing <jobId>` imprime uma linha por fase (`fase  mm:ss  ×N`) e o total; `--json` imprime o `TimingReport`. Textos nas chaves `cli-reports.timing.*`, pt e en.
-- [ ] **Step 6:** Rodar o filtro → passa. Rodar `capataz stats --timing` num job real e conferir que as fases fazem sentido.
-- [ ] **Step 7: Linha de base.** Rodar o comando nos jobs do B3 (`docs/B3-velocidade/relatorio.md`) e gravar a tabela em `docs/B3-velocidade/linha-de-base-v3.md`. É contra ela que cada fase é medida.
-- [ ] **Step 8:** Commit `feat(stats): capataz stats --timing mostra o tempo por fase de um job`.
+- [x] **Step 1: Teste que falha.** `Phases_are_measured_between_their_marker_events`: lista de `TaskEvent` com horários UTC fixos (`job.created` 0 s, `plan.requested` 2 s, `plan.created` 40 s, `integration.started` 100 s, `integration.merged` 101 s, `job.verify.started` 101 s, `job.verify.finished` 131 s, `job.completed` 133 s); assert `prepare=2000`, `plan=38000`, `workers=60000`, `merge=1000`, `verify=30000`, `TotalMs=133000`. Segundo teste `Two_verify_runs_are_summed_and_counted` (`Count == 2`). Terceiro `A_job_without_terminal_event_reports_what_it_has` (sem exceção, sem fase `tail`).
+- [x] **Step 2:** `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~JobTimingTests"` → falha (`JobTiming` não existe).
+- [x] **Step 3:** Acrescentar `long? ElapsedMs = null` no fim de `ReproChecked` (`Events/JobEvents.cs:312`) e preenchê-lo em `ReproStep.ReproAsync` com um `Stopwatch` em volta de `CheckReproAsync`.
+- [x] **Step 4:** Implementar `JobTiming.Compute`.
+- [x] **Step 5:** Endpoint, cliente e `StatsAsync`: `capataz stats --timing <jobId>` imprime uma linha por fase (`fase  mm:ss  ×N`) e o total; `--json` imprime o `TimingReport`. Textos nas chaves `cli-reports.timing.*`, pt e en.
+- [x] **Step 6:** Rodar o filtro → passa. Rodar `capataz stats --timing` num job real e conferir que as fases fazem sentido.
+- [x] **Step 7: Linha de base.** Rodar o comando nos jobs do B3 (`docs/B3-velocidade/relatorio.md`) e gravar a tabela em `docs/B3-velocidade/linha-de-base-v3.md`. É contra ela que cada fase é medida.
+- [x] **Step 8:** Commit `feat(stats): capataz stats --timing mostra o tempo por fase de um job`.
 
 ---
 
@@ -115,7 +142,7 @@ Decisões:
   `\b(pesquis\w*|busque|procure\s+na\s+(web|internet)|search\s+(the\s+)?(web|online|internet)|look\s+up|consult\w*\s+(a\s+|the\s+)?doc\w*|vers[aã]o\s+mais\s+recente|latest\s+version|release\s+notes|changelog|breaking\s+change|cve-\d{4})\b`
 - URL no pedido continua disparando.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
 
 ```csharp
 [Theory]
@@ -128,10 +155,10 @@ public void Research_is_needed_only_when_asked(string prompt, bool expected) =>
 ```
 
   Mais `Research_is_skipped_when_google_search_is_off`: `IGeminiClient` falso que falha se chamado; `Lead.WebResearch = true`, `Lead.GeminiGoogleSearch = false`, prompt com "pesquise"; assert `null` e zero chamadas.
-- [ ] **Step 2:** Rodar o filtro `WebResearcherTests` → falha.
-- [ ] **Step 3:** Implementar as duas decisões.
-- [ ] **Step 4:** Rodar → passa.
-- [ ] **Step 5:** Commit `perf(lead): pesquisa web só quando o pedido pede e a busca do Gemini está ligada`.
+- [x] **Step 2:** Rodar o filtro `WebResearcherTests` → falha.
+- [x] **Step 3:** Implementar as duas decisões.
+- [x] **Step 4:** Rodar → passa.
+- [x] **Step 5:** Commit `perf(lead): pesquisa web só quando o pedido pede e a busca do Gemini está ligada`.
 
 ### Task 2: Primer do lead nunca bloqueia um plano
 
@@ -150,14 +177,14 @@ Decisões:
 - Em `ClaudeLead.PlanAsync`: `TryGet` acertou → `--resume <id> --fork-session` e `stdin = LeadPrompt.JobPart(request)`, como hoje. Errou → o plano roda inteiro (`stdin = LeadPrompt.Build(request)`) e `WarmInBackground` é chamado com `CancellationToken.None` (o `CreatePrimerAsync` já tem o timeout das opções).
 - Custo: o primeiro job que bifurca o primer fica com o custo dele (`TakeCharge` devolve `true` → não subtrai `primer.CostUsd`); os seguintes subtraem. Substitui a variável `createdPrimer`.
 
-- [ ] **Step 1: Testes que falham** em `LeadPrimers`:
+- [x] **Step 1: Testes que falham** em `LeadPrimers`:
   - `TryGet_returns_null_while_the_primer_is_being_created`: `create` preso num `TaskCompletionSource`; `WarmInBackground`; `TryGet` → `null` na hora. Completar o TCS com uma `Entry`; esperar a tarefa de criação (exponha-a como `internal Task? Warming(string key)` para o teste); `TryGet` → a entrada.
   - `Warm_in_background_creates_once`: duas chamadas seguidas → `create` chamado 1 vez.
   - `Only_the_first_fork_takes_the_charge`: `TakeCharge` → `true`, depois `false`.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** Implementar em `LeadPrimers` e trocar o uso no `ClaudeLead`.
-- [ ] **Step 4:** Rodar `ClaudeLead` → passa (os testes existentes do primer que dependiam do bloqueio são ajustados para aquecer antes).
-- [ ] **Step 5:** Commit `perf(lead): o primer aquece em segundo plano e não atrasa o primeiro plano do commit`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** Implementar em `LeadPrimers` e trocar o uso no `ClaudeLead`.
+- [x] **Step 4:** Rodar `ClaudeLead` → passa (os testes existentes do primer que dependiam do bloqueio são ajustados para aquecer antes).
+- [x] **Step 5:** Commit `perf(lead): o primer aquece em segundo plano e não atrasa o primeiro plano do commit`.
 
 ### Task 3: `RemoteChecker` fora do caminho crítico
 
@@ -179,15 +206,15 @@ Decisões:
 - A projeção preenche `Behind` com `JobCreated.Behind` ou com o payload de `job.remote_behind`, o que vier.
 - Falha da checagem: log de aviso, nenhum evento.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
   - `Behind_is_recorded_as_an_event_of_the_job`: `IRemoteChecker` falso devolvendo `new RemoteBehind("origin/main", "abc123")` → o log do job ganha `job.remote_behind` com esse payload.
   - `Nothing_is_recorded_when_the_checkout_is_not_behind` (`null` → nenhum evento).
   - `The_projection_reads_behind_from_the_event`: eventos `job.created` (Behind nulo) + `job.remote_behind` → estado do job com `Behind` preenchido.
   - `A_finished_job_gets_no_late_event_and_keeps_its_status`: log que já tem `job.completed` → o notifier não grava nada; e a projeção de `job.completed` seguido de `job.remote_behind` continua `Completed`.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** Implementar; registrar `IRemoteChecker` e o notifier no container.
-- [ ] **Step 4:** Rodar o filtro e `ConstructorDependencyTests` → passa.
-- [ ] **Step 5:** Commit `perf(jobs): o aviso de remoto à frente vira evento e não atrasa o roteamento`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** Implementar; registrar `IRemoteChecker` e o notifier no container.
+- [x] **Step 4:** Rodar o filtro e `ConstructorDependencyTests` → passa.
+- [x] **Step 5:** Commit `perf(jobs): o aviso de remoto à frente vira evento e não atrasa o roteamento`.
 
 ### Task 4: `dotnet format` só quando o log pede
 
@@ -203,7 +230,7 @@ Decisões:
 - Assinatura: `\b(IDE|SA|CA)\d{4}\b|\bwhitespace\b|\bformatting\b|dotnet\s+format`, sem diferenciar maiúsculas.
 - Em `DeterministicFixAsync`: `if (autoDetected && !FixCommands.LogAsksForFormat(<linhas da falha do RepairRequest>)) return null;` antes de criar worktree e de escrever `repair.started`.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
 
 ```csharp
 [Theory]
@@ -216,10 +243,10 @@ public void Format_runs_only_for_style_diagnostics(string line, bool expected) =
 ```
 
   Mais um no padrão dos testes existentes do arquivo: falha `error CS0246` num repositório .NET com `AutoDetectFix` → nenhum `repair.started` de rung 0.
-- [ ] **Step 2:** Rodar `DeterministicFixTests` → falha.
-- [ ] **Step 3:** Implementar.
-- [ ] **Step 4:** Rodar → passa.
-- [ ] **Step 5:** Commit `perf(repair): dotnet format só roda quando a falha é de estilo`.
+- [x] **Step 2:** Rodar `DeterministicFixTests` → falha.
+- [x] **Step 3:** Implementar.
+- [x] **Step 4:** Rodar → passa.
+- [x] **Step 5:** Commit `perf(repair): dotnet format só roda quando a falha é de estilo`.
 
 ### Task 5: Partes do `DiffCritic` em paralelo
 
@@ -232,13 +259,13 @@ Decisões:
 - As demais rodam com no máximo `MaxParallelParts` em voo (`SemaphoreSlim`). O resultado é montado **pelo índice** da parte: a ordem passada a `Merge` não muda. Parte que devolve `null` soma seus arquivos a `unreviewed`.
 - `MaxParallelParts <= 1` = o laço serial de hoje.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
   - `Later_parts_are_reviewed_at_the_same_time`: diff que gera 4 partes (use `MaxDiffChars` pequeno); `ITextCompletion` falso que conta chamadas em voo e segura cada uma num `TaskCompletionSource`, liberando a sonda primeiro; assert pico em voo `== 3` e revisão final com os achados das 4 partes na ordem das partes.
   - `A_provider_that_is_out_costs_one_call`: completion que devolve vazio → resultado `null`, 1 chamada.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** Implementar.
-- [ ] **Step 4:** Rodar → passa.
-- [ ] **Step 5:** Commit `perf(critic): as partes de um diff grande são revisadas em paralelo`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** Implementar.
+- [x] **Step 4:** Rodar → passa.
+- [x] **Step 5:** Commit `perf(critic): as partes de um diff grande são revisadas em paralelo`.
 
 ### Task 6: `ReproChecker` roda só os testes que o conserto trouxe
 
@@ -254,11 +281,11 @@ Decisões:
 - Num run com `focusFiles`, um filtro que passa sem mostrar teste executado **sempre** cai para o comando completo, qualquer que seja `FocusedIntegrationFallbackToFull`: "compilou e nenhum teste rodou" não pode virar `NotReproduced`. `RunFocusedAsync` ganha `bool alwaysFallBack = false`.
 - `ReproChecker` passa `focusFiles: testFiles` só na chamada do **teste** (linha 58); a do build fica como está.
 
-- [ ] **Step 1: Teste que falha.** `The_repro_runs_only_the_tests_the_fix_brought`: commit final que acrescenta `tests/X/FooTests.cs`; assert que o comando executado é `TestImpact.Narrow(testCommand, ["tests/X/FooTests.cs"])` (capture pelo mesmo meio que os testes existentes do arquivo usam para ver o comando). Segundo: `A_filter_that_runs_no_test_falls_back_to_the_whole_command`.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** Implementar.
-- [ ] **Step 4:** Rodar → passa.
-- [ ] **Step 5:** Commit `perf(repro): a checagem de reprodução roda só os testes novos`.
+- [x] **Step 1: Teste que falha.** `The_repro_runs_only_the_tests_the_fix_brought`: commit final que acrescenta `tests/X/FooTests.cs`; assert que o comando executado é `TestImpact.Narrow(testCommand, ["tests/X/FooTests.cs"])` (capture pelo mesmo meio que os testes existentes do arquivo usam para ver o comando). Segundo: `A_filter_that_runs_no_test_falls_back_to_the_whole_command`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** Implementar.
+- [x] **Step 4:** Rodar → passa.
+- [x] **Step 5:** Commit `perf(repro): a checagem de reprodução roda só os testes novos`.
 
 ### Task 7: Crítico e repro em paralelo com a verificação
 
@@ -281,14 +308,14 @@ Decisões:
 - Em `ReviewAsync`: `speculative.Commit == commit` → usa as tarefas dela no lugar de começar as suas; diferente → `DiscardAsync` e segue como hoje. O reparo do crítico (`AutoRepairBlocking`) continua acontecendo só aqui, depois da verificação.
 - Um crítico descartado deixa `critic.finished` com `Skipped = "cancelled"` no log (o `CriticStep` já faz isso). Nenhum texto novo.
 
-- [ ] **Step 1: Testes que falham** (job completo pelo harness dos testes de integração de job; procure um teste existente que injete `IDiffCritic`):
+- [x] **Step 1: Testes que falham** (job completo pelo harness dos testes de integração de job; procure um teste existente que injete `IDiffCritic`):
   - `The_critic_starts_before_the_verification_ends`: `IDiffCritic` falso que marca um `TaskCompletionSource` ao ser chamado; o comando de teste do job só termina depois dessa marca. O job completa. (Se passar de 1 s, `[Trait("Category", "Slow")]`.)
   - `A_failed_verification_discards_the_early_review`: verificação falha e o reparo falha → o último evento do log é `job.failed`; nenhum evento vem depois dele; há um `critic.finished` com `Skipped` antes.
   - `With_the_option_off_the_critic_waits_for_the_verification`.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** Implementar.
-- [ ] **Step 4:** Rodar o filtro e os testes existentes de `JobFinisher`/crítico/repro → passam.
-- [ ] **Step 5:** Commit `perf(jobs): o crítico e o repro rodam junto com a verificação da integração`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** Implementar.
+- [x] **Step 4:** Rodar o filtro e os testes existentes de `JobFinisher`/crítico/repro → passam.
+- [x] **Step 5:** Commit `perf(jobs): o crítico e o repro rodam junto com a verificação da integração`.
 
 ### Fecho da Fase 1
 
@@ -326,18 +353,18 @@ Decisões:
 - Plano sintético (`skipPlan`) tem `Files` vazio: sem pacote por aqui. T14 dá a ele os arquivos da pré-busca.
 - O `ToolCallRecorder` não é usado: o lead que explorou já sabe o que leu e declara em `contextFiles`.
 
-- [ ] **Step 1: Testes que falham** em `ContextPacketTests` (com `read` em memória, sem git):
+- [x] **Step 1: Testes que falham** em `ContextPacketTests` (com `read` em memória, sem git):
   - `Files_come_first_with_line_numbers_then_context_files`.
   - `The_packet_never_exceeds_the_budget`: três arquivos de 20 000 caracteres, `MaxChars = 32000`, `MaxFileChars = 12000` → `packet.Length <= 32000`, o terceiro aparece em "not included".
   - `Unsafe_and_binary_paths_are_skipped`: `../secret.txt`, `C:\x.txt`, um conteúdo com `\0` → `read` nunca é chamado para os dois primeiros e nenhum dos três aparece no pacote.
   - `A_file_a_dependency_changes_is_named_not_copied`.
   - `Nothing_to_show_gives_null`.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** `ContextPacket` e opções.
-- [ ] **Step 4:** Campo `ContextFiles` de ponta a ponta: contrato, schema (`required` inclui `contextFiles`; `Version = 3`), parser, validador, regra no prompt do lead. Teste em `PlanValidator`: `Context_files_that_do_not_exist_or_repeat_files_are_dropped`.
-- [ ] **Step 5:** `SubtaskRunRequest.ContextPacket`, seção no `SubtaskPrompt` (teste: `The_packet_is_placed_after_the_file_list`), montagem no `JobScheduler` e a regra da janela de contexto.
-- [ ] **Step 6:** Rodar os filtros `ContextPacket`, `SubtaskPrompt`, `PlanValidator`, `PlanSchema`, `ContractsTests` → passam.
-- [ ] **Step 7:** Commit `feat(jobs): a subtarefa recebe o conteúdo dos arquivos que o lead escolheu`.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** `ContextPacket` e opções.
+- [x] **Step 4:** Campo `ContextFiles` de ponta a ponta: contrato, schema (`required` inclui `contextFiles`; `Version = 3`), parser, validador, regra no prompt do lead. Teste em `PlanValidator`: `Context_files_that_do_not_exist_or_repeat_files_are_dropped`.
+- [x] **Step 5:** `SubtaskRunRequest.ContextPacket`, seção no `SubtaskPrompt` (teste: `The_packet_is_placed_after_the_file_list`), montagem no `JobScheduler` e a regra da janela de contexto.
+- [x] **Step 6:** Rodar os filtros `ContextPacket`, `SubtaskPrompt`, `PlanValidator`, `PlanSchema`, `ContractsTests` → passam.
+- [x] **Step 7:** Commit `feat(jobs): a subtarefa recebe o conteúdo dos arquivos que o lead escolheu`.
 
 ### Task 9: Reparo quente na worktree viva (com checagem de compilação)
 
@@ -367,7 +394,7 @@ Decisões:
 - Tokens, custo e duração das rodadas somam com `Accumulate` (já existe). `WorkerStarted`/`WorkerFinished` saem uma vez por rodada.
 - **Risco medido:** com `VerifyOnlyAtEnd`, a checagem é tempo novo em toda subtarefa, e disputa as `MaxConcurrentVerifications = 2` vagas. Depois desta tarefa, comparar `workers` e `repair` no `--timing` em planos de 1, 2 e 4 subtarefas. Se a mediana de `workers + repair` **subir**, o padrão de `WarmCompileCheck` vira `false` e fica só o laço sobre `TestCommand`.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
 
 ```csharp
 [Theory]
@@ -383,13 +410,13 @@ public void The_check_command_comes_from_the_build_or_the_test_command(string? b
   - `A_failed_check_sends_the_same_worker_back_to_the_same_worktree`: worker falso que na 1ª rodada escreve um arquivo que faz o comando falhar e na 2ª conserta; assert 2 execuções com o **mesmo** diretório, um `task.warm_repair`, `TaskCompleted(passed: true)`, nenhuma worktree nova criada.
   - `The_second_run_is_guarded_too`: na 2ª rodada o worker altera um teste existente → a task falha com o texto do `TestGuard`.
   - `After_the_last_warm_attempt_the_task_ends_as_before`: sempre falha → `TaskCompleted(passed: false)`, 1 + `WarmAttempts` execuções.
-- [ ] **Step 2:** Rodar → falha.
-- [ ] **Step 3:** `CompileCheck` e `WarmRepairPrompt`.
-- [ ] **Step 4:** Refatorar `ExecuteAsync`: função local `CheckAsync(WorkerResult) → (Terminal? terminal, IReadOnlyList<string>? failureTail)`; `VerifyAsync` privado passa a devolver também a cauda. Sem mudança de comportamento: os testes existentes de `TaskOrchestrator` passam.
-- [ ] **Step 5:** O laço, o evento, `TaskState.CheckCommand` e a projeção.
-- [ ] **Step 6:** Rodar `WarmRepair`, `CompileCheck`, `TaskOrchestrator`, `TestGuard` → passam.
+- [x] **Step 2:** Rodar → falha.
+- [x] **Step 3:** `CompileCheck` e `WarmRepairPrompt`.
+- [x] **Step 4:** Refatorar `ExecuteAsync`: função local `CheckAsync(WorkerResult) → (Terminal? terminal, IReadOnlyList<string>? failureTail)`; `VerifyAsync` privado passa a devolver também a cauda. Sem mudança de comportamento: os testes existentes de `TaskOrchestrator` passam.
+- [x] **Step 5:** O laço, o evento, `TaskState.CheckCommand` e a projeção.
+- [x] **Step 6:** Rodar `WarmRepair`, `CompileCheck`, `TaskOrchestrator`, `TestGuard` → passam.
 - [ ] **Step 7:** Medir (decisão acima) e ajustar o padrão de `WarmCompileCheck`.
-- [ ] **Step 8:** Commit `feat(repair): erro de compilação volta ao mesmo worker na mesma worktree`.
+- [x] **Step 8:** Commit `feat(repair): erro de compilação volta ao mesmo worker na mesma worktree`.
 
 ### Task 10: A rodada de reparo quente continua a sessão do worker
 
@@ -402,11 +429,11 @@ Uma subtarefa por worker; cada uma é um commit e pode parar aí.
 **Interfaces:**
 - Produces: `public interface IResumableWorker { bool CanResume(WorkerSettings? settings); }`. O laço de T9 usa `resumed: true` quando o worker a implementa, `CanResume` devolve `true` e a 1ª rodada devolveu sessão.
 
-- [ ] **10a — Claude.** 1ª rodada com `KeepSession: true`; 2ª com `ResumeSession` = sessão da 1ª (o `ClaudeWorker` já monta `--resume <id> --fork-session`, linhas 65-68). `LiveSessions` continua só no chat. Teste: os argumentos da 2ª rodada têm `--resume` com o id da 1ª, e o prompt é o curto.
-- [ ] **10b — Codex.** `SettingsFor` já manda o job como `Session`, e a worktree é a mesma: conferir com teste que a 2ª rodada continua a thread (sem `thread/start` novo) e marcar `CanResume`.
-- [ ] **10c — ACP.** A 2ª rodada manda `session/prompt` na `AcpSession` da 1ª, mantida viva entre as rodadas pelo `AcpProcessPool` (chave: task id). Se o processo morreu, cai para rodada nova (`resumed: false`).
-- [ ] **10d — Gemini.** O `GeminiWorker` guarda o `contents` da 1ª rodada (em memória, por task id, solto no fim da task) e a 2ª acrescenta o turno de erro.
-- [ ] Commits `feat(workers): <worker> continua a sessão no reparo quente`.
+- [x] **10a — Claude.** 1ª rodada com `KeepSession: true`; 2ª com `ResumeSession` = sessão da 1ª (o `ClaudeWorker` já monta `--resume <id> --fork-session`, linhas 65-68). `LiveSessions` continua só no chat. Teste: os argumentos da 2ª rodada têm `--resume` com o id da 1ª, e o prompt é o curto.
+- [x] **10b — Codex.** `SettingsFor` já manda o job como `Session`, e a worktree é a mesma: conferir com teste que a 2ª rodada continua a thread (sem `thread/start` novo) e marcar `CanResume`.
+- [x] **10c — ACP.** A 2ª rodada manda `session/prompt` na `AcpSession` da 1ª, mantida viva entre as rodadas pelo `AcpProcessPool` (chave: task id). Se o processo morreu, cai para rodada nova (`resumed: false`).
+- [x] **10d — Gemini.** O `GeminiWorker` guarda o `contents` da 1ª rodada (em memória, por task id, solto no fim da task) e a 2ª acrescenta o turno de erro.
+- [x] Commits `feat(workers): <worker> continua a sessão no reparo quente`.
 
 ### Fecho da Fase 2
 
@@ -431,12 +458,12 @@ Decisões:
 - Um consumidor só (`Channel<string>`), fora do `ProcessSlots`.
 - Vale para todo chamador de `RemoveWorktreeAsync` (task, reparo, verificação, integração).
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
   - `A_removed_worktree_is_gone_at_once_and_deleted_later`: `delete` falso preso num `TaskCompletionSource`; `RemoveWorktreeAsync` volta com `Directory.Exists(path) == false`; soltar; `DrainAsync`; `.trash` vazio.
   - `A_folder_that_cannot_be_renamed_is_deleted_in_place`: manter um arquivo da pasta aberto com `FileShare.None` (no Windows o rename falha) → a pasta some pelo caminho síncrono depois de fechar o arquivo, e a worktree não está mais registrada. Em sistema que permite o rename, o teste verifica só o resultado final.
   - `Leftovers_are_swept_at_startup`.
-- [ ] **Step 2–4:** Rodar (falha), implementar, rodar (passa), incluindo `ConstructorDependencyTests` e os testes de `WorktreeManager`.
-- [ ] **Step 5:** Commit `perf(git): a worktree descartada é renomeada na hora e apagada em segundo plano`.
+- [x] **Step 2–4:** Rodar (falha), implementar, rodar (passa), incluindo `ConstructorDependencyTests` e os testes de `WorktreeManager`.
+- [x] **Step 5:** Commit `perf(git): a worktree descartada é renomeada na hora e apagada em segundo plano`.
 
 ### Task 12: Integração sem worktree (`git merge-tree --write-tree`)
 
@@ -452,11 +479,11 @@ Decisões:
 - `JobIntegrator`, com 2+ branches: tenta todos em memória, em ordem. Tudo limpo → `git branch <integração> <head final>`, `integration.merged`, **nenhuma** worktree. Qualquer `null` → abandona o resultado em memória e executa o caminho de hoje, do começo (é ele que passa pelos drivers de merge — Mergiraf — e produz o relato de conflito). Conflito continua exatamente como é.
 - Sem opção nova: o caminho rápido só existe quando o resultado é o mesmo.
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
   - `Clean_branches_are_integrated_without_a_worktree`: dois branches em arquivos diferentes → `Merged`; o branch de integração contém os dois arquivos; a pasta `integ-*` nunca existiu (observe pelo `WorktreeManager` de teste ou pela ausência da pasta).
   - `A_conflict_is_reported_as_before`: mesmo `IntegrationOutcome` (status, branch em conflito, arquivos) que o teste existente espera.
-- [ ] **Step 2–4:** Rodar, implementar, rodar (com os testes existentes do integrador e os de Mergiraf).
-- [ ] **Step 5:** Commit `perf(integration): merge limpo de vários branches sem criar worktree`.
+- [x] **Step 2–4:** Rodar, implementar, rodar (com os testes existentes do integrador e os de Mergiraf).
+- [x] **Step 5:** Commit `perf(integration): merge limpo de vários branches sem criar worktree`.
 
 ### Task 13: Cauda de latência — primeiro token, hedge e troca de lead
 
@@ -475,12 +502,12 @@ Decisões:
 - **13b — Hedge.** Só em chamada de um turno: `ClaudeRouter` e `DiffCritic.ReviewPartAsync`. Candidatos: os provedores que o consumidor **já** aceita como reserva, na ordem dele. Um provedor pago (`claude`, `codex`) só entra no hedge se o primeiro também é pago. O perdedor cancelado não conta falha no `IWorkerHealth`.
 - **13c — Troca de lead.** Em `JobPlanner`, quando o plano de um lead falha na **validação** e existe outro lead disponível que ainda não tentou, o lead rejeitado entra num conjunto `rejected` que o `LeadSelector.ChooseAsync` exclui junto com `failedLeads`. Não conta como falha de saúde do provedor. `previousError` segue para o lead seguinte. Com um lead só, nada muda (ele tenta de novo com o erro, como hoje).
 
-- [ ] **Step 1: Testes que falham.**
+- [x] **Step 1: Testes que falham.**
   - `HedgeTests` (com `TaskCompletionSource` e `TimeProvider` de teste): `The_second_attempt_starts_after_the_delay`, `The_first_good_result_wins_and_the_other_is_cancelled`, `A_bad_first_result_starts_the_second_at_once`, `With_no_good_result_the_last_one_is_returned`.
   - Cliente: `A_model_that_sends_no_token_gives_way_to_the_next` (handler HTTP falso cujo stream só manda keep-alive; `TimeProvider` de teste avança 15 s) → a 2ª candidata responde.
   - `JobPlanner`: `A_lead_whose_plan_is_invalid_hands_over_to_the_next_lead` — dois `ILead` falsos, o 1º devolve plano com subtarefa só-leitura, o 2º válido → dois `plan.requested`, leads diferentes, `plan.created` do 2º.
-- [ ] **Step 2–4:** Rodar, implementar 13a, 13b, 13c nesta ordem (um commit cada), rodar.
-- [ ] **Step 5:** Commits `perf(providers): limite de tempo até o primeiro token`, `perf(completions): hedge entre provedores de reserva`, `perf(lead): plano inválido passa para o próximo lead`.
+- [x] **Step 2–4:** Rodar, implementar 13a, 13b, 13c nesta ordem (um commit cada), rodar.
+- [x] **Step 5:** Commits `perf(providers): limite de tempo até o primeiro token`, `perf(completions): hedge entre provedores de reserva`, `perf(lead): plano inválido passa para o próximo lead`.
 
 ### Task 14: Tempo do lead — pré-busca lexical, stream em lead REST, confiança do advisor
 
@@ -498,9 +525,9 @@ Decisões:
 - **14b — Stream em lead REST.** Depende de 13a (cliente em stream). Os leads REST repassam os deltas de texto ao `PlanStreamParser` (acrescente uma entrada para fragmento de JSON cru, se ele só entende as linhas `stream-json` do Claude). `PlanSchema`: `atomic` passa a ser a primeira propriedade; regra no `LeadPrompt`: "Write `atomic` first. Write the subtasks with no `dependsOn` before the others." `StreamPlan` continua `false` por padrão; ligar é decisão de medição.
 - **14c — Advisor.** Em `RuleAdvisor.Suggest`: saída `direct` com regra `DirectSingle` e pedido com menos de 600 caracteres → `confidence = "high"`, qualquer que seja a regra de worker. **Antes de mudar**, rodar `capataz stats --advisor`: se a concordância da regra `DirectSingle` com o roteador for menor que 90%, não mudar e registrar o número no commit.
 
-- [ ] **Step 1: Testes que falham.** `Terms_split_identifiers_and_drop_stopwords` (`"Corrija o JobPlanner quando o lead_timeout estoura"` → contém `JobPlanner`, `Planner`, `lead_timeout`, `timeout`; não contém `quando`). `Files_that_match_rare_terms_rank_first` (repositório pequeno em `InProcessGit`). Em `AdvisorTests`: `A_short_single_change_is_high_confidence`.
-- [ ] **Step 2–4:** Rodar, implementar 14a, 14b, 14c (um commit cada), rodar.
-- [ ] **Step 5:** Commits `feat(lead): pré-busca lexical dos arquivos prováveis`, `feat(lead): plano em stream nos leads REST`, `perf(router): mudança única e curta dispensa o roteador`.
+- [x] **Step 1: Testes que falham.** `Terms_split_identifiers_and_drop_stopwords` (`"Corrija o JobPlanner quando o lead_timeout estoura"` → contém `JobPlanner`, `Planner`, `lead_timeout`, `timeout`; não contém `quando`). `Files_that_match_rare_terms_rank_first` (repositório pequeno em `InProcessGit`). Em `AdvisorTests`: `A_short_single_change_is_high_confidence`. (só 14a e 14b; 14c fora de escopo)
+- [x] **Step 2–4:** Rodar, implementar 14a, 14b, 14c (um commit cada), rodar. (só 14a e 14b; 14c fora de escopo)
+- [x] **Step 5:** Commits `feat(lead): pré-busca lexical dos arquivos prováveis`, `feat(lead): plano em stream nos leads REST`, `perf(router): mudança única e curta dispensa o roteador`. (só 14a e 14b; 14c fora de escopo)
 
 ### Task 15: `TaskWorktreePool` — só se a medição pedir
 
@@ -523,9 +550,9 @@ Decisões:
 - Texto da skill e das instruções do servidor: quem chama já leu o código e escreveu a especificação com os arquivos → `skipPlan: true` e sem `review` (já é o padrão); para várias mudanças independentes, `capataz_create_batch` + `capataz_wait_all`; ler primeiro o `stat`, e o diff inteiro só dos arquivos que o `stat` não explica.
 - O lote cria os jobs um a um pelo mesmo caminho de `capataz_create_job` (mesma validação, mesma detecção de duplicado); um item inválido falha só ele.
 
-- [ ] **Step 1: Testes que falham.** `A_batch_creates_one_job_per_item`, `Wait_all_returns_the_stat_and_not_the_diff` (a resposta não contém `diff --git`), `Wait_any_returns_when_the_first_job_ends`, `Diff_with_stat_returns_only_the_summary`.
-- [ ] **Step 2–4:** Rodar, implementar, rodar; atualizar a suíte `claude plugin eval` e a versão do plugin.
-- [ ] **Step 5:** Commit `feat(plugin): lote de jobs, espera conjunta e diff resumido no MCP`.
+- [x] **Step 1: Testes que falham.** `A_batch_creates_one_job_per_item`, `Wait_all_returns_the_stat_and_not_the_diff` (a resposta não contém `diff --git`), `Wait_any_returns_when_the_first_job_ends`, `Diff_with_stat_returns_only_the_summary`.
+- [x] **Step 2–4:** Rodar, implementar, rodar; atualizar a suíte `claude plugin eval` e a versão do plugin.
+- [x] **Step 5:** Commit `feat(plugin): lote de jobs, espera conjunta e diff resumido no MCP`.
 
 ### Fecho da Fase 3
 

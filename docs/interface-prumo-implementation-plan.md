@@ -3,7 +3,25 @@
 **Data:** 2026-12-16
 **Base:** `main` em `96a8902`
 **Mockup aprovado:** https://claude.ai/artifact/DwBUqL5vn8FEuybFQJYv7a (privado)
-**Estado:** proposta. Nada foi implementado.
+**Estado:** implementado, com as ressalvas de "Situação em 28/12/2026".
+
+## Situação em 28/12/2026
+
+Conferida por leitura do código, dos testes e do `git log`; nenhum build ou teste foi rodado nesta conferência.
+
+Caminhos da web relativos a `src/Capataz.Web/src`. A conferência no app aberto (Anexo A, 1440 e 390 de largura) não está confirmada em nenhuma etapa.
+
+| Etapa | Situação | Evidência |
+|---|---|---|
+| 0. Rede de segurança | Parcial: testes feitos, capturas não | `store.send.test.ts`, `derive.test.ts`, `attention.test.ts`; continuação com `chat: false` em `tests/Capataz.Tests/SessionFolderTests.cs`; `docs/ui/antes/` não existe |
+| 1. Temas e fontes | Feita | `theme.ts` (cinco temas), `theme.test.ts`, `settings/AppearanceCard.tsx`, `@fontsource` no `package.json`, `DesktopTheme.cs`; `821a7bf2` |
+| 2. Lista e casca | Feita | `sessionList.ts` e teste, `Sidebar.tsx`, `sidebar/`, `Rail.tsx`, Ctrl B e Ctrl . em `App.tsx`; `e0b9c1ce` |
+| 3. Fio e caixa de texto | Feita | `threadRows.ts` (no lugar de `thread.ts`), `job/Thread.tsx`, `modes.ts`, com testes; "Sem plano" envia `question: false` |
+| 4. Sessão única | Feita | `detachRepo` em `JobRequestValidator.cs` e na web; MCPs em pergunta (`DirectAnswerer.cs`); trava em `SubtaskPrompt.cs`; `SessionFolderTests` |
+| 5. Painel da direita | Feita | `SidePanel.tsx`, `panel/`, `diffNotes.ts`, `job/InlineDiff.tsx`; `10346958` |
+| 6. Documentos e anexos | Feita; citação com número de linha não confirmada | `job/MessageActions.tsx`, `panel/DocTab.tsx`, anexos no `Composer.tsx`, arquivo citado em `job/Answer.tsx`, frases prontas no `WorkspaceHub.tsx`; `dd1be332` |
+| 7. Uso, projetos e celular | Feita com desvio; imagens de `docs/ui` só em parte | não há `GET /stats/quota-history`: a comparação vem em `normalPercent` do `GET /usage` (`Budget/QuotaHistory.cs`); abas em `Stats.tsx`, `ProjectsPage.tsx`, `css/responsive.css`; só `sessao-pt.png` e `sessao-en.png` são posteriores ao redesenho |
+| 8. Pesquisa na internet | Feita | `ClaudeWorker:AllowWebSearch` (padrão desligado), botão no `Composer.tsx`, `ClaudeWorker.cs` só em leitura; `7be91834`, `4e70160c` |
 
 ## 1. O que muda para quem usa
 

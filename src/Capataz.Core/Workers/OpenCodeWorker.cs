@@ -275,7 +275,7 @@ public sealed partial class OpenCodeWorker(
                         $"opencode: waiting {Math.Ceiling(held.TotalSeconds):F0}s for the per-minute limit of the free models"))
                         .ConfigureAwait(false);
             });
-            var budgetScope = Capataz.Core.Budget.FreeCallScope.Current;
+            var budgetScope = FreeCallContext.Current;
             if (IsOpenCodeFreeModel(current) || (lane is null && OpenRouterName(current) is not null))
                 budgetScope?.MarkPartial();
             if (lane is null && OpenRouterName(current) is not null && budgetScope is { Enforcing: true } economy)
@@ -585,14 +585,14 @@ public sealed partial class OpenCodeWorker(
                 FailedCalls++;
         }
 
-        private Capataz.Core.Budget.RequestFingerprint _recentTool = new();
+        private RequestFingerprint _recentTool = new();
 
         private void ReadEvent(JsonElement root)
         {
             var type = Text(root, "type");
             var part = Child(root, "part");
 
-            if (type == "tool_use" && part is { } tool && Capataz.Core.Budget.FreeCallScope.Current is { Enforcing: true } budget)
+            if (type == "tool_use" && part is { } tool && FreeCallContext.Current is { Enforcing: true } budget)
             {
                 var name = Text(tool, "tool");
                 if (name is not null && Child(tool, "state") is { } state

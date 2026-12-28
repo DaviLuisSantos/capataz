@@ -808,7 +808,7 @@ internal static class Build
             dependencySync: dependencySync!,
             sharedWorktrees: sharedWorktrees!,
             health: health!,
-            options: options!,
+            options: options ?? Options.Create(new CapatazOptions()),
             steeringRegistry: steeringRegistry!,
             recorder: recorder!,
             jobMcp: jobMcp ?? JobMcp(store, options),

@@ -182,7 +182,7 @@ public sealed class GeminiWorker(
 
         try
         {
-            var repetitions = new Capataz.Core.Budget.RequestFingerprint();
+            var repetitions = new RequestFingerprint();
             for (var turn = 0; turn < MaxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -287,7 +287,7 @@ public sealed class GeminiWorker(
                             retries++;
                         lastRequestTurn = turn;
                         apiRequests++;
-                        answer = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, req,
+                        answer = await FreeCallContext.SendAsync(_http, req,
                             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
                             callCts.Token, "gemini", model, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
                         if (answer.StatusCode == HttpStatusCode.TooManyRequests)
@@ -298,10 +298,10 @@ public sealed class GeminiWorker(
                             ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
                             : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested || Capataz.Core.Budget.FreeCallScope.Current?.Paused == true)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
                     {
                         answer?.Dispose();
-                        if (paced && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
+                        if (paced && FreeCallContext.Current?.Paused != true)
                             freeQuota!.RecordAttempt("gemini", model, 0, false, false);
                         if (!cancellationToken.IsCancellationRequested || answer is { IsSuccessStatusCode: false })
                             errors++;
@@ -485,19 +485,19 @@ public sealed class GeminiWorker(
                     var failedTool = result.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
                         || result.StartsWith("Tool error:", StringComparison.OrdinalIgnoreCase)
                         || result.StartsWith("exit=", StringComparison.Ordinal) && !result.StartsWith("exit=0", StringComparison.Ordinal);
-                    if (Capataz.Core.Budget.FreeCallScope.Current?.Enforcing != false && (readOnly || failedTool))
+                    if (FreeCallContext.Current?.Enforcing != false && (readOnly || failedTool))
                     {
                         if (repetitions.Observe(fnName, result, fnArgs.ToString()))
                         {
                             const string reason = "Gemini repeated a tool call twice without progress.";
-                            Capataz.Core.Budget.FreeCallScope.Current?.Stop(reason);
+                            FreeCallContext.Current?.Stop(reason);
                             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                                 StepLimitHit: true, ApiCalls: Snapshot(), FailureReason: reason);
                         }
                     }
                     else
                     {
-                        repetitions = new Capataz.Core.Budget.RequestFingerprint();
+                        repetitions = new RequestFingerprint();
                     }
                     responseParts.Add(new
                     {

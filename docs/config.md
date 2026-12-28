@@ -263,6 +263,12 @@ A server that is not `Trusted` asks you before each use; without an answer in 10
 goes on. The run that gets one runs no commands, and a worker with network access does not get it. `mcp.skipped` says which
 servers were left out and why.
 
+## Web search of the Claude worker
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:ClaudeWorker:AllowWebSearch` | bool | Lets `claude` search the web (default: `false`). Only in a conversation or a question, and only when the message asks for it; `WebFetch` stays denied. |
+
 ## Speed
 
 | Key | Type | Meaning |

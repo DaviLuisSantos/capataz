@@ -13,6 +13,11 @@ import {
 } from './PreviewTab';
 import previewTabSource from './PreviewTab.tsx?raw';
 
+// PreviewTab imports markdown, and DOMPurify needs a DOM.
+vi.mock('dompurify', () => ({
+  default: { addHook: vi.fn(), sanitize: (html: string) => html },
+}));
+
 interface NodeLike {
   type?: unknown;
   props?: Record<string, unknown>;

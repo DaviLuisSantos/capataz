@@ -10,6 +10,39 @@
 
 **Spec:** [reports/Capataz como agente generalista e geração de vídeos motion.md](../../../reports/Capataz%20como%20agente%20generalista%20e%20gera%C3%A7%C3%A3o%20de%20v%C3%ADdeos%20motion.md)
 
+## Situação em 28/12/2026
+
+Conferido por leitura do código, dos testes e do `git log`; nenhum build ou teste foi rodado nesta conferência.
+
+| Tarefa | Situação | Evidência |
+| :--- | :--- | :--- |
+| T0 linha de base | fora de escopo (medição) | não há `docs/M-motion/linha-de-base.md` nem `casos/` |
+| T1 `kind` no pedido | feito | `src/Capataz.Core/Contracts/JobKinds.cs`, `src/Capataz.Web/src/Composer.tsx`, `JobKindRequestTests`, `JobKindFoldTests`; `8ba7c40b`, `4c829175` |
+| T2 `KindDefinition` e registro | feito | `src/Capataz.Core/Kinds/KindRegistry.cs`, `KindRegistryTests`, regra em `ArchitectureTests` |
+| T3 `ArtifactStore` | feito | `src/Capataz.Core/Artifacts/ArtifactStore.cs`, `ArtifactStoreTests`; `4c829175` |
+| T4 coleta antes da limpeza | feito | `ArtifactCollector.cs`, `ArtifactCollectorTests`, `JobVerifierArtifactTests`; `03feb930` |
+| T5 endpoints de artefato | feito (sem teste de `Range`/206) | `src/Capataz.Server/ArtifactEndpoints.cs`, `ArtifactEndpointsTests`; `634eb5a7` |
+| T6 aba Preview | feito | `src/Capataz.Web/src/panel/PreviewTab.tsx`, `previewState.ts`, abertura automática em `store.ts` |
+| T7 retenção e cota | feito | `ArtifactReaper.cs`, `ArtifactReaperTests`; `71a047db` |
+| T8 `CheckPipeline` | feito | `src/Capataz.Core/Jobs/CheckPipeline.cs`, `CheckPipelineTests`, `CheckStepTests`; `d99956b5` |
+| T9 frames e contact sheet | feito | `src/Capataz.Core/Media/FramePlan.cs`, `ContactSheet.cs`, `FramePlanTests`, `ContactSheetTests` |
+| T10 render final e mídia | feito | `FinalRender.cs`, `MediaProbe.cs`, `FinalRenderTests`, `MediaProbeTests`; `09377dc0` |
+| T11 motores | parcial: código feito; geometria do Remotion não confirmada em projeto real | `Kinds/Engines/`, `remotion-geometry.mjs`, `MotionEngineTests`, `docs/M-motion/remotion-geometria.md`; `27711078`, `03feb930` |
+| T12 imagens nas completions | feito | `CompletionImagesHttpTests`, `CompletionImagesCliTests`; `78cdd7f6`, `d90eb347` |
+| T13 `VisualCritic` | feito (o crítico passou a olhar de novo depois do reparo) | `VisualCritic.cs`, `VisualStep.cs`, `VisualStepTests`; `055a2da2`, `405ec4df` |
+| T14 achados nos keyframes | feito | `previewState.ts` (`findingsFor`, `boxOf`), `previewState.test.ts`, `PreviewTab.tsx`; `d90eb347`, `ddc946eb` |
+| T15 regras do tipo nos prompts | feito (as regras entram antes do `EditOnly`, sem substituí-lo) | `LeadPrompt.cs`, `KindPromptTests`; `7005fd4b` |
+| T16 contrato primeiro | feito | `src/Capataz.Core/Verification/ContractGuard.cs`, `MotionTemplates.cs`, `ContractPlanValidationTests`, `ContractGuardTests` |
+| T17 narração primeiro | feito | `ContractPreparer`, `NarrationTimeline.cs`, `NarrationTimelineTests`, `ContractPreparerTests`; vídeo narrado completo na rodada 3 de `docs/M-generalista/relatorio.md` |
+| T18 adotar pasta comum | feito | `src/Capataz.Core/Git/FolderAdoption.cs`, `FolderAdoptionTests`; `96a68613` |
+| T19 entrega e arquivos grandes | feito | `WorktreeAssets.cs`, `ArtifactExporter.cs`, `WorktreeAssetsTests`, `ArtifactExporterTests`; `fa0e868a`, `03feb930` |
+| T20 comandos por tipo | parcial: só gemini | `CommandPolicy.cs`, `CommandPolicyTests` (`Gemini_refuses_...`, `Claude_arguments_do_not_change_with_a_policy`); o `claude` segue sem comandos (`ClaudeWorker.cs`) |
+| T21 MCP em job de mudança | feito | `src/Capataz.Core/Jobs/JobMcp.cs`, `JobMcpTests`, prazo em `McpApprovalBroker.WaitLimit`; `57608539`, `9867de85` |
+| T22 anexos binários | feito | `WorkspaceBinaryFilesTests`, `WorkspaceEndpoints.cs` (multipart); `17baa163` |
+| T23 tipo `document` | feito | `DocumentKind.cs`, `Engines/DocumentEngines.cs`, `DocumentKindTests`; Marp e Typst em jobs reais (`docs/M-generalista/relatorio.md`) |
+| T24 criar projeto, skill, docs | feito | `src/Capataz.Cli/NewProject.cs`, `NewProjectCommandTests`, `docs/kinds.md`, `plugins/capataz/skills/delegate-to-capataz/SKILL.md`; `d0e3dfa2`, `93c7298c` |
+| T25 medição final | fora de escopo (medição); existe relatório parcial | `docs/M-motion/relatorio.md`: sem linha de base e um caso só |
+
 ## O que a conferência do código mudou em relação ao report
 
 As citações de arquivo do report batem com o fonte. Nove pontos que ele não diz e que decidem o desenho:
@@ -117,10 +150,10 @@ Sem medida, "melhorou" é opinião. Mede-se o Capataz **como está hoje**.
 - Produces: `public static class JobKinds { public const string Code = "code", Motion = "motion", Document = "document"; public static bool IsKnown(string? kind); public static string Normalize(string? kind); }`; `CreateJobRequest.Kind` (`string?`); `JobCreated.Kind` (`string?`, último parâmetro); `JobState.Kind`; `JobSummary.Kind`; `RepoConfig.Kind`.
 - Precedência: pedido → job continuado (`continuesFrom`) → `.capataz.json` → `code`.
 
-- [ ] **Step 1: Teste que falha.** `Unknown_kind_is_rejected` (erro no campo `kind`); `Kind_comes_from_the_request_then_the_thread_then_the_repo_config`; `A_chat_or_a_question_cannot_carry_a_kind_other_than_code`; `A_job_created_without_kind_folds_to_code` (evento antigo, sem o campo).
-- [ ] **Step 2:** Implementar `JobKinds` e os campos. `JobCreated.Kind` nulo é gravado para `code` (o JSON de jobs `code` não muda).
-- [ ] **Step 3:** Entradas: parâmetro `kind` em `capataz_create_job` e em cada item de `capataz_create_batch`; `--kind` na CLI; campo no corpo do `POST /jobs`; seletor na caixa de envio da web só quando o workspace tem pasta (rótulos em `i18n/{pt,en}/job.ts`).
-- [ ] **Step 4:** Rodar os testes da classe e `npm test`. Commit.
+- [x] **Step 1: Teste que falha.** `Unknown_kind_is_rejected` (erro no campo `kind`); `Kind_comes_from_the_request_then_the_thread_then_the_repo_config`; `A_chat_or_a_question_cannot_carry_a_kind_other_than_code`; `A_job_created_without_kind_folds_to_code` (evento antigo, sem o campo).
+- [x] **Step 2:** Implementar `JobKinds` e os campos. `JobCreated.Kind` nulo é gravado para `code` (o JSON de jobs `code` não muda).
+- [x] **Step 3:** Entradas: parâmetro `kind` em `capataz_create_job` e em cada item de `capataz_create_batch`; `--kind` na CLI; campo no corpo do `POST /jobs`; seletor na caixa de envio da web só quando o workspace tem pasta (rótulos em `i18n/{pt,en}/job.ts`).
+- [x] **Step 4:** Rodar os testes da classe e `npm test`. Commit.
 
 ### Task 2: `KindDefinition` e o registro de tipos
 
@@ -153,9 +186,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 
 `Resolve` junta, nesta ordem: o tipo embutido, o motor detectado (T11) e o que o `.capataz.json` declara (`outputs`, `contract`, `checks` substituem os do tipo quando presentes).
 
-- [ ] **Step 1: Teste que falha.** `Code_kind_has_no_rules_no_outputs_and_no_checks`; `Repo_config_outputs_replace_the_kind_defaults`; `An_output_glob_that_leaves_the_root_is_rejected` (`../x`, `C:\x`, `/x`).
-- [ ] **Step 2:** Implementar os records, `CodeKind` (tudo vazio) e o registro. Regra em `ArchitectureTests`: `Kinds` não depende de `Jobs`, `Workers`, `Budget`.
-- [ ] **Step 3:** `Build.KindRegistry()` no suporte de testes. Rodar a classe e `ArchitectureTests`. Commit.
+- [x] **Step 1: Teste que falha.** `Code_kind_has_no_rules_no_outputs_and_no_checks`; `Repo_config_outputs_replace_the_kind_defaults`; `An_output_glob_that_leaves_the_root_is_rejected` (`../x`, `C:\x`, `/x`).
+- [x] **Step 2:** Implementar os records, `CodeKind` (tudo vazio) e o registro. Regra em `ArchitectureTests`: `Kinds` não depende de `Jobs`, `Workers`, `Budget`.
+- [x] **Step 3:** `Build.KindRegistry()` no suporte de testes. Rodar a classe e `ArchitectureTests`. Commit.
 
 ---
 
@@ -175,9 +208,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 - `Stream? Open(ArtifactStored artifact)`; `string? PathOf(ArtifactStored artifact)`.
 - `MimeSniffer.Detect(Stream head, string name)`: pelos primeiros bytes (PNG, JPEG, WebP, GIF, PDF, MP4/MOV `ftyp`, WebM/MKV, WAV, MP3, OGG); o que não reconhece é `application/octet-stream`. A extensão nunca decide sozinha.
 
-- [ ] **Step 1: Teste que falha.** `Two_files_with_the_same_bytes_share_one_blob`; `The_second_store_of_a_name_is_version_2`; `A_file_over_the_limit_is_skipped_and_nothing_is_written`; `Mime_comes_from_the_bytes_not_from_the_extension` (um `.png` com conteúdo HTML vira `octet-stream`).
-- [ ] **Step 2:** Implementar. O fold de `artifact.stored` mantém `JobState.Artifacts` (última versão por nome, mais o histórico); `artifact.pruned` marca a entrada como removida.
-- [ ] **Step 3:** Rodar a classe. Commit.
+- [x] **Step 1: Teste que falha.** `Two_files_with_the_same_bytes_share_one_blob`; `The_second_store_of_a_name_is_version_2`; `A_file_over_the_limit_is_skipped_and_nothing_is_written`; `Mime_comes_from_the_bytes_not_from_the_extension` (um `.png` com conteúdo HTML vira `octet-stream`).
+- [x] **Step 2:** Implementar. O fold de `artifact.stored` mantém `JobState.Artifacts` (última versão por nome, mais o histórico); `artifact.pruned` marca a entrada como removida.
+- [x] **Step 3:** Rodar a classe. Commit.
 
 ### Task 4: Coleta entre o comando e a limpeza
 
@@ -190,9 +223,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 - `Verifier.VerifyAsync(..., Func<string, CancellationToken, Task>? afterRun = null)`: chamado com o caminho da worktree depois do comando (passe ou não) e **antes** de `ResetWorktreeAsync` ou da remoção; exceção dele é registrada e não muda o resultado da verificação.
 - `ArtifactCollector.CollectAsync(string jobId, string root, IReadOnlyList<OutputSpec> outputs, string? subtaskId, string? stage, CancellationToken ct) → IReadOnlyList<ArtifactStored>`.
 
-- [ ] **Step 1: Teste que falha.** `Only_files_matching_a_declared_glob_are_collected`; `A_link_that_points_outside_the_root_is_not_followed`; `After_run_is_called_before_the_slot_is_reset` (executor falso que grava a ordem das chamadas).
-- [ ] **Step 2:** Implementar o coletor: enumeração com `Microsoft.Extensions.FileSystemGlobbing` (pacote novo em `Capataz.Core.csproj`; o projeto ainda não o referencia), caminho canônico conferido contra a raiz, `ReparsePoint` pulado, prefixo `\\?\` para caminhos longos no Windows.
-- [ ] **Step 3:** Passar o callback pelo `JobVerifier` quando o tipo declara saídas. Com `kind = code` o parâmetro é nulo. Rodar a classe e `VerifierWarmPoolTests`. Commit.
+- [x] **Step 1: Teste que falha.** `Only_files_matching_a_declared_glob_are_collected`; `A_link_that_points_outside_the_root_is_not_followed`; `After_run_is_called_before_the_slot_is_reset` (executor falso que grava a ordem das chamadas).
+- [x] **Step 2:** Implementar o coletor: enumeração com `Microsoft.Extensions.FileSystemGlobbing` (pacote novo em `Capataz.Core.csproj`; o projeto ainda não o referencia), caminho canônico conferido contra a raiz, `ReparsePoint` pulado, prefixo `\\?\` para caminhos longos no Windows.
+- [x] **Step 3:** Passar o callback pelo `JobVerifier` quando o tipo declara saídas. Com `kind = code` o parâmetro é nulo. Rodar a classe e `VerifierWarmPoolTests`. Commit.
 
 ### Task 5: Endpoints de artefato
 
@@ -206,9 +239,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 - `GET /artifacts/{id}` → o conteúdo. Cabeçalhos sempre: `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: private, max-age=31536000, immutable`. `Content-Disposition: inline` só para `image/png`, `image/jpeg`, `image/webp`, `video/mp4`, `video/webm`, `application/pdf`, `audio/wav`, `audio/mpeg`; o resto `attachment; filename*=UTF-8''<nome>`. Vídeo e áudio com `enableRangeProcessing: true`.
 - O id é a única chave: nenhum parâmetro vira caminho. A mesma proteção de acesso remoto dos outros `GET`.
 
-- [ ] **Step 1: Teste que falha.** `An_svg_is_served_as_an_attachment`; `A_video_answers_a_range_request_with_206`; `An_unknown_id_is_404`; `Every_response_carries_nosniff_and_the_sandbox_policy`.
-- [ ] **Step 2:** Implementar endpoints, cliente e o comando da CLI (`--save` copia os finais para a pasta dada).
-- [ ] **Step 3:** Rodar a classe. Commit.
+- [ ] **Step 1: Teste que falha.** `An_svg_is_served_as_an_attachment`; `A_video_answers_a_range_request_with_206`; `An_unknown_id_is_404`; `Every_response_carries_nosniff_and_the_sandbox_policy`. (falta só o teste de Range/206; os outros existem)
+- [x] **Step 2:** Implementar endpoints, cliente e o comando da CLI (`--save` copia os finais para a pasta dada).
+- [x] **Step 3:** Rodar a classe. Commit.
 
 ### Task 6: Aba Preview na web
 
@@ -216,9 +249,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 - Create: `src/Capataz.Web/src/panel/PreviewTab.tsx`, `src/Capataz.Web/src/panel/previewState.ts`, `src/Capataz.Web/src/panel/PreviewTab.test.ts`
 - Modify: `src/Capataz.Web/src/panel.ts` (`PanelTab`, `panelTabs` com `hasArtifacts`), `src/Capataz.Web/src/panel/SidePanel.tsx` (`TABS`), `src/Capataz.Web/src/store.ts` (carregar `/jobs/{id}/artifacts`; recarregar em `artifact.stored` do `EventSource`), `src/Capataz.Web/src/i18n/{pt,en}/shell.ts`
 
-- [ ] **Step 1: Teste que falha** (`npm test`): `panelTabs` devolve `preview` só com artefato; `groupArtifacts` separa finais, keyframes (por cena, em ordem de tempo) e intermediários; a versão mais nova de um nome é a mostrada.
-- [ ] **Step 2:** Implementar: no topo, o final (`<video controls preload="metadata">`, `<img>`, ou `<iframe sandbox>` para PDF); abaixo, a grade de keyframes com rótulo de cena e tempo; clique abre em tamanho cheio; botão de baixar em cada item; seletor de versão quando há mais de uma rodada.
-- [ ] **Step 3:** A aba abre sozinha quando o primeiro artefato final de um job chega e o painel está fechado. Rodar `npm test`. Commit.
+- [x] **Step 1: Teste que falha** (`npm test`): `panelTabs` devolve `preview` só com artefato; `groupArtifacts` separa finais, keyframes (por cena, em ordem de tempo) e intermediários; a versão mais nova de um nome é a mostrada.
+- [x] **Step 2:** Implementar: no topo, o final (`<video controls preload="metadata">`, `<img>`, ou `<iframe sandbox>` para PDF); abaixo, a grade de keyframes com rótulo de cena e tempo; clique abre em tamanho cheio; botão de baixar em cada item; seletor de versão quando há mais de uma rodada.
+- [x] **Step 3:** A aba abre sozinha quando o primeiro artefato final de um job chega e o painel está fechado. Rodar `npm test`. Commit.
 
 ### Task 7: Retenção e cota
 
@@ -227,9 +260,9 @@ public interface IKindRegistry { KindDefinition Resolve(string kind, RepoConfig?
 - Modify: `src/Capataz.Server/ServiceCollectionExtensions.cs` (serviço hospedado, ao lado do `WorktreeReaper`), `src/Capataz.Core/Jobs/JobService.cs` (descartar job libera seus artefatos)
 - Test: `tests/Capataz.Tests/ArtifactReaperTests.cs`
 
-- [ ] **Step 1: Teste que falha.** `Intermediates_older_than_the_limit_are_pruned_and_finals_stay`; `A_blob_shared_by_a_live_artifact_is_not_deleted`; `Over_the_total_quota_the_oldest_previews_go_first`; `A_discarded_job_loses_its_artifacts`.
-- [ ] **Step 2:** Implementar: uma varredura na partida e uma por dia; cada remoção grava `artifact.pruned`; o blob só sai quando nenhum artefato vivo aponta para o hash.
-- [ ] **Step 3:** Rodar a classe. Fim da Fase 1: build e suíte completa. Commit.
+- [x] **Step 1: Teste que falha.** `Intermediates_older_than_the_limit_are_pruned_and_finals_stay`; `A_blob_shared_by_a_live_artifact_is_not_deleted`; `Over_the_total_quota_the_oldest_previews_go_first`; `A_discarded_job_loses_its_artifacts`.
+- [x] **Step 2:** Implementar: uma varredura na partida e uma por dia; cada remoção grava `artifact.pruned`; o blob só sai quando nenhum artefato vivo aponta para o hash.
+- [x] **Step 3:** Rodar a classe. Fim da Fase 1: build e suíte completa. Commit.
 
 ---
 
@@ -261,10 +294,10 @@ public sealed record CheckFinished(string Stage, bool Passed, int ExitCode, bool
 - `CheckPipeline.RunAsync(job, kind, when, commit, ct)`: roda os estágios de `when` em ordem, para no primeiro bloqueante que falha, grava os dois eventos por estágio e coleta `Collect` pelo callback da T4.
 - Laço em `IntegrationVerifier`: estágios `integration` → se há achado `blocking`, `RepairKind.CheckFindings` com os achados formatados (`[regra] seletor @ 3,2s: mensagem`) → de novo, até `Checks:MaxRepairRounds`. Estourou: `job.failed` com os achados da última rodada. O `testCommand` do job, quando existe, continua rodando antes, como hoje.
 
-- [ ] **Step 1: Teste que falha.** `Stages_run_in_order_and_stop_at_the_first_blocking_failure`; `A_warning_does_not_fail_the_stage`; `Findings_json_is_parsed_from_three_shapes`; `After_the_round_limit_the_job_fails_with_the_last_findings`; `A_code_job_runs_no_stage_and_writes_no_check_event`.
-- [ ] **Step 2:** Implementar o parser e o pipeline com o executor de comando injetado.
-- [ ] **Step 3:** Ligar em `IntegrationVerifier` e, para `When = subtask`, em `TaskOrchestrator.DeliverAsync` no lugar do `checkCommand` (a falha volta ao worker pelo reparo quente já existente, `task.warm_repair`).
-- [ ] **Step 4:** Rodar as duas classes e `JobTimingTests`. Commit.
+- [x] **Step 1: Teste que falha.** `Stages_run_in_order_and_stop_at_the_first_blocking_failure`; `A_warning_does_not_fail_the_stage`; `Findings_json_is_parsed_from_three_shapes`; `After_the_round_limit_the_job_fails_with_the_last_findings`; `A_code_job_runs_no_stage_and_writes_no_check_event`.
+- [x] **Step 2:** Implementar o parser e o pipeline com o executor de comando injetado.
+- [x] **Step 3:** Ligar em `IntegrationVerifier` e, para `When = subtask`, em `TaskOrchestrator.DeliverAsync` no lugar do `checkCommand` (a falha volta ao worker pelo reparo quente já existente, `task.warm_repair`).
+- [x] **Step 4:** Rodar as duas classes e `JobTimingTests`. Commit.
 
 ### Task 9: Plano de frames, stills e contact sheet
 
@@ -278,9 +311,9 @@ public sealed record CheckFinished(string Stage, bool Passed, int ExitCode, bool
 - `FramePlan.Sheet(samples, n)`: `n` frames espalhados (um por cena enquanto couber, depois os cortes).
 - `ContactSheet.BuildAsync(IReadOnlyList<string> images, string output, int columns, int maxPx, ct)`: `ffmpeg` com `scale` e `tile`, e o rótulo (cena e tempo) queimado com `drawtext`. Sem `sharp`.
 
-- [ ] **Step 1: Teste que falha.** `Each_scene_gets_start_middle_and_end`; `Each_cut_gets_a_frame_on_both_sides`; `Over_the_limit_cut_frames_go_first`; `A_timeline_with_overlapping_scenes_is_rejected`; (Slow) `A_sheet_of_nine_images_is_one_image_three_by_three`.
-- [ ] **Step 2:** Implementar. Os stills e a folha são coletados como `preview`, com `Meta` `scene`, `seconds`, `frame`, `reason`.
-- [ ] **Step 3:** Rodar as classes. Commit.
+- [x] **Step 1: Teste que falha.** `Each_scene_gets_start_middle_and_end`; `Each_cut_gets_a_frame_on_both_sides`; `Over_the_limit_cut_frames_go_first`; `A_timeline_with_overlapping_scenes_is_rejected`; (Slow) `A_sheet_of_nine_images_is_one_image_three_by_three`.
+- [x] **Step 2:** Implementar. Os stills e a folha são coletados como `preview`, com `Meta` `scene`, `seconds`, `frame`, `reason`.
+- [x] **Step 3:** Rodar as classes. Commit.
 
 ### Task 10: Render final e checagem da mídia
 
@@ -295,9 +328,9 @@ public sealed record CheckFinished(string Stage, bool Passed, int ExitCode, bool
 - Aviso: congelado acima de `MaxFreezeSeconds`; silêncio acima de 2 s com narração; loudness a mais de 3 LU do alvo.
 - `FinalRender`: roda os estágios `final` **depois** das checagens e do crítico visual aprovarem, uma vez por commit; coleta o resultado como `final`; achado bloqueante do `MediaProbe` manda a um reparo e o final roda de novo no máximo uma vez.
 
-- [ ] **Step 1: Teste que falha.** `A_video_one_second_short_is_blocking` (parser sobre JSON do ffprobe gravado em arquivo de teste); `Black_and_freeze_lines_of_ffmpeg_become_findings` (stderr gravado); `The_final_stage_does_not_run_while_a_check_is_failing`; `The_final_stage_runs_once_for_the_same_commit`; `A_cancelled_job_kills_the_render_and_writes_nothing_after_the_terminal`.
-- [ ] **Step 2:** Implementar com o executor injetado; o tempo limite é `Checks:RenderTimeoutSeconds`.
-- [ ] **Step 3:** Rodar as classes. Commit.
+- [x] **Step 1: Teste que falha.** `A_video_one_second_short_is_blocking` (parser sobre JSON do ffprobe gravado em arquivo de teste); `Black_and_freeze_lines_of_ffmpeg_become_findings` (stderr gravado); `The_final_stage_does_not_run_while_a_check_is_failing`; `The_final_stage_runs_once_for_the_same_commit`; `A_cancelled_job_kills_the_render_and_writes_nothing_after_the_terminal`.
+- [x] **Step 2:** Implementar com o executor injetado; o tempo limite é `Checks:RenderTimeoutSeconds`.
+- [x] **Step 3:** Rodar as classes. Commit.
 
 ### Task 11: Adaptadores de motor
 
@@ -328,10 +361,10 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - No Remotion, as props vão sempre em arquivo (`--props=<arquivo>`), nunca JSON inline.
 - `remotion-geometry.mjs`: copiado para `.capataz/` na worktree de verificação (fora dos commits). Usa `@remotion/renderer` (`openBrowser`, `selectComposition`) para abrir a composição, vai a cada frame da lista e mede no DOM: caixa de cada elemento com texto contra o quadro (estouro), contra o ancestral com `overflow: hidden` (corte), contra as demais caixas de texto (sobreposição), tamanho de fonte efetivo (piso de 28 px a 1080p) e contraste WCAG AA entre a cor do texto e o fundo amostrado. Saída no formato de `CheckFindings`.
 
-- [ ] **Step 1: Teste que falha.** `A_package_with_hyperframes_is_detected_as_hyperframes`; `The_repo_config_engine_wins_over_detection`; `Remotion_stills_are_one_render_with_a_frame_list`; `Remotion_props_never_go_inline`; `A_motion_job_without_an_engine_is_rejected_with_the_way_out`.
-- [ ] **Step 2:** Implementar os dois motores e o detector. Fixar no texto do adaptador a versão testada de cada CLI; versão maior diferente da testada gera `note` no primeiro `check.finished`.
+- [x] **Step 1: Teste que falha.** `A_package_with_hyperframes_is_detected_as_hyperframes`; `The_repo_config_engine_wins_over_detection`; `Remotion_stills_are_one_render_with_a_frame_list`; `Remotion_props_never_go_inline`; `A_motion_job_without_an_engine_is_rejected_with_the_way_out`.
+- [x] **Step 2:** Implementar os dois motores e o detector. Fixar no texto do adaptador a versão testada de cada CLI; versão maior diferente da testada gera `note` no primeiro `check.finished`.
 - [ ] **Step 3 (exploração, com prazo de meio dia):** escrever e rodar `remotion-geometry.mjs` contra o projeto Remotion da T0. Se `@remotion/renderer` não der acesso à página para medir o DOM, cair para Puppeteer sobre `npx remotion bundle` servido localmente. Registrar em `docs/M-motion/remotion-geometria.md` o que funcionou. Se nenhum dos dois funcionar em meio dia, o Remotion fica sem estágio `geometry`, os jobs nele terminam `unverified: true` quando o crítico visual aprova (Review Focus 4), e isso entra no relatório da T25.
-- [ ] **Step 4:** `MotionKind` monta a `KindDefinition`: `Outputs` (`out/**/*.mp4`, `out/**/*.webm` como `final`; `out/.capataz/frames/**` como `preview`), `ContractFiles` (`DESIGN.md`, `timeline.json`, `**/*.motion.json`, `narration/**`), `Checks` do motor. Rodar a classe. Fim da Fase 2: build e suíte completa. Commit.
+- [x] **Step 4:** `MotionKind` monta a `KindDefinition`: `Outputs` (`out/**/*.mp4`, `out/**/*.webm` como `final`; `out/.capataz/frames/**` como `preview`), `ContractFiles` (`DESIGN.md`, `timeline.json`, `**/*.motion.json`, `narration/**`), `Checks` do motor. Rodar a classe. Fim da Fase 2: build e suíte completa. Commit.
 
 ---
 
@@ -349,9 +382,9 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - `ITextCompletion.AcceptsImages => false` (padrão). Verdadeiro em: `gemini` (partes `inlineData` em base64), `openrouter` e compatíveis com OpenAI (`image_url` com data URI, só quando o modelo configurado está na lista `VisionModels` do provider), `claude` (os caminhos entram no prompt e a chamada leva `--add-dir <pasta das imagens>` com a ferramenta `Read`, que devolve imagem como conteúdo visual), `codex` (`--image a,b`).
 - Pedido com imagens a um provider que não as aceita devolve `TextCompletionResult.Skipped`, sem chamada.
 
-- [ ] **Step 1: Teste que falha.** `Gemini_sends_each_image_as_inline_data` (corpo capturado por `HttpMessageHandler` falso); `Codex_gets_one_image_argument`; `Claude_gets_the_folder_and_the_paths_in_the_prompt`; `A_provider_without_vision_is_skipped_not_called`; `A_request_without_images_builds_the_same_body_as_before`.
-- [ ] **Step 2:** Implementar. Imagem acima de `VisualCritic:MaxImagePx` no lado maior é reduzida antes (ffmpeg, T9).
-- [ ] **Step 3:** Rodar a classe e os testes de completions existentes. Commit.
+- [x] **Step 1: Teste que falha.** `Gemini_sends_each_image_as_inline_data` (corpo capturado por `HttpMessageHandler` falso); `Codex_gets_one_image_argument`; `Claude_gets_the_folder_and_the_paths_in_the_prompt`; `A_provider_without_vision_is_skipped_not_called`; `A_request_without_images_builds_the_same_body_as_before`.
+- [x] **Step 2:** Implementar. Imagem acima de `VisualCritic:MaxImagePx` no lado maior é reduzida antes (ffmpeg, T9).
+- [x] **Step 3:** Rodar a classe e os testes de completions existentes. Commit.
 
 ### Task 13: `VisualCritic`
 
@@ -374,9 +407,9 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - Schema de resposta: o do `DiffCritic` (`approved`, `summary`, `findings[{severity, file, message}]`) mais `scene` e `timeSeconds`. Provider: `DiffCritic.ChooseProvider` com `VisualCritic:Provider`/`FallbackProvider`, restrito aos que têm `AcceptsImages`.
 - Ordem em `JobFinisher`: integração → `testCommand` → estágios `integration` (T8) → **crítico visual** → reparo `VisualFeedback` (uma vez) → estágios `integration` de novo → estágios `final` (T10). Sem segunda crítica: depois do reparo, quem decide são as checagens.
 
-- [ ] **Step 1: Teste que falha.** `The_critic_runs_only_after_the_checks_pass`; `A_blocking_finding_goes_to_one_repair_and_the_critic_is_not_asked_again`; `With_no_provider_that_takes_images_the_job_ends_unverified`; `Without_a_geometry_stage_an_approval_still_ends_unverified`; `A_review_that_ends_after_the_terminal_writes_nothing`.
-- [ ] **Step 2:** Implementar crítico, rubrica e passo. `visual.finished` sempre é gravado depois de `visual.started`, com o motivo em `Skipped` quando não há revisão.
-- [ ] **Step 3:** Rodar a classe e `DiffCriticTests`. Commit.
+- [x] **Step 1: Teste que falha.** `The_critic_runs_only_after_the_checks_pass`; `A_blocking_finding_goes_to_one_repair_and_the_critic_is_not_asked_again`; `With_no_provider_that_takes_images_the_job_ends_unverified`; `Without_a_geometry_stage_an_approval_still_ends_unverified`; `A_review_that_ends_after_the_terminal_writes_nothing`.
+- [x] **Step 2:** Implementar crítico, rubrica e passo. `visual.finished` sempre é gravado depois de `visual.started`, com o motivo em `Skipped` quando não há revisão.
+- [x] **Step 3:** Rodar a classe e `DiffCriticTests`. Commit.
 
 ### Task 14: Achados sobre os keyframes
 
@@ -384,9 +417,9 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - Modify: `src/Capataz.Web/src/panel/PreviewTab.tsx`, `previewState.ts`, `src/Capataz.Web/src/i18n/{pt,en}/shell.ts`
 - Test: `src/Capataz.Web/src/panel/PreviewTab.test.ts`
 
-- [ ] **Step 1: Teste que falha.** `findingsFor(frame)` junta os achados de `check.finished` e `visual.finished` do mesmo tempo (±0,15 s) e cena; achado com caixa vira retângulo em coordenadas relativas ao still.
-- [ ] **Step 2:** Implementar: selo no keyframe com a contagem por severidade; ao abrir, a caixa desenhada sobre a imagem e a lista ao lado (regra, mensagem, origem: checagem ou crítico); filtro "só com achado"; comparação lado a lado do mesmo frame entre duas rodadas.
-- [ ] **Step 3:** `npm test`. Fim da Fase 3: build e suíte completa. Commit.
+- [x] **Step 1: Teste que falha.** `findingsFor(frame)` junta os achados de `check.finished` e `visual.finished` do mesmo tempo (±0,15 s) e cena; achado com caixa vira retângulo em coordenadas relativas ao still.
+- [x] **Step 2:** Implementar: selo no keyframe com a contagem por severidade; ao abrir, a caixa desenhada sobre a imagem e a lista ao lado (regra, mensagem, origem: checagem ou crítico); filtro "só com achado"; comparação lado a lado do mesmo frame entre duas rodadas.
+- [x] **Step 3:** `npm test`. Fim da Fase 3: build e suíte completa. Commit.
 
 ---
 
@@ -405,8 +438,8 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - `LeadRules` do `motion`, em resumo: a primeira subtarefa é o contrato e só ela toca os arquivos de contrato; uma subtarefa por cena, cada uma dona de um arquivo; nenhuma cena define cor, fonte, margem ou duração fora do contrato; o `acceptance` de cada cena cita as asserções que ela precisa cumprir; a montagem (composição raiz, transições) é a última subtarefa e depende de todas as cenas.
 - `WorkerRules` do `motion`: só editar arquivos; ler `DESIGN.md` e `timeline.json` antes de escrever; usar os tokens do contrato, nunca valor solto; posição no tempo sempre pela âncora da cena; não renderizar nem rodar o projeto (as checagens voltam como achados).
 
-- [ ] **Step 1: Teste que falha.** `The_stable_prefix_is_identical_for_every_kind`; `A_code_job_prompt_is_byte_identical_to_today` (comparação com o texto atual gravado no teste); `A_motion_subtask_carries_the_kind_rules_and_not_edit_only`; `Plans_of_different_kinds_are_never_reused_for_each_other`.
-- [ ] **Step 2:** Implementar. Rodar a classe e `QuestionPromptTests`. Commit.
+- [x] **Step 1: Teste que falha.** `The_stable_prefix_is_identical_for_every_kind`; `A_code_job_prompt_is_byte_identical_to_today` (comparação com o texto atual gravado no teste); `A_motion_subtask_carries_the_kind_rules_and_not_edit_only`; `Plans_of_different_kinds_are_never_reused_for_each_other`.
+- [x] **Step 2:** Implementar. Rodar a classe e `QuestionPromptTests`. Commit.
 
 ### Task 16: Contrato primeiro e proteção do contrato
 
@@ -421,8 +454,8 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - Modelo de `DESIGN.md`: tokens em YAML no topo (cores com papel, famílias e pesos, escala tipográfica com piso de 28 px a 1080p, margem segura em % do quadro, fps, tamanho, curva e duração padrão de entrada e saída, transições permitidas) e a justificativa em prosa abaixo.
 - Modelo de `*.motion.json`: `appearsBy`, `before`, `staysInFrame`, `keepsMoving` (o formato do HyperFrames; no Remotion o `remotion-geometry.mjs` lê o mesmo arquivo e avalia `appearsBy` e `staysInFrame`).
 
-- [ ] **Step 1: Teste que falha.** `A_motion_plan_without_a_contract_subtask_is_rejected`; `Every_scene_depends_on_the_contract_after_validation`; `A_scene_that_edits_the_timeline_has_it_restored_before_the_checks`; `A_scene_that_deletes_an_assertion_file_fails`; `A_code_plan_is_validated_as_today`.
-- [ ] **Step 2:** Implementar. Rodar as duas classes e `PlanValidatorTests`. Commit.
+- [x] **Step 1: Teste que falha.** `A_motion_plan_without_a_contract_subtask_is_rejected`; `Every_scene_depends_on_the_contract_after_validation`; `A_scene_that_edits_the_timeline_has_it_restored_before_the_checks`; `A_scene_that_deletes_an_assertion_file_fails`; `A_code_plan_is_validated_as_today`.
+- [x] **Step 2:** Implementar. Rodar as duas classes e `PlanValidatorTests`. Commit.
 
 ### Task 17: Narração primeiro
 
@@ -438,9 +471,9 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - O resultado (`timeline.json` preenchido, `narration/voice.wav`, `narration/words.json`) é commitado na branch da subtarefa de contrato e sai o evento `contract.prepared` com duração total e número de cenas. As cenas partem dali.
 - Sem `narration/script.md`, nada roda: `start` e `duration` são os que o lead escreveu.
 
-- [ ] **Step 1: Teste que falha.** `Scene_times_come_from_the_measured_words`; `A_sentence_missing_from_the_audio_is_an_error_that_names_it`; `Scenes_are_contiguous_after_rounding_to_frames`; `Without_a_script_no_command_runs`; `The_scenes_start_from_the_commit_that_holds_the_bound_timeline`.
-- [ ] **Step 2:** Implementar com o executor injetado. No Remotion, a duração chega à composição por `calculateMetadata` lendo `timeline.json` (regra em `WorkerRules`).
-- [ ] **Step 3:** Rodar as classes. Fim da Fase 4: build e suíte completa. Commit.
+- [x] **Step 1: Teste que falha.** `Scene_times_come_from_the_measured_words`; `A_sentence_missing_from_the_audio_is_an_error_that_names_it`; `Scenes_are_contiguous_after_rounding_to_frames`; `Without_a_script_no_command_runs`; `The_scenes_start_from_the_commit_that_holds_the_bound_timeline`.
+- [x] **Step 2:** Implementar com o executor injetado. No Remotion, a duração chega à composição por `calculateMetadata` lendo `timeline.json` (regra em `WorkerRules`).
+- [x] **Step 3:** Rodar as classes. Fim da Fase 4: build e suíte completa. Commit.
 
 ---
 
@@ -461,8 +494,8 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - Recusa, antes de qualquer `git add`: raiz de unidade, pasta do perfil do usuário e suas pastas padrão de primeiro nível (Documentos, Área de Trabalho, Downloads), pasta dentro de outro repositório git, mais de `MaxFiles` arquivos a rastrear.
 - Validador: pasta que não é repositório deixa de ser erro quando `PlainFolders:Enabled` e (o pedido traz `adoptFolder: true` ou a pasta já foi adotada). Sem isso, a mensagem de erro de hoje ganha a frase que diz como adotar. A pasta é adotada na aceitação do job e o evento `folder.adopted` vai no log dele.
 
-- [ ] **Step 1: Teste que falha.** `A_plain_folder_gets_a_git_file_and_the_history_lives_in_the_data_directory`; `Files_over_the_size_limit_and_declared_outputs_are_not_committed`; `The_user_profile_and_a_drive_root_are_refused`; `A_folder_with_too_many_files_is_refused_before_anything_is_added`; `Without_the_flag_the_request_is_rejected_and_says_how`.
-- [ ] **Step 2:** Implementar. Rodar a classe e `JobAcceptTests`. Commit.
+- [x] **Step 1: Teste que falha.** `A_plain_folder_gets_a_git_file_and_the_history_lives_in_the_data_directory`; `Files_over_the_size_limit_and_declared_outputs_are_not_committed`; `The_user_profile_and_a_drive_root_are_refused`; `A_folder_with_too_many_files_is_refused_before_anything_is_added`; `Without_the_flag_the_request_is_rejected_and_says_how`.
+- [x] **Step 2:** Implementar. Rodar a classe e `JobAcceptTests`. Commit.
 
 ### Task 19: Entrega na pasta e arquivos grandes
 
@@ -476,8 +509,8 @@ public sealed record MotionProject(string Root, string Composition, string Entry
 - `ArtifactExporter.ExportAsync(job, targetRoot, ct)`: no merge do job (`capataz_merge_job`, botão da web, auto-merge), cada artefato `final` da última versão é copiado para `targetRoot/<Name>`. Arquivo existente com conteúdo diferente é preservado como `<nome>.anterior<ext>` antes da troca. Vale também para repositório git comum com saída ignorada.
 - Merge em pasta adotada: o mesmo de hoje (a pasta é a árvore principal do repositório). Mudança local não commitada desde o início do job é commitada antes como estado da pasta; conflito segue o caminho de conflito de hoje.
 
-- [ ] **Step 1: Teste que falha.** `A_large_input_is_linked_on_the_same_volume_and_copied_across_volumes` (decisor de volume injetado); `Declared_outputs_are_never_synced_in`; `The_final_video_lands_in_the_folder_on_merge`; `An_existing_different_file_is_kept_under_another_name`.
-- [ ] **Step 2:** Implementar. Rodar as classes. Fim da Fase 5: build e suíte completa. Commit.
+- [x] **Step 1: Teste que falha.** `A_large_input_is_linked_on_the_same_volume_and_copied_across_volumes` (decisor de volume injetado); `Declared_outputs_are_never_synced_in`; `The_final_video_lands_in_the_folder_on_merge`; `An_existing_different_file_is_kept_under_another_name`.
+- [x] **Step 2:** Implementar. Rodar as classes. Fim da Fase 5: build e suíte completa. Commit.
 
 ---
 
@@ -517,8 +550,8 @@ O padrão continua sendo o worker **não** rodar nada: as checagens são do Capa
 - Regra de Dois: uma subtarefa que recebe servidor MCP não `trusted` roda sem comandos (T20 vazia para ela) e num worker sem rede própria; se o worker escolhido tem `Network: true`, o servidor é pulado com `mcp.skipped` e o motivo.
 - Aprovação: o `McpApprovalBroker` de hoje. Pedido sem resposta em 10 minutos é negado e a subtarefa segue sem a ferramenta.
 
-- [ ] **Step 1: Teste que falha.** `A_code_job_gets_no_server`; `A_motion_job_gets_only_what_kind_workspace_and_global_list_share`; `A_trusted_only_worker_gets_only_trusted_servers`; `An_untrusted_server_is_skipped_for_a_worker_with_network`; `An_unanswered_approval_is_denied_and_the_subtask_goes_on`.
-- [ ] **Step 2:** Extrair, ligar e manter os testes do `DirectAnswerer` verdes sem mudança. Commit.
+- [x] **Step 1: Teste que falha.** `A_code_job_gets_no_server`; `A_motion_job_gets_only_what_kind_workspace_and_global_list_share`; `A_trusted_only_worker_gets_only_trusted_servers`; `An_untrusted_server_is_skipped_for_a_worker_with_network`; `An_unanswered_approval_is_denied_and_the_subtask_goes_on`.
+- [x] **Step 2:** Extrair, ligar e manter os testes do `DirectAnswerer` verdes sem mudança. Commit.
 
 ### Task 22: Anexos binários
 
@@ -533,8 +566,8 @@ O padrão continua sendo o worker **não** rodar nada: as checagens são do Capa
 - Chat: imagem e PDF chegam ao modelo como arquivo (`--add-dir` da pasta de arquivos do workspace no `claude`; `Images` da T12 nos providers HTTP).
 - Job com pasta: os anexos são copiados para `.capataz/anexos/` na worktree (fora dos commits) e o caminho entra no prompt do lead e das subtarefas. As imagens vão também ao crítico visual como referência (T13).
 
-- [ ] **Step 1: Teste que falha.** `A_png_is_stored_and_listed_with_its_real_type`; `A_file_whose_bytes_do_not_match_its_extension_is_refused`; `A_binary_file_never_enters_the_text_context`; `Attachments_are_copied_into_the_worktree_and_stay_out_of_the_commit`.
-- [ ] **Step 2:** Implementar servidor e web. Rodar a classe e `npm test`. Fim da Fase 6: build e suíte completa. Commit.
+- [x] **Step 1: Teste que falha.** `A_png_is_stored_and_listed_with_its_real_type`; `A_file_whose_bytes_do_not_match_its_extension_is_refused`; `A_binary_file_never_enters_the_text_context`; `Attachments_are_copied_into_the_worktree_and_stay_out_of_the_commit`.
+- [x] **Step 2:** Implementar servidor e web. Rodar a classe e `npm test`. Fim da Fase 6: build e suíte completa. Commit.
 
 ---
 
@@ -554,9 +587,9 @@ O padrão continua sendo o worker **não** rodar nada: as checagens são do Capa
 - Rubrica (binária, com a página como evidência): página com texto cortado ou estourado; página quase vazia; hierarquia de títulos consistente; contraste do texto; figura e tabela legíveis; o conteúdo cobre o que o pedido listou.
 - Fora desta tarefa, de propósito: `.pptx`, `.docx`, `.xlsx` nativos (pedem LibreOffice para renderizar, que não está na máquina). Entram numa tarefa futura sobre o mesmo `KindDefinition`, sem mudança de motor.
 
-- [ ] **Step 1 (exploração, 30 min):** conferir `typst --version` e `npx @marp-team/marp-cli --version` na máquina e os dois comandos de exportação por página. O que não estiver instalado vira erro de validação com a instrução de instalar.
-- [ ] **Step 2: Teste que falha.** `A_typ_file_selects_typst_and_a_marp_markdown_selects_marp`; `Pages_are_collected_as_previews_and_the_pdf_as_final`; `A_single_subtask_document_needs_no_contract`.
-- [ ] **Step 3:** Implementar. Rodar a classe. Commit.
+- [x] **Step 1 (exploração, 30 min):** conferir `typst --version` e `npx @marp-team/marp-cli --version` na máquina e os dois comandos de exportação por página. O que não estiver instalado vira erro de validação com a instrução de instalar.
+- [x] **Step 2: Teste que falha.** `A_typ_file_selects_typst_and_a_marp_markdown_selects_marp`; `Pages_are_collected_as_previews_and_the_pdf_as_final`; `A_single_subtask_document_needs_no_contract`.
+- [x] **Step 3:** Implementar. Rodar a classe. Commit.
 
 ### Task 24: Criar projeto, skill e documentação
 
@@ -565,10 +598,10 @@ O padrão continua sendo o worker **não** rodar nada: as checagens são do Capa
 - Create: `docs/kinds.md`
 - Test: `tests/Capataz.Tests/NewProjectCommandTests.cs`
 
-- [ ] **Step 1: Teste que falha.** `New_motion_writes_the_repo_config_the_contract_templates_and_gitignore` (executor falso para o `npx`); `New_refuses_a_folder_that_is_not_empty`.
-- [ ] **Step 2:** Implementar `capataz new`: roda o `init` do motor (`npx hyperframes init` ou `npx create-video@latest`), instala as skills oficiais do motor no projeto (`npx hyperframes skills update` ou `npx remotion skills add`), escreve `.capataz.json` (`kind`, `engine`, `outputs`), os modelos de contrato (T16), `.gitignore` com `out/` e `.capataz/`, e faz `git init` com o primeiro commit. As skills do Remotion são instaladas pelo comando dele, nunca copiadas para o Capataz (o repositório delas não tem licença declarada).
-- [ ] **Step 3:** `docs/kinds.md`: o que é um tipo, os campos de `KindDefinition`, o que o `.capataz.json` pode declarar, os estágios de cada motor, a ordem do fluxo (contrato → narração → cenas → checagens → crítico → render), como ler a aba Preview, e "Como adicionar um tipo de entrega" e "Como adicionar um motor" em passos numerados.
-- [ ] **Step 4:** Skill e descrição do MCP: quando passar `kind`, que `testCommand` é opcional em `motion`/`document` (os estágios cobrem), e que o resultado se lê em `capataz_get_job` (artefatos e achados), não só no diff. Licença do Remotion em uma linha (grátis até 3 pessoas). Commit.
+- [x] **Step 1: Teste que falha.** `New_motion_writes_the_repo_config_the_contract_templates_and_gitignore` (executor falso para o `npx`); `New_refuses_a_folder_that_is_not_empty`.
+- [x] **Step 2:** Implementar `capataz new`: roda o `init` do motor (`npx hyperframes init` ou `npx create-video@latest`), instala as skills oficiais do motor no projeto (`npx hyperframes skills update` ou `npx remotion skills add`), escreve `.capataz.json` (`kind`, `engine`, `outputs`), os modelos de contrato (T16), `.gitignore` com `out/` e `.capataz/`, e faz `git init` com o primeiro commit. As skills do Remotion são instaladas pelo comando dele, nunca copiadas para o Capataz (o repositório delas não tem licença declarada).
+- [x] **Step 3:** `docs/kinds.md`: o que é um tipo, os campos de `KindDefinition`, o que o `.capataz.json` pode declarar, os estágios de cada motor, a ordem do fluxo (contrato → narração → cenas → checagens → crítico → render), como ler a aba Preview, e "Como adicionar um tipo de entrega" e "Como adicionar um motor" em passos numerados.
+- [x] **Step 4:** Skill e descrição do MCP: quando passar `kind`, que `testCommand` é opcional em `motion`/`document` (os estágios cobrem), e que o resultado se lê em `capataz_get_job` (artefatos e achados), não só no diff. Licença do Remotion em uma linha (grátis até 3 pessoas). Commit.
 
 ### Task 25: Medição final
 

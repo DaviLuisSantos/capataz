@@ -46,14 +46,7 @@ public sealed class ClaudeWorker(
 
     internal const string DeniedTools = "Bash,PowerShell,WebFetch,WebSearch";
 
-    private const string DeniedToolsWithoutBash = "PowerShell,WebFetch,WebSearch";
     private const string DeniedToolsWithoutWebSearch = "Bash,PowerShell,WebFetch";
-
-    private static readonly char[] ForbiddenPrefixChars =
-    [
-        ',', '(', ')', '*', ':', ';', '&', '|', '<', '>', '`', '$', '{', '}', '\'', '"',
-        '\u2018', '\u2019', '\u201A', '\u201B', '\u201C', '\u201D', '\u201E', '\u201F',
-    ];
 
     /// <summary>How long the CLI has to accept an interrupt before the run gives up and is restarted.</summary>
     private static readonly TimeSpan InterruptLimit = TimeSpan.FromSeconds(10);
@@ -68,16 +61,6 @@ public sealed class ClaudeWorker(
 
     public string Executable => options.Executable;
 
-    private static string? SanitizeCommandPrefix(string? prefix)
-    {
-        if (string.IsNullOrWhiteSpace(prefix))
-            return null;
-        var trimmed = prefix.Trim();
-        if (trimmed.IndexOfAny(ForbiddenPrefixChars) >= 0 || trimmed.Any(char.IsControl))
-            return null;
-        return trimmed;
-    }
-
     /// <summary>Builds the argument list. The prompt is sent on stdin, never as an argument.</summary>
     public static IReadOnlyList<string> BuildArguments(
         ClaudeWorkerOptions options, string workingDirectory, WorkerSettings? settings = null, bool readOnly = false, string? mcpConfigPath = null)
@@ -91,29 +74,14 @@ public sealed class ClaudeWorker(
         // The answer is shown while it is written: the text also comes in chunks (stream_event lines).
         if (settings?.StreamText == true) args.Add("--include-partial-messages");
         if (settings?.ChatMode == true) readOnly = true;
-        List<string> bashAllowed = !readOnly && settings?.Commands is { Prefixes.Count: > 0 } commands
-            ? [.. commands.Prefixes
-                .Select(SanitizeCommandPrefix)
-                .OfType<string>()
-                .Distinct(StringComparer.Ordinal)
-                .Select(static p => $"Bash({p}:*)")]
-            : [];
-        var allowBash = bashAllowed.Count > 0;
+        // Commands does not change the arguments: the CLI also lets through commands that are not on the list, so no shell.
         var allowWebSearch = readOnly && options.AllowWebSearch && settings?.AllowWebSearch == true;
-        var tools = readOnly
-            ? (allowWebSearch ? ReadOnlyTools + ",WebSearch" : ReadOnlyTools)
-            : (allowBash ? AllowedTools + ",Bash" : AllowedTools);
-        var disallowedTools = allowBash
-            ? DeniedToolsWithoutBash
-            : allowWebSearch
-                ? DeniedToolsWithoutWebSearch
-                : DeniedTools;
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(
         [
             "--restricted",
-            "--tools", tools,
-            "--disallowedTools", disallowedTools,
+            "--tools", !readOnly ? AllowedTools : allowWebSearch ? ReadOnlyTools + ",WebSearch" : ReadOnlyTools,
+            "--disallowedTools", allowWebSearch ? DeniedToolsWithoutWebSearch : DeniedTools,
             "--add-dir", workingDirectory,
         ]);
         if (!string.IsNullOrWhiteSpace(settings?.ReadFolder)) args.AddRange(["--add-dir", settings.ReadFolder]);
@@ -131,21 +99,16 @@ public sealed class ClaudeWorker(
             args.AddRange(["--setting-sources",
                 settings?.McpServers is { Count: > 0 } servers && servers.All(s => s.Name == McpAccess.CapatazServer) ? "" : "project"]);
         if (options.StablePrefix) args.AddRange(["--disable-slash-commands", "--strict-mcp-config"]);
-        var allowedTools = new List<string>();
         if (hasMcp)
         {
             args.AddRange(["--mcp-config", mcpConfigPath!]);
             if (!options.StablePrefix) args.Add("--strict-mcp-config");
-            allowedTools.AddRange(McpAccess.PreApproved(settings?.McpServers ?? []));
-        }
-        if (bashAllowed.Count > 0)
-            allowedTools.AddRange(bashAllowed);
-        if (allowedTools.Count > 0)
-            args.AddRange(["--allowedTools", string.Join(",", allowedTools)]);
-        if (hasMcp && settings?.McpApproval is not null)
-        {
+            var allowed = McpAccess.PreApproved(settings?.McpServers ?? []);
+            if (allowed.Count > 0)
+                args.AddRange(["--allowedTools", string.Join(",", allowed)]);
             // Without it, a tool that is not in --allowedTools is refused by the CLI.
-            args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
+            if (settings?.McpApproval is not null)
+                args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
         }
         var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);

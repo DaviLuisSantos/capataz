@@ -14,7 +14,7 @@ In a folder or a thread of another kind than `code`, a request is a change, and 
 ## Starting a project
 
 ```
-capataz new motion <folder> [--engine hyperframes|remotion]
+capataz new motion <folder> [--engine hyperframes|remotion] [--install-skills]
 capataz new document <folder> [--engine typst|marp]
 capataz new general <folder>
 ```
@@ -24,7 +24,8 @@ models of the contract (video) or an entry file (document; `general` has none) a
 The name of a video folder takes lowercase letters, digits, dots, hyphens and underscores.
 
 It does not install the engine's agent skills: HyperFrames puts them in the user's own folders, where every project sees
-them. To install them yourself: `npx hyperframes skills update`, or `npx remotion skills add` in the project.
+them. `--install-skills` installs them; to do it yourself: `npx hyperframes skills update`, or `npx remotion skills add` in the
+project.
 
 | Engine | Needs | Note |
 |---|---|---|

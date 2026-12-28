@@ -50,8 +50,8 @@ public static class WorkerValues
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
 /// <param name="Commands">
-/// The commands the run may execute; null = whatever the worker allows by itself. Enforced by the workers that run or
-/// gate the commands themselves (gemini, claude); the others only read it in the prompt.
+/// The commands the run may execute; null = whatever the worker allows by itself. Enforced by the workers that run the
+/// commands themselves (gemini); the others only read it in the prompt.
 /// </param>
 /// <param name="ReadFolder">A folder besides the working one the run may read; only claude honours it.</param>
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>

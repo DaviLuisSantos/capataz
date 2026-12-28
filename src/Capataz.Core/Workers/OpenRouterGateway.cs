@@ -56,14 +56,14 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 
         internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
         {
-            Scope = Capataz.Core.Budget.FreeCallScope.Current;
+            Scope = FreeCallContext.Current;
             _owner = owner;
             _id = id;
             OnWait = onWait;
             Closed = _closed.Token;
         }
 
-        internal Capataz.Core.Budget.FreeCallScope? Scope { get; }
+        internal FreeCallContext? Scope { get; }
         public string BaseUrl => $"{_owner._address}{_id}";
 
         /// <summary>A request of this run is being held, so the silence of the CLI is not the model's.</summary>
@@ -227,15 +227,15 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         HttpResponseMessage response;
         try
         {
-            response = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, request, HttpCompletionOption.ResponseHeadersRead,
+            response = await FreeCallContext.SendAsync(_http, request, HttpCompletionOption.ResponseHeadersRead,
                 lane.Closed, Provider, model!, quota, free, lane.RecordRequest).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // Sent or not, the slot is spent, and the request counts for the day.
-            if (ex is not Capataz.Core.Budget.FreeCallScope.Refused)
+            if (ex is not FreeCallContext.Refused)
                 lane.RecordError();
-            if (free && ex is not Capataz.Core.Budget.FreeCallScope.Refused)
+            if (free && ex is not FreeCallContext.Refused)
                 quota.RecordAttempt(Provider, model, 0, rateLimited: false, dailyExhausted: false);
             if (lane.Scope?.Paused == true)
             {

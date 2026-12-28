@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Completions;
+using Capataz.Core.Contracts;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -348,7 +349,7 @@ public sealed class GeminiClient(
             };
             req.Headers.Add("x-goog-api-key", apiKey);
 
-            using var resp = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "gemini", effectiveModel, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
+            using var resp = await FreeCallContext.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "gemini", effectiveModel, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
             string? body;
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
             {
@@ -387,13 +388,13 @@ public sealed class GeminiClient(
                 parsed.RateLimited, parsed.DailyQuotaExhausted,
                 cooldownSeconds: parsed.RateLimited && !parsed.DailyQuotaExhausted ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
             if (parsed.RateLimited && o.FreeTierOnly)
-                Capataz.Core.Budget.FreeCallScope.Current?.Stop("Gemini stream returned 429", _time.GetUtcNow().AddSeconds(RetrySeconds(resp, body, _time.GetUtcNow())));
+                FreeCallContext.Current?.Stop("Gemini stream returned 429", _time.GetUtcNow().AddSeconds(RetrySeconds(resp, body, _time.GetUtcNow())));
             return parsed;
         }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested || Capataz.Core.Budget.FreeCallScope.Current?.Paused == true)
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
         {
-            if (ex is not Capataz.Core.Budget.FreeCallScope.Refused && o.FreeTierOnly
-                && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
+            if (ex is not FreeCallContext.Refused && o.FreeTierOnly
+                && FreeCallContext.Current?.Paused != true)
                 freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
             throw;
         }

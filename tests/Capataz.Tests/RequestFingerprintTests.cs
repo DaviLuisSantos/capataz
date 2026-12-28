@@ -1,4 +1,4 @@
-using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 
 namespace Capataz.Tests;
 

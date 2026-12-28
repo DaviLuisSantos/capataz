@@ -13,42 +13,6 @@ namespace Capataz.Tests;
 public class ClaudeWorkerPolicyTests
 {
     [Fact]
-    public void BuildArguments_with_command_policy_allows_only_prefixed_bash_tools()
-    {
-        var policy = new CommandPolicy(["ffprobe", "npx hyperframes lint", "  dotnet test  ", "", "bad;rm -rf /", "bad,WebFetch"]);
-
-        var args = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(Commands: policy));
-
-        Assert.Equal("Read,Edit,Write,Glob,Grep,Bash", ValueAfter(args, "--tools"));
-        Assert.Equal("PowerShell,WebFetch,WebSearch", ValueAfter(args, "--disallowedTools"));
-        Assert.Single(args, a => a == "--allowedTools");
-        Assert.Equal("Bash(ffprobe:*),Bash(npx hyperframes lint:*),Bash(dotnet test:*)", ValueAfter(args, "--allowedTools"));
-
-        // Combines with pre-approved MCP tools in a single --allowedTools flag.
-        var mcp = new[] { new ResolvedMcpServer("figma", "http", Url: "https://mcp.figma.com/mcp", Trusted: true) };
-        var withMcp = ClaudeWorker.BuildArguments(
-            new ClaudeWorkerOptions(), "/w",
-            new WorkerSettings(McpServers: mcp, Commands: new CommandPolicy(["ffprobe"])),
-            mcpConfigPath: "/tmp/mcp.json");
-        Assert.Single(withMcp, a => a == "--allowedTools");
-        Assert.Equal("mcp__figma__*,Bash(ffprobe:*)", ValueAfter(withMcp, "--allowedTools"));
-
-        // Empty or null policy keeps Bash denied as before.
-        var plain = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings());
-        var empty = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(Commands: CommandPolicy.None));
-        Assert.Equal(plain, empty);
-        Assert.Equal("Read,Edit,Write,Glob,Grep", ValueAfter(empty, "--tools"));
-        Assert.Equal("Bash,PowerShell,WebFetch,WebSearch", ValueAfter(empty, "--disallowedTools"));
-        Assert.DoesNotContain("--allowedTools", empty);
-
-        // Read-only runs never enable Bash even if a command policy is present.
-        var readOnly = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(Commands: policy), readOnly: true);
-        Assert.Equal("Read,Glob,Grep", ValueAfter(readOnly, "--tools"));
-        Assert.Equal("Bash,PowerShell,WebFetch,WebSearch", ValueAfter(readOnly, "--disallowedTools"));
-        Assert.DoesNotContain("--allowedTools", readOnly);
-    }
-
-    [Fact]
     public void BuildArguments_websearch_enabled_only_for_readonly_when_both_option_and_setting_true()
     {
         Assert.False(new ClaudeWorkerOptions().AllowWebSearch);

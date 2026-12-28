@@ -1,4 +1,4 @@
-namespace Capataz.Core.Budget;
+namespace Capataz.Core.Contracts;
 
 /// <summary>
 /// Tracks consecutive identical observations of action, result and state. Once the same triple is observed twice in a

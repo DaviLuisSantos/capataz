@@ -285,6 +285,7 @@ As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (le
   ❓ Copilot continua sem teste: 01/12, o Copilot CLI 1.0.118 não libera nenhum modelo para a conta (plano individual por
   cota educacional); o erro é "Model ... is not available" também no terminal do usuário. Aguarda um plano com modelos
   liberados ou uma conta de organização.
+  28/12: `CopilotWorker` existe no código (`src/Capataz.Core/Workers/CopilotWorker.cs`); segue sem prova real registrada aqui.
 - [x] Tarefa só de leitura. ✅ (#9): modo pergunta e resposta direta na API, na CLI e na Web UI (README, "Question
   mode" e "Direct answer").
 - [x] Fila persistente. ✅ 27/11 (#10): tarefa de `/tasks` ainda na fila volta a ela no restart. Um job em execução
@@ -295,6 +296,7 @@ As comparações do M4 e do M5 usaram lead do Claude; a configuração atual (le
   onda (`WaveReview`), brief completo (`decisions`, arquivos fechados, regras de esforço) e sobreposição de pastas no
   validador de plano. Contagem de testes: 1673 (1666 passam, 7 ignorados).
 - [ ] Enviar tarefa de uma máquina para outra; cliente desktop.
+  28/12: o cliente desktop existe (`src/Capataz.Desktop`); o envio entre máquinas não foi confirmado.
 - [x] Conferir se o nome Capataz está livre no NuGet antes de publicar como `dotnet tool`. ✅ 19/12: livre.
 
 ### F. Decisor autônomo (M6, implementado em 26/11/2026)

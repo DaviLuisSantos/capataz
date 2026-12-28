@@ -12,6 +12,29 @@
 
 ---
 
+## Situação em 28/12/2026
+
+Conferida por leitura do código, dos testes e do `git log`; nenhum build ou teste foi rodado nesta conferência.
+
+| Tarefa | Situação | Evidência |
+|---|---|---|
+| T01 | Feita | `Workspaces/WorkspaceModels.cs`, `IWorkspaceStore.cs`; `eed681db` |
+| T02 | Feita | migração `20261213120000_AddWorkspacesAndThreads`; `WorkspaceMigrationTests`; `1a49a9bc` |
+| T03 | Feita | `SqliteWorkspaceStore.cs`; `WorkspaceStoreTests`; `17523a69` |
+| T04 | Feita | `SqliteThreadMetadataStore.cs`; `ThreadMetadataStoreTests` |
+| T05 | Feita | `WorkspaceContextBuilder.cs`; `WorkspaceContextBuilderTests`; `fa503baa` |
+| T06 | Feita | `Memory/SqliteRepoMemoryStore.cs`; `WorkspaceMemoryTests`; `5bd42872` |
+| T07 | Feita | `JobState.cs`, `ApiModels.cs`, `JobSummaryCache.cs`; `WorkspaceJobProjectionTests`; `e25c3834` |
+| T08 | Feita | `LeadPrompt.cs`, `SubtaskPrompt.cs`; `WorkspacePromptTests` |
+| T09 | Feita | `JobService/JobRequestValidator.cs`, `RepoMemoryConsolidator.cs`; `WorkspaceJobFlowTests`; `1c60f3b5` |
+| T10 | Feita | `WorkspaceEndpoints.cs`, `ServiceCollectionExtensions.Workspaces.cs`; `WorkspaceEndpointsTests`; `93a0e9e6` |
+| T11 | Feita | `src/Capataz.Web/src/workspaces.ts`; `1a3c75ae` |
+| T12 | Feita | `WorkspaceHub.tsx`, rota `#/projeto/`; `b76e342b` |
+| T13 | Feita | `sidebar/ProjectTree.tsx`, `sidebar/SessionRow.tsx`, `CommandPalette.tsx`, `/separar`; `23d9db13`, `6eef3655` |
+| T14 | Feita | `9ce30e4f`; a documentação dos projetos está hoje em `docs/cli-ui-budget.md`, não no `README.md` |
+
+---
+
 ## Guia de Execução 100% com Modelos Free do OpenRouter (`opencode`)
 
 Este plano foi fatiado para rodar do início ao fim usando apenas os modelos gratuitos do OpenRouter configurados no `opencode` (`nvidia/nemotron-3-ultra-550b-a55b:free`, `google/gemma-4-31b-it:free`, `openrouter/free`), **sem exigir Claude ou Codex**:
@@ -66,13 +89,13 @@ capataz run --workers opencode --skip-plan --test "npm run build --prefix src/Ca
 
 ## Checklist de Ondas
 
-- [ ] **Onda 0 (Contratos & Schema):** `T01` → `T02` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests --filter WorkspaceMigrationTests`
-- [ ] **Onda 1 (Stores, Contexto & Memória):** `T03`, `T04`, `T05`, `T06` | Verificação: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Workspace|FullyQualifiedName~ThreadMetadata"`
-- [ ] **Onda 2 (Eventos, Prompts & Pipeline de Jobs):** `T07`, `T08` → `T09` | Verificação: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Workspace"`
-- [ ] **Onda 3 (API HTTP & DI):** `T10` | Verificação: `dotnet test tests/Capataz.Tests --filter WorkspaceEndpointsTests`
-- [ ] **Onda 4 (Estado Frontend):** `T11` | Verificação: `npm run build --prefix src/Capataz.Web`
-- [ ] **Onda 5 (Web UI — Hub, Sidebar, Pane & Paleta):** `T12` → `T13` | Verificação: `npm run build --prefix src/Capataz.Web`
-- [ ] **Onda 6 (Acabamento, Docs & Suíte Completa):** `T14` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests && npm run build --prefix src/Capataz.Web`
+- [x] **Onda 0 (Contratos & Schema):** `T01` → `T02` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests --filter WorkspaceMigrationTests`
+- [x] **Onda 1 (Stores, Contexto & Memória):** `T03`, `T04`, `T05`, `T06` | Verificação: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Workspace|FullyQualifiedName~ThreadMetadata"`
+- [x] **Onda 2 (Eventos, Prompts & Pipeline de Jobs):** `T07`, `T08` → `T09` | Verificação: `dotnet test tests/Capataz.Tests --filter "FullyQualifiedName~Workspace"`
+- [x] **Onda 3 (API HTTP & DI):** `T10` | Verificação: `dotnet test tests/Capataz.Tests --filter WorkspaceEndpointsTests`
+- [x] **Onda 4 (Estado Frontend):** `T11` | Verificação: `npm run build --prefix src/Capataz.Web`
+- [x] **Onda 5 (Web UI — Hub, Sidebar, Pane & Paleta):** `T12` → `T13` | Verificação: `npm run build --prefix src/Capataz.Web`
+- [x] **Onda 6 (Acabamento, Docs & Suíte Completa):** `T14` | Verificação: `dotnet build Capataz.sln && dotnet test tests/Capataz.Tests && npm run build --prefix src/Capataz.Web`
 
 ---
 
@@ -702,6 +725,6 @@ dotnet test tests/Capataz.Tests
 ---
 
 ## Resultado (preencher ao concluir)
-- Status: pendente
-- Ondas concluídas: 0 / 7
-- Verificação final: —
+- Status: concluído (`T01` → `T14`), ver "Situação em 28/12/2026"
+- Ondas concluídas: 7 / 7
+- Verificação final: não registrada neste plano (a suíte completa consta na v2)

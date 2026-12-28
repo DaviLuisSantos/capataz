@@ -247,6 +247,7 @@ function runRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; rese
 
 function runModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
   if (!available(ctx, value)) return [];
+  if (!runRow(ctx).choices.some((c) => lower(c.value) === lower(value))) return [];
   const rest = orderList(ctx).filter((n) => lower(n) !== lower(value) && lower(n) !== PAID_API);
   return [set(ctx, 'Router.Order.default', [value, ...rest])];
 }
@@ -283,7 +284,7 @@ function reviewRow(ctx: TeamContext): TeamRow & { choiceId: ProviderId | null; r
 }
 
 function reviewModelEdits(ctx: TeamContext, value: string): TeamEdit[] {
-  if (value === 'off') return [set(ctx, 'Critic.Enabled', false), set(ctx, 'Critic.FallbackProvider', null)];
+  if (value === 'off') return [set(ctx, 'Critic.Enabled', false)];
   const old = text(read(ctx, 'Critic.Provider'));
   const edits: TeamEdit[] = [set(ctx, 'Critic.Enabled', true), set(ctx, 'Critic.Provider', value)];
   if (lower(old) !== lower(value) && text(read(ctx, 'Critic.Model'))) edits.push(set(ctx, 'Critic.Model', null));

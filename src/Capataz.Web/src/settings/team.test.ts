@@ -47,6 +47,7 @@ describe('team', () => {
     expect(r.choice).toBe('codex');
     expect(r.reserve).toBe('Claude');
     expect(chooseModel(c, 'run', 'gemini')).toEqual([]);
+    expect(chooseModel(c, 'run', 'claude')).toEqual([]);
     expect(chooseModel(c, 'run', 'codex')).toEqual([{ path: 'Router.Order.default', value: ['codex', 'gemini', 'claude'] }]);
 
     const two = ctx({

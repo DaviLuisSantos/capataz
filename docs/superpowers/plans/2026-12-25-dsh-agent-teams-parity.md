@@ -6,6 +6,35 @@
 
 ---
 
+## Situação em 28/12/2026
+
+Conferida por leitura do código, dos testes e do `git log`; nenhum build ou teste foi rodado nesta conferência.
+
+A tabela "Estado atual" abaixo é a de 25/12. As lacunas de ligação achadas depois foram fechadas em `9f89f2ce` (`TeamParityGapsTests`: acordar membro pelo mailbox, `MemberMaxDepth`, `JobMcp` por membro, `source` em `PATCH /jobs/{id}/plan`) e em `06335e18` (`McpServerContractGapsTests`).
+
+| Tarefa | Situação | Evidência |
+|---|---|---|
+| 1.1 | Feita | `Options/SwarmOptions.cs`; `ConfigSchemaTests` |
+| 1.2 | Feita | `plan.edited`, `PATCH /jobs/{id}/plan`, `staged` em `JobPlanner.cs`; `JobPlanExecutorTests`; `capataz_amend_task` |
+| 1.3 | Feita | `panel/team/PlanReview.tsx`, `editPlan` em `store.ts`; `planEditing.test.ts` |
+| 2.1 | Feita | `Contracts/TeamProfiles.cs`, `Swarm/TeamProfileResolver.cs`; `TeamProfileResolverTests` |
+| 2.2 | Feita | modo `seed` em `JobPlanner.cs`, `RolePrompt` em `SubtaskPrompt.cs`; `LeadPlanningTests` |
+| 2.3 | Feita | `--profile`, `/team`, `McpServer.TeamPolicy.cs`, seletor no `Composer.tsx`; `CliArgsTests`, `McpTeamPolicyTests` |
+| 3.1 | Feita | `Swarm/SwarmBoard.cs`; `SwarmBoardTests` |
+| 3.2 | Feita | `Swarm/TeamRoster.cs` (espera de 10 s), `captain` em `JobScheduler.cs`; `TeamRosterTests` |
+| 3.3 | Feita | `JobEndpoints.Team.cs`, `McpTools.Team.cs`; `JobEndpointsTeamTests` |
+| 4.1 | Feita | `Swarm/MemberPool.cs`, ligado no `JobScheduler.cs`; `MemberPoolTests` |
+| 4.2 | Feita | `Swarm/TeamMailbox.cs`; `TeamMailboxTests` |
+| 4.3 | Feita | `/jobs/{id}/messages`, `capataz_send_message`; `JobEndpointsTeamTests` |
+| 5.1 | Feita | `Contracts/QualityGateContracts.cs`, `PlanValidator.cs`; `PlanValidatorTests` |
+| 5.2 | Feita | `Swarm/QualityGateEngine.cs`; `QualityGateEngineTests` |
+| 5.3 | Feita | `JobEndpoints.TeamStatus.cs`, `capataz_team_status`; `JobEndpointsTeamTests` |
+| 6.1 | Feita | `panel/TeamTab.tsx`, `TeamRuntimePanel.tsx` (conversa e mensagens do membro) |
+| 6.2 | Feita | não lidas, vereditos, cobertura e avisos `halted`/`escalated` em `TeamRuntimePanel.tsx` e `TeamGraph.tsx` |
+| 6.3 | Feita | `panel/team/TeamConsoleHeader.tsx` |
+
+---
+
 ## Estado atual: comece por aqui
 
 Atualizado em 25/12/2026. **Ao iniciar uma sessão no `dsh`, leia esta tabela e execute a primeira tarefa `Pendente` cujas dependências já estejam `Feita`.**

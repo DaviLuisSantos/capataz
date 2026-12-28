@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Capataz.Core.Api;
 using Capataz.Core.Completions;
+using Capataz.Core.Contracts;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -225,7 +226,7 @@ public sealed partial class OpenRouterClient(
             {
                 attempt = await pending!.ConfigureAwait(false);
             }
-            catch (Capataz.Core.Budget.FreeCallScope.Refused)
+            catch (FreeCallContext.Refused)
             {
                 throw;
             }
@@ -244,7 +245,7 @@ public sealed partial class OpenRouterClient(
                     cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? attempt.RetrySeconds ?? 60 : null);
 
             if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate))
-                Capataz.Core.Budget.FreeCallScope.Current?.Stop("OpenRouter stream returned 429",
+                FreeCallContext.Current?.Stop("OpenRouter stream returned 429",
                     _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
             if (attempt.Error is null)
             {
@@ -373,7 +374,7 @@ public sealed partial class OpenRouterClient(
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
             req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
 
-            using var resp = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "openrouter", model, freeQuota, OpenRouterLimits.IsFreeModel(model)).ConfigureAwait(false);
+            using var resp = await FreeCallContext.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "openrouter", model, freeQuota, OpenRouterLimits.IsFreeModel(model)).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
                 return await ReadStreamAsync(resp, model, limits, onDelta).ConfigureAwait(false);
 
@@ -388,13 +389,13 @@ public sealed partial class OpenRouterClient(
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
                 IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true)
         {
             return Failed(limits.NoFirstToken
                 ? $"openrouter timed out: no first token in {firstTokenSeconds}s ({model})"
                 : $"openrouter timed out after {(int)timeout.TotalSeconds}s ({model})", tryNext: true);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
+        catch (Exception ex) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true)
         {
             return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: ex is HttpRequestException or IOException);
         }
