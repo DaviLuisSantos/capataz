@@ -175,6 +175,8 @@ internal sealed class JobRequestValidator(
 
         if (detaching && !isChat)
             Error("detachRepo", "Só uma conversa pode ficar sem pasta: detachRepo exige chat.");
+        if (request.WebSearch == true && !isChat && request.Question != true)
+            Error("webSearch", "WebSearch só é permitido em conversa (chat) ou pergunta (question), nunca em jobs que alteram arquivos.");
 
         ValidateCallerFields(request, isChat, Error);
 

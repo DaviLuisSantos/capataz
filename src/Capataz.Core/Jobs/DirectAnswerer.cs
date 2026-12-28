@@ -227,22 +227,34 @@ public sealed class DirectAnswerer(
             }
         }
 
+        var allowWebSearch = job.WebSearch
+            && options.Value.ClaudeWorker.AllowWebSearch
+            && string.Equals(worker.Name, "claude", StringComparison.OrdinalIgnoreCase);
+
         string? fullPrompt = null;
-        async Task<string> FullPromptAsync() => fullPrompt ??= SubtaskPrompt.Build(new SubtaskRunRequest(
-            jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
-            Question: job.Chat ? false : true,
-            RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
-            Context: context,
-            ProjectContext: job.WorkspaceId is not null
-                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt).ConfigureAwait(false)
-                : null,
-            Chat: job.Chat,
-            Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
+        async Task<string> FullPromptAsync()
+        {
+            if (fullPrompt is not null)
+                return fullPrompt;
+            var built = SubtaskPrompt.Build(new SubtaskRunRequest(
+                jobId, subtask, job.RepoPath, work.Prompt, job.BaseRef, job.BaseCommit, "", [], null, timeout,
+                Question: job.Chat ? false : true,
+                RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
+                Context: context,
+                ProjectContext: job.WorkspaceId is not null
+                    ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt).ConfigureAwait(false)
+                    : null,
+                Chat: job.Chat,
+                Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
+            return fullPrompt = allowWebSearch ? AppendWebSearchInstruction(built) : built;
+        }
 
         // A resumed session already holds the context and the earlier turns: it gets only the new message.
         var prompt = resume is null
             ? await FullPromptAsync().ConfigureAwait(false)
-            : SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat);
+            : allowWebSearch
+                ? AppendWebSearchInstruction(SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat))
+                : SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat);
         var before = job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
 
         // The same events as a subtask, so usage, history, conversation and route are read as usual.
@@ -260,7 +272,7 @@ public sealed class DirectAnswerer(
             try
             {
                 var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, approval,
-                    sessionKey, resumeSession, job.WorkspaceId ?? "").ConfigureAwait(false);
+                    sessionKey, resumeSession, job.WorkspaceId ?? "", allowWebSearch).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
                 return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
@@ -459,7 +471,7 @@ public sealed class DirectAnswerer(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
         IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false, McpApprovalEndpoint? approval = null,
-        string? sessionKey = null, string? resumeSession = null, string? warmKey = null)
+        string? sessionKey = null, string? resumeSession = null, string? warmKey = null, bool allowWebSearch = false)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         // A conversation with no model asked for may take another one than the rest of the worker's runs.
@@ -509,8 +521,9 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                new WorkerSettings(model, route.Effort,McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
-                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey, ReadFolder: readFolder)).ConfigureAwait(false);
+                new WorkerSettings(model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
+                    ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey,
+                    ReadFolder: readFolder, AllowWebSearch: allowWebSearch)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(
@@ -560,6 +573,16 @@ public sealed class DirectAnswerer(
         : decision.Source == RouteReasons.Advisor ? RouteReasons.Advisor
         : decision.Reason == JobService.ExplicitRequestReason ? RouteReasons.Request
         : RouteReasons.Rules;
+
+    private static string AppendWebSearchInstruction(string prompt)
+    {
+        const string block =
+            "\n\n## Pesquisa na web\nVocê pode usar a ferramenta WebSearch para consultar informações na web. Sempre que usá-la, liste as fontes consultadas (título e URL) na resposta.";
+        var marker = prompt.IndexOf(WorkerStatus.Instruction, StringComparison.Ordinal);
+        return marker >= 0
+            ? prompt[..marker].TrimEnd() + block + "\n\n" + prompt[marker..]
+            : prompt.TrimEnd() + block;
+    }
 
     private Task AppendAsync<T>(string taskId, string type, T payload) =>
         store.AppendAsync(taskId, type, payload, CancellationToken.None);

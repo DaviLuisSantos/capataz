@@ -50,11 +50,12 @@ public static class WorkerValues
 /// <param name="McpServers">MCP servers resolved for this run (from the workspace's allowlist); null/empty = none.</param>
 /// <param name="ChatMode">True for a chat run: read-only local tools, no edit-only instruction.</param>
 /// <param name="Commands">
-/// The commands the run may execute; null = whatever the worker allows by itself. Enforced by the workers that run the
-/// commands themselves (gemini); the others only read it in the prompt.
+/// The commands the run may execute; null = whatever the worker allows by itself. Enforced by the workers that run or
+/// gate the commands themselves (gemini, claude); the others only read it in the prompt.
 /// </param>
 /// <param name="ReadFolder">A folder besides the working one the run may read; only claude honours it.</param>
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
+/// <param name="AllowWebSearch">True to allow built-in WebSearch on read-only runs when the worker options also enable it.</param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
@@ -63,7 +64,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     bool StreamText = false,        // o texto da resposta deve sair em pedaços, enquanto é escrito
     string? WarmKey = null,         // workspace cujo processo pré-aquecido a primeira mensagem pode usar (não entra nos argumentos)
     CommandPolicy? Commands = null,
-    string? ReadFolder = null);
+    string? ReadFolder = null,
+    bool AllowWebSearch = false);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
