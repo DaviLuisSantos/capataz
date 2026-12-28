@@ -1,8 +1,12 @@
+using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Config;
+using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Media;
+using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -37,13 +41,100 @@ public sealed class MotionEngineTests
     {
         FrameSample[] samples = [new(0, 0, "intro", "first"), new(9, 0.3, "intro", "start"), new(45, 1.5, "intro", "middle")];
 
-        var stages = new RemotionEngine().Stages(new MotionProject("Main", "src/index.ts"), samples, 0.5);
+        var stages = new RemotionEngine().Stages(new MotionProject("Main", "src/index.ts", 1920, 1080), samples, 0.5);
 
-        Assert.Equal(["types", "stills"], stages.Where(s => s.When == "integration").Select(s => s.Id));
+        Assert.Equal(["types", "geometry", "stills"], stages.Where(s => s.When == "integration").Select(s => s.Id));
         var stills = Assert.Single(stages, s => s.Id == "stills");
         Assert.Equal(
             "npx remotion render Main out/.capataz/frames --sequence --frames=0,9,45 --scale=0.5 --image-format=jpeg",
             stills.Command);
+    }
+
+    [Fact]
+    public void Remotion_geometry_stage_runs_before_stills_and_reports_json()
+    {
+        FrameSample[] samples = [new(0, 0, "intro", "first"), new(45, 1.5, "intro", "middle")];
+
+        var stages = new RemotionEngine().Stages(new MotionProject("Main", "src/index.ts", 1920, 1080), samples, 0.5);
+        var integration = stages.Where(s => s.When == "integration").ToList();
+        var geometryIndex = integration.FindIndex(s => s.Id == "geometry");
+        var stillsIndex = integration.FindIndex(s => s.Id == "stills");
+
+        Assert.True(geometryIndex >= 0 && stillsIndex > geometryIndex);
+        var geometry = integration[geometryIndex];
+        Assert.Equal("integration", geometry.When);
+        Assert.True(geometry.ReportsJson);
+        Assert.Equal("findings-json", geometry.Parse);
+        Assert.Equal("node .capataz/remotion-geometry.mjs Main .capataz/frames.json", geometry.Command);
+        Assert.NotNull(geometry.Frames);
+        Assert.Equal((1920, 1080), (geometry.Frames!.Width, geometry.Frames.Height));
+        Assert.Equal(samples, geometry.Frames.Samples);
+    }
+
+    [Fact]
+    public void Remotion_geometry_script_is_embedded_in_core_assembly()
+    {
+        var script = CheckPipeline.ReadRemotionGeometryScript();
+
+        Assert.Contains("@remotion/renderer", script);
+        Assert.Contains("selectComposition", script);
+        Assert.Contains("openBrowser", script);
+        Assert.Contains("overflow", script);
+        Assert.Contains("clipped", script);
+        Assert.Contains("overlap", script);
+        Assert.Contains("text_below_floor", script);
+        Assert.Contains("contrast", script);
+    }
+
+    [Fact]
+    public async Task CheckPipeline_materializes_remotion_geometry_script_and_frames_before_running()
+    {
+        using var data = new TempDir("capataz-remotion-geom");
+        FrameSample[] samples = [new(0, 0, "intro", "first"), new(45, 1.5, "intro", "middle")];
+        var stageFrames = new StageFrames(samples, 1920, 1080);
+
+        var worktree = Path.Combine(data.Path, "wt");
+        CheckPipeline.MaterializeRemotionGeometry(worktree, stageFrames);
+
+        var scriptPath = Path.Combine(worktree, ".capataz", "remotion-geometry.mjs");
+        var framesPath = Path.Combine(worktree, ".capataz", "frames.json");
+        Assert.True(File.Exists(scriptPath));
+        Assert.Equal(CheckPipeline.ReadRemotionGeometryScript(), File.ReadAllText(scriptPath));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(framesPath)))
+        {
+            Assert.Equal(1920, doc.RootElement.GetProperty("width").GetInt32());
+            Assert.Equal(1080, doc.RootElement.GetProperty("height").GetInt32());
+            var serializedSamples = doc.RootElement.GetProperty("samples").EnumerateArray().ToList();
+            Assert.Equal([0, 45], serializedSamples.Select(s => s.GetProperty("frame").GetInt32()));
+            Assert.Equal(["intro", "intro"], serializedSamples.Select(s => s.GetProperty("sceneId").GetString()));
+        }
+
+        var geometryStage = new RemotionEngine()
+            .Stages(new MotionProject("Main", "src/index.ts", 1920, 1080), samples, 0.5)
+            .Single(s => s.Id == "geometry");
+        CheckStage? executedStage = null;
+        var runner = new CheckPipelineTests.FakeRunner((_, stage) =>
+        {
+            executedStage = stage;
+            return CheckPipelineTests.Exit(0, """{"findings":[{"severity":"blocking","rule":"overflow","message":"title overflows"}]}""");
+        });
+        var (pipeline, store) = await CheckPipelineTests.NewPipelineAsync(
+            data.Path, new CheckPipelineTests.FakeSource(geometryStage), runner);
+
+        var run = await pipeline.RunAsync("job", CheckPipelineTests.Job(data.Path, "motion"), "integration", "c1", CancellationToken.None);
+
+        Assert.False(run.Passed);
+        Assert.NotNull(executedStage);
+        Assert.StartsWith("node -e \"", executedStage!.Command);
+        Assert.EndsWith("&& node .capataz/remotion-geometry.mjs Main .capataz/frames.json", executedStage.Command);
+        Assert.Contains(".capataz/remotion-geometry.mjs", executedStage.Command);
+        Assert.Contains(".capataz/frames.json", executedStage.Command);
+
+        var events = await store.ReadJobAsync("job", 0, CancellationToken.None);
+        var started = events.Single(e => e.Type == JobEventTypes.CheckStarted).GetPayload<CheckStarted>();
+        Assert.Equal("node .capataz/remotion-geometry.mjs Main .capataz/frames.json", started.Command);
+        var finding = Assert.Single(Assert.Single(run.Stages).Findings);
+        Assert.Equal(("blocking", "overflow"), (finding.Severity, finding.Rule));
     }
 
     [Fact]

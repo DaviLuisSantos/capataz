@@ -25,4 +25,8 @@
     <Using Include="Capataz.Core.Contracts" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Kinds\Engines\remotion-geometry.mjs" LogicalName="Capataz.Core.Kinds.Engines.remotion-geometry.mjs" />
+  </ItemGroup>
+
 </Project>

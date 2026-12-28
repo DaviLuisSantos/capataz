@@ -1,6 +1,7 @@
 using Capataz.Core;
 using Capataz.Core.Config;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using Capataz.Core.Kinds;
 using Capataz.Core.Media;
@@ -9,8 +10,11 @@ using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
 using Capataz.Core.Verification;
 using Capataz.Tests.Support;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Tests;
@@ -147,6 +151,196 @@ public class FinalRenderTests : IDisposable
         Assert.Equal(spoke ? null : "c1", result.Commit);
         if (spoke)
             Assert.Contains(Assert.Single(setup.Repairs).FailureOutputTail, line => line.Contains("no_audio"));
+    }
+
+    [Fact]
+    public async Task JobFinisher_rereviews_when_final_render_repairs_the_commit()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var (events, critic, repairedCommit) = await RunThroughJobFinisherAsync(repo, repairFinalRender: true);
+
+        Assert.Equal(2, critic.Requests.Count);
+        Assert.Contains("fixed.txt", critic.Requests[1].Diff);
+        var reviews = events.Where(e => e.Type == JobEventTypes.CriticFinished)
+            .Select(e => e.GetPayload<CriticFinished>().Review.Approved)
+            .ToList();
+        Assert.Equal([true, false], reviews);
+        var completed = events.Single(e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
+        Assert.Equal(repairedCommit, completed.IntegrationCommit);
+    }
+
+    [Fact]
+    public async Task JobFinisher_does_not_rereview_when_final_render_keeps_the_same_commit()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var (events, critic, _) = await RunThroughJobFinisherAsync(repo, repairFinalRender: false);
+
+        Assert.Single(critic.Requests);
+        Assert.Single(events, e => e.Type == JobEventTypes.CriticFinished);
+        Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted);
+    }
+
+    [Fact]
+    public async Task Final_render_on_an_adopted_folder_syncs_large_files_into_the_worktree()
+    {
+        using var folder = new TempDir("capataz-final-adopted");
+        var mediaDir = Path.Combine(folder.Path, "media");
+        Directory.CreateDirectory(mediaDir);
+        File.WriteAllText(Path.Combine(mediaDir, "bg.bin"), new string('x', 1_100_000));
+
+        var paths = new DataPaths(Path.Combine(_data.Path, "adopted-data"));
+        var options = Options.Create(new CapatazOptions { PlainFolders = new PlainFolderOptions { MaxTrackedFileMb = 1 } });
+        var git = new GitClient();
+        var worktrees = new WorktreeManager(git, Build.Reaper());
+        var adopted = await new FolderAdoption(git, worktrees, paths, options).AdoptAsync(folder.Path, [], CancellationToken.None);
+
+        var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
+        var factory = new PooledDbContextFactory<CapatazDbContext>(db);
+        try
+        {
+            await using (var context = await factory.CreateDbContextAsync())
+                await TestDb.MigrateAsync(context);
+            var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+            var stageRunner = new VerifierStageRunner(new Verifier(worktrees), worktrees, paths);
+            var checkCommand = OperatingSystem.IsWindows()
+                ? "if exist media\\bg.bin (exit 0) else (exit 1)"
+                : "test -f media/bg.bin";
+            var pipeline = new CheckPipeline(new NoKinds(), new OneStage(new CheckStage("render", checkCommand, "final")),
+                stageRunner, Build.ArtifactCollector(paths, store, options), store,
+                Build.FactualAudit(store, paths, stageRunner, options),
+                Build.BrowserCheckStep(store, paths, stageRunner, options), options);
+            var render = new FinalRender(pipeline, new MediaProbe(new FakeCommands(), options),
+                Build.ArtifactStore(paths, store, options), stageRunner, store,
+                new BranchRepairs(
+                    (_, _) => throw new InvalidOperationException("No repair expected."),
+                    (_, _, _) => Task.FromResult<VerificationResult?>(null),
+                    (_, _, _, _) => Task.FromResult<IReadOnlyList<string>>([]),
+                    (_, _, _, _) => Task.FromResult(true)),
+                new RepairUndo(store, Build.ArtifactStore(paths, store), (_, _, _, r) => Task.FromResult(r)),
+                options);
+            var job = new JobCreated(folder.Path, "render", null, null, [], "HEAD", adopted.Commit, false, Kind: "motion");
+
+            var result = await render.RunAsync(new JobDelivery("job", job, [], "render", "fake"), "branch", adopted.Commit, CancellationToken.None);
+
+            Assert.Equal(adopted.Commit, result.Commit);
+            Assert.False(result.Cancelled);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+    }
+
+    private async Task<(IReadOnlyList<TaskEvent> Events, RecordingDiffCritic Critic, string? RepairedCommit)> RunThroughJobFinisherAsync(
+        TempGitRepo repo, bool repairFinalRender)
+    {
+        var paths = new DataPaths(Path.Combine(_data.Path, "finisher-" + Guid.NewGuid().ToString("N")[..8]));
+        var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
+        var factory = new PooledDbContextFactory<CapatazDbContext>(db);
+        try
+        {
+            await using (var context = await factory.CreateDbContextAsync())
+                await TestDb.MigrateAsync(context);
+            var store = new SqliteEventStore(factory, new TaskEventHub(), TimeProvider.System);
+            var worktrees = new WorktreeManager(repo.Git, Build.Reaper());
+            var capatazOptions = new CapatazOptions
+            {
+                ValidateCommands = false,
+                SpeculativeReview = false,
+            };
+            capatazOptions.Critic.Enabled = true;
+            capatazOptions.Critic.AutoRepairBlocking = false;
+            var options = Options.Create(capatazOptions);
+
+            var stageRunner = new FakeStageRunner(paths.Root);
+            var commands = new FakeCommands
+            {
+                Durations = repairFinalRender ? new Queue<double>([1, 2]) : new Queue<double>([2]),
+            };
+            var pipeline = new CheckPipeline(new NoKinds(), new OneStage(RenderStage), stageRunner,
+                Build.ArtifactCollector(paths, store, options), store,
+                Build.FactualAudit(store, paths, stageRunner, options),
+                Build.BrowserCheckStep(store, paths, stageRunner, options), options);
+
+            string? repairedCommit = null;
+            var repairEngine = new BranchCommitRepairEngine(worktrees, paths.Root, commit => repairedCommit = commit);
+            var critic = new RecordingDiffCritic(new Queue<CriticReview>([
+                new CriticReview(true, "first ok", [], "fake-critic", 5),
+                new CriticReview(false, "repaired needs attention", [new CriticFinding("blocking", "fixed.txt", "check fix")], "fake-critic", 5),
+            ]));
+            var lead = new FakeLead().Enqueue(new Plan([new Subtask("A", "Scene A", "Write a.txt", ["a.txt"], [], "done", "fake")]));
+            var scheduler = Build.JobScheduler(
+                new SingleFileSubtaskRunner(worktrees, paths.Root), store, repairEngine,
+                worktrees: worktrees, options: options, paths: paths, kinds: new NoKinds());
+            var runner = Build.JobRunner(
+                lead, scheduler, store, options, NullLogger<JobRunner>.Instance,
+                new JobIntegrator(worktrees, paths, store),
+                new JobVerifier(new Verifier(worktrees), worktrees, store, options, paths),
+                repairEngine, worktrees, paths,
+                critic: critic,
+                checks: pipeline,
+                probe: new MediaProbe(commands, options),
+                artifacts: Build.ArtifactStore(paths, store, options),
+                stageRunner: stageRunner,
+                kinds: new NoKinds());
+
+            var jobId = Guid.CreateVersion7().ToString("N");
+            var job = new JobCreated(repo.Path, "Build video", null, null, ["fake"], "HEAD", repo.InitialCommit, false, Kind: "motion");
+            await store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
+
+            await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+            var events = await store.ReadJobAsync(jobId, 0, CancellationToken.None);
+            return (events, critic, repairedCommit);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+    }
+
+    private sealed class RecordingDiffCritic(Queue<CriticReview> reviews) : IDiffCritic
+    {
+        public List<CriticRequest> Requests { get; } = [];
+
+        public Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var next = reviews.Count > 0 ? reviews.Dequeue() : new CriticReview(true, "ok", [], "fake-critic", 1);
+            return Task.FromResult<CriticReview?>(next);
+        }
+    }
+
+    private sealed class SingleFileSubtaskRunner(WorktreeManager worktrees, string root) : ISubtaskRunner
+    {
+        public async Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            var path = Path.Combine(root, "sub-" + request.Subtask.Id);
+            await worktrees.CreateBranchWorktreeAsync(request.RepoPath, path, request.Branch, request.BaseCommit, ct);
+            await File.WriteAllTextAsync(Path.Combine(path, "a.txt"), "scene a\n", ct);
+            var commit = await worktrees.CommitAllAsync(path, "add a.txt", ct);
+            await worktrees.RemoveWorktreeAsync(request.RepoPath, path, ct);
+            return new SubtaskOutcome(request.Subtask.Id, "task-" + request.Subtask.Id, true, null, commit?.Commit);
+        }
+    }
+
+    private sealed class BranchCommitRepairEngine(WorktreeManager worktrees, string root, Action<string> onCommit) : IRepairEngine
+    {
+        public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
+        {
+            var path = Path.Combine(root, "repair-" + Guid.NewGuid().ToString("N")[..8]);
+            await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, path, request.Branch, ct);
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(path, "fixed.txt"), "repaired duration\n", ct);
+                var committed = await worktrees.CommitAllAsync(path, "repair final render", ct);
+                onCommit(committed!.Commit);
+                return new RepairOutcome(true, committed.Commit, 1, 0, [], null, 0m, 0m, null);
+            }
+            finally
+            {
+                await worktrees.RemoveWorktreeAsync(request.RepoPath, path, CancellationToken.None);
+            }
+        }
     }
 
     private static CheckStage RenderStage => new("render", "render", "final", Collect: ["out/**/*.mp4"]);

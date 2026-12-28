@@ -11,7 +11,8 @@ internal sealed class JobFinisher(
     /// <summary>
     /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
     /// once), runs the stages of the job's kind (before the review, and the final ones after it), looks at what those
-    /// before the review rendered or reads the text they checked, and writes the terminal event. Branches are never deleted.
+    /// before the review rendered or reads the text they checked, re-reviews when the final render repaired the commit,
+    /// and writes the terminal event. Branches are never deleted.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
     /// <param name="priorVerification">
@@ -67,6 +68,14 @@ internal sealed class JobFinisher(
         {
             await EndAsync(delivery, rendered, shutdown).ConfigureAwait(false);
             return;
+        }
+
+        if (!string.Equals(delivered, reviewed.Commit, StringComparison.OrdinalIgnoreCase))
+        {
+            reviewed = await reviewer.ReviewAsync(delivery, branch, delivered, null, ct, shutdown, null).ConfigureAwait(false);
+            if (reviewed is null)
+                return;
+            delivered = reviewed.Commit;
         }
 
         await autoMerger.AutoMergeAsync(jobId, job, branch, delivered, result.Completed,
