@@ -7,10 +7,8 @@
 @import './css/timeline.css';
 @import './css/planbar.css';
 @import './css/agents.css';
-@import './css/flow.css';
 @import './css/tree.css';
 @import './css/plumb.css';
-@import './css/orbit.css';
 @import './css/visualizer.css';
 @import './css/composer.css';
 @import './css/buttons.css';
@@ -40,3 +38,21 @@
 .mem-list .hub-context-main .muted { white-space: normal; }
 .mem-line { margin: 8px 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .mem-line ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* TreeGraph edge and dot animations (referenced by tree.css). */
+@keyframes flow-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes flow-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes flow-move { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+
+/* PreviewTab side-by-side comparison and full-size image lightbox. */
+.preview-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.preview-compare-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.preview-compare-ver { font-size: calc(var(--k, 1) * 11px); color: var(--i3); }
+.preview-img-btn { display: block; width: 100%; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; }
+.preview-img-btn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; border-radius: var(--r-sm); }
+.preview-lightbox-back { z-index: 60; padding: 20px; }
+.preview-lightbox { max-width: 95vw; max-height: 95vh; display: flex; flex-direction: column; gap: 8px; background: var(--g1); border: 1px solid var(--fio); border-radius: var(--r-lg); padding: 12px; box-shadow: var(--sh); }
+.preview-lightbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); }
+.preview-lightbox-bar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-lightbox-close { flex: none; }
+.preview-lightbox-img { display: block; max-width: calc(95vw - 24px); max-height: calc(95vh - 64px); width: auto; height: auto; object-fit: contain; margin: 0 auto; }

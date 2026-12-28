@@ -10,7 +10,7 @@ import { Elapsed, Icon } from '../ui';
 import { AgentRetry } from './AgentRetry';
 import { useWidth } from './common';
 import { PlumbLine } from './PlumbLine';
-import { progress, setViewChoice, setVisualInView, titleOf, viewChoice } from './state';
+import { progress, setViewChoice, setVisualInView, titleOf, tooMany, viewChoice } from './state';
 import { treeLayout } from './tree';
 import { TreeGraph } from './TreeGraph';
 
@@ -80,7 +80,7 @@ function Card({ job, rows, over, onSelect, onClose }: {
   const width = useWidth(box);
   const [selected, setSelected] = useState<string | null>(null);
   // Not measured yet, a width of 0 would say the graph does not fit: no view is picked nor can one be chosen.
-  const fits = width > 0 && treeLayout(rows, width).fits;
+  const fits = width > 0 && !tooMany(rows) && treeLayout(rows, width).fits;
   const view = width === 0 ? null : fits ? viewChoice.value.fits : viewChoice.value.tight;
   const otherView = t(view === 'graph' ? 'shell.agentMap.view.thread' : 'shell.agentMap.view.graph');
   const pick = (id: string) => setSelected((cur) => (cur === id ? null : id));

@@ -7,7 +7,7 @@ import { jobData } from '../../store';
 import type { JobState } from '../../types';
 import { passed, useNow, useWidth } from '../../visualizer/common';
 import { PlumbLine } from '../../visualizer/PlumbLine';
-import { bigOrbit, setBigOrbit } from '../../visualizer/state';
+import { bigOrbit, setBigOrbit, tooMany } from '../../visualizer/state';
 import { litChain, treeLayout } from '../../visualizer/tree';
 import { TreeGraph } from '../../visualizer/TreeGraph';
 import { blockers, notesOf, stageOf, swarmLine, type TeamItem } from '../teamGraph';
@@ -61,7 +61,7 @@ export function TeamGraph({ k, job, items, onOpen, big, onSelectTask }: Props) {
   const activeId = pinnedId ?? hoveredId;
   const selected = activeId ? byRow.get(activeId) ?? null : null;
   // Before the box is measured there is nothing to decide between the two.
-  const fits = width > 0 && treeLayout(rows, width).fits;
+  const fits = width > 0 && !tooMany(rows) && treeLayout(rows, width).fits;
   const visual = {
     rows,
     selected: pinnedId,
