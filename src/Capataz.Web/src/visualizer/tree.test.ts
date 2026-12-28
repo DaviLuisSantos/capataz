@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentRow } from '../agents';
 import teamGraphSource from '../panel/team/TeamGraph.tsx?raw';
 import jobVisualizerSource from './JobVisualizer.tsx?raw';
+import { tooMany } from './state';
 import { litChain, treeLayout, type TreeLayout } from './tree';
 
 const row = (id: string, over: Partial<AgentRow> = {}): AgentRow => ({
@@ -94,6 +95,14 @@ describe('where the tree is drawn', () => {
   it.each([['TeamGraph', teamGraphSource], ['JobVisualizer', jobVisualizerSource]])('%s draws the tree, or the plumb line', (_, source) => {
     expect(source).toContain('<TreeGraph');
     expect(source).toContain('<PlumbLine');
+    expect(source).toContain('!tooMany(rows)');
     expect(source).not.toMatch(/<(Orbit|FlowGraph)\b/);
+  });
+
+  it('treats more than 8 parts as tooMany', () => {
+    const eight = request(...Array.from({ length: 8 }, () => 'running' as const));
+    const nine = request(...Array.from({ length: 9 }, () => 'running' as const));
+    expect(tooMany(eight)).toBe(false);
+    expect(tooMany(nine)).toBe(true);
   });
 });
