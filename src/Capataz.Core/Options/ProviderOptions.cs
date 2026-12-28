@@ -190,7 +190,7 @@ public sealed class OpenRouterOptions
     public int FirstTokenTimeoutSeconds { get; set; } = 15;
 
     /// <summary>Daily free-request allowance for the account (1.000 RPD on a free OpenRouter account).</summary>
-    public int DailyFreeLimit { get; set; } = 1000;
+    public int DailyFreeLimit { get; set; } = 50;
 
     /// <summary>When true, sync used/remaining quota from the OpenRouter <c>/key</c> endpoint.</summary>
     public bool SyncKeyEndpoint { get; set; } = false;

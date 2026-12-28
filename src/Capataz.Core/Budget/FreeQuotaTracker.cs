@@ -82,7 +82,10 @@ public sealed class FreeQuotaTracker(
                 || (model is not null && ModelExhaustedLocked(state, model))
                 || (model is null && state.DailyExhausted))
                 return new FreeQuotaGateResult(false, $"{state.Provider} daily free quota exhausted", state.ResetsAt);
-            if (ModelUsedLocked(state, model) >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
+            var pending = IsGemini(state) && model is not null
+                ? state.Started.GetValueOrDefault(model)
+                : state.Started.Values.Sum();
+            if ((long)ModelUsedLocked(state, model) + pending >= (EffectiveDailyLimitLocked(state, model) ?? int.MaxValue))
                 return new FreeQuotaGateResult(false, $"{state.Provider} daily free limit reached", state.ResetsAt);
             // Provider-wide cooldown blocks every model (and bare-provider checks);
             // a per-model cooldown blocks only that model.
@@ -157,6 +160,20 @@ public sealed class FreeQuotaTracker(
                 state.DailyLimit = limit;
             if (state.DailyLimit is { } dl && state.UsedToday >= dl)
                 state.DailyExhausted = true;
+        }
+    }
+
+    // A local refusal is not a provider request. Give back only an open slot.
+    internal void ReleaseUnsent(string provider, string model)
+    {
+        lock (_gate)
+        {
+            if (!_providers.TryGetValue(provider, out var state) || state.Started.GetValueOrDefault(model) == 0)
+                return;
+            state.Started[model]--;
+            var last = state.Minute.FindLastIndex(entry => entry.Open && SameModel(entry.Model, model));
+            if (last >= 0)
+                state.Minute.RemoveAt(last);
         }
     }
 
@@ -256,7 +273,7 @@ public sealed class FreeQuotaTracker(
         {
             // Account-level cap: for OpenRouter/provider checks this is a provider
             // exhaustion; for Gemini, per-model counters gate via EffectiveDailyLimit.
-            if (!perModel || !hasModel)
+            if (isOpenRouter || !perModel || !hasModel)
                 state.DailyExhausted = true;
             else if (hasModel && state.ModelUsedToday.GetValueOrDefault(model!) >= limit)
                 state.ModelExhausted[model!] = true;
@@ -323,7 +340,8 @@ public sealed class FreeQuotaTracker(
     }
 
     private int ModelUsedLocked(ProviderState state, string? model) =>
-        model is not null && state.ModelUsedToday.TryGetValue(model, out var used) ? used : state.UsedToday;
+        IsGemini(state) && model is not null ? state.ModelUsedToday.GetValueOrDefault(model)
+            : model is not null && state.ModelUsedToday.TryGetValue(model, out var used) ? used : state.UsedToday;
 
     private bool ModelExhaustedLocked(ProviderState state, string? model)
     {
@@ -377,7 +395,7 @@ public sealed class FreeQuotaTracker(
     {
         if (string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase))
         {
-            state.DailyLimit = _options.OpenRouter.DailyFreeLimit > 0 ? _options.OpenRouter.DailyFreeLimit : 1000;
+            state.DailyLimit = _options.OpenRouter.DailyFreeLimit > 0 ? _options.OpenRouter.DailyFreeLimit : 50;
             state.RequestsPerMinuteLimit = _options.OpenRouter.MaxRequestsPerMinute > 0 ? _options.OpenRouter.MaxRequestsPerMinute : 20;
         }
         else if (string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase))
@@ -399,6 +417,7 @@ public sealed class FreeQuotaTracker(
         state.UsedToday = 0;
         state.DailyExhausted = false;
         state.CooldownUntil = null;
+        state.Started.Clear();
         state.ModelUsedToday.Clear();
         state.ModelExhausted.Clear();
         state.ModelCooldown.Clear();

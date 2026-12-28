@@ -348,7 +348,7 @@ public sealed class GeminiClient(
             };
             req.Headers.Add("x-goog-api-key", apiKey);
 
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limits.Token).ConfigureAwait(false);
+            using var resp = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "gemini", effectiveModel, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
             string? body;
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
             {
@@ -373,7 +373,7 @@ public sealed class GeminiClient(
                 // Refused with the search on, the quota may be the search's: the model may still answer without it.
                 if (!(rateLimited && googleSearch))
                     freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
-                        cooldownSeconds: rateLimited && !daily ? 60 : null);
+                        cooldownSeconds: rateLimited && !daily ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
                 var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg) && !SaysAccountMoney(errMsg)
                     ? " (per minute rate limit)"
                     : "";
@@ -385,11 +385,22 @@ public sealed class GeminiClient(
             var parsed = ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
             freeQuota?.RecordAttempt("gemini", effectiveModel, parsed.Tokens?.InputTokens ?? estimatedInputTokens,
                 parsed.RateLimited, parsed.DailyQuotaExhausted,
-                cooldownSeconds: parsed.RateLimited && !parsed.DailyQuotaExhausted ? 60 : null);
+                cooldownSeconds: parsed.RateLimited && !parsed.DailyQuotaExhausted ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
+            if (parsed.RateLimited && o.FreeTierOnly)
+                Capataz.Core.Budget.FreeCallScope.Current?.Stop("Gemini stream returned 429", _time.GetUtcNow().AddSeconds(RetrySeconds(resp, body, _time.GetUtcNow())));
             return parsed;
+        }
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested || Capataz.Core.Budget.FreeCallScope.Current?.Paused == true)
+        {
+            if (ex is not Capataz.Core.Budget.FreeCallScope.Refused && o.FreeTierOnly
+                && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
+                freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
+            throw;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            if (o.FreeTierOnly)
+                freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
             return new GeminiResponse(null, null, null, ElapsedMs(started), [],
                 limits.NoFirstToken
                     ? $"gemini timed out: no first token in {o.FirstTokenTimeoutSeconds}s"
@@ -397,6 +408,8 @@ public sealed class GeminiClient(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            if (o.FreeTierOnly)
+                freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
             return new GeminiResponse(null, null, null, ElapsedMs(started), [], $"gemini failed: {ex.Message}",
                 ModelUnavailable: ex is HttpRequestException or IOException);
         }
@@ -486,6 +499,31 @@ public sealed class GeminiClient(
 
     /// <summary>This model cannot answer now (not served, overloaded, down), while another one of the same key may.</summary>
     internal static bool IsModelUnavailable(int status) => status is 404 or 408 or >= 500;
+
+    public static int RetrySeconds(HttpResponseMessage response, string body, DateTimeOffset now)
+    {
+        if (response.Headers.RetryAfter is not null)
+            return OpenRouterClient.RetrySeconds(response, now);
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var detail in details.EnumerateArray())
+                {
+                    if (detail.ValueKind == JsonValueKind.Object && detail.TryGetProperty("retryDelay", out var delay)
+                        && delay.ValueKind == JsonValueKind.String && delay.GetString() is { } value && value.EndsWith('s')
+                        && decimal.TryParse(value.AsSpan(0, value.Length - 1), System.Globalization.NumberStyles.AllowDecimalPoint,
+                            System.Globalization.CultureInfo.InvariantCulture, out var seconds))
+                        return (int)Math.Clamp(Math.Ceiling(seconds), 1m, 86400m);
+                }
+            }
+        }
+        catch (JsonException) { }
+        return OpenRouterClient.RetrySeconds(response, now);
+    }
 
     internal static bool IsDailyQuotaError(string? body, string? errMsg)
     {

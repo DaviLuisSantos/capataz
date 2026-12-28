@@ -56,12 +56,14 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
 
         internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
         {
+            Scope = Capataz.Core.Budget.FreeCallScope.Current;
             _owner = owner;
             _id = id;
             OnWait = onWait;
             Closed = _closed.Token;
         }
 
+        internal Capataz.Core.Budget.FreeCallScope? Scope { get; }
         public string BaseUrl => $"{_owner._address}{_id}";
 
         /// <summary>A request of this run is being held, so the silence of the CLI is not the model's.</summary>
@@ -196,10 +198,18 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             body = buffer.ToArray();
         }
 
+        using var callContext = lane.Scope?.Enter();
+        if (lane.Scope?.Paused == true)
+        {
+            context.Response.Abort();
+            return;
+        }
         var model = ModelOf(body);
         var free = OpenRouterLimits.IsFreeModel(model);
         if (free && await TakeSlotAsync(lane, model!).ConfigureAwait(false) is { } refusal)
         {
+            lane.Scope?.LocalRefusal();
+            lane.Scope?.Stop($"OpenRouter gateway quota: {refusal}", quota.GetSnapshot(Provider, model).CooldownUntil);
             await AnswerAsync(context, 429, refusal).ConfigureAwait(false);
             return;
         }
@@ -217,15 +227,21 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
         HttpResponseMessage response;
         try
         {
-            lane.RecordRequest();
-            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, lane.Closed).ConfigureAwait(false);
+            response = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, request, HttpCompletionOption.ResponseHeadersRead,
+                lane.Closed, Provider, model!, quota, free, lane.RecordRequest).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // Sent or not, the slot is spent, and the request counts for the day.
-            lane.RecordError();
-            if (free)
+            if (ex is not Capataz.Core.Budget.FreeCallScope.Refused)
+                lane.RecordError();
+            if (free && ex is not Capataz.Core.Budget.FreeCallScope.Refused)
                 quota.RecordAttempt(Provider, model, 0, rateLimited: false, dailyExhausted: false);
+            if (lane.Scope?.Paused == true)
+            {
+                context.Response.Abort();
+                return;
+            }
             if (ex is not HttpRequestException)
                 throw;
             await AnswerAsync(context, 502, $"openrouter did not answer: {ex.Message}").ConfigureAwait(false);
@@ -245,7 +261,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
             {
                 var limited = status == 429;
                 var daily = limited && OpenRouterLimits.SaysDailyFreeLimit(Encoding.UTF8.GetString(error!));
-                quota.RecordAttempt(Provider, model, 0, limited, daily, cooldownSeconds: limited && !daily ? 60 : null);
+                quota.RecordAttempt(Provider, model, 0, limited, daily, cooldownSeconds: limited && !daily ? OpenRouterClient.RetrySeconds(response, time.GetUtcNow()) : null);
             }
 
             context.Response.StatusCode = status;
@@ -276,7 +292,7 @@ public sealed class OpenRouterGateway(IFreeQuotaTracker quota, TimeProvider time
     /// Null once the request may go. Only a full minute is waited out: a model cooling down after a 429 is refused at once,
     /// so the run moves on to another one.
     /// </summary>
-    private async Task<string?> TakeSlotAsync(Lane lane, string model)
+    internal async Task<string?> TakeSlotAsync(Lane lane, string model)
     {
         var started = time.GetTimestamp();
         while (true)

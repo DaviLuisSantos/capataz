@@ -20,15 +20,45 @@ public class FreeQuotaTrackerTests
     }
 
     [Fact]
+    public void Gemini_reserves_only_the_selected_models_daily_slot()
+    {
+        var tracker = Tracker(new MutableTime(DateTimeOffset.UtcNow), configure: o =>
+            o.Gemini.FreeLimits["gemini-a"] = new() { RequestsPerDay = 1 });
+        Assert.True(tracker.TryStart("gemini", "gemini-a").Allowed);
+        Assert.False(tracker.TryStart("gemini", "gemini-a").Allowed);
+        Assert.True(tracker.TryStart("gemini", "gemini-b").Allowed);
+    }
+
+    [Fact]
+    public void Gemini_rounds_retry_delay_up_and_prefers_the_http_header()
+    {
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+        const string body = """{"error":{"details":[{"retryDelay":"125.2s"}]}}""";
+        Assert.Equal(126, Capataz.Core.Workers.GeminiClient.RetrySeconds(response, body, DateTimeOffset.UtcNow));
+        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(300));
+        Assert.Equal(300, Capataz.Core.Workers.GeminiClient.RetrySeconds(response, body, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void OpenRouter_reserves_the_last_daily_slot_across_models()
+    {
+        var tracker = Tracker(new MutableTime(DateTimeOffset.UtcNow), configure: o => o.OpenRouter.DailyFreeLimit = 1);
+        Assert.True(tracker.TryStart("openrouter", "a:free").Allowed);
+        Assert.False(tracker.TryStart("openrouter", "b:free").Allowed);
+        tracker.RecordAttempt("openrouter", "a:free", 0, false, false);
+        Assert.False(tracker.CanAccept("openrouter", "b:free").Allowed);
+    }
+
+    [Fact]
     public void OpenRouter_resets_daily_counter_at_midnight_utc()
     {
         var time = new MutableTime(new DateTimeOffset(2026, 12, 14, 23, 55, 0, TimeSpan.Zero));
         var tracker = Tracker(time);
 
-        for (var i = 0; i < 1000; i++)
+        for (var i = 0; i < 50; i++)
             tracker.RecordAttempt("openrouter", "openrouter/free", 0, rateLimited: false, dailyExhausted: false);
 
-        Assert.Equal(1000, tracker.GetSnapshot("openrouter").UsedRequestsToday);
+        Assert.Equal(50, tracker.GetSnapshot("openrouter").UsedRequestsToday);
         Assert.False(tracker.CanAccept("openrouter", "openrouter/free").Allowed);
 
         time.Now = new DateTimeOffset(2026, 12, 15, 0, 1, 0, TimeSpan.Zero);

@@ -1,5 +1,6 @@
 {
   "Capataz": {
+    "FreeCalls": { "Enabled": true, "CollectTelemetry": true, "ReservePercent": 80, "UnknownLimit": 3 },
     "Lead": {
       "GeminiGoogleSearch": false,
       "WebResearch": true,

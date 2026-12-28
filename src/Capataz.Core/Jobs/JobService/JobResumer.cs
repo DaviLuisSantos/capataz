@@ -17,7 +17,7 @@ namespace Capataz.Core.Jobs;
 /// <param name="prepareAgain">Starts over the preparation of an accepted job, given its events.</param>
 internal sealed class JobResumer(
     IEventStore store, WorktreeManager worktrees, JobRunnerHost host,
-    Func<string, IReadOnlyList<TaskEvent>, CancellationToken, Task<JobResumeResult>> prepareAgain)
+    Func<string, IReadOnlyList<TaskEvent>, CancellationToken, Task<JobResumeResult>> prepareAgain, CapatazOptions? settings = null, TimeProvider? clock = null)
 {
     /// <summary>
     /// A job that can run again: cancelled, failed for any reason except going over its budget or having been
@@ -46,6 +46,13 @@ internal sealed class JobResumer(
             return new JobResumeResult(JobResumeStatus.AlreadyRunning, []);
 
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
+        if (state.Paused && settings?.FreeCalls.Enabled == true)
+        {
+            var root = settings.DataDirectory ?? DataPaths.DefaultRoot();
+            var checkpoint = Budget.FreeCallScope.ReadCheckpoint(root, jobId);
+            if (checkpoint?.ResumeAt is { } until && until > (clock ?? TimeProvider.System).GetUtcNow())
+                return new JobResumeResult(JobResumeStatus.NotResumable, [], $"Free quota paused until {until:O}");
+        }
         if (!IsResumable(state))
             return new JobResumeResult(JobResumeStatus.NotResumable, [],
                 "Only a job that was cancelled, that failed without going over its budget or being replanned, or that delivered "

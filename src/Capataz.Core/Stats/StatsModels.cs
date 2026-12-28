@@ -29,7 +29,14 @@ public sealed record RequestEfficiencyBucket(
 public sealed record RequestEfficiencyReport(
     DateTimeOffset From, DateTimeOffset To, int Jobs, int ApprovedJobs, int FailedJobs,
     double SuccessRate, int TotalApiRequests, double RequestsPerApprovedJob,
-    IReadOnlyList<RequestEfficiencyBucket> ByRole, IReadOnlyList<RequestEfficiencyBucket> ByProvider);
+    IReadOnlyList<RequestEfficiencyBucket> ByRole, IReadOnlyList<RequestEfficiencyBucket> ByProvider)
+{
+    public RequestBaseline? PreviousPeriod { get; init; }
+    public bool PartialCoverage { get; init; }
+}
+
+public sealed record RequestBaseline(DateTimeOffset From, DateTimeOffset To, int Jobs, int ApprovedJobs,
+    int Requests, double? RequestsPerApprovedJob, double? SuccessRate);
 
 public sealed record LeadStats(
     int Plans,

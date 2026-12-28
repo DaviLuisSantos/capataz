@@ -1016,6 +1016,7 @@ public sealed class JobScheduler(
         string? partial = null;
         // A worker failed and left its branch, with or without a commit: until another one or the repair finishes the work, a cancel
         // of the user deletes it. A shutdown keeps it.
+        using var callContext = FreeCallScope.EnterTask(request.JobId, request.Subtask.Id);
         var leftBranch = request.Continues is not null;
         // When the subtask first waited for quota: the ceiling counts from here, over every wait of the subtask.
         DateTimeOffset? waitingSince = null;

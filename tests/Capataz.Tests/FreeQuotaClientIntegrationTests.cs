@@ -12,6 +12,47 @@ namespace Capataz.Tests;
 /// <summary>FF-T04: <see cref="IFreeQuotaTracker"/> integration into <see cref="OpenRouterClient"/> and <see cref="GeminiClient"/>.</summary>
 public class FreeQuotaClientIntegrationTests
 {
+    [Fact]
+    public async Task Economy_stops_before_the_second_router_model_on_429()
+    {
+        using var dir = new TempDir("economy-router");
+        var tracker = Tracker();
+        var sent = new List<string>();
+        var client = OpenRouterClient(_ => Json(HttpStatusCode.TooManyRequests,
+            new { error = new { message = "rate limited" } }), tracker, sent);
+        using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
+            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+        using var context = session.Enter();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), session.Token));
+        Assert.Equal([First], sent);
+        Assert.Equal(1, tracker.GetSnapshot("openrouter").UsedRequestsToday);
+        Assert.NotNull(session.Previous!.ResumeAt);
+    }
+
+    [Fact]
+    public async Task Economy_stops_gemini_before_search_retry_or_failover()
+    {
+        using var dir = new TempDir("economy-gemini");
+        var tracker = Tracker();
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(HttpStatusCode.TooManyRequests,
+            new { error = new { message = "rate limited", details = new[] { new { retryDelay = "180s" } } } })));
+        var settings = new CapatazOptions
+        {
+            Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen" }
+        };
+        var client = Build.GeminiClient(Options.Create(settings), new HttpClient(handler), null, _ => "test-key", tracker);
+        using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
+            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+        using var context = session.Enter();
+        var now = DateTimeOffset.UtcNow;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), session.Token, googleSearch: true));
+        Assert.Equal(1, handler.Calls);
+        Assert.True(session.Previous!.ResumeAt >= now.AddSeconds(180));
+        Assert.Equal(1, tracker.GetSnapshot("gemini", "gemini-4-hydrogen").UsedRequestsToday);
+    }
+
     private const string First = "vendor/first:free";
     private const string Second = "vendor/second:free";
 
@@ -136,7 +177,7 @@ public class FreeQuotaClientIntegrationTests
             tracker.RecordAttempt("gemini", "gemini-4-hydrogen", 0, rateLimited: false, dailyExhausted: false);
         Assert.False(tracker.CanAccept("gemini", "gemini-4-hydrogen").Allowed);
 
-        var gated = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
+        var gated = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen", failover: []);
         Assert.False(string.IsNullOrWhiteSpace(gated.Error));
         Assert.Contains("free quota", gated.Error);
         Assert.Equal(1, handler.Calls);

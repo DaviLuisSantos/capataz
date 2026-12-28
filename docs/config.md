@@ -338,7 +338,11 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | `Capataz:Gemini:FirstAnswerSeconds` | int | Seconds a streaming call waits for the first answer when there is another model to try (default: `45`). |
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
 | `Capataz:OpenRouter:MaxRequestsPerMinute` | int | Requests per minute to the free models of the account, all of them together (default: `20`, OpenRouter's own limit). |
-| `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (1,000 RPD on a free account). |
+| `Capataz:FreeCalls:CollectTelemetry` | bool | On in the base configuration. Keeps recording when enforcement is disabled, to measure a control period. Enforcement always records reservations. |
+| `Capataz:FreeCalls:Enabled` | bool | Enabled in config/base.json. A job is a session. Resuming it keeps its original spending cap. |
+| `Capataz:FreeCalls:ReservePercent` | int | Percent to keep, 0–100. Default 80. The initial spendable balance is rounded down per OpenRouter account or Gemini model. |
+| `Capataz:FreeCalls:UnknownLimit` | int | When the daily balance is unknown, at most 3 calls per logical task across free routes by default. |
+| `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (default 50 RPD, set 1,000 for an eligible funded account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
 
 Parallel work stays inside the per-minute limits:

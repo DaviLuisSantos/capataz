@@ -62,6 +62,14 @@ public sealed class TaskOrchestrator(
 
         using var span = CapatazTelemetry.StartTask(state);
         var worktreePath = paths.TaskWorktree(taskId);
+        using var standalone = state.JobId is null && options.Value.FreeCalls.Active
+            ? new Capataz.Core.Budget.FreeCallScope(paths.Root, taskId, options.Value.FreeCalls, time,
+                reason => logger.LogInformation("Free task {TaskId} stopped: {Reason}", taskId, reason))
+            : null;
+        using var freeContext = Capataz.Core.Budget.FreeCallScope.EnterTask(state.JobId ?? taskId, state.SubtaskId ?? taskId);
+        using var quotaCancellation = freeContext is null ? null : CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, Capataz.Core.Budget.FreeCallScope.Current!.Token);
+        cancellationToken = quotaCancellation?.Token ?? cancellationToken;
         var originals = new LinkedOriginals();
         var progress = new Progress();
         Terminal terminal;
@@ -262,6 +270,11 @@ public sealed class TaskOrchestrator(
         }
 
         var readOnly = WorkerPrompts.IsReadOnly(state.Prompt);
+        if (!readOnly && shared is null && Capataz.Core.Budget.FreeCallScope.Current is { Enforcing: true } calls)
+        {
+            calls.Worktree = worktreePath;
+            await calls.RestoreChangesAsync(worktreePath, cancellationToken).ConfigureAwait(false);
+        }
         var repair = options?.Value.Repair ?? new RepairOptions();
         var checkCommand = repair.WarmCompileCheck ? WorkerValues.Clean(state.CheckCommand) : null;
         var warmAttempts = readOnly || (string.IsNullOrWhiteSpace(state.TestCommand) && checkCommand is null)

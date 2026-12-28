@@ -13,6 +13,23 @@ public sealed class RequestEfficiencyStatsTests
     private static readonly DateTimeOffset End = Start.AddDays(1);
 
     [Fact]
+    public async Task Previous_period_uses_its_own_success_and_request_counts()
+    {
+        using var env = await UsageEnv.CreateAsync(Start.AddDays(-1));
+        var service = new StatsService(env.Store, Options.Create(new CapatazOptions()));
+        var before = Start.AddHours(-8);
+        await env.PlanCreatedAsync("prior", before, UsageEnv.Lead(10, 2, null, 30));
+        await env.JobCompletedAsync("prior", false, before);
+        await env.JobFailedAsync("other", before);
+        await env.JobCompletedAsync("now", false, Start.AddHours(1));
+        var report = await service.GetEfficiencyAsync(Start, End, default);
+        Assert.Equal(1d, report.SuccessRate);
+        Assert.NotNull(report.PreviousPeriod);
+        Assert.Equal(0.5d, report.PreviousPeriod.SuccessRate);
+        Assert.Equal(1d, report.PreviousPeriod.RequestsPerApprovedJob);
+    }
+
+    [Fact]
     public async Task GroupsRequestsByRoleAndNormalizedProvider()
     {
         using var env = await UsageEnv.CreateAsync(Start);
@@ -37,6 +54,10 @@ public sealed class RequestEfficiencyStatsTests
         Assert.Equal((2, 1, 1, 0.5), (report.Jobs, report.ApprovedJobs, report.FailedJobs, report.SuccessRate));
         Assert.Equal(7, report.TotalApiRequests);
         Assert.Equal(7d, report.RequestsPerApprovedJob);
+        Assert.True(report.PartialCoverage);
+        Assert.NotNull(report.PreviousPeriod);
+        Assert.Equal(Start.AddDays(-1), report.PreviousPeriod.From);
+        Assert.Null(report.PreviousPeriod.RequestsPerApprovedJob);
         var roles = report.ByRole.ToDictionary(bucket => bucket.Key);
         Assert.Equal(3, roles.Count);
         Assert.Equal(new RequestEfficiencyBucket("planner", 1, 1, 0, 0, 0, 10, 2, 0, 30), roles["planner"]);

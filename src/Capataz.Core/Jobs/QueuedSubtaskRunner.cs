@@ -39,6 +39,13 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
             new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
 
         var prompt = SubtaskPrompt.Build(request);
+        var budget = Capataz.Core.Budget.FreeCallScope.Current;
+        if (budget is { Enforcing: true, Previous: { } checkpoint } && checkpoint.Step == subtask.Id)
+        {
+            prompt += $"\nResuming {subtask.Id} after a free quota pause. Pending test: {checkpoint.PendingTest}.";
+            if (checkpoint.Diff.Length > 0)
+                prompt += "\nThe prior diff is restored in the worktree before execution. Review it before proceeding.";
+        }
         // Reads the stages of the kind from git, so how long it takes says nothing about who goes first.
         var check = await CheckCommandAsync(request).ConfigureAwait(false);
         // Before the task exists, so that nobody finds one that is not in the queue. A cancelled one goes on: it is ended below.

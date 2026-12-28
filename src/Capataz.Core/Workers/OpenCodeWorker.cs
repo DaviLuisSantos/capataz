@@ -275,6 +275,14 @@ public sealed partial class OpenCodeWorker(
                         $"opencode: waiting {Math.Ceiling(held.TotalSeconds):F0}s for the per-minute limit of the free models"))
                         .ConfigureAwait(false);
             });
+            var budgetScope = Capataz.Core.Budget.FreeCallScope.Current;
+            if (IsOpenCodeFreeModel(current) || (lane is null && OpenRouterName(current) is not null))
+                budgetScope?.MarkPartial();
+            if (lane is null && OpenRouterName(current) is not null && budgetScope is { Enforcing: true } economy)
+            {
+                economy.Stop("OpenRouter gateway unavailable. Request accounting is unavailable.");
+                throw new OperationCanceledException(economy.Token);
+            }
             Volatile.Write(ref opened, lane);
             if (lane is not null)
                 attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(
@@ -577,10 +585,27 @@ public sealed partial class OpenCodeWorker(
                 FailedCalls++;
         }
 
+        private Capataz.Core.Budget.RequestFingerprint _recentTool = new();
+
         private void ReadEvent(JsonElement root)
         {
             var type = Text(root, "type");
             var part = Child(root, "part");
+
+            if (type == "tool_use" && part is { } tool && Capataz.Core.Budget.FreeCallScope.Current is { Enforcing: true } budget)
+            {
+                var name = Text(tool, "tool");
+                if (name is not null && Child(tool, "state") is { } state
+                    && state.TryGetProperty("input", out var input)
+                    && (name is "read" or "glob" or "grep" or "list" || Text(state, "status") == "error")
+                    && (Text(state, "output") ?? Text(state, "error")) is { } result)
+                {
+                    if (_recentTool.Observe(name, result, input.ToString()))
+                        budget.Stop("OpenCode repeated a tool call twice without progress.");
+                }
+                else
+                    _recentTool = new();
+            }
 
             if (type == "error")
             {

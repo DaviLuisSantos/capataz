@@ -214,6 +214,10 @@ app.MapApprovalEndpoints();
 app.MapProjectEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapMemoryEndpoints();
+var freeCalls = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<CapatazOptions>>().Value.FreeCalls;
+if (freeCalls.Enabled || freeCalls.CollectTelemetry)
+    Capataz.Core.Stats.FreeCallTelemetry.Start(app.Services.GetRequiredService<DataPaths>().Root,
+        app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
 app.MapStatsEndpoints();
 app.MapUsageEndpoints();
 app.MapAdminEndpoints();

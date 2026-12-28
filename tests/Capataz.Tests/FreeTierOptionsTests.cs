@@ -22,14 +22,18 @@ public class FreeTierOptionsTests
     }
 
     [Fact]
-    public void Base_config_binds_gemini_free_tier_and_openrouter_1000_limit()
+    public void Base_config_binds_gemini_free_tier_and_conservative_openrouter_limit()
     {
         var options = BindBase();
 
         Assert.True(options.Gemini.FreeTierOnly);
         Assert.Equal("gemini-4-hydrogen", options.Gemini.Model);
         Assert.Equal("gemini-3.5-flash-lite", options.Gemini.RouterModel);
-        Assert.Equal(1000, options.OpenRouter.DailyFreeLimit);
+        Assert.Equal(50, options.OpenRouter.DailyFreeLimit);
+        Assert.True(options.FreeCalls.Enabled);
+        Assert.True(options.FreeCalls.CollectTelemetry);
+        Assert.Equal(80, options.FreeCalls.ReservePercent);
+        Assert.Equal(3, options.FreeCalls.UnknownLimit);
         Assert.Contains("google/gemma-4-31b-it:free", options.OpenRouter.Models);
     }
 

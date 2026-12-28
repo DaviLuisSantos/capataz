@@ -58,15 +58,13 @@ public sealed partial class OpenRouterClient(
 {
     private const string FallbackModel = "openrouter/free";
 
-    /// <summary>In a long call (a plan), a model that took this long without ending gets a second free one beside it.</summary>
-    public static readonly TimeSpan SecondModelAfter = TimeSpan.FromSeconds(45);
-
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
     private readonly RequestRateWindow _rate = new(time ?? TimeProvider.System);
 
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
+
     private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null);
 
     public static int RetrySeconds(HttpResponseMessage response, DateTimeOffset now)
@@ -145,13 +143,8 @@ public sealed partial class OpenRouterClient(
         TimeSpan? soonest = null;
         var called = false;
         var next = 0;
-        var running = new List<(Task<Attempt> Answer, string Model, long Since)>();
-        var mayAddSecond = total >= SecondModelAfter * 2;
-        using var calls = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-        // Calls the next model that may be called. False with a response: the whole call ends with it. A second model, called while
-        // another one still answers, is always a free one.
-        bool TryCallNext(bool second, out OpenRouterResponse? end)
+        Task<Attempt>? pending = null;
+        bool TryCallNext(out OpenRouterResponse? end)
         {
             end = null;
             for (; next < candidates.Count; next++)
@@ -162,8 +155,6 @@ public sealed partial class OpenRouterClient(
                 // provider-wide daily exhaustion blocks every free model via the
                 // tracker, while a paid candidate is not gated here.
                 var free = OpenRouterLimits.IsFreeModel(candidate);
-                if (second && !free)
-                    return false;
                 var tracked = freeQuota is not null && free;
                 if (tracked)
                 {
@@ -196,39 +187,26 @@ public sealed partial class OpenRouterClient(
 
                 lastModel = candidate;
                 called = true;
-                Func<string, ValueTask>? forward = onDelta is null || passedOn || running.Count > 0
+                Func<string, ValueTask>? forward = onDelta is null || passedOn
                     ? null
                     : piece =>
                     {
                         passedOn = true;
                         return onDelta(piece);
                     };
-                running.Add((SendAsync(
+                pending = SendAsync(
                     $"{baseUrl}/chat/completions", apiKey, candidate, prompt, inline, jsonSchema,
-                    remaining < perAttempt ? remaining : perAttempt, forward, calls.Token), candidate, _time.GetTimestamp()));
+                    remaining < perAttempt ? remaining : perAttempt, forward, ct);
                 next++;
                 return true;
             }
             return false;
         }
 
-        // A call given up on (another model or provider answered first) was sent, and counts like the others.
-        async Task GiveUpAsync()
-        {
-            await calls.CancelAsync().ConfigureAwait(false);
-            foreach (var (answer, model, _) in running)
-            {
-                await ((Task)answer).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                if (freeQuota is not null && OpenRouterLimits.IsFreeModel(model))
-                    freeQuota.RecordAttempt("openrouter", model, 0, rateLimited: false, dailyExhausted: false);
-            }
-            running.Clear();
-        }
-
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (running.Count == 0 && !TryCallNext(second: false, out var end))
+            if (!TryCallNext(out var end))
             {
                 if (end is not null)
                     return end;
@@ -241,37 +219,22 @@ public sealed partial class OpenRouterClient(
                 continue;
             }
 
-            var first = Task.WhenAny(running.Select(r => r.Answer));
-            if (mayAddSecond && running.Count == 1)
-            {
-                var left = SecondModelAfter - _time.GetElapsedTime(running[0].Since);
-                if (left > TimeSpan.Zero)
-                {
-                    using var timer = CancellationTokenSource.CreateLinkedTokenSource(calls.Token);
-                    await Task.WhenAny(first, Task.Delay(left, _time, timer.Token)).ConfigureAwait(false);
-                    await timer.CancelAsync().ConfigureAwait(false);
-                }
-                // Slow is not refused: the first one goes on, and the first complete answer is used.
-                if (!first.IsCompleted && !ct.IsCancellationRequested)
-                {
-                    mayAddSecond = TryCallNext(second: true, out _);
-                    continue;
-                }
-            }
-
-            var ended = await first.ConfigureAwait(false);
-            var candidate = running.First(r => r.Answer == ended).Model;
+            var candidate = lastModel!;
             Attempt attempt;
             try
             {
-                attempt = await ended.ConfigureAwait(false);
+                attempt = await pending!.ConfigureAwait(false);
+            }
+            catch (Capataz.Core.Budget.FreeCallScope.Refused)
+            {
+                throw;
             }
             catch (OperationCanceledException)
             {
-                await GiveUpAsync().ConfigureAwait(false);
+                if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
+                    freeQuota.RecordAttempt("openrouter", candidate, 0, false, false);
                 throw;
             }
-            running.RemoveAll(r => r.Answer == ended);
 
             // Every free-model attempt counts toward the account's daily allowance, including 429s.
             if (freeQuota is not null && OpenRouterLimits.IsFreeModel(candidate))
@@ -280,14 +243,16 @@ public sealed partial class OpenRouterClient(
                     dailyExhausted: attempt.DailyFreeLimit,
                     cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? attempt.RetrySeconds ?? 60 : null);
 
+            if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate))
+                Capataz.Core.Budget.FreeCallScope.Current?.Stop("OpenRouter stream returned 429",
+                    _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
             if (attempt.Error is null)
             {
-                await GiveUpAsync().ConfigureAwait(false);
                 return new OpenRouterResponse(
                     attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
             }
 
-            if (!attempt.TryNext && running.Count == 0)
+            if (!attempt.TryNext)
                 return Failure(attempt.Error, candidate, started);
 
             lastError = attempt.Error;
@@ -408,7 +373,7 @@ public sealed partial class OpenRouterClient(
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
             req.Headers.TryAddWithoutValidation("X-Title", "Capataz");
 
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limits.Token).ConfigureAwait(false);
+            using var resp = await Capataz.Core.Budget.FreeCallScope.SendAsync(_http, req, HttpCompletionOption.ResponseHeadersRead, limits.Token, "openrouter", model, freeQuota, OpenRouterLimits.IsFreeModel(model)).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
                 return await ReadStreamAsync(resp, model, limits, onDelta).ConfigureAwait(false);
 
@@ -423,13 +388,13 @@ public sealed partial class OpenRouterClient(
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
                 IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
         {
             return Failed(limits.NoFirstToken
                 ? $"openrouter timed out: no first token in {firstTokenSeconds}s ({model})"
                 : $"openrouter timed out after {(int)timeout.TotalSeconds}s ({model})", tryNext: true);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && Capataz.Core.Budget.FreeCallScope.Current?.Paused != true)
         {
             return Failed($"openrouter failed ({model}): {ex.Message}", tryNext: ex is HttpRequestException or IOException);
         }

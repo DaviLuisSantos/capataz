@@ -43,6 +43,33 @@ public class FreeModelPacingTests
     }
 
     [Fact]
+    public async Task The_gateway_paces_the_third_send_without_a_network_listener()
+    {
+        var clock = new ManualTimers();
+        var tracker = Build.FreeQuotaTracker(TwoPerMinute, null, clock);
+        using var gateway = new OpenRouterGateway(tracker, clock, "https://upstream.test/api/v1");
+        var waiting = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lane = new OpenRouterGateway.Lane(gateway, "local", delay =>
+        {
+            if (delay is { } hold) waiting.TrySetResult(hold);
+            return ValueTask.CompletedTask;
+        });
+        const string model = "a/b:free";
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Null(await gateway.TakeSlotAsync(lane, model));
+            tracker.RecordAttempt("openrouter", model, 0, false, false);
+        }
+        var next = gateway.TakeSlotAsync(lane, model);
+        var wait = await waiting.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(lane.Waiting);
+        Assert.Equal(2, tracker.GetSnapshot("openrouter").UsedRequestsToday);
+        clock.Advance(wait);
+        Assert.Null(await next.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(lane.Waiting);
+    }
+
+    [Fact]
     public async Task The_gateway_holds_the_request_over_the_limit_and_sends_it_when_the_minute_passes()
     {
         var clock = new ManualTimers();
@@ -186,7 +213,7 @@ public class FreeModelPacingTests
     }
 
     [Fact]
-    public async Task A_plan_does_not_wait_for_a_slow_model_alone()
+    public async Task A_slow_plan_does_not_spend_a_second_free_request()
     {
         var clock = new ManualTimers();
         var options = Options.Create(new CapatazOptions
@@ -194,7 +221,7 @@ public class FreeModelPacingTests
             OpenRouter = new OpenRouterOptions { Enabled = true, Models = ["a/slow:free", "a/quick:free", "a/other:free"], FirstTokenTimeoutSeconds = 0 },
         });
         var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var slowStopped = false;
+        var finishSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var asked = new List<string>();
         using var http = new HttpClient(new Answers(async (request, ct) =>
         {
@@ -203,8 +230,8 @@ public class FreeModelPacingTests
             if (body.Contains("a/slow"))
             {
                 slowStarted.SetResult();
-                try { await Task.Delay(Timeout.Infinite, ct); }
-                finally { slowStopped = true; }
+                await finishSlow.Task.WaitAsync(ct);
+
             }
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -217,20 +244,14 @@ public class FreeModelPacingTests
         var plan = client.ChatAsync("hi", null, TimeSpan.FromMinutes(5), CancellationToken.None);
         await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(["slow"], asked);
-        for (var i = 0; !plan.IsCompleted && i < 200; i++)
-        {
-            clock.Advance(TimeSpan.FromSeconds(1));
-            await Task.WhenAny(plan, Task.Delay(5));
-        }
-
+        clock.Advance(TimeSpan.FromSeconds(50));
+        await Task.Delay(50);
+        finishSlow.SetResult();
         var answer = await plan.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(("plan", "a/quick:free"), (answer.Content, answer.Model));
-        Assert.Equal(["slow", "quick"], asked);
-        Assert.True(slowStopped);
-        // The one given up on was sent: it counts.
-        Assert.Equal(2, quota.GetSnapshot("openrouter").UsedRequestsToday);
+        Assert.Equal("plan", answer.Content);
+        Assert.Equal(["slow"], asked);
+        Assert.Equal(1, quota.GetSnapshot("openrouter").UsedRequestsToday);
     }
-
     [Theory]
     // The first one took 50 s: the others get as long again, not the whole limit.
     [InlineData(50, 1, 240, 100)]

@@ -61,6 +61,8 @@ public sealed class JobRunner
     private readonly IEventStore store;
     private readonly IOptions<CapatazOptions> options;
     private readonly ILogger<JobRunner> logger;
+    private readonly TimeProvider callTime;
+    private readonly DataPaths callPaths;
     private readonly WorktreeManager worktrees;
     private readonly DirectAnswerer answerer;
     private readonly GitSyncer gitSyncer;
@@ -128,6 +130,8 @@ public sealed class JobRunner
         Func<string, ILead?>? resolveLead = null,
         IReadOnlyList<string>? leadNames = null)
     {
+        callTime = time;
+        callPaths = paths;
         this.scheduler = scheduler;
         this.kinds = kinds;
         this.store = store;
@@ -213,7 +217,20 @@ public sealed class JobRunner
         // The job span; its outcome tags come from the terminal event written by JobEventLog.
         using var span = CapatazTelemetry.StartJob(jobId, job);
         using var outputs = job.Question || job.Chat ? null : CommitOutputs(worktrees, kinds, jobId, job.Kind, job.RepoPath);
-        await RunCoreAsync(jobId, job, ct, shutdown, resume, conversation).ConfigureAwait(false);
+        using var economy = options.Value.FreeCalls.Active
+            ? new FreeCallScope(callPaths.Root, jobId, options.Value.FreeCalls, callTime, reason =>
+                eventLog.AppendAsync(jobId, JobEventTypes.JobPauseRequested, new JobPauseRequested(reason)).GetAwaiter().GetResult())
+                { PendingTest = job.TestCommand ?? "" }
+            : null;
+        using var context = economy?.Enter();
+        if (economy?.Enforcing == true && economy.Previous?.ResumeAt is { } until && until > callTime.GetUtcNow())
+        {
+            economy.Stop($"Free quota paused until {until:O}", until);
+            await ender.AppendCancelledAsync(jobId, job.RepoPath, resume?.Succeeded ?? [], shutdown).ConfigureAwait(false);
+            return;
+        }
+        using var linked = economy is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, economy.Token);
+        await RunCoreAsync(jobId, job, linked?.Token ?? ct, shutdown, resume, conversation).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -350,6 +367,8 @@ public sealed class JobRunner
                 await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false),
                 await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false)).ConfigureAwait(false);
             completed = result.Completed;
+            if (FreeCallScope.Current?.Paused == true)
+                ct.ThrowIfCancellationRequested();
             plan = result.Plan ?? plan;
             if (job.Question)
                 await DeleteSubtaskBranchesAsync(jobId, job.RepoPath, plan).ConfigureAwait(false);
@@ -379,6 +398,11 @@ public sealed class JobRunner
         }
         catch (Exception ex)
         {
+            if (FreeCallScope.Current?.Paused == true)
+            {
+                await ender.AppendCancelledAsync(jobId, job.RepoPath, completed, shutdown).ConfigureAwait(false);
+                return;
+            }
             logger.LogError(ex, "Job {JobId} crashed", jobId);
             await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed($"internal error: {ex.Message}", completed, null, null, FailureCategoryClassifier.Classify($"internal error: {ex.Message}"))).ConfigureAwait(false);
         }

@@ -134,6 +134,8 @@ public sealed class CapatazOptions
 
     public ClaudeWorkerOptions ClaudeWorker { get; set; } = new();
 
+    public Budget.FreeCallOptions FreeCalls { get; set; } = new();
+
     public BudgetOptions Budget { get; set; } = new();
 
     /// <summary>Usage icons and user-defined usage meters.</summary>

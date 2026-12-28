@@ -355,8 +355,22 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         }));
         var providers = Buckets(usage.GroupBy(u => UsageCollector.NormalizeProvider(u.Provider)));
         var requests = roles.Sum(bucket => bucket.ApiRequests);
+        RequestBaseline? previous = null;
+        var duration = to - from;
+        if (duration > TimeSpan.Zero && from - DateTimeOffset.MinValue >= duration + TimeSpan.FromDays(2))
+        {
+            var (priorEvents, priorUsage) = await ReadUsageAsync(from - duration, from.AddTicks(-1), ct).ConfigureAwait(false);
+            var (ok, bad, _) = CountJobs(priorEvents);
+            var priorCalls = priorUsage.Sum(u => u.ApiCalls?.Requests ?? 1);
+            previous = new(from - duration, from, ok + bad, ok, priorCalls,
+                ok == 0 ? null : (double)priorCalls / ok, ok + bad == 0 ? null : (double)ok / (ok + bad));
+        }
         return new(from, to, jobs, approved, failed, jobs == 0 ? 0 : (double)approved / jobs,
-            requests, approved == 0 ? 0 : (double)requests / approved, roles, providers);
+            requests, approved == 0 ? 0 : (double)requests / approved, roles, providers)
+        {
+            PreviousPeriod = previous,
+            PartialCoverage = usage.Any(u => u.ApiCalls is null || u.Provider == "opencode")
+        };
     }
 
     private static RequestEfficiencyBucket[] Buckets(IEnumerable<IGrouping<string, UsageRecord>> groups) =>

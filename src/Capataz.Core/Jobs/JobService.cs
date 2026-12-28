@@ -101,7 +101,7 @@ public sealed class JobService
         queries = new JobQueries(store, worktrees);
         validator = new JobRequestValidator(queries, worktrees, options, selection, workspaces, threads);
         preparer = new JobPreparer(store, worktrees, catalog, options, router, issueReader, projects, time, approvedJobs, selection);
-        resumer = new JobResumer(store, worktrees, host, PrepareAgainAsync);
+        resumer = new JobResumer(store, worktrees, host, PrepareAgainAsync, options.Value, time);
         planExecutor = new JobPlanExecutor(store, worktrees, catalog, host);
     }
 
