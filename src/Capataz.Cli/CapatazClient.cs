@@ -241,8 +241,13 @@ public sealed partial class CapatazClient : IDisposable
         SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(jobId)}/execute",
             workers is { Count: > 0 } || overrides is { Count: > 0 } ? new ExecutePlanBody(workers, overrides) : null, ct);
 
-    public Task<JobState> EditPlanAsync(string jobId, Plan plan, CancellationToken ct) =>
-        SendAsync<JobState>(HttpMethod.Patch, $"jobs/{Uri.EscapeDataString(jobId)}/plan", plan, ct);
+    public Task<JobState> EditPlanAsync(string jobId, Plan plan, CancellationToken ct, string? source = null)
+    {
+        var url = $"jobs/{Uri.EscapeDataString(jobId)}/plan";
+        if (!string.IsNullOrWhiteSpace(source))
+            url += $"?source={Uri.EscapeDataString(source.Trim())}";
+        return SendAsync<JobState>(HttpMethod.Patch, url, plan, ct);
+    }
 
     private sealed record ExecutePlanBody(IReadOnlyDictionary<string, string>? Workers,
         IReadOnlyDictionary<string, SubtaskOverride>? Overrides = null);

@@ -9,6 +9,7 @@ namespace Capataz.Core.Jobs;
 public sealed class MemberPool(IEventStore store, TimeProvider time)
 {
     private readonly ConcurrentDictionary<(string Job, string Member), (MemberSession Session, string? Summary)> _sessions = new();
+    private readonly ConcurrentDictionary<(string Job, string Member), bool> _woken = new();
     public event Action<string, string>? Woken;
 
     public async Task<MemberSession?> GetAsync(string jobId, string memberId, CancellationToken ct = default)
@@ -26,6 +27,7 @@ public sealed class MemberPool(IEventStore store, TimeProvider time)
 
     public async Task<MemberSession?> StartAsync(string jobId, string memberId, string worker, CancellationToken ct = default)
     {
+        ConsumeWoken(jobId, memberId);
         var prior = await GetAsync(jobId, memberId, ct).ConfigureAwait(false);
         var session = new MemberSession(memberId, worker, prior?.Worker == worker ? prior.SessionId : "", "running", time.GetUtcNow());
         await SaveAsync(jobId, session, Summary(jobId, memberId), ct).ConfigureAwait(false);
@@ -35,7 +37,17 @@ public sealed class MemberPool(IEventStore store, TimeProvider time)
     public Task IdleAsync(string jobId, string memberId, string worker, string? sessionId, string? summary, CancellationToken ct = default) =>
         SaveAsync(jobId, new MemberSession(memberId, worker, sessionId ?? "", "idle", time.GetUtcNow()), summary, ct);
 
-    public void Wake(string jobId, string memberId) => Woken?.Invoke(jobId, memberId);
+    public void MarkWoken(string jobId, string memberId) => _woken[(jobId, memberId)] = true;
+
+    public bool IsWoken(string jobId, string memberId) => _woken.ContainsKey((jobId, memberId));
+
+    public bool ConsumeWoken(string jobId, string memberId) => _woken.TryRemove((jobId, memberId), out _);
+
+    public void Wake(string jobId, string memberId)
+    {
+        MarkWoken(jobId, memberId);
+        Woken?.Invoke(jobId, memberId);
+    }
 
     private async Task SaveAsync(string jobId, MemberSession session, string? summary, CancellationToken ct)
     {
