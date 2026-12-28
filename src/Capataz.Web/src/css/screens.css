@@ -40,7 +40,7 @@
 .stats section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .stats h2 { margin: 0; font-size: calc(var(--k, 1) * 14px); font-weight: 600; color: var(--ink); }
 .stats p { margin: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
 .tiles .card, .quota-card.card { padding: 14px 16px; }
 .tile-value { font: 600 calc(var(--k, 1) * 24px)/1.25 var(--fi); letter-spacing: -.015em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .table-wrap { overflow-x: auto; background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); }
@@ -80,6 +80,9 @@
 .projects-bars { display: flex; align-items: flex-end; gap: 3px; height: 26px; }
 .projects-bars i { width: 8px; min-height: 2px; border-radius: 2px; background: var(--fio); }
 .projects .projects-note { font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
+.projects-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 48px 20px; text-align: center; color: var(--i3); background: var(--g0); border: 1px solid var(--ln); border-radius: var(--r-md); }
+.projects-empty strong { margin-top: 6px; font-size: calc(var(--k, 1) * 15px); color: var(--ink); }
+.projects-empty p { max-width: 460px; line-height: 1.5; }
 .projects summary { cursor: pointer; color: var(--i2); }
 @media (max-width: 720px) {
   .projects-inner { padding: 14px 12px; }

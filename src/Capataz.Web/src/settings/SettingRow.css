@@ -15,6 +15,12 @@
 .set-field-md > .set-row-control { width: 220px; }
 .set-field-lg > .set-row-control { width: 300px; }
 .set-field-md .cfg-unit-wrap { align-items: flex-end; }
+/* The field and its "no limit" button share one line. */
+.set-field-md:has(.cfg-unit-row > .btn) > .set-row-control { width: 260px; }
+.set-field-md .cfg-unit-row { flex-wrap: nowrap; }
+.set-field-md .cfg-unit-row > .btn { flex: none; }
+.set-field-md .cfg-unit-input { min-width: 0; }
+.set-field-md .cfg-unit-input .field { min-width: 0; }
 .set-field-auto > .set-row-control { max-width: 360px; }
 .set-field-wide > .set-row-control { display: block; }
 .set-field-wide > .set-row-control > * { max-width: none; }

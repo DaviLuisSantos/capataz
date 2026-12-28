@@ -114,7 +114,13 @@ export function ProjectsPage() {
         <section aria-label={t('boards.projects.title')}>
           {current.length > 0
             ? <ul class="projects-list">{current.map(row)}</ul>
-            : <p class="projects-note">{t('boards.projects.none')}</p>}
+            : (
+              <div class="projects-empty">
+                <Icon name="folder" size={22} />
+                <strong>{t('boards.projects.none')}</strong>
+                <p>{t('boards.projects.noneHint')}</p>
+              </div>
+            )}
         </section>
         {loose.length > 0 && (
           <section>
@@ -133,7 +139,7 @@ export function ProjectsPage() {
             <ul class="projects-list">{archived.map(row)}</ul>
           </details>
         )}
-        <p class="projects-note">{t('boards.projects.barsNote')}</p>
+        {current.length + loose.length + archived.length > 0 && <p class="projects-note">{t('boards.projects.barsNote')}</p>}
       </div>
     </div>
   );

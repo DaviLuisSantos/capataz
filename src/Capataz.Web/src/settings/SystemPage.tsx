@@ -6,6 +6,7 @@ import { amountText } from '../Quotas';
 import { refreshHeader, usage } from '../store';
 import type { ConfigField, UsageEntry } from '../types';
 import './base.css';
+import { PROVIDERS, providerOfPath } from './providers';
 import { caps, load, prune, readOnly, view } from './state';
 
 const KEY_OWNERS: Record<string, string> = { gemini: 'Gemini', dsh: 'DSH' };
@@ -86,6 +87,9 @@ export function SystemPage() {
   const keys = (v?.fields ?? []).filter((f) => /ApiKeyVariable$/i.test(f.path) && !/^(OpenRouter|Usage)\./i.test(f.path));
   const ownerOf = (f: ConfigField) => {
     const head = f.path.split('.')[0];
+    // The compatible presets share the section, so each one goes by its own name.
+    if (/^OpenAiCompatible$/i.test(head))
+      return PROVIDERS.find((p) => p.id === providerOfPath(f.path))?.name ?? f.path.split('.')[1];
     return KEY_OWNERS[head.toLowerCase()] ?? head;
   };
 
@@ -114,12 +118,12 @@ export function SystemPage() {
                 <Status ok={c.openRouterKey} yes={t('settings.system.configured')} no={t('settings.system.missing')} />
               </Row>
               {Object.entries(c.notes ?? {})
-                .filter(([k]) => !['Ollama', 'OpenCode', 'Antigravity', 'Dsh', 'OpenRouter'].includes(k))
+                .filter(([k]) => !['Ollama', 'OpenCode', 'Antigravity', 'Dsh', 'OpenRouter', 'Gemini'].includes(k))
                 .map(([k, note]) => <Row key={k} label={k} detail={noteText(note)} />)}
             </>
           ) : <Row label={t('settings.system.noDetection')} />}
           {keys.map((f) => (
-            <Row key={f.path} label={t('settings.system.keyOf', { owner: ownerOf(f) })}>
+            <Row key={f.path} label={t('settings.system.keyOf', { owner: ownerOf(f) })} detail={String(f.effective ?? '')}>
               <Status ok={keyPresent(f)} yes={t('settings.system.configured')} no={t('settings.system.missing')} />
             </Row>
           ))}
