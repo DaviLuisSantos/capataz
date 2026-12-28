@@ -165,6 +165,7 @@ public sealed class DshWorker(
                 ErrorTail: EmptyBalance);
         workingDirectory = RealPath.Resolve(workingDirectory);
 
+        prompt = WorkerPrompts.ForRun(prompt, settings);
         var readOnly = WorkerPrompts.IsReadOnly(prompt);
         string[] writableDir = readOnly ? [] : ["--add-dir", workingDirectory];
 

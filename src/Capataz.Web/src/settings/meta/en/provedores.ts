@@ -6,6 +6,16 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Default model',
     description: 'Model used by the Claude Code workers.',
   },
+  'ClaudeWorker.ChatModel': {
+    group: 'Models',
+    label: 'Chat model',
+    description: 'Claude model used in a chat when no model is requested; empty = the default model.',
+  },
+  'ClaudeWorker.ChatEffort': {
+    group: 'Models',
+    label: 'Chat effort',
+    description: 'Effort used in a chat when none is requested (low, medium, high, xhigh or max); empty = the Claude Code default.',
+  },
   'ClaudeWorker.FallbackModel': {
     group: 'Models',
     label: 'Fallback model',

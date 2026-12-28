@@ -49,6 +49,31 @@ public class CodexWorkerArgsTests
     }
 
     [Fact]
+    public async Task A_chat_only_reads_and_runs_outside_a_repository()
+    {
+        using var dir = new TempDir("capataz-codex-chat");
+        string exe;
+        if (OperatingSystem.IsWindows())
+        {
+            exe = Path.Combine(dir.Path, "fake-codex.cmd");
+            await File.WriteAllTextAsync(exe, "@echo off\r\necho %*> \"%~dp0args.txt\"\r\nmore >nul\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(dir.Path, "fake-codex.sh");
+            await File.WriteAllTextAsync(exe, "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args.txt\"\ncat >/dev/null\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await Build.CodexWorker(new CodexWorkerOptions { Executable = exe }).RunAsync(dir.Path, "Hello", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(ChatMode: true));
+
+        var args = File.ReadAllText(Path.Combine(dir.Path, "args.txt"));
+        Assert.Contains("--sandbox read-only", args);
+        Assert.Contains("--skip-git-repo-check", args);
+    }
+
+    [Fact]
     public async Task Failed_run_keeps_the_stderr_tail_without_the_stdin_notice()
     {
         using var dir = new TempDir("capataz-codex-err");

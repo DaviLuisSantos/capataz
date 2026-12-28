@@ -160,6 +160,8 @@
   {"path":"Repair.OutputTailLines","type":"int","nullable":false,"secret":false},
   {"path":"ClaudeWorker.Executable","type":"string","nullable":false,"secret":false},
   {"path":"ClaudeWorker.Model","type":"string","nullable":false,"secret":false},
+  {"path":"ClaudeWorker.ChatModel","type":"string","description":"Model of a chat that asks for none; empty = Model.","nullable":true,"secret":false},
+  {"path":"ClaudeWorker.ChatEffort","type":"string","description":"Effort of a chat that asks for none; empty = the default of the CLI.","nullable":true,"secret":false},
   {"path":"ClaudeWorker.Lean","type":"bool","nullable":false,"secret":false},
   {"path":"ClaudeWorker.TimeoutSeconds","type":"int","nullable":false,"secret":false},
   {"path":"ClaudeWorker.FallbackModel","type":"string","nullable":true,"secret":false},

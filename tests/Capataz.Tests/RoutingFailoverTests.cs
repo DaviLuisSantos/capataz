@@ -53,6 +53,20 @@ public class RoutingFailoverTests
     }
 
     [Fact]
+    public async Task Active_failover_of_a_chat_never_leaves_the_workers_it_named()
+    {
+        var (result, runner, h) = await RunAsync(
+            workers: ["a", "b"], open: [], mode: RoutingModes.Active, sink: new CollectingSink(),
+            failureOf: w => w == "a" ? QuotaFailure : null, chatWith: "a");
+
+        await using (h)
+        {
+            Assert.False(result.Succeeded);
+            Assert.Equal(["a"], runner.Calls);
+        }
+    }
+
+    [Fact]
     public async Task Shadow_failover_keeps_the_legacy_choice_and_records_the_comparison()
     {
         var sink = new CollectingSink();
@@ -131,7 +145,8 @@ public class RoutingFailoverTests
     }
 
     private static async Task<(ScheduleResult Result, StubRunner Runner, CoreHarness Harness)> RunAsync(
-        string[] workers, string[] open, string mode, CollectingSink sink, Func<string, string?> failureOf)
+        string[] workers, string[] open, string mode, CollectingSink sink, Func<string, string?> failureOf,
+        string? chatWith = null)
     {
         using var repo = await TempGitRepo.CreateAsync();
         var h = await CoreHarness.CreateAsync();
@@ -147,7 +162,8 @@ public class RoutingFailoverTests
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Corrija o bug", configure: j => j with
         {
             SkipPlan = true,
-            AllowedWorkers = workers,
+            Chat = chatWith is not null,
+            AllowedWorkers = chatWith is null ? workers : [chatWith],
         });
         var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", workers[0])]);
 

@@ -159,6 +159,27 @@ public class ClaudeWorkerTests
     }
 
     [Fact]
+    public void A_chat_that_asks_for_nothing_runs_cheap_and_with_a_short_system_prompt()
+    {
+        var chat = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(ChatMode: true, NoFiles: true));
+        Assert.Equal("haiku", ValueAfter(chat, "--model"));
+        Assert.Equal("low", ValueAfter(chat, "--effort"));
+        Assert.Equal(WorkerPrompts.ChatSystem, ValueAfter(chat, "--system-prompt"));
+        // No folder: nothing to read.
+        Assert.Equal("", ValueAfter(chat, "--tools"));
+
+        var asked = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings("opus", "high", ChatMode: true));
+        Assert.Equal("opus", ValueAfter(asked, "--model"));
+        Assert.Equal("high", ValueAfter(asked, "--effort"));
+
+        // A question about a repository is no chat.
+        var question = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", new WorkerSettings(), readOnly: true);
+        Assert.Equal("sonnet", ValueAfter(question, "--model"));
+        Assert.DoesNotContain("--effort", question);
+        Assert.DoesNotContain("--system-prompt", question);
+    }
+
+    [Fact]
     public void Mcp_servers_add_a_config_and_allow_only_their_tools()
     {
         var servers = new ResolvedMcpServer[]

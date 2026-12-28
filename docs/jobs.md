@@ -118,6 +118,10 @@ Web UI and `capataz chat`: `/corrigir <text>` (or `/corrigir @<subtask> <text>`)
 `silentSince` on the subtask). At `Capataz:StuckDetection:MaxIdleSeconds` (default `600`) it is stopped, the partial
 work is committed and another worker goes on from there; when there is no other, the same one gets one more try.
 
+**Provider that refuses.** When the workers named in `allowedWorkers` run out because the provider itself refuses (quota, key,
+service down), the rest of the catalog may finish a job. A chat never does this: it fails with the reason, and no worker you
+did not pick spends its quota.
+
 **Checkout changed.** Workers edit in their own worktree, so your checkout should not change while they run. Capataz
 compares its files with uncommitted changes before and after each worker that writes (repairs included, also when it
 fails or times out, not when it is cancelled) and, when some became dirty or changed, writes `checkout.changed`
@@ -366,6 +370,7 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 | `Capataz:Router:Bandit:Pacing` / `PacingEta` / `LambdaMinPerUsd` | `false` / `0.5` / `0.1` | Daily pacing of the bandit's cost weight to the money budget |
 | `Capataz:Router:Bandit:KnnPrior` / `KnnK` / `KnnMaxWeight` / `KnnMinSimilarity` | `false` / `10` / `3` / `0.2` | Contextual prior of the bandit from the most similar past tasks (see "Bandit kNN prior") |
 | `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
+| `Capataz:ClaudeWorker:ChatModel` / `ChatEffort` | `haiku` / `low` | Model and effort of a chat that asks for none; empty = `Model` and the default effort of the CLI. A chat also gets a short system prompt in place of the one of Claude Code, and no file tools when it has no folder and no project |
 | `Capataz:ClaudeWorker:MaxBudgetUsd` | unset | `--max-budget-usd` for each `claude` worker run; a run stopped by it ends like a step limit (partial work kept, verification decides; `StuckOrMaxSteps`, no health penalty), never as a billing failure |
 | `Capataz:ClaudeWorker:ResumeSessions` | `true` | Keeps the `claude` worker's session so a follow-up message can resume it; `false` starts a new session on every run |
 | `Capataz:ClaudeWorker:LiveSessions` / `LiveIdleSeconds` | `true` / `600` | Chat only: the conversation's `claude` process stays alive (`--input-format stream-json`) and the next message of the thread goes to it, without starting the CLI and its MCP servers again. It is kept under the session id it answered with and found by the next message that resumes that session with the same arguments (MCP servers, model, folder); otherwise the run starts a new one. Closed after `LiveIdleSeconds` without use, on a failed, cancelled or compacted turn, and when the server stops |

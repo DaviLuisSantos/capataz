@@ -62,6 +62,18 @@ public class JobSchedulerCircuitTests
     }
 
     [Fact]
+    public async Task A_chat_never_leaves_the_workers_it_named()
+    {
+        var (result, runner) = await RunQuestionAsync(
+            new StubHealth(), ["antigravity", "codex"],
+            worker => worker == "antigravity" ? "Third-party quota reached. Resets in 114h59m23s." : null,
+            allowed: ["antigravity"], chat: true);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(["antigravity"], runner.Calls);
+    }
+
+    [Fact]
     public async Task Explicit_pool_is_not_opened_for_a_failure_that_is_not_the_providers()
     {
         var (result, runner) = await RunQuestionAsync(
@@ -102,7 +114,7 @@ public class JobSchedulerCircuitTests
 
     private static async Task<(ScheduleResult Result, StubRunner Runner)> RunQuestionAsync(
         StubHealth health, string[] workers, Func<string, string?> failureOf, Action<Capataz.Core.CapatazOptions>? configure = null,
-        string[]? allowed = null, bool question = true, RouteDecision? decision = null)
+        string[]? allowed = null, bool question = true, RouteDecision? decision = null, bool chat = false)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -115,6 +127,7 @@ public class JobSchedulerCircuitTests
         var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Quais as pendencias?", configure: j => j with
         {
             Question = question,
+            Chat = chat,
             SkipPlan = true,
             AllowedWorkers = allowed ?? workers,
             Decision = decision,

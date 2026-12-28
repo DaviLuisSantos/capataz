@@ -55,6 +55,9 @@ public sealed class AnthropicWorker(
         {
             Executable = cli.Executable,
             Model = baseModel,
+            // The key keeps the model of its own options in a chat too.
+            ChatModel = null,
+            ChatEffort = null,
             Lean = cli.Lean,
             TimeoutSeconds = cli.TimeoutSeconds,
             MaxTurns = cli.MaxTurns,

@@ -364,6 +364,13 @@ public sealed class ClaudeWorkerOptions
 {
     public string Executable { get; set; } = "claude";
     public string Model { get; set; } = "sonnet";
+
+    /// <summary>Model of a chat that asks for none; empty = <see cref="Model"/>.</summary>
+    public string? ChatModel { get; set; } = "haiku";
+
+    /// <summary>Effort of a chat that asks for none; empty = the default of the CLI.</summary>
+    public string? ChatEffort { get; set; } = "low";
+
     public bool Lean { get; set; } = true;
     public int TimeoutSeconds { get; set; } = 600;
     public string? FallbackModel { get; set; }

@@ -140,6 +140,21 @@ public class DshWorkerTests
     }
 
     [Fact]
+    public async Task A_chat_only_reads()
+    {
+        using var dir = new TempDir("capataz-dsh-chat");
+        var exe = await WriteFakeAsync(dir);
+        var worker = Build.DshWorker(new DshOptions { Executable = exe }, new FixedTime(OffPeak));
+
+        await worker.RunAsync(dir.Path, "Hello", TimeSpan.FromSeconds(30),
+            _ => ValueTask.CompletedTask, CancellationToken.None, new WorkerSettings(ChatMode: true));
+
+        Assert.Equal("--profile headless --json --permission-mode read-only --approval-policy never -",
+            File.ReadAllText(Path.Combine(dir.Path, "args.txt")).Trim());
+        Assert.DoesNotContain(WorkerPrompts.EditOnly, File.ReadAllText(Path.Combine(dir.Path, "stdin.txt")));
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task Step_limit_kills_the_process_and_reports_step_limit_not_timeout()
     {

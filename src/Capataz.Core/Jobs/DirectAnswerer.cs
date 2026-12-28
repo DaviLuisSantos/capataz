@@ -141,9 +141,14 @@ public sealed class DirectAnswerer(
         var dir = !string.IsNullOrWhiteSpace(request.RepoPath) ? request.RepoPath : ChatWorkDir(request.WorkspaceId);
         var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
             McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true,
-            ReadFolder: await AttachmentsFolderAsync(request.WorkspaceId, dir, ct).ConfigureAwait(false));
+            ReadFolder: await AttachmentsFolderAsync(request.WorkspaceId, dir, ct).ConfigureAwait(false),
+            NoFiles: HasNoFiles(request.RepoPath, request.WorkspaceId));
         return worker.Warm(request.WorkspaceId ?? "", dir, settings);
     }
+
+    /// <summary>A chat outside a repository and a project runs in an empty folder: there is nothing to read.</summary>
+    private static bool HasNoFiles(string? repoPath, string? workspaceId) =>
+        string.IsNullOrWhiteSpace(repoPath) && string.IsNullOrWhiteSpace(workspaceId);
 
     private sealed record Snapshot(string Head, string Status);
 
@@ -272,7 +277,8 @@ public sealed class DirectAnswerer(
             try
             {
                 var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, approval,
-                    sessionKey, resumeSession, job.WorkspaceId ?? "", allowWebSearch).ConfigureAwait(false);
+                    sessionKey, resumeSession, job.WorkspaceId ?? "", allowWebSearch,
+                    noFiles: job.Chat && HasNoFiles(job.RepoPath, job.WorkspaceId)).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
                 return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
@@ -471,15 +477,18 @@ public sealed class DirectAnswerer(
         string jobId, string taskId, IWorker worker, string repo, string prompt, int timeoutSeconds,
         RouteResolution route, CancellationToken ct,
         IReadOnlyList<ResolvedMcpServer>? mcpServers = null, bool chat = false, McpApprovalEndpoint? approval = null,
-        string? sessionKey = null, string? resumeSession = null, string? warmKey = null, bool allowWebSearch = false)
+        string? sessionKey = null, string? resumeSession = null, string? warmKey = null, bool allowWebSearch = false,
+        bool noFiles = false)
     {
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         // A conversation with no model asked for may take another one than the rest of the worker's runs.
         var model = WorkerValues.Clean(route.Model)
             ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatModel) : null);
+        var effort = WorkerValues.Clean(route.Effort)
+            ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatEffort) : null);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
             model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
-            WorkerValues.Clean(route.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
+            effort ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
 
         void Publish(string type, object payload) =>
             hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), payload, jobId, SubtaskId));
@@ -521,9 +530,9 @@ public sealed class DirectAnswerer(
                         Publish(EventTypes.AnswerDelta, new AnswerDelta(delta));
                 },
                 ct,
-                new WorkerSettings(model, route.Effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
+                new WorkerSettings(model, effort, McpServers: mcpServers, ChatMode: chat, McpApproval: approval,
                     ResumeSession: resumeSession, KeepSession: sessionKey is not null, StreamText: true, WarmKey: warmKey,
-                    ReadFolder: readFolder, AllowWebSearch: allowWebSearch)).ConfigureAwait(false);
+                    ReadFolder: readFolder, AllowWebSearch: allowWebSearch, NoFiles: noFiles)).ConfigureAwait(false);
         }
 
         await AppendAsync(taskId, EventTypes.WorkerFinished, new WorkerFinished(

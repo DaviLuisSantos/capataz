@@ -139,6 +139,8 @@ public sealed class CodexWorker(
             "--sandbox", readOnly ? "read-only" : "workspace-write",
             "-C", workingDirectory,
         };
+        // A chat may run in a folder of Capataz's own, where codex refuses to start without it.
+        if (settings?.ChatMode == true) args.Add("--skip-git-repo-check");
         if (!string.IsNullOrWhiteSpace(settings?.Model)) args.AddRange(["-m", settings.Model]);
         if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["-c", $"model_reasoning_effort={settings.Effort}"]);
         args.Add("-");
@@ -153,6 +155,7 @@ public sealed class CodexWorker(
         CancellationToken cancellationToken,
         WorkerSettings? settings = null)
     {
+        prompt = WorkerPrompts.ForRun(prompt, settings);
         // The Codex sandbox refuses a working directory that resolves to a different real path.
         if (options.UseAppServer && appServer is not null)
             return await RunViaAppServerAsync(

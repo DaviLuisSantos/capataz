@@ -142,7 +142,7 @@ public class OpenCodeWorkerTests
             log('mcp key=ai-memory', 500);
             console.log('plain progress line');
             out('step_start', {});
-            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY, db: process.env.OPENCODE_DB, worker: process.env.CAPATAZ_WORKER }) });
+            out('text', { text: JSON.stringify({ args, input, key: process.env.OPENROUTER_API_KEY, db: process.env.OPENCODE_DB, worker: process.env.CAPATAZ_WORKER, config: process.env.OPENCODE_CONFIG_CONTENT }) });
             out('step_finish', { reason: 'stop', cost: 0,
               tokens: { total: 1250, input: 400, output: 150, reasoning: 50, cache: { write: 50, read: 600 } } });
           }
@@ -235,6 +235,28 @@ public class OpenCodeWorkerTests
         Assert.StartsWith("Fix soma & keep \"quotes\"", input);
         Assert.Contains(WorkerPrompts.EditOnly, input);
         Assert.Equal("test-key", answer.GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task A_chat_runs_an_agent_that_only_reads()
+    {
+        using var dir = new TempDir("capataz-opencode-chat");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+
+        var result = await RunAsync(Worker(exe, "openrouter/a/good:free"), dir.Path, new WorkerSettings(ChatMode: true));
+
+        var answer = JsonDocument.Parse(result.FinalMessage!).RootElement;
+        var args = answer.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToList();
+        Assert.Equal(["--agent", OpenCodeWorker.ChatAgent], args.TakeLast(2));
+        var input = answer.GetProperty("input").GetString()!;
+        Assert.Contains(WorkerPrompts.ReadOnly, input);
+        Assert.DoesNotContain(WorkerPrompts.EditOnly, input);
+        var permission = JsonDocument.Parse(answer.GetProperty("config").GetString()!).RootElement
+            .GetProperty("agent").GetProperty(OpenCodeWorker.ChatAgent).GetProperty("permission");
+        // The last rule that matches wins: the general one has to be the first.
+        Assert.Equal("*", permission.EnumerateObject().First().Name);
+        Assert.Equal("deny", permission.GetProperty("*").GetString());
+        Assert.Equal(["read", "glob", "grep"], permission.EnumerateObject().Skip(1).Select(p => p.Name));
     }
 
     [Fact]

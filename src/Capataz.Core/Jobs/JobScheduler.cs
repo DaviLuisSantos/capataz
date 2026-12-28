@@ -1755,6 +1755,13 @@ public sealed class JobScheduler(
     /// <summary>A run of a comparison measures its own workers: another one would finish the work in the name of the arm.</summary>
     private static bool KeepsItsWorkers(JobCreated job) => job.Paired is { } paired && paired.Arm != GoldenService.Arm;
 
+    /// <summary>
+    /// Whether a provider that refuses opens the rest of the catalog to a job whose workers were named. Never in a chat: the
+    /// user picked who answers, and another worker would spend a quota they did not choose to spend.
+    /// </summary>
+    private static bool MayLeaveItsWorkers(JobCreated job) =>
+        job.Decision?.AutoWorkers != true && !KeepsItsWorkers(job) && !job.Chat;
+
     private IReadOnlyList<string> Candidates(JobCreated job, string? failure, bool widen)
     {
         if (catalog is null)
@@ -1798,7 +1805,7 @@ public sealed class JobScheduler(
         try
         {
             result = await _selector!.SelectAsync(selection, ct).ConfigureAwait(false);
-            if (!result.Found && !(job.Decision?.AutoWorkers == true) && !KeepsItsWorkers(job) && failure is not null && IsProviderFailure(failure))
+            if (!result.Found && MayLeaveItsWorkers(job) && failure is not null && IsProviderFailure(failure))
             {
                 selection = BuildSelection(request, job, tried, largerThan, promptTokens, failure, Candidates(job, failure, widen: true));
                 result = await _selector.SelectAsync(selection, ct).ConfigureAwait(false);
@@ -1907,7 +1914,7 @@ public sealed class JobScheduler(
         if (ordered is null)
             return null;
         // The explicit pool has nobody left and the provider itself refused: the rest of the catalog may still do the work.
-        if (ordered.Count == 0 && providerFailure && !autoWorkers && !KeepsItsWorkers(job))
+        if (ordered.Count == 0 && providerFailure && MayLeaveItsWorkers(job))
         {
             ordered = await OrderedAsync(Unreserved(catalog.All, job).Where(e => !e.Direct).Select(e => e.Name)).ConfigureAwait(false);
             if (ordered is null)

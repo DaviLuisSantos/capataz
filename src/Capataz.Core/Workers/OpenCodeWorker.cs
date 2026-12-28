@@ -127,10 +127,7 @@ public sealed partial class OpenCodeWorker(
     /// <summary>The configuration that sends OpenCode's calls to OpenRouter through <paramref name="baseUrl"/>, over one already given.</summary>
     private static string ConfigWith(string? current, string baseUrl)
     {
-        JsonObject? root = null;
-        try { root = string.IsNullOrWhiteSpace(current) ? null : JsonNode.Parse(current) as JsonObject; }
-        catch (JsonException) { }
-        root ??= [];
+        var root = Parsed(current);
         static JsonObject Child(JsonObject parent, string name)
         {
             if (parent[name] is JsonObject found)
@@ -141,6 +138,40 @@ public sealed partial class OpenCodeWorker(
         }
         Child(Child(Child(root, "provider"), "openrouter"), "options")["baseURL"] = baseUrl;
         return root.ToJsonString();
+    }
+
+    /// <summary>The agent of a chat: named here, so that no configuration of the user or of the repository redefines it.</summary>
+    internal const string ChatAgent = "capataz-chat";
+
+    /// <summary>
+    /// The configuration of a chat, over one already given: an agent that only reads. A denied tool stays denied with
+    /// <c>--dangerously-skip-permissions</c>; the last rule that matches wins, so the general one comes first.
+    /// </summary>
+    internal static string ChatConfig(string? current)
+    {
+        var root = Parsed(current);
+        if (root["agent"] is not JsonObject agents)
+            root["agent"] = agents = [];
+        agents[ChatAgent] = new JsonObject
+        {
+            ["description"] = "Capataz chat",
+            ["mode"] = "primary",
+            ["prompt"] = WorkerPrompts.ChatSystem,
+            ["permission"] = new JsonObject
+            {
+                ["*"] = "deny",
+                ["read"] = new JsonObject { ["*"] = "allow", ["*.env"] = "deny", ["*.env.*"] = "deny", ["*.env.example"] = "allow" },
+                ["glob"] = "allow",
+                ["grep"] = "allow",
+            },
+        };
+        return root.ToJsonString();
+    }
+
+    private static JsonObject Parsed(string? json)
+    {
+        try { return string.IsNullOrWhiteSpace(json) ? [] : JsonNode.Parse(json) as JsonObject ?? []; }
+        catch (JsonException) { return []; }
     }
 
     public async Task<WorkerResult> RunAsync(
@@ -175,8 +206,11 @@ public sealed partial class OpenCodeWorker(
             processEnvironment["OPENCODE_DB"] = databasePath;
             await DatabaseReadyAsync(exe, workingDirectory, processEnvironment).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        if (!WorkerPrompts.IsReadOnly(prompt))
-            prompt = WorkerPrompts.EnsureEditOnly(prompt);
+        var chat = settings?.ChatMode == true;
+        prompt = WorkerPrompts.EnsureEditOnly(WorkerPrompts.ForRun(prompt, settings));
+        var givenConfig = Environment.GetEnvironmentVariable("OPENCODE_CONFIG_CONTENT");
+        if (chat)
+            processEnvironment["OPENCODE_CONFIG_CONTENT"] = givenConfig = ChatConfig(givenConfig);
 
         // One time limit for the whole run, shared by every model tried.
         var cap = TimeSpan.FromSeconds(options.TimeoutSeconds);
@@ -239,6 +273,9 @@ public sealed partial class OpenCodeWorker(
                 "--title", "capataz", "--print-logs", "--log-level", "ERROR",
             ];
             arguments.AddRange(options.Arguments);
+            // Last, so it wins over an agent named in the options.
+            if (chat)
+                arguments.AddRange(["--agent", ChatAgent]);
             var attemptEnvironment = new Dictionary<string, string?>(processEnvironment);
             var spec = new ProcessSpec
             {
@@ -285,8 +322,7 @@ public sealed partial class OpenCodeWorker(
             }
             Volatile.Write(ref opened, lane);
             if (lane is not null)
-                attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(
-                    Environment.GetEnvironmentVariable("OPENCODE_CONFIG_CONTENT"), lane.BaseUrl);
+                attemptEnvironment["OPENCODE_CONFIG_CONTENT"] = ConfigWith(givenConfig, lane.BaseUrl);
             var openCodeFree = IsOpenCodeFreeModel(current) && freeQuota is not null;
             var recordedSteps = 0;
             var process = await ProcessRunner.RunAsync(

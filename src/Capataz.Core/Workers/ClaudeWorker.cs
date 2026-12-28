@@ -22,7 +22,7 @@ public sealed record ClaudeWorkerOutput(
 public sealed class ClaudeWorker(
     ClaudeWorkerOptions options,
     RateLimitTelemetry telemetry,
-    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, ISessionWorker, IResumableWorker
+    ClaudeLiveSessions live) : IWorker, IExecutableWorker, IWorkerDefaults, IChatModelDefault, ISessionWorker, IResumableWorker
 {
     public bool ResumesSessions => options.ResumeSessions;
 
@@ -37,6 +37,8 @@ public sealed class ClaudeWorker(
 
     public string? DefaultModel => options.Model;
     public string? DefaultEffort => null;
+    public string? DefaultChatModel => WorkerValues.Clean(options.ChatModel) ?? options.Model;
+    public string? DefaultChatEffort => WorkerValues.Clean(options.ChatEffort);
 
     /// <summary>Built-in tools the worker may use: file editing and search only, no shell, no network.</summary>
     internal const string AllowedTools = "Read,Edit,Write,Glob,Grep";
@@ -73,14 +75,19 @@ public sealed class ClaudeWorker(
         };
         // The answer is shown while it is written: the text also comes in chunks (stream_event lines).
         if (settings?.StreamText == true) args.Add("--include-partial-messages");
-        if (settings?.ChatMode == true) readOnly = true;
+        var chat = settings?.ChatMode == true;
+        if (chat) readOnly = true;
         // Commands does not change the arguments: the CLI also lets through commands that are not on the list, so no shell.
         var allowWebSearch = readOnly && options.AllowWebSearch && settings?.AllowWebSearch == true;
+        var tools = !readOnly ? AllowedTools : chat && settings!.NoFiles ? "" : ReadOnlyTools;
+        if (allowWebSearch) tools = tools.Length == 0 ? "WebSearch" : tools + ",WebSearch";
+        // In place of the long system prompt of a code agent, which a chat would pay for and not use.
+        if (chat) args.AddRange(["--system-prompt", WorkerPrompts.ChatSystem]);
         if (!readOnly) args.AddRange(["--permission-mode", "acceptEdits"]);
         args.AddRange(
         [
             "--restricted",
-            "--tools", !readOnly ? AllowedTools : allowWebSearch ? ReadOnlyTools + ",WebSearch" : ReadOnlyTools,
+            "--tools", tools,
             "--disallowedTools", allowWebSearch ? DeniedToolsWithoutWebSearch : DeniedTools,
             "--add-dir", workingDirectory,
         ]);
@@ -110,14 +117,15 @@ public sealed class ClaudeWorker(
             if (settings?.McpApproval is not null)
                 args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
         }
-        var model = string.IsNullOrWhiteSpace(settings?.Model) ? options.Model : settings.Model;
+        var model = WorkerValues.Clean(settings?.Model) ?? (chat ? WorkerValues.Clean(options.ChatModel) : null) ?? options.Model;
         if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
         if (!string.IsNullOrWhiteSpace(options.FallbackModel)
             && !string.Equals(options.FallbackModel, model, StringComparison.OrdinalIgnoreCase))
             args.AddRange(["--fallback-model", options.FallbackModel]);
         if (options.MaxTurns is > 0)
             args.AddRange(["--max-turns", options.MaxTurns.Value.ToString(CultureInfo.InvariantCulture)]);
-        if (!string.IsNullOrWhiteSpace(settings?.Effort)) args.AddRange(["--effort", settings.Effort]);
+        var effort = WorkerValues.Clean(settings?.Effort) ?? (chat ? WorkerValues.Clean(options.ChatEffort) : null);
+        if (effort is not null) args.AddRange(["--effort", effort]);
         if (options.MaxBudgetUsd is > 0)
             args.AddRange(["--max-budget-usd", options.MaxBudgetUsd.Value.ToString(CultureInfo.InvariantCulture)]);
         return args;

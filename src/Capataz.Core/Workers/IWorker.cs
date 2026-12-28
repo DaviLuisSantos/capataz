@@ -29,8 +29,12 @@ public interface IWorkerDefaults
     string? DefaultEffort { get; }
 }
 
-/// <summary>Worker que usa outro modelo por padrão numa conversa.</summary>
-public interface IChatModelDefault { string? DefaultChatModel { get; } }
+/// <summary>Worker que usa outro modelo ou esforço por padrão numa conversa.</summary>
+public interface IChatModelDefault
+{
+    string? DefaultChatModel { get; }
+    string? DefaultChatEffort => null;
+}
 
 public static class WorkerValues
 {
@@ -56,6 +60,7 @@ public static class WorkerValues
 /// <param name="ReadFolder">A folder besides the working one the run may read; only claude honours it.</param>
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
 /// <param name="AllowWebSearch">True to allow built-in WebSearch on read-only runs when the worker options also enable it.</param>
+/// <param name="NoFiles">True for a chat with no folder and no attachments: there is nothing to read, so claude gets no file tools.</param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
@@ -65,7 +70,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     string? WarmKey = null,         // workspace cujo processo pré-aquecido a primeira mensagem pode usar (não entra nos argumentos)
     CommandPolicy? Commands = null,
     string? ReadFolder = null,
-    bool AllowWebSearch = false);
+    bool AllowWebSearch = false,
+    bool NoFiles = false);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -213,6 +219,12 @@ public static class WorkerPrompts
     public const string ReadOnly =
         "<instruction: read-only task; do not create or change any file; do not run tests, builds or any command that compiles or executes the project; reply with the answer as your final message>";
 
+    /// <summary>The system prompt of a chat, for the CLIs that would otherwise send the one of a code agent.</summary>
+    public const string ChatSystem =
+        "You are the assistant of a chat in Capataz. Answer in the language of the message, directly and to the point, in Markdown. "
+        + "Your file tools, when you have them, only read: open a file only when the message needs it, and never say you changed one. "
+        + "When you do not know something, say so; never make up facts, sources or the contents of a file.";
+
     public static bool IsReadOnly(string prompt) => prompt.Contains(ReadOnly, StringComparison.Ordinal);
 
     /// <summary>Appends the edit-only instruction unless the prompt already carries it or is read-only.</summary>
@@ -220,6 +232,13 @@ public static class WorkerPrompts
         IsReadOnly(prompt) || prompt.Contains(EditOnly, StringComparison.Ordinal)
             ? prompt
             : prompt.TrimEnd() + "\n\n" + EditOnly;
+
+    /// <summary>
+    /// The prompt of a run as the worker reads it: a chat only reads, and its prompt does not say so. The workers that tell
+    /// a read-only run by its prompt (codex, dsh, opencode) call this first, or a chat would run with write access.
+    /// </summary>
+    public static string ForRun(string prompt, WorkerSettings? settings) =>
+        settings?.ChatMode != true || IsReadOnly(prompt) ? prompt : prompt.TrimEnd() + "\n\n" + ReadOnly;
 }
 
 public sealed class WorkerRegistry(IEnumerable<IWorker> workers)

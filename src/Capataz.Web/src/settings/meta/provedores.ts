@@ -7,6 +7,16 @@ export const META: Record<string, PartialMeta> = {
     label: 'Modelo padrão',
     description: 'Modelo usado pelos workers do Claude Code.',
   },
+  'ClaudeWorker.ChatModel': {
+    group: 'Modelos', tier: 'essential', control: 'text',
+    label: 'Modelo da conversa',
+    description: 'Modelo do Claude usado numa conversa sem modelo pedido; vazio = o modelo padrão.',
+  },
+  'ClaudeWorker.ChatEffort': {
+    group: 'Modelos', tier: 'advanced', control: 'text',
+    label: 'Esforço da conversa',
+    description: 'Esforço usado numa conversa sem esforço pedido (low, medium, high, xhigh ou max); vazio = o padrão do Claude Code.',
+  },
   'ClaudeWorker.FallbackModel': {
     group: 'Modelos', tier: 'advanced', control: 'text',
     label: 'Modelo de fallback',
