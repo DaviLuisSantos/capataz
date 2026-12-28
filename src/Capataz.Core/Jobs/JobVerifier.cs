@@ -247,7 +247,21 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     /// the race arbiter) without running it again: job.verify.started and job.verify.finished with <c>Reused</c>.
     /// A caller whose commit needs a <see cref="TestOverlay"/> must not reuse a run made without it: it verifies again.
     /// </summary>
-    public async Task<VerificationResult> ReuseAsync(string jobId, string commit, string testCommand, VerificationResult verified)
+    public Task<VerificationResult> ReuseAsync(string jobId, string commit, string testCommand, VerificationResult verified) =>
+        ReuseAsync(jobId, commit, testCommand, verified, afterRun: null);
+
+    /// <summary>
+    /// Same as <see cref="ReuseAsync(string, string, string, VerificationResult)"/>, optionally invoking
+    /// <paramref name="afterRun"/> (for example to collect artifacts) before recording <c>job.verify.finished</c>.
+    /// </summary>
+    public async Task<VerificationResult> ReuseAsync(
+        string jobId,
+        string commit,
+        string testCommand,
+        VerificationResult verified,
+        Func<string, CancellationToken, Task>? afterRun,
+        string? worktreePath = null,
+        CancellationToken ct = default)
     {
         var repair = options.Value.Repair;
         var scope = new EventScope(jobId, null);
@@ -255,6 +269,18 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
             .ConfigureAwait(false);
 
         var tail = repair.OutputTailLines > 0 ? verified.OutputTail.TakeLast(repair.OutputTailLines).ToArray() : [];
+        if (afterRun is not null)
+        {
+            try
+            {
+                await afterRun(worktreePath ?? "", ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                tail = [.. tail, $"Artifacts not collected: {ex.Message}"];
+            }
+        }
+
         await store.AppendAsync(jobId, JobEventTypes.JobVerifyFinished,
             new JobVerifyFinished(verified.Passed, verified.ExitCode, verified.TimedOut, tail, Reused: true), scope, CancellationToken.None)
             .ConfigureAwait(false);
@@ -306,10 +332,11 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     /// Optional test files the run is about: with FocusedIntegration on, the command is narrowed to them (the docs-only and
     /// web-only rules do not apply), and a narrowed pass that shows no test ran always runs the complete command.
     /// </param>
+    /// <param name="afterRun">Optional callback invoked with the worktree path after the command runs and before cleanup.</param>
     public async Task<VerificationResult> VerifyQuietAsync(
         string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null,
-        string? baseCommit = null, IReadOnlyList<string>? focusFiles = null)
-        => (await VerifyQuietWithCommandAsync(jobId, repoPath, commit, command, slot, ct, overlay, baseCommit, focusFiles).ConfigureAwait(false)).Result;
+        string? baseCommit = null, IReadOnlyList<string>? focusFiles = null, Func<string, CancellationToken, Task>? afterRun = null)
+        => (await VerifyQuietWithCommandAsync(jobId, repoPath, commit, command, slot, ct, overlay, baseCommit, focusFiles, afterRun).ConfigureAwait(false)).Result;
 
     /// <summary>
     /// Same as <see cref="VerifyQuietAsync"/>, also returning the command job.verify.started reports for the run, so the
@@ -317,7 +344,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
     /// </summary>
     public async Task<(VerificationResult Result, string StartedCommand)> VerifyQuietWithCommandAsync(
         string jobId, string repoPath, string commit, string command, string slot, CancellationToken ct, TestOverlay? overlay = null,
-        string? baseCommit = null, IReadOnlyList<string>? focusFiles = null)
+        string? baseCommit = null, IReadOnlyList<string>? focusFiles = null, Func<string, CancellationToken, Task>? afterRun = null)
     {
         var focusing = focusFiles is { Count: > 0 } && options.Value.FocusedIntegration;
         var (effectiveCommand, narrowed, docsOnly) = focusing
@@ -328,7 +355,7 @@ public sealed class JobVerifier(Verifier verifier, WorktreeManager worktrees, IE
             return (new VerificationResult(true, 0, false, false, TimeSpan.Zero, ["Skipped test command: docs-only change."]), startedCommand);
 
         var verifyPath = paths.VerifyWorktree($"job-{jobId[^Math.Min(8, jobId.Length)..]}-{slot}");
-        var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct, alwaysFallBack: focusing)
+        var (result, _) = await RunFocusedAsync(repoPath, commit, verifyPath, effectiveCommand, narrowed, overlay, ct, alwaysFallBack: focusing, afterRun: afterRun)
             .ConfigureAwait(false);
         return (result, startedCommand);
     }

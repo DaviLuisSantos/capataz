@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
+using Capataz.Core.Git;
 using Capataz.Core.Kinds;
 using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Media;
@@ -15,6 +18,9 @@ namespace Capataz.Core.Jobs;
 public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, IStageRunner runner, ArtifactCollector collector,
     IEventStore store, FactualAuditStep facts, BrowserCheckStep browser, IOptions<CapatazOptions> options)
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly JsonSerializerOptions FramesJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
     private readonly OutputsCheckStep _outputs = new(runner, collector, facts.RequestAsync);
 
     /// <summary>
@@ -66,8 +72,18 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
 
                 var artifacts = new List<string>();
                 var timeout = TimeSpan.FromSeconds(stage.TimeoutSeconds ?? options.Value.Checks.StageTimeoutSeconds);
-                var run = await runner.RunAsync(job.RepoPath, commit, stage, timeout, Collection(jobId, stage, artifacts), ct)
-                    .ConfigureAwait(false);
+                string? stagingDir = null;
+                StageRun run;
+                try
+                {
+                    (var effectiveStage, stagingDir) = PrepareStage(stage);
+                    run = await runner.RunAsync(job.RepoPath, commit, effectiveStage, timeout,
+                        AfterRun(jobId, job.RepoPath, stage, artifacts), ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    DeleteDirectory(stagingDir);
+                }
                 if (run.Cancelled || ct.IsCancellationRequested)
                     return new CheckRun(false, true, finished);
 
@@ -124,6 +140,92 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
         {
             return (null, kinds.Resolve(name, null));
         }
+    }
+
+    /// <summary>Reads the embedded <c>remotion-geometry.mjs</c> script from <c>Capataz.Core</c>.</summary>
+    public static string ReadRemotionGeometryScript()
+    {
+        using var stream = typeof(RemotionEngine).Assembly.GetManifestResourceStream(RemotionEngine.GeometryResourceName)
+            ?? throw new InvalidOperationException($"Embedded resource '{RemotionEngine.GeometryResourceName}' was not found.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Writes <c>.capataz/remotion-geometry.mjs</c> and <c>.capataz/frames.json</c> (from <paramref name="frames"/>)
+    /// into <paramref name="worktreePath"/>.
+    /// </summary>
+    public static void MaterializeRemotionGeometry(string worktreePath, StageFrames? frames)
+    {
+        var dir = Path.Combine(worktreePath, ".capataz");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "remotion-geometry.mjs"), ReadRemotionGeometryScript(), Utf8NoBom);
+        File.WriteAllText(Path.Combine(dir, "frames.json"), SerializeFrames(frames), Utf8NoBom);
+    }
+
+    private static string SerializeFrames(StageFrames? frames)
+    {
+        var payload = new
+        {
+            width = frames?.Width ?? 0,
+            height = frames?.Height ?? 0,
+            samples = (frames?.Samples ?? []).Select(s => new
+            {
+                frame = s.Frame,
+                seconds = s.Seconds,
+                sceneId = s.SceneId,
+                reason = s.Reason,
+                fromCut = s.FromCut,
+            }),
+        };
+        return JsonSerializer.Serialize(payload, FramesJson);
+    }
+
+    private static (CheckStage Stage, string? StagingDir) PrepareStage(CheckStage stage)
+    {
+        if (!stage.Command.Contains(RemotionEngine.GeometryScriptPath, StringComparison.Ordinal))
+            return (stage, null);
+
+        var stagingDir = Path.Combine(Path.GetTempPath(), "capataz-remotion-" + Guid.NewGuid().ToString("N"));
+        MaterializeRemotionGeometry(stagingDir, stage.Frames);
+
+        var scriptB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.Combine(stagingDir, ".capataz", "remotion-geometry.mjs")));
+        var framesB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.Combine(stagingDir, ".capataz", "frames.json")));
+        var materialize =
+            $"node -e \"const f=require('fs');function d(s){{return Buffer.from(s,'base64').toString()}}" +
+            $"f.mkdirSync('.capataz',{{recursive:true}});" +
+            $"f.copyFileSync(d('{scriptB64}'),'{RemotionEngine.GeometryScriptPath}');" +
+            $"f.copyFileSync(d('{framesB64}'),'{RemotionEngine.GeometryFramesPath}')\"";
+        return (stage with { Command = $"{materialize} && {stage.Command}" }, stagingDir);
+    }
+
+    private static void DeleteDirectory(string? folder)
+    {
+        if (folder is null || !Directory.Exists(folder))
+            return;
+        try
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of the temporary staging folder.
+        }
+    }
+
+    /// <summary>Ensures adopted folder large files are synced into the worktree and collects declared stage artifacts.</summary>
+    private Func<string, CancellationToken, Task>? AfterRun(string jobId, string repoPath, CheckStage stage, List<string> artifacts)
+    {
+        var collect = Collection(jobId, stage, artifacts);
+        if (!FolderAdoption.IsAdopted(repoPath))
+            return collect;
+
+        return async (worktree, token) =>
+        {
+            WorktreeAssets.SyncAdopted(repoPath, worktree, token);
+            if (collect is not null)
+                await collect(worktree, token).ConfigureAwait(false);
+        };
     }
 
     /// <summary>Keeps the files the stage asks for while its worktree still exists; null when it asks for none.</summary>
