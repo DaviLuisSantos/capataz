@@ -86,6 +86,23 @@ one identifier. An unrelated request gets nothing.
 
 Each inclusion is recorded as a `memory.injected` event with the reason of each item.
 
+## Other sessions of the project
+
+A job is also told what the other sessions are doing (`Capataz:Sessions`, see [config.md](config.md#other-sessions-of-the-project-sessions)).
+The list comes from the job events, not from the memory: it calls no model and works with `Memory:Enabled` off.
+
+- **What it lists**: up to 5 jobs changing the same repository now and up to 5 that finished in the last 72 hours, each on one
+  line with its state, branch, request and files. The jobs of the same conversation are left out, since the prompt already
+  carries them. All the worktrees of a repository count as the same one.
+- **Who gets it**: the lead, the workers, questions and chat. With nobody else around, the prompt is the same as without it. A
+  resumed conversation gets the list again only when it changed.
+- **Scope**: the same as the memory. Without a project, only jobs without one; in a project, its jobs and the ones without a
+  project; with `project_only`, its jobs alone. A chat without a repository goes by its project.
+- **Paired runs** neither get the list nor appear in it.
+
+The text of another session is given as data, on one line, without secrets and instruction markers. Each inclusion is recorded
+as `sessions.injected`. It is a snapshot from when the job started.
+
 ## Votes
 
 A worker that received memories may end its answer with a line such as `MEMORY: m12=useful, m15=wrong`, right before

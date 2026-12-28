@@ -29,6 +29,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IMemorySearch, SqliteMemorySearch>();
         services.AddSingleton<MemoryFeedbackCollector>();
         services.AddSingleton<MemoryRecall>();
+        services.AddSingleton<ProjectBoard>();
         services.AddSingleton<MemoryEvaluator>();
         services.AddSingleton<IWorkspaceStore, SqliteWorkspaceStore>();
         services.AddSingleton<IThreadMetadataStore, SqliteThreadMetadataStore>();

@@ -85,4 +85,19 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Total binary file space per project',
     description: 'Maximum combined size of all binary files uploaded to a project.',
   },
+  'Sessions.Board': {
+    group: 'Other sessions of the project',
+    label: 'Show agents what the other sessions are doing',
+    description: 'Puts in the prompt a short list of the jobs changing the same repository and of the ones that finished recently. No model is called.',
+  },
+  'Sessions.RecentHours': {
+    group: 'Other sessions of the project',
+    label: 'Hours a finished job stays in the list',
+    description: 'After that time a finished job leaves the list. With 0, only the running ones appear.',
+  },
+  'Sessions.MaxChars': {
+    group: 'Other sessions of the project',
+    label: 'Maximum size of the list in the prompt',
+    description: 'Most characters the list takes. Above it, the oldest finished jobs leave first.',
+  },
 };

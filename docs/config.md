@@ -466,6 +466,16 @@ Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory w
 | `HoldoutPercent` | `0` | Percentage of jobs left without memory, for comparison |
 | `LocalOnlyRepos` | empty | Repositories (full path or folder name) whose lessons and project instructions only `ollama` may write; see [privacy.md](privacy.md) |
 
+## Other sessions of the project (`Sessions`)
+
+Settings under `Capataz:Sessions`. See [memory.md](memory.md#other-sessions-of-the-project) for what a job is told.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Board` | `true` | Lists in the prompts the jobs running on the same repository and the ones that finished recently |
+| `RecentHours` | `72` | How many hours a finished job stays in the list; `0` = only the running ones |
+| `MaxChars` | `1500` | Most characters of the list in one prompt; above it the oldest finished jobs leave first |
+
 ## Provider keys of workers (`KeepVariables`)
 
 Agent processes (workers, and the leads and completions that run a CLI) do not inherit the API keys of AI providers from

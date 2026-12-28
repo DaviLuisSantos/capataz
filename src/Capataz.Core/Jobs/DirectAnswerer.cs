@@ -157,9 +157,10 @@ public sealed class DirectAnswerer(
     /// answer in place or cannot run, or a base commit other than the one checked out (the folder shows other code).
     /// </summary>
     /// <param name="work">The job as the workers read it.</param>
+    /// <param name="sessions">The other sessions of the project; read only when the job is answered here.</param>
     /// <param name="shutdown">Tells a shutdown apart from a user cancel.</param>
     public async Task<DirectAnswerOutcome?> TryAnswerAsync(
-        string jobId, JobCreated job, JobCreated work, string? context, Func<Task<string?>> repoMap,
+        string jobId, JobCreated job, JobCreated work, string? context, Func<Task<string?>> repoMap, Func<Task<BoardNote?>> sessions,
         CancellationToken ct, CancellationToken shutdown)
     {
         if (job.Decision is not { } decision
@@ -215,6 +216,8 @@ public sealed class DirectAnswerer(
         // A worker that keeps sessions picks up the one the previous message of the thread left, when nothing changed.
         string? sessionKey = null;
         string? resume = null;
+        // The list of the other sessions the resumed conversation already read.
+        string? knownSessions = null;
         if (worker is ISessionWorker { ResumesSessions: true })
         {
             // The key reads the project context without the message: with it, a long document would enter by other
@@ -226,9 +229,13 @@ public sealed class DirectAnswerer(
                 job.Chat ? null : job.BaseCommit, keyContext);
             if (!string.IsNullOrWhiteSpace(job.ContinuesFrom))
             {
-                var previous = AnswerSessions.Find(await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false));
+                var earlier = await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false);
+                var previous = AnswerSessions.Find(earlier);
                 if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey))
+                {
                     resume = previous!.SessionId;
+                    knownSessions = earlier.LastOrDefault(e => e.Type == JobEventTypes.SessionsInjected)?.GetPayload<SessionsInjected>().Hash;
+                }
             }
         }
 
@@ -250,16 +257,20 @@ public sealed class DirectAnswerer(
                     ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt).ConfigureAwait(false)
                     : null,
                 Chat: job.Chat,
-                Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false)));
+                Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false),
+                Sessions: (await sessions().ConfigureAwait(false))?.Text));
             return fullPrompt = allowWebSearch ? AppendWebSearchInstruction(built) : built;
         }
 
-        // A resumed session already holds the context and the earlier turns: it gets only the new message.
-        var prompt = resume is null
-            ? await FullPromptAsync().ConfigureAwait(false)
-            : allowWebSearch
-                ? AppendWebSearchInstruction(SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat))
-                : SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat);
+        // A resumed session already holds the context and the earlier turns: it gets only the new message and, when it
+        // changed, the list of the other sessions. That list is never part of the key: it would end the session on each job.
+        async Task<string> ResumedPromptAsync()
+        {
+            var built = SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat,
+                BoardText.Update(await sessions().ConfigureAwait(false), knownSessions));
+            return allowWebSearch ? AppendWebSearchInstruction(built) : built;
+        }
+        var prompt = await (resume is null ? FullPromptAsync() : ResumedPromptAsync()).ConfigureAwait(false);
         var before = job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await SnapshotAsync(job.RepoPath, ct).ConfigureAwait(false);
 
         // The same events as a subtask, so usage, history, conversation and route are read as usual.

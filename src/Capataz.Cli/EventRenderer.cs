@@ -349,6 +349,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Bool(p, "heldOut")
                     ? Event("memoryHeldOut")
                     : Event(Str(p, "target") == "repair" ? "memoryInjectedRepair" : "memoryInjected", ("n", Count(p, "items")));
+            case JobEventTypes.SessionsInjected:
+                return Event("sessionsInjected", ("n", Count(p, "jobIds")));
             case JobEventTypes.MemoryFeedback:
                 var votes = Items(p, "votes");
                 var useful = votes.Count(v => Bool(v, "useful"));

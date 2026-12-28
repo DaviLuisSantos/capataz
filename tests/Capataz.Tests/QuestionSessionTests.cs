@@ -224,4 +224,30 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         Assert.Equal(repo.InitialCommit, await GitAsync(repo, "rev-parse", "HEAD"));
         Assert.Equal("", await GitAsync(repo, "status", "--porcelain"));
     }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_resumed_conversation_gets_the_other_sessions_only_when_they_change()
+    {
+        const string heading = "## Other sessions of this project";
+        using var repo = await TempGitRepo.CreateAsync();
+        var store = _host.Factory.Services.GetRequiredService<IEventStore>();
+
+        var first = await AskAsync(repo.Path);
+        // Another session answers a question about the same repository.
+        await AskAsync(repo.Path, prompt: "Quem usa o frete?");
+        var second = await AskAsync(null, prompt: "E agora?", continuesFrom: first.Id);
+        var third = await AskAsync(null, prompt: "Mais alguma coisa?", continuesFrom: second.Id);
+
+        Assert.True(third.Status == JobStatus.Completed, third.Reason);
+        var calls = _host.Worker.Calls.ToArray();
+        Assert.DoesNotContain(heading, calls[0].Prompt);
+        // The news does not end the session: it is not part of its key.
+        Assert.Equal(first.AnswerSessionId, calls[2].Settings!.ResumeSession);
+        Assert.Contains(heading, calls[2].Prompt);
+        Assert.Contains("Quem usa o frete?", calls[2].Prompt);
+        Assert.Equal(second.AnswerSessionId, calls[3].Settings!.ResumeSession);
+        Assert.DoesNotContain(heading, calls[3].Prompt);
+        Assert.Contains(await store.ReadJobAsync(third.Id), e => e.Type == JobEventTypes.SessionsInjected);
+    }
 }

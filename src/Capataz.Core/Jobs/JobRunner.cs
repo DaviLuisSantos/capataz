@@ -106,6 +106,7 @@ public sealed class JobRunner
         SharedWorktreePool sharedWorktrees,
         TaskEventHub hub,
         MemoryRecall recall,
+        ProjectBoard board,
         IRaceTieJudge tieJudge,
         ILeadExplorer explorer,
         IWebResearcher webResearcher,
@@ -152,7 +153,7 @@ public sealed class JobRunner
         eventLog = new JobEventLog(store);
         ender = new JobEnder(eventLog, worktrees, options, escalator, logger);
         issues = new CitedIssues(issueReader);
-        preparation = new LeadPreparation(recall, explorer, webResearcher, verifier, catalog, options, logger);
+        preparation = new LeadPreparation(recall, board, explorer, webResearcher, verifier, catalog, options, logger);
 
         var early = new EarlySubtasks(eventLog, scheduler, issues, worktrees, options, logger);
         var swarm = new SwarmPlanner(signals, options, logger);
@@ -302,12 +303,16 @@ public sealed class JobRunner
             // What the lead and the workers read also carries the cited issues and the tests that may change; escalation keeps the original request.
             var work = JobPrompts.ForWorkers(job);
 
+            // The other sessions of the project; read once, by the direct answer or while the plan is made. Never throws.
+            Task<BoardNote?>? sessions = null;
+            Task<BoardNote?> SessionsAsync() => sessions ??= preparation.SessionsAsync(jobId, job, ct);
+
             // A resumed job that already has a plan stays on it.
             // Chat jobs also arrive here: the answerer runs them against the workspace MCP servers, no repository needed.
             if ((job.Question || job.Chat) && !job.PlanOnly && options.Value.DirectAnswer && answerer is not null && resume?.Plan is null)
             {
                 var direct = await answerer.TryAnswerAsync(
-                    jobId, job, work, context, () => preparation.RepoMapAsync(job, ct), ct, shutdown).ConfigureAwait(false);
+                    jobId, job, work, context, () => preparation.RepoMapAsync(job, ct), SessionsAsync, ct, shutdown).ConfigureAwait(false);
                 if (direct is not null)
                 {
                     if (direct.FailureReason is { } failure)
@@ -338,8 +343,9 @@ public sealed class JobRunner
             // What earlier jobs learned about the repository; read once while the plan is made and given to the lead and
             // to every subtask, so the job gets a single memory.injected. Never throws.
             var memoryTask = preparation.MemoryAsync(jobId, work, ct);
+            var sessionsTask = SessionsAsync();
             var plan = resume?.Plan
-                ?? await planner.PlanAsync(jobId, work, context, memoryTask, ct, resume is null ? early : null).ConfigureAwait(false);
+                ?? await planner.PlanAsync(jobId, work, context, memoryTask, sessionsTask, ct, resume is null ? early : null).ConfigureAwait(false);
             if (plan is null)
                 return; // job.failed is already written
 
@@ -366,7 +372,8 @@ public sealed class JobRunner
                 work, timeoutSeconds, ct, resume?.Succeeded, repoMap, context,
                 await memoryTask.ConfigureAwait(false), StartedEarly(), resume?.Continues, shutdown,
                 await eventLog.MaxParallelAsync(jobId).ConfigureAwait(false),
-                await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false)).ConfigureAwait(false);
+                await amendments.ForAsync(jobId, job, plan).ConfigureAwait(false),
+                (await sessionsTask.ConfigureAwait(false))?.Text).ConfigureAwait(false);
             completed = result.Completed;
             if (FreeCallScope.Current?.Paused == true)
                 ct.ThrowIfCancellationRequested();

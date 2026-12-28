@@ -378,6 +378,7 @@ becomes `task.failed` with reason `interrupted`.
 | `memory.injected` | `items` (`id, source, score, why, warning?`), `heldOut`, `target` (`prompt` or `repair`) |
 | `memory.feedback` | `votes` (`id, useful`) |
 | `memory.consolidated` | `added`, `rejected` (reasons of the entry gate) |
+| `sessions.injected` | `jobIds` (the jobs of other sessions the prompt listed), `hash` (identifies the text) |
 
 `memory.consolidated` and `memory.feedback` are written after the job's terminal event, so a client that stops
 listening at the terminal event does not see them. See [memory.md](memory.md).

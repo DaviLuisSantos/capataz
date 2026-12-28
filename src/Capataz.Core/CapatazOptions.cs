@@ -198,6 +198,9 @@ public sealed class CapatazOptions
     /// <summary>Jobs split in several subtasks (see <see cref="SwarmOptions"/>).</summary>
     public SwarmOptions Swarm { get; set; } = new();
 
+    /// <summary>What a job knows of the other sessions of its project (see <see cref="SessionOptions"/>).</summary>
+    public SessionOptions Sessions { get; set; } = new();
+
     /// <summary>Named team profiles and tool policies by role.</summary>
     public TeamOptions Team { get; set; } = new();
 

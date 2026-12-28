@@ -450,6 +450,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'budget.blocked': return mk(t('session.tag.budget'), 'bad', `${p.action} (${p.kind})`);
     case 'memory.injected': return mk(t('job.memory.tag'), p.heldOut ? 'muted' : 'info',
       p.heldOut ? t('job.memory.heldOut') : tn(p.target === 'repair' ? 'job.memory.injectedRepair' : 'job.memory.injected', (p.items || []).length));
+    case 'sessions.injected': return mk(t('job.sessions.tag'), 'info', tn('job.sessions.injected', (p.jobIds || []).length));
     case 'memory.feedback': {
       const votes: { useful: boolean }[] = p.votes || [];
       const useful = votes.filter((v) => v.useful).length;

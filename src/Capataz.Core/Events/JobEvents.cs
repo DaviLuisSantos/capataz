@@ -112,6 +112,8 @@ public static partial class JobEventTypes
     public const string MemoryFeedback = "memory.feedback";
     /// <summary>The lessons of a finished job were written: see <see cref="Events.MemoryConsolidated"/>.</summary>
     public const string MemoryConsolidated = "memory.consolidated";
+    /// <summary>The job was told about the other sessions of its project: see <see cref="Events.SessionsInjected"/>.</summary>
+    public const string SessionsInjected = "sessions.injected";
 
     /// <summary>A file of the job was kept in the artifact store: see <see cref="Events.ArtifactStored"/>.</summary>
     public const string ArtifactStored = "artifact.stored";
@@ -711,6 +713,9 @@ public sealed record MemoryFeedback(IReadOnlyList<MemoryVote> Votes);
 
 /// <summary><paramref name="Rejected"/> holds the reasons of the lessons the entry gate turned down.</summary>
 public sealed record MemoryConsolidated(int Added, IReadOnlyList<string> Rejected);
+
+/// <summary><paramref name="JobIds"/> are the jobs shown; <paramref name="Hash"/> identifies the text that was given.</summary>
+public sealed record SessionsInjected(IReadOnlyList<string> JobIds, string Hash);
 
 /// <summary>Execution status of a subtask.</summary>
 public enum SubtaskExecutionStatus

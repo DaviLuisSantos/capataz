@@ -50,6 +50,7 @@ public sealed record LeadRequest(
     bool NoTools = false /* the lead is one call to a model: it cannot open or search the repository */,
     string? Amendment = null /* asks for new subtasks of a running plan, see AmendmentPrompt; replaces the whole prompt of a plan */,
     string? Standards = null /* RepoStandardsLoader.Catalog; null when RepoStandards is off and for a question */,
+    string? Sessions = null /* BoardNote.Text: the other sessions of the project; null when there is none */,
     TeamProfile? Team = null);
 
 /// <summary>

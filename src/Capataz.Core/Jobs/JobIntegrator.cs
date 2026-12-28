@@ -19,7 +19,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
 
     private readonly GitClient _git = new();
 
-    private static string JobSuffix(string jobId) => jobId[^Math.Min(8, jobId.Length)..];
+    internal static string JobSuffix(string jobId) => jobId[^Math.Min(8, jobId.Length)..];
 
     /// <summary>
     /// On a conflict the merge is dropped (never committed), the integration branch keeps pointing at the last good

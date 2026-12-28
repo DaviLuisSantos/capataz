@@ -160,6 +160,11 @@ public static class LeadPrompt
             sb.AppendLine();
             sb.AppendLine(SubtaskPrompt.MemoryBlock(request.Memory));
         }
+        if (!string.IsNullOrWhiteSpace(request.Sessions))
+        {
+            sb.AppendLine();
+            sb.AppendLine(request.Sessions);
+        }
         if (request.ProtectedPaths is { Count: > 0 })
         {
             sb.AppendLine();

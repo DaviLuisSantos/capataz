@@ -156,6 +156,7 @@ public sealed class WebResearcherTests
         var throwing = new ThrowingWebResearcher(new HttpRequestException("network unreachable"));
         var prep = new LeadPreparation(
             recall: null!,
+            board: null!,
             explorer: null,
             webResearcher: throwing,
             verifier: null!,
@@ -175,6 +176,7 @@ public sealed class WebResearcherTests
         var cancelling = new ThrowingWebResearcher(new OperationCanceledException(cts.Token));
         var prepCancel = new LeadPreparation(
             recall: null!,
+            board: null!,
             explorer: null,
             webResearcher: cancelling,
             verifier: null!,

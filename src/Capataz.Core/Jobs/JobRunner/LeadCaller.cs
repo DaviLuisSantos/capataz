@@ -45,7 +45,7 @@ internal sealed class LeadCaller(
                         Activity.Current = outer;
                     await early.StartAsync(
                         jobId, job, live, subtask, attempt, clock.ElapsedMilliseconds, Math.Max(2, picker.Started),
-                        inputs.Context, inputs.Memory, ct).ConfigureAwait(false);
+                        inputs.Context, inputs.Memory, inputs.Sessions, ct).ConfigureAwait(false);
                 }
             };
         }
@@ -91,7 +91,8 @@ internal sealed class LeadCaller(
                     // Read from the base checkout, never from a worktree a worker may have edited.
                     Standards: !job.Question && RepoStandardsLoader.Load(job.RepoPath, options.Value.RepoStandards) is { } standards
                         ? RepoStandardsLoader.Catalog(standards)
-                        : null),
+                        : null,
+                    Sessions: inputs.Sessions),
                 ct).ConfigureAwait(false);
             CapatazTelemetry.FinishAgent(span, result.Usage.Tokens, result.Usage.CostUsd, result.Usage.Model, result.Error);
             return result;
@@ -156,8 +157,9 @@ internal sealed class LeadCaller(
 /// <param name="Signals">The quota and history of the workers.</param>
 /// <param name="HasLikelyFiles">The search of the request (<see cref="LexicalPrefetch"/>) found files.</param>
 /// <param name="CentralFiles">See <see cref="LeadRequest.CentralFiles"/>.</param>
+/// <param name="Sessions">See <see cref="LeadRequest.Sessions"/>.</param>
 /// <param name="HasTexts">The texts attached to the project are in <paramref name="Directory"/>.</param>
 internal sealed record LeadInputs(
     string Directory, string Prompt, string? Context, IReadOnlyList<string> Workers, string? Signals, string? RepoMap, string? Memory,
     string? WebResearch, string? Explorer, string? ReferencedFiles, bool Lean, bool HasLikelyFiles, bool HasTexts,
-    IReadOnlyList<string>? CentralFiles = null);
+    IReadOnlyList<string>? CentralFiles = null, string? Sessions = null);

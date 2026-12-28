@@ -209,4 +209,25 @@ public sealed class JobRunnerMemoryTests
         else
             Assert.False(Prepared());
     }
+
+    [Fact]
+    public async Task The_lead_and_the_worker_are_told_about_the_other_sessions()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync();
+        var lead = new LineLead();
+        var (alone, first) = await h.CreateJobAsync(repo, prompt: "Trocar o frete");
+        await Runner(h, lead, null, null).RunAsync(alone, first, CancellationToken.None, CancellationToken.None);
+        var (jobId, job) = await h.CreateJobAsync(repo, prompt: "Exportar CSV");
+
+        await Runner(h, lead, null, null).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        Assert.Null(lead.Requests[0].Sessions);
+        Assert.Contains("Trocar o frete", lead.Requests[1].Sessions);
+        Assert.Contains(lead.Requests[1].Sessions!, LeadPrompt.Build(lead.Requests[1]));
+        async Task<string> WorkerPromptAsync(string id) => (await h.Store.ReadJobAsync(id))
+            .First(e => e.Type == EventTypes.TaskCreated).GetPayload<TaskCreated>().Prompt;
+        Assert.DoesNotContain("## Other sessions", await WorkerPromptAsync(alone));
+        Assert.Contains(lead.Requests[1].Sessions!, await WorkerPromptAsync(jobId));
+    }
 }

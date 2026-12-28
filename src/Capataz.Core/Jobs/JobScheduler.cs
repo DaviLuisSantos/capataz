@@ -108,12 +108,13 @@ public sealed class JobScheduler(
     /// <param name="shutdown">Tells a shutdown, which keeps the partial work for the resume, from a cancel of the user, which deletes it.</param>
     /// <param name="swarm">Null when the plan runs as it is to the end.</param>
     /// <param name="maxParallel">Most subtasks that run at the same time, those waiting for quota apart; null = no limit of the job.</param>
+    /// <param name="sessions">The block about the other sessions of the project given to every subtask; null when there is none.</param>
     public async Task<ScheduleResult> RunAsync(
         string jobId, Plan plan, JobCreated job, int timeoutSeconds, CancellationToken ct,
         IReadOnlyCollection<string>? alreadySucceeded = null, string? repoMap = null, string? context = null,
         string? memory = null, IReadOnlyCollection<EarlySubtask>? early = null,
         IReadOnlyDictionary<string, PriorAttempt>? continues = null, CancellationToken shutdown = default, int? maxParallel = null,
-        SwarmRun? swarm = null)
+        SwarmRun? swarm = null, string? sessions = null)
     {
         var byId = plan.Subtasks.ToDictionary(s => s.Id);
         var topo = TopologicalOrder(plan);
@@ -608,7 +609,8 @@ public sealed class JobScheduler(
                         Swarm: stops.Replanner is not null,
                         SwarmNotes: facts.For(s),
                         OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null,
-                        Standards: StandardsOf(job));
+                        Standards: StandardsOf(job),
+                        Sessions: sessions);
                     // What the dependencies change is stale at a commit without them.
                     var staleFiles = start.Missing
                         .SelectMany(d => byId[d].Files ?? [])
@@ -838,7 +840,8 @@ public sealed class JobScheduler(
     /// <param name="subtaskCount">Subtasks known so far; the final plan updates it.</param>
     public async Task<EarlySubtask> StartEarly(
         string jobId, Subtask subtask, Subtask streamed, JobCreated job, int timeoutSeconds, int attempt, long elapsedMs,
-        int subtaskCount, CancellationToken ct, string? context = null, string? memory = null)
+        int subtaskCount, CancellationToken ct, string? context = null, string? memory = null,
+        string? sessions = null)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var handle = new EarlySubtask(streamed, attempt, elapsedMs, cts, subtaskCount);
@@ -860,7 +863,8 @@ public sealed class JobScheduler(
             ProjectContext: projectContext,
             WorkerRules: RulesOf(kind),
             ContractFiles: kind.ContractOf(1),
-            Standards: StandardsOf(job));
+            Standards: StandardsOf(job),
+            Sessions: sessions);
         // Only roots start early: nothing they read is stale.
         var stops = new JobStops();
         _earlyStops.Add(handle, stops);

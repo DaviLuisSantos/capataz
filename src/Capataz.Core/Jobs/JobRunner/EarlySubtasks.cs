@@ -15,7 +15,7 @@ internal sealed class EarlySubtasks(
     /// <param name="known">The number of subtasks of the plan known so far.</param>
     internal async Task StartAsync(
         string jobId, JobCreated job, List<EarlySubtask> live, Subtask streamed, int attempt, long elapsedMs, int known,
-        string? context, string? memoryBlock, CancellationToken ct)
+        string? context, string? memoryBlock, string? sessions, CancellationToken ct)
     {
         try
         {
@@ -24,7 +24,7 @@ internal sealed class EarlySubtasks(
                 .ConfigureAwait(false);
             live.Add(await scheduler.StartEarly(
                 jobId, subtask, streamed, job, options.Value.SubtaskTimeoutSeconds, attempt, elapsedMs, known, ct,
-                context, memoryBlock));
+                context, memoryBlock, sessions));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

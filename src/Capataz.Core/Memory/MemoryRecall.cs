@@ -176,7 +176,7 @@ public sealed partial class MemoryRecall(
     }
 
     /// <summary>A stored text cannot open a new line or a heading of the prompt it goes into.</summary>
-    private static string OneLine(string text) =>
+    internal static string OneLine(string text) =>
         SpaceRegex().Replace(HeadingRegex().Replace(text.ReplaceLineEndings("\n"), ""), " ").Trim();
 
     [GeneratedRegex(@"^[ \t]*#+(?=\s|$)", RegexOptions.Multiline)]

@@ -4,7 +4,7 @@ import { t } from './i18n';
 import {
   approveMemory, deleteMemory, editMemory, injectedMemories, loadMemories, memoryFiles, rejectMemory, MEMORY_STATUSES,
 } from './memory';
-import { loadExtra, loadHistory, openSession, threadOfJob } from './store';
+import { loadHistory, openJobSession } from './store';
 import type { JobEvent, JobState, MemoryItem, MemoryKind, MemoryStatus } from './types';
 import { Icon } from './ui';
 import { openWorkspaceHub } from './workspaces';
@@ -111,10 +111,7 @@ export function MemoryPanel({ repoPath, workspaceId }: { repoPath?: string | nul
 
   const openJob = async (id: string) => {
     setProblem('');
-    if (!threadOfJob.value.has(id)) await loadExtra(id);
-    const thread = threadOfJob.value.get(id);
-    if (!thread) { setProblem(t('boards.memory.jobNotFound')); return; }
-    openSession(thread.rootId);
+    if (!await openJobSession(id)) { setProblem(t('boards.memory.jobNotFound')); return; }
     openWorkspaceHub(null);
   };
 

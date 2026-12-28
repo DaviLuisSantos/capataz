@@ -86,7 +86,9 @@ public sealed record SubtaskRunRequest(
     string? Standards = null,
     string? MemberId = null,
     string? ResumeSession = null,
-    bool KeepSession = false);
+    bool KeepSession = false,
+    /// <summary>What the other sessions of the project are doing (<see cref="BoardNote.Text"/>).</summary>
+    string? Sessions = null);
 
 /// <summary>An attempt whose partial work, on <paramref name="Branch"/>, the next run continues.</summary>
 /// <param name="Granted">What it asked for and now has, when that is why it stopped; null when it was stopped by something else.</param>

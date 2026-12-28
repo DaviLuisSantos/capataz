@@ -480,4 +480,9 @@ export default {
   'job.memory.consolidated': 'memory consolidated: {added} new, {rejected} turned down',
   'job.memory.line': 'Memories included',
   'job.memory.repair': 'in the repair',
+
+  'job.sessions.tag': 'sessions',
+  'job.sessions.injected.one': 'saw {n} job of another session of the project',
+  'job.sessions.injected.other': 'saw {n} jobs of other sessions of the project',
+  'job.sessions.line': 'Other sessions this request saw',
 } as const satisfies Record<keyof typeof pt, string>;

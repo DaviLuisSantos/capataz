@@ -6,6 +6,9 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Sessions of the same project see each other: the lead, the workers, questions and chat get a short list of the jobs changing
+  the same repository and of the ones that finished recently (`Capataz:Sessions`, on by default). It comes from the job events and
+  calls no model. New job event `sessions.injected`.
 - Agent visualizer: the conversation draws who is working on a request (a graph when it fits, a plumb line when it does
   not), with the explorers that read the repository before the plan, and the Team tab shows the same agents in an orbit
   that can be enlarged over the conversation. New job event `scout.started`.

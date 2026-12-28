@@ -64,6 +64,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskIntegrated, JobEventTypes.SubtaskFailed,
         // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.
         JobEventTypes.MemoryInjected, JobEventTypes.MemoryFeedback, JobEventTypes.MemoryConsolidated,
+        JobEventTypes.SessionsInjected,
     };
 
     private readonly object _gate = new();

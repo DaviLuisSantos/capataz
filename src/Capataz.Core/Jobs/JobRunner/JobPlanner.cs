@@ -37,14 +37,14 @@ internal sealed class JobPlanner(
     /// <see cref="LeadOptions.StreamPlan"/>); null = the plan is not streamed.
     /// </param>
     internal async Task<Plan?> PlanAsync(
-        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, Task<BoardNote?> sessionsTask, CancellationToken ct,
         List<EarlySubtask>? early = null)
     {
         // Subtasks started early by the attempt under way; the final plan keeps or discards them.
         var live = new List<EarlySubtask>();
         try
         {
-            return await PlanCoreAsync(jobId, job, context, memoryTask, ct, early, live).ConfigureAwait(false);
+            return await PlanCoreAsync(jobId, job, context, memoryTask, sessionsTask, ct, early, live).ConfigureAwait(false);
         }
         catch
         {
@@ -54,7 +54,7 @@ internal sealed class JobPlanner(
     }
 
     private async Task<Plan?> PlanCoreAsync(
-        string jobId, JobCreated job, string? context, Task<string?> memoryTask, CancellationToken ct,
+        string jobId, JobCreated job, string? context, Task<string?> memoryTask, Task<BoardNote?> sessionsTask, CancellationToken ct,
         List<EarlySubtask>? early, List<EarlySubtask> live)
     {
         if (job.Team is { Mode: TeamModes.Seed } seed)
@@ -114,7 +114,7 @@ internal sealed class JobPlanner(
         var couplingTask = swarm.CouplingAsync(job, ct);
         try
         {
-            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, webResearchTask, couplingTask).ConfigureAwait(false);
+            await Task.WhenAll(mapTask, workersTask, checkoutTask, memoryTask, sessionsTask, webResearchTask, couplingTask).ConfigureAwait(false);
         }
         catch
         {
@@ -139,7 +139,8 @@ internal sealed class JobPlanner(
         var referencedFiles = await ReferencedFilesAsync(checkout.Directory, leadPrompt, job.RepoPath, likelyFiles, ct).ConfigureAwait(false);
         var inputs = new LeadInputs(
             checkout.Directory, leadPrompt, context, workers, workerSignals, repoMap, memoryTask.Result, webResearchTask.Result,
-            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0, checkout.HasTexts, couplingTask.Result?.Central);
+            explorerHandoff, referencedFiles, lean, likelyFiles.Count > 0, checkout.HasTexts, couplingTask.Result?.Central,
+            sessionsTask.Result?.Text);
 
         // With StreamPlan, root subtasks start while the lead writes the plan (a question or a plan to approve runs nothing).
         // A kind with a contract needs the whole plan first: it says which subtask owns the contract. So does the gate, which may

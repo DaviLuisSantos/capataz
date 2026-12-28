@@ -286,6 +286,7 @@ internal static class Build
             sharedWorktrees: sharedWorktrees!,
             hub: hub!,
             recall: MemoryRecall(store, options, memory, memorySearch, episodes, workspaces),
+            board: ProjectBoard(store, options, workspaces),
             tieJudge: tieJudge!,
             workspaces: workspaces!,
             codexThreads: codexThreads,
@@ -371,6 +372,11 @@ internal static class Build
             options: options,
             time: time ?? TimeProvider.System,
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryRecall>.Instance);
+
+    public static ProjectBoard ProjectBoard(
+        IEventStore store, IOptions<CapatazOptions> options, IWorkspaceStore? workspaces = null, TimeProvider? time = null) =>
+        new(store, workspaces!, options, time ?? TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectBoard>.Instance);
 
     /// <summary>A memory with nothing in it: no lesson, no search result, no episode.</summary>
     private sealed class NothingStored : IRepoMemoryStore, IMemorySearch, IEpisodeStore

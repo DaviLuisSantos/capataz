@@ -478,4 +478,9 @@ export default {
   'job.memory.consolidated': 'memória consolidada: {added} novas, {rejected} recusadas',
   'job.memory.line': 'Memórias incluídas',
   'job.memory.repair': 'no reparo',
+
+  'job.sessions.tag': 'sessões',
+  'job.sessions.injected.one': 'viu {n} job de outra sessão do projeto',
+  'job.sessions.injected.other': 'viu {n} jobs de outras sessões do projeto',
+  'job.sessions.line': 'Outras sessões que este pedido viu',
 } as const;

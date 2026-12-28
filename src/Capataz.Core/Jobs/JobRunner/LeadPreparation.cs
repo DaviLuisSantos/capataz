@@ -12,7 +12,7 @@ namespace Capataz.Core.Jobs;
 /// warm verification slot. None of it fails the job.
 /// </summary>
 internal sealed class LeadPreparation(
-    MemoryRecall recall, ILeadExplorer? explorer, IWebResearcher? webResearcher, JobVerifier verifier, IWorkerCatalog? catalog,
+    MemoryRecall recall, ProjectBoard board, ILeadExplorer? explorer, IWebResearcher? webResearcher, JobVerifier verifier, IWorkerCatalog? catalog,
     IOptions<CapatazOptions> options, ILogger logger)
 {
     private readonly ExplorerSwarm? _swarm = explorer is null ? null : new ExplorerSwarm(explorer, catalog, options, logger);
@@ -35,6 +35,10 @@ internal sealed class LeadPreparation(
     /// </summary>
     internal Task<string?> MemoryAsync(string jobId, JobCreated job, CancellationToken ct) =>
         recall.ForJobAsync(jobId, job, ct);
+
+    /// <inheritdoc cref="ProjectBoard.ForJobAsync"/>
+    internal Task<BoardNote?> SessionsAsync(string jobId, JobCreated job, CancellationToken ct) =>
+        board.ForJobAsync(jobId, job, ct);
 
     /// <summary>
     /// The rendered handoff of the explorer for the lead prompt; null without an explorer, when it fails (recorded as its

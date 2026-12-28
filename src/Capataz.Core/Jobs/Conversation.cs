@@ -144,7 +144,7 @@ public static partial class ConversationBuilder
     /// <summary>
     /// Removes instruction markers (a quoted read-only one must not turn a change into a read-only task) and status lines.
     /// </summary>
-    private static string Sanitize(string? text)
+    internal static string Sanitize(string? text)
     {
         if (text is null)
             return "";

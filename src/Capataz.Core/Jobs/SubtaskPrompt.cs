@@ -9,9 +9,9 @@ public static class SubtaskPrompt
     public static string Build(SubtaskRunRequest request)
     {
         if (request.Chat)
-            return BuildChat(request.JobPrompt, request.Context, request.ProjectContext);
+            return BuildChat(request.JobPrompt, request.Context, request.ProjectContext, request.Sessions);
         if (request.Question)
-            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory, request.ProjectContext);
+            return BuildQuestion(request.JobPrompt, request.RepoMap, request.Context, request.Memory, request.ProjectContext, request.Sessions);
 
         var s = request.Subtask;
         var sb = new StringBuilder();
@@ -42,6 +42,7 @@ public static class SubtaskPrompt
 
         AppendConversation(sb, request.Context);
         AppendMemory(sb, request.Memory);
+        AppendSessions(sb, request.Sessions);
         // A run without a plan has the request itself as its only subtask: it is written once.
         if (request.WholeJob && string.Equals(s.Description.Trim(), request.JobPrompt.Trim(), StringComparison.Ordinal))
         {
@@ -237,7 +238,16 @@ public static class SubtaskPrompt
         sb.AppendLine();
     }
 
-    private static string BuildQuestion(string question, string? repoMap, string? context, string? memory, string? projectContext)
+    private static void AppendSessions(StringBuilder sb, string? sessions)
+    {
+        if (string.IsNullOrWhiteSpace(sessions))
+            return;
+        sb.AppendLine(sessions);
+        sb.AppendLine();
+    }
+
+    private static string BuildQuestion(
+        string question, string? repoMap, string? context, string? memory, string? projectContext, string? sessions)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Answer the question below about the code in this repository.");
@@ -273,6 +283,7 @@ public static class SubtaskPrompt
         // Fixed instructions and the map come first (stable prefix); what changes per question comes last.
         AppendConversation(sb, context);
         AppendMemory(sb, memory);
+        AppendSessions(sb, sessions);
         sb.AppendLine("## Question");
         sb.AppendLine(question.Trim());
         sb.AppendLine();
@@ -281,8 +292,10 @@ public static class SubtaskPrompt
         return sb.ToString();
     }
 
-    /// <summary>Neutral chat prompt: project context, earlier conversation and the message — no repository framing.</summary>
-    public static string BuildChat(string message, string? context, string? projectContext)
+    /// <summary>
+    /// Neutral chat prompt: project context, earlier conversation, other sessions and the message — no repository framing.
+    /// </summary>
+    public static string BuildChat(string message, string? context, string? projectContext, string? sessions = null)
     {
         var sb = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(projectContext))
@@ -291,6 +304,7 @@ public static class SubtaskPrompt
             sb.AppendLine();
         }
         AppendConversation(sb, context);
+        AppendSessions(sb, sessions);
         sb.AppendLine("## Message");
         sb.AppendLine(message.Trim());
         sb.AppendLine();
@@ -299,9 +313,11 @@ public static class SubtaskPrompt
     }
 
     /// <summary>Prompt for a resumed session, which already holds the context and the earlier turns: only the new message.</summary>
-    public static string BuildResumed(string message, bool question)
+    /// <param name="sessions">What changed in the other sessions since the last message (<see cref="BoardText.Update"/>).</param>
+    public static string BuildResumed(string message, bool question, string? sessions = null)
     {
         var sb = new StringBuilder();
+        AppendSessions(sb, sessions);
         sb.AppendLine(question ? "## Question" : "## Message");
         sb.AppendLine(message.Trim());
         sb.AppendLine();

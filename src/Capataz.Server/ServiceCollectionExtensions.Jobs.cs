@@ -241,6 +241,7 @@ public static partial class ServiceCollectionExtensions
                 sharedWorktrees: sp.GetRequiredService<SharedWorktreePool>(),
                 hub: sp.GetRequiredService<TaskEventHub>(),
                 recall: sp.GetRequiredService<MemoryRecall>(),
+                board: sp.GetRequiredService<ProjectBoard>(),
                 tieJudge: sp.GetRequiredService<IRaceTieJudge>(),
                 codexThreads: sp.GetService<CodexAppServerClient>(),
                 explorer: sp.GetRequiredService<ILeadExplorer>(),

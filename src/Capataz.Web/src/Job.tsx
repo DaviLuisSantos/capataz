@@ -13,6 +13,7 @@ import {
 import { zen } from './shell';
 import { lastDelivered } from './panel/DiffTab';
 import { MemoryLine } from './MemoryPanel';
+import { SessionsLine } from './SessionsLine';
 import { threadRows } from './threadRows';
 import type { JobBaseSyncResult, JobState, JobSummary, MergeResponse, PlanChoice, SubtaskState } from './types';
 import { Elapsed, Icon } from './ui';
@@ -310,6 +311,7 @@ export function JobBlock({
           <div class="process-drawer">
             {sessionLine && <div class="decision-meta mono">{sessionLine}</div>}
             <MemoryLine job={job} events={events} />
+            <SessionsLine events={events} />
             {thread(job, drawerRows, { chat })}
           </div>
         )}
@@ -367,6 +369,7 @@ export function JobBlock({
               <Approvals jobId={j.id} pending={j.isTerminal ? undefined : j.pendingApprovals} />
               <Questions jobId={j.id} pending={j.isTerminal ? undefined : j.pendingQuestions} subtasks={j.subtasks} />
               <MemoryLine job={j} events={events} />
+              <SessionsLine events={events} />
               {j.isTerminal && (
                 // A failed or cancelled question shows its partial answer with a copy button already.
                 <div class="answer-actions msg-actions">

@@ -500,7 +500,7 @@ const TYPES = [
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'worker.question.asked', 'worker.question.answered', 'tests.updated', 'checkout.changed',
-  'memory.injected', 'memory.feedback', 'memory.consolidated',
+  'memory.injected', 'memory.feedback', 'memory.consolidated', 'sessions.injected',
   'job.remote_behind', 'task.warm_repair',
   'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',
   'job.pause.requested', 'job.pr', 'job.pr.round', 'hook.finished',
@@ -1293,6 +1293,14 @@ export function addToGrid(key: string) {
   if (panes.value.length >= 2 && layoutMode.value === 'single') {
     layoutMode.value = panes.value.length === 2 ? 'split' : 'grid';
   }
+}
+
+/** Shows the session a job belongs to, reading it first when it is not in the list; false when it no longer exists. */
+export async function openJobSession(id: string): Promise<boolean> {
+  if (!threadOfJob.value.has(id)) await loadExtra(id);
+  const thread = threadOfJob.value.get(id);
+  if (thread) openSession(thread.rootId);
+  return !!thread;
 }
 
 /** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or adds it with `side`). */
