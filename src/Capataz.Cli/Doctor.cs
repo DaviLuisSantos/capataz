@@ -194,6 +194,7 @@ public static class Doctor
         var configPath = ConfigPath(dataDirectory);
         stdout.WriteLine(File.Exists(configPath) ? $"config: {configPath}" : Texts.T("cli-reports.doctor.configNone", ("path", configPath)));
         DescribeLayers(stdout, configPath);
+        BackupCommand.Diagnose(stdout, Path.GetDirectoryName(Path.GetFullPath(configPath))!, TimeProvider.System);
         try
         {
             var machine = File.Exists(configPath)

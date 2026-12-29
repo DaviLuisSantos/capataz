@@ -243,6 +243,7 @@ The rest of this document moved to `docs/`, by subject:
 - [CLI, Web UI, budget, workspaces, router and question mode (M3)](docs/cli-ui-budget.md)
 - [Worker catalog, routes, advisor and direct answer (M6)](docs/workers-routes-advisor.md)
 - [Repository memory](docs/memory.md)
+- [Scheduled backups and offline restore](docs/backup.md) (in Portuguese)
 - [Telemetry](docs/telemetry.md)
 - [Orchestration details: cited issues, guard, desktop app, layout, race, isolation, duel](docs/orchestration.md)
 - [Antigravity, pools, provider order and OpenRouter / OpenCode](docs/orchestration-additions.md)

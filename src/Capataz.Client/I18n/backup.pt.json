@@ -1,0 +1,18 @@
+{
+  "backup.help": "  backup                     Cria um backup pelo servidor\n  backup list                Lista as cópias e informa a última falha\n  backup restore <arquivo> [--yes]  Verifica e restaura com o servidor parado",
+  "backup.created": "Backup criado em {file}.",
+  "backup.none": "Aviso. Nenhum backup encontrado.",
+  "backup.failed": "Aviso. O último backup falhou em {date} ({error}).",
+  "backup.preview": "Restaurar a cópia de {date}, Capataz {version}, em {root}.",
+  "backup.confirm": "Substituir os dados atuais após salvar uma cópia de segurança? [s/N] ",
+  "backup.cancelled": "Restauração cancelada.",
+  "backup.restored": "Dados restaurados. Cópia de segurança em {file}.",
+  "backup.locked": "Pare o servidor que usa esta pasta de dados antes de restaurar.",
+  "backup.refused": "Não foi possível restaurar ({error}). Verifique o ZIP, a versão, o espaço livre e as permissões.",
+  "backup.secrets": "Segredos omitidos do backup. Digite novamente os que ainda não estiverem configurados na máquina. Campos omitidos — {paths}",
+  "backup.tokens": "Tokens e arquivos de chave ficam fora do backup. Configure-os novamente em uma máquina nova.",
+  "backup.skipped": "Arquivos ignorados — {paths}",
+  "backup.off": "Backup automático desativado.",
+  "backup.stale": "Aviso. O backup mais recente é de {date} e já passou do dobro do intervalo configurado.",
+  "backup.unavailable": "Aviso. Não foi possível consultar os backups."
+}

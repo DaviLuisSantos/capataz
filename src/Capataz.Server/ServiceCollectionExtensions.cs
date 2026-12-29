@@ -41,6 +41,9 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
         services.AddSingleton(sp => new RemoteToken(sp.GetRequiredService<DataPaths>().Root));
+        services.AddSingleton(sp => new DataBackup(sp.GetRequiredService<DataPaths>().Root,
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Backup, sp.GetRequiredService<TimeProvider>()));
+        services.AddHostedService<BackupHostedService>();
         services.AddDbContextFactory<CapatazDbContext>((sp, o) =>
             o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
         services.AddSingleton<ToolCallRecorder>();

@@ -1,10 +1,10 @@
 using System.Diagnostics;
 
-namespace Capataz.Server;
+namespace Capataz.Core.Persistence;
 
 /// <summary>
 /// Held while a server uses a data directory. The port is bound only after the database was opened, so between the two
-/// <see cref="PortGuard"/> still sees it free: this is what stops a second server there.
+/// the port check still sees it free. Offline restore takes this same lock.
 /// </summary>
 public sealed class DataDirectoryLock : IDisposable
 {
@@ -26,7 +26,9 @@ public sealed class DataDirectoryLock : IDisposable
         {
             try
             {
-                return new DataDirectoryLock(new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+                var temporary = wait == TimeSpan.Zero && !File.Exists(path);
+                return new DataDirectoryLock(new FileStream(path, temporary ? FileMode.CreateNew : FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite, FileShare.None, 1, temporary ? FileOptions.DeleteOnClose : FileOptions.None));
             }
             catch (IOException) when (clock.Elapsed < wait)
             {

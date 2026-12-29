@@ -6,6 +6,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Processes;
+using Capataz.Core.Persistence;
 
 namespace Capataz.Server;
 
@@ -15,7 +16,19 @@ public static class AdminEndpoints
     {
         app.MapGet("/health", Health);
         app.MapPost("/admin/stop", Stop);
+        app.MapGet("/backup", (DataBackup backup) => new BackupListing(backup.List(), backup.LastAttempt()));
+        app.MapPost("/backup", Backup);
         return app;
+    }
+
+    private static IResult Backup(DataBackup backup, ILogger<DataBackup> logger)
+    {
+        try { return Results.Ok(backup.Create()); }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Backup failed ({Error})", ex.GetType().Name);
+            return Results.StatusCode(StatusCodes.Status500InternalServerError);
+        }
     }
 
     private static HealthInfo Health(JobRunnerHost jobs, JobAdmission admission, ConfigState config, LayerSnapshot startup, DataPaths paths)
