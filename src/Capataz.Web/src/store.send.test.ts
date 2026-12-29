@@ -27,6 +27,7 @@ function fakeFetch(input: string, init?: RequestInit): Promise<Response> {
   if (method === 'POST' && input === '/jobs') {
     try { return Promise.resolve(json(onPost(body))); } catch (e) { return Promise.resolve(json({ detail: (e as Error).message }, 400)); }
   }
+  if (input === '/ui/local-git' && !body.prompt.startsWith('comit')) return Promise.resolve(json({ matched: false }));
   if (input.startsWith('/jobs?')) return Promise.resolve(json(listing));
   const m = /^\/jobs\/([^/?]+)$/.exec(input);
   if (m && details[m[1]]) return Promise.resolve(json(details[m[1]]));

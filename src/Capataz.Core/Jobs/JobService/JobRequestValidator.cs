@@ -39,8 +39,10 @@ internal sealed class JobRequestValidator(
 
         if (string.IsNullOrWhiteSpace(request.Prompt))
             Error("prompt", "A prompt is required.");
-        else if (request.Question != true && request.Chat != true && LocalCommitRequest.Matches(request.Prompt))
-            Error("prompt", "O agente trabalha em uma cópia isolada. Para incluir tudo no repositório original, execute git add -A e depois git commit no terminal desse projeto. / Run git add -A and git commit in the original checkout.");
+        else if (request.Question != true && request.Chat != true && LocalGitIntent.Parse(request.Prompt) is { } git)
+            Error("prompt", git.Commit
+                ? "O agente trabalha em uma cópia isolada. Para incluir tudo no repositório original, execute git add -A e depois git commit no terminal desse projeto. / Run git add -A and git commit in the original checkout."
+                : "O agente trabalha em uma cópia isolada. Para enviar os commits do repositório original, execute git push no terminal desse projeto. / Run git push in the original checkout.");
         // The test command is optional: without one the job skips the final verification and ends "completed, unverified".
 
         var settings = options?.Value ?? new CapatazOptions();

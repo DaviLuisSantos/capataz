@@ -6,20 +6,6 @@ namespace Capataz.Tests;
 
 public class IncludeUncommittedTests
 {
-    [Theory]
-    [InlineData("commit e push tudo que tá só no local", true)]
-    [InlineData("commit and push all changes", true)]
-    [InlineData("what is commit?", false)]
-    [InlineData("write a method that mentions commit", false)]
-    [InlineData("commit && rm -rf /", false)]
-    [InlineData("commit && echo pwned", false)]
-    [InlineData("faça commit de tudo que só está no local", true)]
-    [InlineData("Commit all local changes", true)]
-    [InlineData("Commit all changes after fixing the build", false)]
-    [InlineData("Como faço commit de tudo?", false)]
-    public void RecognizesStandaloneCommitRequests(string prompt, bool expected) =>
-        Assert.Equal(expected, Capataz.Core.Jobs.LocalCommitRequest.Matches(prompt));
-
     private static readonly string[] Identity =
         ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false"];
 

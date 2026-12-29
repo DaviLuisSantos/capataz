@@ -1,6 +1,7 @@
 namespace Capataz.Server;
 
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -66,8 +67,9 @@ public static partial class LocalGit
         }
     }
 
-    private static async Task<GitPreview> Inspect(string repo, bool push, CancellationToken ct)
+    private static async Task<GitPreview> Inspect(string repo, LocalGitIntent intent, CancellationToken ct)
     {
+        var push = intent.Push;
         string fullRepo = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo));
         string branch, head, tree; string? remote, destination;
         List<string> files = new();
@@ -94,8 +96,14 @@ public static partial class LocalGit
                 throw new InvalidOperationException("Repository in non-normal state");
 
 
+            var headTree = await Git(fullRepo, null, ct, "rev-parse", "HEAD^{tree}");
             string tempPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-            try
+            if (!intent.Commit)
+            {
+                // Only the existing commits go: what is loose in the checkout is neither committed nor in the way.
+                tree = headTree;
+            }
+            else try
             {
                 await Git(fullRepo, tempPath, ct, "read-tree", "HEAD");
                 await Git(fullRepo, tempPath, ct, "add", "-A");
@@ -121,7 +129,7 @@ public static partial class LocalGit
             commits = rawCommits.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 
 
-            if (index != tree && index != await Git(fullRepo, null, ct, "rev-parse", "HEAD^{tree}")) throw new InvalidOperationException("Mudanças no índice divergem das mudanças de trabalho ou HEAD.");
+            if (intent.Commit && index != tree && index != headTree) throw new InvalidOperationException("Mudanças no índice divergem das mudanças de trabalho ou HEAD.");
             if (push && (destination == null || destination.Contains('\n'))) throw new InvalidOperationException();
             return new GitPreview(fullRepo, branch, head, tree, files.ToArray(), remote, commits.ToArray(), push, index, destination);
         }
@@ -196,12 +204,12 @@ public static partial class LocalGit
             throw new InvalidOperationException("Remote push verification failed");
     }
 
-    public static async Task<LocalGitResult> RunAsync(LocalGitRequest request, CancellationToken ct)
+    public static async Task<LocalGitResult> RunAsync(LocalGitRequest request, LocalGitIntent intent, CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
         try
         {
-            var s = await Inspect(request.RepoPath, request.Prompt.Contains("push", StringComparison.OrdinalIgnoreCase), ct);
+            var s = await Inspect(request.RepoPath, intent, ct);
             string? confirmation = null;
 
             if (request.Confirmation is null)

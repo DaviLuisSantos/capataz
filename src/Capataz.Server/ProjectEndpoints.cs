@@ -214,6 +214,11 @@ public static class ProjectEndpoints
 
     private static async Task<IResult> LocalGitAsync(HttpContext context, LocalGitRequest request, ProjectStore store, CancellationToken ct)
     {
+        // The web asks this of every change request, also from another machine: one that is not about local Git goes on as a job.
+        if (Capataz.Core.Jobs.LocalGitIntent.Parse(request.Prompt) is not { } intent)
+        {
+            return Results.Ok(new { matched = false });
+        }
         try
         {
             if (!IsLocal(context))
@@ -246,10 +251,6 @@ public static class ProjectEndpoints
             {
                 return Results.BadRequest(new { detail = "JSON content type required" });
             }
-            if (!Capataz.Core.Jobs.LocalCommitRequest.Matches(request.Prompt))
-            {
-                return Results.BadRequest(new { detail = "Invalid prompt" });
-            }
             if (string.IsNullOrWhiteSpace(request.RepoPath) || !Path.IsPathRooted(request.RepoPath))
             {
                 return Results.BadRequest(new { detail = "Invalid RepoPath" });
@@ -259,7 +260,7 @@ public static class ProjectEndpoints
             {
                 return Results.BadRequest(new { detail = "RepoPath not found" });
             }
-            return Results.Ok(await LocalGit.RunAsync(request, ct));
+            return Results.Ok(await LocalGit.RunAsync(request, intent, ct));
         }
         catch (InvalidOperationException ex)
         {

@@ -47,10 +47,12 @@ it('should call mockedPostJson with correct parameters and alert when network fa
   expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('falha de rede'));
 });
 
-it('should return false and not call mockedPostJson for unrelated questions', async () => {
+it('returns false without asking anything when the server says it is not a local Git request', async () => {
+  mockedPostJson.mockResolvedValueOnce({ matched: false });
   const result = await tryLocalGit(repoPath, 'como faço commit de tudo?');
   expect(result).toBe(false);
-  expect(mockedPostJson).not.toHaveBeenCalled();
+  expect(confirmMock).not.toHaveBeenCalled();
+  expect(alertMock).not.toHaveBeenCalled();
 });
 
 it.each([{}, { confirmation: null }])(

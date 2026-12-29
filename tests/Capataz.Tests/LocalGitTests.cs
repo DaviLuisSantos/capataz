@@ -3,10 +3,14 @@ namespace Capataz.Tests;
 using Capataz.Server;
 using Capataz.Tests.Support;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Xunit;
 
 public class LocalGitTests
 {
+    private static Task<LocalGitResult> RunAsync(LocalGitRequest request) =>
+        LocalGit.RunAsync(request, LocalGitIntent.Parse(request.Prompt)!, CancellationToken.None);
+
     [Fact]
     public async Task PreviewAndPush()
     {
@@ -32,33 +36,49 @@ public class LocalGitTests
         File.WriteAllText(Path.Combine(repo, "b.txt"), "content b");
 
         var request = new LocalGitRequest(repo, "commit and push all changes");
-        var preview = await LocalGit.RunAsync(request, CancellationToken.None);
+        var preview = await RunAsync(request);
 
         Assert.NotNull(preview.Confirmation);
         Assert.Contains("b.txt", preview.Files);
         Assert.Equal("1", (await G("rev-list", "--count", "HEAD")).Trim());
         var confirmed = request with { Confirmation = preview.Confirmation };
         await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "changed");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => LocalGit.RunAsync(confirmed, CancellationToken.None));
-        preview = await LocalGit.RunAsync(request, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(confirmed));
+        preview = await RunAsync(request);
         confirmed = request with { Confirmation = preview.Confirmation };
         Directory.Move(bare, bare + ".off");
-        var partial = await LocalGit.RunAsync(confirmed, CancellationToken.None);
+        var partial = await RunAsync(confirmed);
         Assert.NotNull(partial.Commit);
         Assert.NotNull(partial.Partial);
         Assert.False(partial.Pushed);
         Directory.Move(bare + ".off", bare);
-        preview = await LocalGit.RunAsync(request, CancellationToken.None);
+        preview = await RunAsync(request);
         Assert.Empty(preview.Files);
         Assert.Single(preview.Commits);
         var retry = request with { Confirmation = preview.Confirmation };
-        var result = await LocalGit.RunAsync(retry, CancellationToken.None);
+        var result = await RunAsync(retry);
         Assert.True(result.Pushed);
         Assert.Null(result.Commit);
         Assert.Equal("2", (await G("rev-list", "--count", "HEAD")).Trim());
         Assert.Equal(partial.Commit, (await G("rev-parse", "origin/main")).Trim());
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            LocalGit.RunAsync(retry, CancellationToken.None));
+            RunAsync(retry));
+
+        // "push" alone sends the commits and leaves loose changes as they are, staged or not.
+        await G("commit", "--allow-empty", "-m", "second");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "staged");
+        await G("add", "a.txt");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "loose");
+        var push = new LocalGitRequest(repo, "push dos commits locais");
+        preview = await RunAsync(push);
+        Assert.Empty(preview.Files);
+        Assert.Single(preview.Commits);
+        result = await RunAsync(push with { Confirmation = preview.Confirmation });
+        Assert.True(result.Pushed);
+        Assert.Null(result.Commit);
+        Assert.Equal((await G("rev-parse", "HEAD")).Trim(), (await G("rev-parse", "origin/main")).Trim());
+        Assert.Equal("staged", (await G("show", ":a.txt")).Trim());
+        Assert.Equal("loose", File.ReadAllText(Path.Combine(repo, "a.txt")));
     }
 
     [Fact]
@@ -83,14 +103,14 @@ public class LocalGitTests
         File.WriteAllText(Path.Combine(repo, "a.txt"), "C");
 
         var request = new LocalGitRequest(repo, "commit all changes");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => LocalGit.RunAsync(request, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(request));
 
         Assert.Equal("B", (await G("show", ":a.txt")).Trim());
         Assert.Equal("C", File.ReadAllText(Path.Combine(repo, "a.txt")));
 
         await G("switch", "--detach", "HEAD");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => LocalGit.RunAsync(request, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(request));
     }
 
     [Fact]
@@ -109,12 +129,12 @@ public class LocalGitTests
         await G("commit", "--allow-empty", "-m", "init");
 
         var request = new LocalGitRequest(repo, "faça commit de tudo que só está no local");
-        var empty = await LocalGit.RunAsync(request, CancellationToken.None);
+        var empty = await RunAsync(request);
         Assert.Null(empty.Confirmation);
 
         File.WriteAllText(Path.Combine(repo, "a.txt"), "content");
 
-        var preview = await LocalGit.RunAsync(request, CancellationToken.None);
+        var preview = await RunAsync(request);
         Assert.Null(preview.Remote);
         Assert.Single(preview.Files);
 
@@ -122,7 +142,7 @@ public class LocalGitTests
         {
             Confirmation = preview.Confirmation
         };
-        var result = await LocalGit.RunAsync(request2, CancellationToken.None);
+        var result = await RunAsync(request2);
 
         Assert.NotNull(result.Commit);
         Assert.False(result.Pushed);
