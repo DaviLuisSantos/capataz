@@ -12,6 +12,14 @@ updates:
     groups:
       nuget:
         update-types: [minor, patch]
+    # O projeto usa .NET 10: a linha maior destes pacotes acompanha a do runtime. Tirar ao migrar.
+    ignore:
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /src/Capataz.Web
