@@ -171,7 +171,13 @@ public sealed partial class DataBackup
             throw;
         }
         // Commit is complete. Cleanup must never trigger rollback of a partially deleted old tree.
-        try { Directory.Delete(previous, true); }
+        try
+        {
+            // Git keeps its objects read-only, and Windows does not delete such a file.
+            foreach (var file in new DirectoryInfo(previous).EnumerateFiles("*", SearchOption.AllDirectories))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+            Directory.Delete(previous, true);
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }

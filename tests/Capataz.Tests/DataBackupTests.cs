@@ -57,10 +57,14 @@ public sealed class DataBackupTests : IDisposable
             try
             {
                 using var db = Context(_root);
-                db.Database.OpenConnection();
+                var seq = 1;
                 do
                 {
-                    db.Database.ExecuteSqlRaw("UPDATE Events SET Seq = Seq + 1");
+                    db.Events.Add(new EventRecord
+                    {
+                        TaskId = "task", JobId = "job", Seq = ++seq, Type = "JobCreated", OccurredAt = _clock.Now, Payload = "{}"
+                    });
+                    db.SaveChanges();
                     writing.TrySetResult();
                 } while (!stop.IsCancellationRequested);
             }
@@ -82,10 +86,10 @@ public sealed class DataBackupTests : IDisposable
         var restore = new DataBackup(target, new BackupOptions(), _clock);
         Assert.NotNull(await restore.RestoreAsync(result.File, _ => true));
         using var restored = Context(target);
-        var job = Assert.Single(restored.Events);
-        Assert.Equal("job", job.JobId);
-        Assert.Equal("JobCreated", job.Type);
-        Assert.True(job.Seq > 1);
+        // Every event up to one moment: the copy has no gap.
+        var sequence = restored.Events.Where(e => e.JobId == "job").OrderBy(e => e.Id).Select(e => e.Seq).ToList();
+        Assert.True(sequence.Count > 1);
+        Assert.Equal(Enumerable.Range(1, sequence.Count), sequence);
         Assert.Equal("conversation", File.ReadAllText(Path.Combine(target, "chat/file.txt")));
         Assert.Equal("video", File.ReadAllText(Path.Combine(target, "artifacts/job/movie.mp4")));
         Assert.Equal("history", File.ReadAllText(Path.Combine(target, "folders/a/objects/01/abc")));
@@ -200,7 +204,9 @@ public sealed class DataBackupTests : IDisposable
         Assert.Throws<InvalidDataException>(() => strict.Create());
         Assert.NotNull(strict.LastAttempt()!.Error);
         Assert.Equal(new[] { third.File, second.File }, strict.List().Select(b => b.File));
+        File.SetAttributes(Path.Combine(_root, "folders/a/objects/01/abc"), FileAttributes.ReadOnly);
         var restored = await strict.RestoreAsync(third.File, _ => true);
+        Assert.Empty(Directory.GetDirectories(_root, ".*"));
         using var zip = ZipFile.OpenRead(restored!.File);
         using var reader = new StreamReader(zip.GetEntry("capataz.db")!.Open());
         Assert.Equal("corrupted", reader.ReadToEnd());
