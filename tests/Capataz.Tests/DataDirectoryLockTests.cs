@@ -1,4 +1,4 @@
-using Capataz.Server;
+using Capataz.Core.Persistence;
 
 namespace Capataz.Tests;
 

@@ -13,6 +13,19 @@ checked for its origin, on loopback too, and answered `403` when it comes from a
 
 A reverse proxy in front of Capataz must therefore keep the original `Host`.
 
+### Data backups
+
+Both routes use the same origin and remote access checks as the other admin routes.
+
+- `POST /backup` takes no body. It waits for the backup to finish and returns 200 with
+  `file` (server path), `skipped`, `omittedSecrets` (paths only) and `requiresSecretReentry`.
+  Re-enter omitted settings that are missing on the destination machine. A failed attempt
+  returns 500. Check the last attempt with GET.
+- `GET /backup` returns `backups` (regular ZIPs newest first, with `file` and `dateUtc`)
+  and, when available, `lastAttempt` with `dateUtc`, `file` on success and `error` on failure.
+
+Restore is local and offline. See [the steps](backup.md).
+
 ### Remote access
 
 Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in

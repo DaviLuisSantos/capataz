@@ -95,6 +95,10 @@ public sealed class CliRunner(
         if (parsed.Command == "doctor")
             return await DoctorAsync(ct).ConfigureAwait(false);
 
+        if (parsed.Command == "backup" && parsed.Positionals is ["restore", var file])
+            return await BackupCommand.RestoreAsync(file, parsed.Has("yes"), DataDirectory, Input ?? Console.In,
+                stdout, stderr).ConfigureAwait(false);
+
         if (parsed.Command == "new")
             return await NewAsync(parsed, ct).ConfigureAwait(false);
 
@@ -117,6 +121,7 @@ public sealed class CliRunner(
                 "stop" => await StopAsync(client, ct).ConfigureAwait(false),
                 "restart" => await RestartAsync(parsed, client, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(parsed, client, ct).ConfigureAwait(false),
+                "backup" => await BackupCommand.RunAsync(parsed, client, stdout, stderr, ct).ConfigureAwait(false),
                 "uninstall" => await UninstallAsync(parsed, client, ct).ConfigureAwait(false),
                 "list" => await ListAsync(client, ct).ConfigureAwait(false),
                 "status" => await StatusAsync(parsed, client, ct).ConfigureAwait(false),

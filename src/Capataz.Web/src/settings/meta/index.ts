@@ -237,6 +237,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'Notifiers':
     case 'Remote':
     case 'Telemetry':
+    case 'Backup':
     case 'GitHubLoop':
     case 'A2A':
       return { category: 'integracoes', group: root, defaultTier: 'advanced' };

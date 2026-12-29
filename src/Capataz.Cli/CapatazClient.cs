@@ -712,6 +712,12 @@ public sealed partial class CapatazClient : IDisposable
         }
     }
 
+    public Task<Core.Persistence.BackupListing> BackupsAsync(CancellationToken ct) =>
+        SendAsync<Core.Persistence.BackupListing>(HttpMethod.Get, "backup", null, ct);
+
+    public Task<Core.Persistence.BackupResult> BackupAsync(CancellationToken ct) =>
+        SendAsync<Core.Persistence.BackupResult>(HttpMethod.Post, "backup", null, ct, Timeout.InfiniteTimeSpan);
+
     private async Task<T> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct, TimeSpan? timeout = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -102,7 +102,7 @@ public sealed class CliArgs
         ["rollback"] = ["update"],
         ["check"] = ["update"],
         ["apply-detached"] = ["update"],
-        ["yes"] = ["uninstall", "run"],
+        ["yes"] = ["uninstall", "run", "backup"],
         ["keep-data"] = ["uninstall"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],
@@ -117,7 +117,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "pause", "pr", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "uninstall", "help", "version", "workspaces", "memory"];
+        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "pause", "pr", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "backup", "uninstall", "help", "version", "workspaces", "memory"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
@@ -248,5 +248,5 @@ public sealed class CliArgs
     }
 
     /// <summary>The help text, one per language, with the line endings of the machine.</summary>
-    public static string Usage => Texts.T("cli-run.usage").ReplaceLineEndings();
+    public static string Usage => (Texts.T("cli-run.usage") + "\n" + Texts.T("backup.help")).ReplaceLineEndings();
 }

@@ -1,5 +1,14 @@
 # Configuration
 
+## Data backups
+
+`Capataz.Backup.Enabled` defaults to `true`. The server checks the age of the newest regular ZIP
+after one minute and every 15 minutes thereafter. `IntervalHours` defaults to 24 and `Keep` to 7
+(both use a minimum of 1). `Directory` defaults to `<data>/backups`. Relative paths start at
+the data directory. Use an absolute path for another drive. Keep the destination outside the
+four trees being backed up. Restart the server after editing settings. Manual backups still work
+when scheduling is disabled. See [backup and restore](backup.md).
+
 ## Layers
 
 The code is the only default. Each layer overrides the one below it; the effective value of a key comes from the

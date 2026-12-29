@@ -16,6 +16,10 @@ export const META: Record<string, PartialMeta> = {
   },
   'Telemetry.Otlp.Headers': { group: 'Telemetria', tier: 'advanced', control: 'text', label: 'Cabeçalhos da telemetria', description: 'Cabeçalhos nome=valor separados por vírgula, como uma chave de API; só têm efeito com o endereço de envio preenchido.' },
   'Telemetry.Otlp.ServiceName': { group: 'Telemetria', tier: 'advanced', control: 'text', label: 'Nome do serviço na telemetria', description: 'Nome com que o Capataz aparece nos rastros; só tem efeito com o endereço de envio preenchido.' },
+  'Backup.Enabled': { group: 'Backup', tier: 'essential', control: 'switch', label: 'Backup automático', description: 'Cria cópias periódicas dos dados enquanto o servidor está ativo.' },
+  'Backup.IntervalHours': { group: 'Backup', tier: 'advanced', control: 'number', min: 1, step: 1, dependsOn: { path: 'Backup.Enabled' }, label: 'Intervalo em horas', description: 'Tempo desde o último backup bem-sucedido.' },
+  'Backup.Keep': { group: 'Backup', tier: 'advanced', control: 'number', min: 1, step: 1, label: 'Cópias a manter', description: 'Mantém as cópias mais recentes. As cópias de segurança da restauração ficam fora desse limite.' },
+  'Backup.Directory': { group: 'Backup', tier: 'advanced', control: 'text', label: 'Destino dos backups', description: 'Pasta local ou em outro disco. Vazio usa backups na pasta de dados.' },
   'GitHubLoop.Enabled': {
     group: 'Ciclo do GitHub', tier: 'essential', control: 'switch',
     label: 'Acompanhar PRs e issues do GitHub',
