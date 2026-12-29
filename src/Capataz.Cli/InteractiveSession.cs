@@ -553,6 +553,10 @@ public sealed class InteractiveSession(
 
     private async Task RequestAsync(string prompt)
     {
+        if (_questionNext is not true && await LocalGitPrompt.TryAsync(
+                client, settings.RepoPath, prompt, confirmed: false, ReadLineAsync, stdout, stderr, CancellationToken.None).ConfigureAwait(false) is not null)
+            return;
+
         var profile = _profileNext ?? settings.Profile;
         _profileNext = null;
         var continuing = _continuesFrom is not null;

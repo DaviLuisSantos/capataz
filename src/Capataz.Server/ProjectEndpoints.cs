@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json.Serialization;
 using Capataz.Core;
+using Capataz.Core.Api;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Projects;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -31,6 +33,7 @@ public static class ProjectEndpoints
 {
     public static IEndpointRouteBuilder MapProjectEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapPost("/local-git", LocalGitAsync);
         var ui = app.MapGroup("/ui");
         ui.MapGet("/folders", GetFoldersAsync);
         ui.MapPost("/folders", PostFolderAsync);
@@ -215,15 +218,16 @@ public static class ProjectEndpoints
     private static async Task<IResult> LocalGitAsync(HttpContext context, LocalGitRequest request, ProjectStore store, CancellationToken ct)
     {
         // The web asks this of every change request, also from another machine: one that is not about local Git goes on as a job.
-        if (Capataz.Core.Jobs.LocalGitIntent.Parse(request.Prompt) is not { } intent)
+        if (LocalGitIntent.Parse(request.Prompt) is not { } intent)
         {
-            return Results.Ok(new { matched = false });
+            return LocalGitIntent.IsMixed(request.Prompt) ? Blocked(LocalGitBlocks.Mixed) : Results.Ok(new { matched = false });
         }
+        static IResult Blocked(string code) => Results.Ok(LocalGitResult.Refused(LocalGitBlocks.Of(code)));
         try
         {
             if (!IsLocal(context))
             {
-                return Results.BadRequest(new { detail = "Not local" });
+                return Blocked(LocalGitBlocks.NotLocal);
             }
             if (!RemoteAccess.IsLoopbackHost(context.Request.Host.Host))
             {
@@ -255,10 +259,11 @@ public static class ProjectEndpoints
             {
                 return Results.BadRequest(new { detail = "Invalid RepoPath" });
             }
-            var folders = await store.GetFoldersAsync();
-            if (!folders.Recent.Contains(Path.GetFullPath(request.RepoPath)))
+            // A page only reaches the projects the user opened. The CLI and MCP run as the user, who already has the folder.
+            var fromBrowser = originValues.Count > 0 || !string.IsNullOrEmpty(secFetchSite);
+            if (fromBrowser && !(await store.GetFoldersAsync()).Recent.Contains(Path.GetFullPath(request.RepoPath)))
             {
-                return Results.BadRequest(new { detail = "RepoPath not found" });
+                return Blocked(LocalGitBlocks.UnknownFolder);
             }
             return Results.Ok(await LocalGit.RunAsync(request, intent, ct));
         }

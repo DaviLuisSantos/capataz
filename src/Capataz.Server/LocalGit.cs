@@ -1,19 +1,40 @@
 namespace Capataz.Server;
 
+using Capataz.Core.Api;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-public sealed record LocalGitRequest(string RepoPath, string Prompt, string? Confirmation = null);
-
-public sealed record LocalGitResult(string Branch, string[] Files, string? Remote, string[] Commits, string? Confirmation, string? Commit, bool Pushed, string? Partial);
-
-public static partial class LocalGit
+/// <summary>
+/// Commit and push of the user's own checkout: a preview first, and the action only with the token of a preview that is
+/// still true.
+/// </summary>
+public static class LocalGit
 {
-    private sealed record GitPreview(string Repo, string Branch, string Head, string Tree, string[] Files, string? Remote, string[] Commits, bool Push, string Index, string? Destination);
+    private static readonly TimeSpan RemoteCheckTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Something in the repository is in the way; nothing was changed.</summary>
+    private sealed class BlockedException(string code, string? detail = null) : InvalidOperationException(code)
+    {
+        public LocalGitBlocked Blocked { get; } = LocalGitBlocks.Of(code, detail);
+    }
+
+    private sealed record GitPreview(string Repo, string Branch, string Head, string Tree, string[] Files, string? Remote, string[] Commits, bool Push, string Index, string? Destination, bool Staged);
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    private static async Task<string?> TryGit(string repo, CancellationToken ct, params string[] args)
+    {
+        try
+        {
+            return await Git(repo, null, ct, args);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static async Task<string> Git(string repo, string? index, CancellationToken ct, params string[] args)
     {
@@ -57,13 +78,13 @@ public static partial class LocalGit
             if (saved.Until < DateTimeOffset.Now || saved.Digest != Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(snapshot))))
             {
                 Pending.Remove(token);
-                throw new InvalidOperationException("Token expirado ou inválido.");
+                throw new BlockedException(LocalGitBlocks.Changed);
             }
             Pending.Remove(token);
         }
         else
         {
-            throw new InvalidOperationException("Token não encontrado.");
+            throw new BlockedException(LocalGitBlocks.Changed);
         }
     }
 
@@ -77,24 +98,19 @@ public static partial class LocalGit
 
         try
         {
-            string toplevel = await Git(fullRepo, null, ct, "rev-parse", "--show-toplevel");
-            if (!string.Equals(Path.GetFullPath(toplevel), fullRepo, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                throw new InvalidOperationException("Not a git repository");
+            var toplevel = await TryGit(fullRepo, ct, "rev-parse", "--show-toplevel");
+            if (toplevel is null || !string.Equals(Path.GetFullPath(toplevel), fullRepo, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new BlockedException(LocalGitBlocks.NotRepository);
 
-            branch = await Git(fullRepo, null, ct, "symbolic-ref", "--short", "HEAD");
-            head = await Git(fullRepo, null, ct, "rev-parse", "HEAD");
-
+            // Before the branch: a rebase also leaves HEAD detached, and its name says more.
             string gitDir = await Git(fullRepo, null, ct, "rev-parse", "--absolute-git-dir");
+            if (OperationIn(gitDir) is { } operation)
+                throw new BlockedException(LocalGitBlocks.InProgress, operation);
+            if (await Git(fullRepo, null, ct, "ls-files", "--unmerged") != "")
+                throw new BlockedException(LocalGitBlocks.Conflict);
+            branch = await TryGit(fullRepo, ct, "symbolic-ref", "--short", "HEAD") ?? throw new BlockedException(LocalGitBlocks.Detached);
+            head = await TryGit(fullRepo, ct, "rev-parse", "--verify", "-q", "HEAD") ?? throw new BlockedException(LocalGitBlocks.NoCommits);
             var index = await Git(fullRepo, null, ct, "write-tree");
-            bool isMerge = File.Exists(Path.Combine(gitDir, "MERGE_HEAD"));
-            bool isCherry = File.Exists(Path.Combine(gitDir, "CHERRY_PICK_HEAD"));
-            bool isRevert = File.Exists(Path.Combine(gitDir, "REVERT_HEAD"));
-            bool isRebaseMerge = Directory.Exists(Path.Combine(gitDir, "rebase-merge"));
-            bool isRebaseApply = Directory.Exists(Path.Combine(gitDir, "rebase-apply"));
-
-            if (isMerge || isCherry || isRevert || isRebaseMerge || isRebaseApply)
-                throw new InvalidOperationException("Repository in non-normal state");
-
 
             var headTree = await Git(fullRepo, null, ct, "rev-parse", "HEAD^{tree}");
             string tempPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
@@ -103,25 +119,35 @@ public static partial class LocalGit
                 // Only the existing commits go: what is loose in the checkout is neither committed nor in the way.
                 tree = headTree;
             }
+            else if (intent.Staged)
+            {
+                // The index as it is: what is loose, also in the same files, stays loose.
+                tree = index;
+                files = Names(await Git(fullRepo, null, ct, "diff", "--cached", "--name-only", "-z", "HEAD"));
+            }
             else try
             {
                 await Git(fullRepo, tempPath, ct, "read-tree", "HEAD");
                 await Git(fullRepo, tempPath, ct, "add", "-A");
                 tree = await Git(fullRepo, tempPath, ct, "write-tree");
-                var rawFiles = await Git(fullRepo, tempPath, ct, "diff", "--cached", "--name-only", "-z", "HEAD");
-                files = rawFiles.Split(new[] { (char)0 }, StringSplitOptions.RemoveEmptyEntries).ToList();
+                files = Names(await Git(fullRepo, tempPath, ct, "diff", "--cached", "--name-only", "-z", "HEAD"));
             }
             finally
             {
                 File.Delete(tempPath);
             }
 
+            if (intent.Commit && index != tree && index != headTree)
+                throw new BlockedException(LocalGitBlocks.StagedAndLoose);
+
             remote = null;
             destination = null;
             if (push)
             {
-                remote = await Git(fullRepo, null, ct, "rev-parse", "--abbrev-ref", "@{upstream}");
-                if (remote != "origin/" + branch) throw new InvalidOperationException("Remote must be origin");
+                remote = await TryGit(fullRepo, ct, "rev-parse", "--abbrev-ref", "@{upstream}")
+                    ?? throw new BlockedException(LocalGitBlocks.NoUpstream, branch);
+                if (remote != "origin/" + branch) throw new BlockedException(LocalGitBlocks.OtherUpstream, remote);
+                await CheckRemoteAsync(fullRepo, branch, remote, ct);
                 destination = await Git(fullRepo, null, ct, "remote", "get-url", "--push", "--all", "origin");
             }
 
@@ -129,14 +155,50 @@ public static partial class LocalGit
             commits = rawCommits.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 
 
-            if (intent.Commit && index != tree && index != headTree) throw new InvalidOperationException("Mudanças no índice divergem das mudanças de trabalho ou HEAD.");
             if (push && (destination == null || destination.Contains('\n'))) throw new InvalidOperationException();
-            return new GitPreview(fullRepo, branch, head, tree, files.ToArray(), remote, commits.ToArray(), push, index, destination);
+            return new GitPreview(fullRepo, branch, head, tree, files.ToArray(), remote, commits.ToArray(), push, index, destination, intent.Staged);
         }
         catch (Exception ex) when (ex is not InvalidOperationException and not OperationCanceledException)
         {
             throw new InvalidOperationException("Failed to inspect repository", ex);
         }
+    }
+
+    private static List<string> Names(string raw) => [.. raw.Split((char)0, StringSplitOptions.RemoveEmptyEntries)];
+
+    private static string? OperationIn(string gitDir) =>
+        File.Exists(Path.Combine(gitDir, "MERGE_HEAD")) ? "merge"
+        : File.Exists(Path.Combine(gitDir, "CHERRY_PICK_HEAD")) ? "cherry-pick"
+        : File.Exists(Path.Combine(gitDir, "REVERT_HEAD")) ? "revert"
+        : Directory.Exists(Path.Combine(gitDir, "rebase-merge")) || Directory.Exists(Path.Combine(gitDir, "rebase-apply")) ? "rebase"
+        : null;
+
+    /// <summary>
+    /// A push is refused by the remote when it has commits the branch lacks: said before anything is committed. The remote is
+    /// asked, because the last fetch may be old; when it does not answer, what is known here decides.
+    /// </summary>
+    private static async Task CheckRemoteAsync(string repo, string branch, string remote, CancellationToken ct)
+    {
+        string? there = null;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            timeout.CancelAfter(RemoteCheckTimeout);
+            try
+            {
+                there = (await TryGit(repo, timeout.Token, "ls-remote", "origin", "refs/heads/" + branch))?.Split('\t')[0];
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+            }
+        }
+        if (string.IsNullOrEmpty(there))
+            there = await Git(repo, null, ct, "rev-parse", "@{upstream}");
+        if (await TryGit(repo, ct, "merge-base", "--is-ancestor", there, "HEAD") is not null)
+            return;
+        // A commit that was never fetched is unknown here: the last one known tells whether this branch also has its own.
+        var known = await TryGit(repo, ct, "cat-file", "-e", there + "^{commit}") is not null ? there : "@{upstream}";
+        var own = await Git(repo, null, ct, "rev-list", "--count", known + "..HEAD");
+        throw new BlockedException(own == "0" ? LocalGitBlocks.Behind : LocalGitBlocks.Diverged, remote);
     }
 
     private static async Task<string> Commit(GitPreview s, CancellationToken ct)
@@ -145,11 +207,12 @@ public static partial class LocalGit
         var refPath = "refs/heads/" + s.Branch;
         if (await Git(s.Repo, null, ct, "symbolic-ref", "HEAD") != refPath || await Git(s.Repo, null, ct, "write-tree") != s.Index)
         {
-            throw new InvalidOperationException();
+            throw new BlockedException(LocalGitBlocks.Changed);
         }
 
         await Git(s.Repo, null, ct, "update-ref", refPath, hash, s.Head);
-        await Git(s.Repo, null, ct, "read-tree", hash);
+        if (!s.Staged)
+            await Git(s.Repo, null, ct, "read-tree", hash);
 
         string currentHead = await Git(s.Repo, null, ct, "rev-parse", "HEAD");
         string currentTree = await Git(s.Repo, null, ct, "rev-parse", "HEAD^{tree}");
@@ -178,11 +241,11 @@ public static partial class LocalGit
             }
             catch (Exception ex)
             {
-                partial = $"Erro durante o push: {ex.Message}";
+                partial = ex.Message;
             }
         }
 
-        return new LocalGitResult(s.Branch, s.Files, s.Remote, s.Commits, null, commit, pushed, partial);
+        return new LocalGitResult(s.Branch, s.Files, s.Remote, s.Commits, null, commit, pushed, partial, s.Staged);
     }
 
 
@@ -215,9 +278,13 @@ public static partial class LocalGit
             if (request.Confirmation is null)
             {
                 confirmation = s.Files.Length + s.Commits.Length > 0 ? Issue(s) : null;
-                return new LocalGitResult(s.Branch, s.Files, s.Remote, s.Commits, confirmation, null, false, null);
+                return new LocalGitResult(s.Branch, s.Files, s.Remote, s.Commits, confirmation, null, false, null, s.Staged);
             }
             return await Confirm(s, request.Confirmation, ct);
+        }
+        catch (BlockedException ex)
+        {
+            return LocalGitResult.Refused(ex.Blocked);
         }
         finally
         {

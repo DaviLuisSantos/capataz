@@ -127,6 +127,13 @@ public sealed partial class CapatazClient : IDisposable
 
     private sealed record RemoteResponse(RemoteBehind? Behind);
 
+    /// <summary>POST /local-git: the preview, or with its confirmation the commit and push of the checkout.</summary>
+    public Task<LocalGitResult> LocalGitAsync(LocalGitRequest request, CancellationToken ct) =>
+        SendAsync<LocalGitResult>(HttpMethod.Post, "local-git", request, ct, LocalGitTimeout);
+
+    /// <summary>A push may take as long as the server lets git run, more than once.</summary>
+    private static readonly TimeSpan LocalGitTimeout = TimeSpan.FromMinutes(3);
+
     public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);
 

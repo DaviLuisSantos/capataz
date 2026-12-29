@@ -377,6 +377,14 @@ public sealed class CliRunner(
             return Usage(Texts.T("cli-run.run.skipPlanPlanOnly"));
         if (settings.SkipPlan && settings.SingleWorker is not null)
             return Usage(Texts.T("cli-run.useEither", ("first", "--skip-plan"), ("second", "--worker")));
+        if (!question && LocalGitIntent.Refusal(prompt) is not null)
+        {
+            if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
+                return 2;
+            if (await LocalGitPrompt.TryAsync(client, WorkingDirectory, prompt, args.Has("yes"),
+                    () => Task.FromResult((Input ?? Console.In).ReadLine()), stdout, stderr, ct).ConfigureAwait(false) is { } exitCode)
+                return exitCode;
+        }
         if (continuesFrom is not null)
         {
             // The server inherits repo, commands and workers from the job it continues.

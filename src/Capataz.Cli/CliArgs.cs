@@ -102,7 +102,7 @@ public sealed class CliArgs
         ["rollback"] = ["update"],
         ["check"] = ["update"],
         ["apply-detached"] = ["update"],
-        ["yes"] = ["uninstall"],
+        ["yes"] = ["uninstall", "run"],
         ["keep-data"] = ["uninstall"],
         ["rotate"] = ["remote"],
         ["tray"] = ["desktop"],

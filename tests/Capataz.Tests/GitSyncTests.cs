@@ -177,7 +177,7 @@ public class GitSyncTests : IClassFixture<GitSyncTests.Host>
         var theirs = await RemoteCommitAsync(repo, "remote.txt", "remote");
         await CommitAsync(repo.Path, "local.txt", "local");
 
-        var job = await RunAsync(repo, "faça push");
+        var job = await RunAsync(repo, "faça push na main"); // "push" alone is LocalGitIntent, with a confirmation
 
         Assert.Equal(JobStatus.Failed, job.Status);
         Assert.Contains("pull e push", job.Reason);

@@ -47,6 +47,12 @@ it('should call mockedPostJson with correct parameters and alert when network fa
   expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('falha de rede'));
 });
 
+it('keeps the message and says why when the server refuses it', async () => {
+  mockedPostJson.mockResolvedValueOnce({ ...previewResponse, confirmation: null, blocked: { code: 'behind', message: 'x', detail: 'origin/main' } });
+  await expect(tryLocalGit(repoPath, prompt)).rejects.toThrow(/^origin\/main tem commits/);
+  expect(confirmMock).not.toHaveBeenCalled();
+});
+
 it('returns false without asking anything when the server says it is not a local Git request', async () => {
   mockedPostJson.mockResolvedValueOnce({ matched: false });
   const result = await tryLocalGit(repoPath, 'como faço commit de tudo?');
@@ -63,7 +69,7 @@ it.each([{}, { confirmation: null }])(
     mockedPostJson.mockResolvedValueOnce(response);
     await expect(tryLocalGit(repoPath, prompt)).resolves.toBe(true);
     expect(confirmMock).not.toHaveBeenCalled();
-    expect(alertMock).toHaveBeenCalledWith("Nada a fazer");
+    expect(alertMock).toHaveBeenCalledWith("Nada a fazer.");
     expect(mockedPostJson).toHaveBeenCalledTimes(1);
   },
 );

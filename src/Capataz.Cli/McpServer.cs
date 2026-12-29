@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Capataz.Client;
 using Capataz.Core;
 using Capataz.Core.Contracts;
+using Capataz.Core.Api;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
@@ -330,6 +331,7 @@ public sealed partial class McpServer(
                     OptionalString(args, "title"), OptionalString(args, "body"), OptionalString(args, "base"),
                     OptionalBool(args, "draft") ?? false),
                 ct, "mcp").ConfigureAwait(false)),
+            "capataz_local_git" => ToText(await ToolLocalGitAsync(args, ct).ConfigureAwait(false)),
             "capataz_pause_job" => ToText(await client.PauseAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false)),
             "capataz_wait_job" => await ToolWaitJobAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_wait_all" => await ToolWaitAllAsync(args, notifier, ct).ConfigureAwait(false),
@@ -368,6 +370,22 @@ public sealed partial class McpServer(
             content = new[] { new { type = "text", text } },
             isError = false,
         };
+    }
+
+    private async Task<object> ToolLocalGitAsync(JsonElement args, CancellationToken ct)
+    {
+        var confirmation = OptionalString(args, "confirmation");
+        var result = await client.LocalGitAsync(
+            new LocalGitRequest(RequiredString(args, "repoPath"), RequiredString(args, "prompt"), confirmation), ct).ConfigureAwait(false);
+        var nextStep =
+            !result.Matched ? "This is not a commit or push of the checkout: nothing was done. For a change to the code, use capataz_create_job."
+            : result.Blocked is not null ? "Nothing was changed. Tell the user why (blocked.message)."
+            : result.Partial is not null ? "The push failed (partial). Tell the user; to try it again, start over with the prompt \"push\"."
+            : confirmation is not null ? "Done."
+            : result.Confirmation is null ? "There is nothing to commit or push."
+            : "Nothing was changed yet. Show the user the branch, files, commits and remote, and only after they agree call this again with the same "
+              + "arguments and this confirmation (valid for 5 minutes).";
+        return result.Matched ? new { result, nextStep } : new { matched = false, nextStep };
     }
 
     private async Task<string> ToolCreateJobAsync(JsonElement args, CancellationToken ct) =>

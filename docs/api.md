@@ -215,6 +215,7 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_retry_subtask` | `jobId`, `subtaskId`, `worker?`, `model?`, `effort?`, `fromScratch?` | Runs a running subtask again, with another worker, model or effort; same rules and errors as the retry route above |
 | `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
 | `capataz_open_pr` | `jobId`, `title?`, `body?`, `base?`, `draft?` | Pushes the branch of a finished job and publishes a pull request on GitHub; not available inside a worker |
+| `capataz_local_git` | `repoPath`, `prompt`, `confirmation?` | Commit or push of the user's checkout: the first call only returns the preview and a `confirmation`, the second does it; not available inside a worker |
 | `capataz_pause_job` | `jobId` | Pauses a running job; not available inside a worker |
 
 Job answers carry `url` (the job in the Web UI), also each entry of `capataz_create_batch` and `capataz_wait_all`. The

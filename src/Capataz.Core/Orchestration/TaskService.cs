@@ -61,6 +61,8 @@ public sealed class TaskService(
 
         if (string.IsNullOrWhiteSpace(request.Prompt))
             Error("prompt", "A prompt is required.");
+        else if (LocalGitIntent.Refusal(request.Prompt) is { } refusal)
+            Error("prompt", refusal);
         if (string.IsNullOrWhiteSpace(request.TestCommand))
             Error("testCommand", "A test command is required.");
         if (string.IsNullOrWhiteSpace(request.Worker))

@@ -177,6 +177,15 @@ public static partial class McpTools
                 ["base"] = Text("Branch the pull request targets (default: the default branch of the repository)."),
                 ["draft"] = Flag("Open it as a draft (default false)."),
             }, openWorld: true),
+        Tool("capataz_local_git",
+            "Commit or push what is already in the user's checkout, without a job. The first call changes nothing: it returns what would be done and a "
+            + "confirmation. Show it to the user and call again with the confirmation only after they agree. It commits and publishes: call it only when the user asked for it.",
+            Effect.Write, ["repoPath", "prompt"], new()
+            {
+                ["repoPath"] = Text("Absolute path of the root of the git repository, on the machine of the Capataz server."),
+                ["prompt"] = Text("Only the Git request: \"commit all changes\", \"commit the staged changes\", \"commit and push all changes\" or \"push\"."),
+                ["confirmation"] = Text("The confirmation of the preview the user agreed to."),
+            }, openWorld: true),
         Tool("capataz_sync_base",
             "Sync a completed job integration branch with current repository HEAD (auto-repairing conflicts/tests). Use it when the repository moved on since the job started.",
             Effect.Write, ["jobId"], new()
