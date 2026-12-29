@@ -24,7 +24,7 @@ jobs:
       name: github-pages
       url: ${{ steps.pagina.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: node scripts/site-en.mjs
       - uses: actions/upload-pages-artifact@v5
         with:
