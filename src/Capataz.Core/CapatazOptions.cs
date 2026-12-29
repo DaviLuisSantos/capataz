@@ -73,6 +73,9 @@ public sealed class CapatazOptions
     /// <summary>Access from other machines (off by default; see <see cref="RemoteOptions"/>).</summary>
     public RemoteOptions Remote { get; set; } = new();
 
+    /// <summary>Usage data of several installations in one (off by default; see <see cref="FleetOptions"/>).</summary>
+    public FleetOptions Fleet { get; set; } = new();
+
     /// <summary>Where <c>capataz update</c> publishes from and into (Windows; see <see cref="UpdateOptions"/>).</summary>
     public UpdateOptions Update { get; set; } = new();
 

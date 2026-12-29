@@ -520,8 +520,14 @@ public sealed partial class CapatazClient : IDisposable
     public Task<JsonElement> GetTaskAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Get, $"tasks/{Uri.EscapeDataString(id)}", null, ct);
 
-    public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
-        SendAsync<StatsReport>(HttpMethod.Get, PeriodUrl("stats", from, to), null, ct);
+    /// <param name="installation">Null for the installation of the server, "all", or the id or name of another it has the data of.</param>
+    public Task<StatsReport> GetStatsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct, string? installation = null)
+    {
+        var url = PeriodUrl("stats", from, to);
+        if (installation is not null)
+            url += $"{(url.Contains('?') ? '&' : '?')}installation={Uri.EscapeDataString(installation)}";
+        return SendAsync<StatsReport>(HttpMethod.Get, url, null, ct);
+    }
 
     public Task<TimingReport> GetTimingAsync(string jobId, CancellationToken ct) =>
         SendAsync<TimingReport>(HttpMethod.Get, $"jobs/{Uri.EscapeDataString(jobId)}/timing", null, ct);

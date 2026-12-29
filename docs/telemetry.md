@@ -9,6 +9,7 @@ Usage and cost come from the event log. The period defaults to the current month
 | Command | Endpoint | What it shows |
 |---|---|---|
 | `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes; what splitting jobs gave (see "Split jobs") |
+| `capataz stats --installation <name\|all>` | `GET /stats?installation=` | The same for another installation, or for all together (see "Several installations") |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
 | `capataz stats --trajectory [--from D] [--to D]` | `GET /stats/trajectory?from=&to=` | Trajectory rule in shadow mode over the history (all of it by default) |
 | `capataz stats --quota-weights [--window 5h\|7d]` | `GET /stats/quota-weights?window=` | Token weights of the Claude quota by NNLS (see "Quota weights by token kind") |
@@ -25,6 +26,29 @@ with `succeeded: false`, `reason: "cancelled"` and the partial tokens and cost k
 `#/estatisticas`) opens the view for the chosen month (UTC): requests and approval, money and subscription equivalent,
 calls and tokens, tables by role, worker and day, cache and calls without usage data, lead, routes and advisor. The
 budget and quotas block always shows the current state, whatever the month.
+
+**Several installations.** With Capataz on more than one machine, one of them (the central installation) can gather the
+usage data of the others. Off by default. Each one keeps working alone: with the central one off, what is pending goes
+when it is back.
+
+1. On the central one, set `Capataz:Fleet:Receive` to `true` and `Capataz:Remote:Listen` (see "Remote access" in
+   [api.md](api.md)), restart the server and run `capataz remote fleet-token`.
+2. On each of the others, set `Capataz:Fleet:Hub` to the address of the central one (`http://10.147.17.5:5317`) and
+   `Capataz:Fleet:Token` to that token, and restart. `Capataz:Fleet:Name` is the name it shows (default: the name of the
+   computer). The whole history goes the first time, then what is new every `Capataz:Fleet:IntervalSeconds` (60).
+
+The traffic is plain HTTP: use a private network (a VPN such as ZeroTier or Tailscale) or HTTPS. The Statistics screen of
+the central one gets a filter (all the installations by default), and a table with the last contact of each; on the
+others it says where the data goes and whether the last sending worked. `capataz stats` and `GET /stats` show only the
+installation of the server unless `installation` is given: `all`, a name or an id (`GET /fleet` lists them).
+
+- An installation is a data directory, identified by `<data>/installation.json`. Two servers of one machine are two
+  installations. When copying a data directory to another machine, delete that file in the copy.
+- What is sent is in [privacy.md](privacy.md). The central one keeps it in `<data>/fleet.db`, apart from its own log:
+  deleting that file (server stopped) forgets the others, and they send everything again.
+- Of the split jobs of the others, `changed` and `outOfScope` are zero, since file names are not sent. What is money and
+  what is subscription follows the settings of the central one.
+- Budget limits, free quotas, the advisor and what the router learns stay per installation.
 
 **Cache and calls without usage.** Each `/stats` total carries `cachedInputTokens` (input read from the cache),
 `cacheWriteInputTokens` (input written to the cache; Claude events also keep the split in `tokens.cacheWrite5mInputTokens`

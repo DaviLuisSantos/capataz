@@ -11,6 +11,13 @@ Apart from the automatic version check described below, which can be turned off,
 - CLIs `claude` and `codex`: when you use them as workers or lead, Capataz starts those programs locally. What they send is governed by their own settings and terms.
 - OpenTelemetry (OTLP): spans are exported only when `Capataz:Telemetry:Otlp:Endpoint` is set, and only to that endpoint. Without it no exporter is registered.
 
+- Central installation: usage data is sent only when `Capataz:Fleet:Hub` is set, and only to that address, another
+  Capataz of yours. For each job, subtask, worker run, repair and review it has: ids, times, durations, tokens, estimated
+  cost, worker, provider and model names, effort, outcome and codes such as the kind of delivery, plus the name you gave the
+  installation (default: the name of the computer) and the version of Capataz. Requests, answers, plans, code, diffs,
+  error messages, file names and paths, branches, commits and notes are not sent. The names of the subtasks and the
+  repository (address of `origin`, or its folder) go as a hash: it does not show the name, but whoever guesses the name can check it.
+
 ## Repository memory
 
 Stored in the local data folder:

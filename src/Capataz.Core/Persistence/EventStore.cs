@@ -8,7 +8,17 @@ using Microsoft.EntityFrameworkCore.Design;
 
 namespace Capataz.Core.Persistence;
 
-public interface IEventStore
+/// <summary>What the statistics read: the log of this installation, or that of several (see <c>Fleet</c>).</summary>
+public interface IEventReader
+{
+    /// <summary>All events of a job (its own stream and its subtasks' streams) in global id order.</summary>
+    Task<IReadOnlyList<TaskEvent>> ReadJobAsync(string jobId, long afterId = 0, CancellationToken ct = default);
+
+    /// <summary>Events of the given types with from &lt;= OccurredAt &lt; to, in global id order.</summary>
+    Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default);
+}
+
+public interface IEventStore : IEventReader
 {
     /// <summary>Appends a durable event with the next sequence number for the task and publishes it live.</summary>
     Task<TaskEvent> AppendAsync<T>(string taskId, string type, T payload, CancellationToken ct = default);
@@ -20,9 +30,6 @@ public interface IEventStore
     /// event; later appends to the same stream without a scope inherit the scope of the stream's first event.
     /// </summary>
     Task<TaskEvent> AppendAsync<T>(string streamId, string type, T payload, EventScope scope, CancellationToken ct = default);
-
-    /// <summary>All events of a job (its own stream and its subtasks' streams) in global id order.</summary>
-    Task<IReadOnlyList<TaskEvent>> ReadJobAsync(string jobId, long afterId = 0, CancellationToken ct = default);
 
     /// <summary>Streams that are jobs (streamId == jobId).</summary>
     Task<IReadOnlyList<string>> ListJobIdsAsync(CancellationToken ct = default);
@@ -50,9 +57,6 @@ public interface IEventStore
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
-
-    /// <summary>Events of the given types with from &lt;= OccurredAt &lt; to, in global id order.</summary>
-    Task<IReadOnlyList<TaskEvent>> ReadByTypesAsync(IReadOnlyCollection<string> types, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default);
 
     /// <summary>
     /// The latest events (newest first, at most <paramref name="max"/>) of <paramref name="type"/> since

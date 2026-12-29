@@ -203,6 +203,16 @@ if (!string.IsNullOrWhiteSpace(remoteListen))
         remoteListen, token.FilePath);
 }
 
+if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<CapatazOptions>>().Value.Fleet.Receive)
+{
+    // Created now, so `capataz remote fleet-token` prints the one this server checks.
+    var fleetToken = app.Services.GetRequiredService<FleetToken>();
+    fleetToken.GetOrCreate();
+    app.Logger.LogInformation("Receiving usage data of other installations; they need the token in {TokenFile}.", fleetToken.FilePath);
+    if (string.IsNullOrWhiteSpace(remoteListen))
+        app.Logger.LogWarning("Fleet:Receive is on, but Remote:Listen is empty: only installations on this machine can send.");
+}
+
 app.UseAccessGuard();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -219,6 +229,7 @@ if (freeCalls.Enabled || freeCalls.CollectTelemetry)
     Capataz.Core.Stats.FreeCallTelemetry.Start(app.Services.GetRequiredService<DataPaths>().Root,
         app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
 app.MapStatsEndpoints();
+app.MapFleetEndpoints();
 app.MapUsageEndpoints();
 app.MapAdminEndpoints();
 app.MapUpdateEndpoints();

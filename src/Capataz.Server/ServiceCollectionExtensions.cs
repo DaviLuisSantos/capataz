@@ -60,6 +60,7 @@ public static partial class ServiceCollectionExtensions
         // Recalculates that limit while running, as the free RAM changes.
         services.AddSingleton<ConcurrencyMonitor>();
         services.AddSingleton<IEventStore, SqliteEventStore>();
+        services.AddSingleton<IEventReader>(sp => sp.GetRequiredService<IEventStore>());
         services.AddSingleton(new GitClient());
         services.AddSingleton<WorktreeReaper>();
         services.AddSingleton(sp => new WorktreeManager(sp.GetRequiredService<GitClient>(), sp.GetRequiredService<WorktreeReaper>())
@@ -72,6 +73,7 @@ public static partial class ServiceCollectionExtensions
         services.AddWorkspaces(configuration);
         services.AddJobs(configuration);
         services.AddArtifacts();
+        services.AddFleet();
 
         // Hosted services start in order, and before the server accepts requests; they stop in reverse order,
         // so running jobs are interrupted (and their tasks cancelled) while the task runner is still alive.
@@ -97,6 +99,7 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<WorkspaceInstructionsService>();
         services.AddHostedService<ThreadTitleService>();
         services.AddHostedService<UpdateCheckService>();
+        services.AddHostedService(sp => sp.GetRequiredService<FleetSendService>());
         // Last, so their hosted services start after the job runner.
         services.AddHooks();
         services.AddGitHubLoop();

@@ -182,17 +182,17 @@ public sealed class CliRunner(
     }
 
     /// <summary>
-    /// <c>remote token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
+    /// <c>remote token|fleet-token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
     /// sense on the server machine; the server picks up a rotation without restarting.
     /// </summary>
     private int RemoteTokenCommand(CliArgs parsed)
     {
-        if (parsed.Positionals is not ["token"])
+        if (parsed.Positionals is not ["token" or "fleet-token"])
             return Usage(Texts.T("cli-run.remote.usage"));
         var directory = DataDirectory
                         ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
                         ?? Capataz.Core.DataPaths.DefaultRoot();
-        var store = new RemoteToken(directory);
+        var store = parsed.Positionals[0] == "fleet-token" ? new FleetToken(directory) : new RemoteToken(directory);
         stdout.WriteLine(parsed.Has("rotate") ? store.Rotate() : store.GetOrCreate());
         return 0;
     }
@@ -1311,7 +1311,7 @@ public sealed class CliRunner(
         else if (args.Has("advisor"))
             WriteAdvisor(await client.GetAdvisorReportAsync(from, to, ct).ConfigureAwait(false));
         else
-            Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct).ConfigureAwait(false));
+            Reports.WriteStats(stdout, await client.GetStatsAsync(from, to, ct, args.Get("installation")).ConfigureAwait(false));
         return 0;
     }
 

@@ -4,6 +4,7 @@ using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Fleet;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
@@ -54,11 +55,16 @@ public static class StatsEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetStatsAsync(string? from, string? to, IStatsService stats, TimeProvider time, CancellationToken ct)
+    /// <param name="installation">Empty for this one, <c>all</c>, or the id or name of one that sends its data here.</param>
+    private static async Task<IResult> GetStatsAsync(
+        string? from, string? to, string? installation, FleetService fleet, TimeProvider time, CancellationToken ct)
     {
         if (!TryParsePeriod(from, to, time, out var start, out var end, out var problem))
             return problem!;
-        return Results.Ok(await stats.GetAsync(start, end, ct));
+        return await fleet.StatsOfAsync(installation, ct) is { } stats
+            ? Results.Ok(await stats.GetAsync(start, end, ct))
+            : Results.Problem($"No single installation is called '{installation}'; GET /fleet lists them.",
+                statusCode: StatusCodes.Status404NotFound);
     }
 
     private static async Task<IResult> GetFreeCallsAsync(string? from, string? to, string? jobId,

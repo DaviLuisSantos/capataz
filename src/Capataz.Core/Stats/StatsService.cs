@@ -290,7 +290,7 @@ internal static class UsageCollector
     }
 }
 
-public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> options) : IStatsService
+public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> options) : IStatsService
 {
     private static readonly string[] EventTypesRead =
     [
@@ -557,7 +557,11 @@ public sealed class StatsService(IEventStore store, IOptions<CapatazOptions> opt
         var logs = new List<IReadOnlyList<TaskEvent>>();
         foreach (var id in plans.Where(e => ended.Contains(e.TaskId) && e.GetPayload<PlanCreated>().Plan.Subtasks.Count > 1)
             .Select(e => e.TaskId).Distinct())
-            logs.Add(await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false));
+        {
+            // The log of another installation may have lost its beginning.
+            if (await store.ReadJobAsync(id, 0, ct).ConfigureAwait(false) is { Count: > 0 } log)
+                logs.Add(log);
+        }
         return SwarmStats.Compute(logs, DateTimeOffset.UtcNow);
     }
 

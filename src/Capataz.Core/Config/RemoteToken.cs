@@ -8,7 +8,7 @@ namespace Capataz.Core.Config;
 /// by the user on Unix; on Windows the data directory already lives in the user's profile). Created on first use.
 /// Reads are cached by the file's write time, so a rotation from the CLI takes effect without restarting the server.
 /// </summary>
-public sealed class RemoteToken(string dataDirectory)
+public class RemoteToken(string dataDirectory, string fileName = RemoteToken.FileName)
 {
     public const string FileName = "remote-token";
 
@@ -16,7 +16,7 @@ public sealed class RemoteToken(string dataDirectory)
     private string? _cached;
     private DateTime _cachedStamp;
 
-    public string FilePath { get; } = Path.Combine(dataDirectory, FileName);
+    public string FilePath { get; } = Path.Combine(dataDirectory, fileName);
 
     /// <summary>The current token, creating the file when it does not exist yet.</summary>
     public string GetOrCreate()
@@ -102,4 +102,13 @@ public sealed class RemoteToken(string dataDirectory)
 
     private static string Base64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+/// <summary>
+/// The token other installations send their usage data with, in <c>&lt;data&gt;/fleet-token</c>. It opens nothing else:
+/// the remote token would let them run jobs here.
+/// </summary>
+public sealed class FleetToken(string dataDirectory) : RemoteToken(dataDirectory, FleetToken.TokenFile)
+{
+    public const string TokenFile = "fleet-token";
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getJson } from './api';
 import { downloadText } from './download';
+import { ALL_INSTALLATIONS, installationOptions } from './fleet';
 import { dec2, dur, providerLabel, usd2, usd4, whenLong, workerFull } from './fmt';
 import { locale, t, tn } from './i18n';
 import { ROLE_LABEL } from './labels';
@@ -9,7 +10,7 @@ import { monthTitle } from './quotaHistory';
 import { hasNormal, QuotaCards } from './Quotas';
 import { monthSummary, outcomeRows } from './statsSummary';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
-import type { AdvisorReport, StatsReport, Totals } from './types';
+import type { AdvisorReport, FleetStatus, StatsReport, Totals } from './types';
 import { Chip } from './ui';
 
 const nf0 = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 });
@@ -348,6 +349,32 @@ function Budget() {
   );
 }
 
+function Installations({ fleet }: { fleet: FleetStatus }) {
+  const names = new Map(installationOptions(fleet).map((o) => [o.id, o.name]));
+  return (
+    <section>
+      <h2>{t('boards.stats.installations')}</h2>
+      <Table head={[t('boards.stats.installation'), t('boards.stats.version'), t('boards.stats.lastContact'), t('boards.stats.events')]}>
+        {fleet.installations.map((i) => (
+          <tr key={i.id}>
+            <th scope="row">{names.get(i.id)}</th>
+            <td>{i.version}</td>
+            <td>{whenLong(i.lastSeenAt)}</td>
+            <td>{num(i.events)}</td>
+          </tr>
+        ))}
+      </Table>
+    </section>
+  );
+}
+
+function Sending({ sending }: { sending: NonNullable<FleetStatus['sending']> }) {
+  const last = sending.lastSuccessAt ? whenLong(sending.lastSuccessAt) : t('boards.stats.neverSent');
+  return sending.error
+    ? <p class="warn-band" role="status">{t('boards.stats.sendFailed', { hub: sending.hub, error: sending.error, last })}</p>
+    : <p class="muted">{t('boards.stats.sending', { hub: sending.hub, last })}</p>;
+}
+
 type StatsTab = 'now' | 'month';
 
 export function Stats() {
@@ -355,7 +382,12 @@ export function Stats() {
   const [month, setMonth] = useState(currentMonth);
   const [version, setVersion] = useState(0);
   const query = periodQuery(month);
-  const stats = useReport<StatsReport>('/stats' + query, version);
+  const fleet = useReport<FleetStatus>('/fleet', version);
+  const installations = installationOptions(fleet.data);
+  const [picked, setPicked] = useState<string | null>(null);
+  // Whoever gathers the data of several machines wants the sum; with one there is nothing to pick.
+  const which = installations.length === 0 ? '' : picked ?? ALL_INSTALLATIONS;
+  const stats = useReport<StatsReport>('/stats' + query + (which ? `&installation=${encodeURIComponent(which)}` : ''), version);
   const advisor = useReport<AdvisorReport>('/stats/advisor' + query, version);
 
   // `/budget` and the quotas are the same signals the sidebar shows, polled by the store.
@@ -376,7 +408,8 @@ export function Stats() {
 
   const exportMonth = () => {
     // With the year always: the file is read outside this screen.
-    if (stats.data) downloadText(`capataz-${month}.md`, monthSummary(stats.data, monthTitle(month, '')));
+    const name = which === ALL_INSTALLATIONS ? t('boards.stats.allInstallations') : installations.find((i) => i.id === which)?.name;
+    if (stats.data) downloadText(`capataz-${month}.md`, monthSummary(stats.data, monthTitle(month, '') + (name ? ` · ${name}` : '')));
   };
 
   return (
@@ -408,13 +441,26 @@ export function Stats() {
             <span aria-live="polite" title={t('boards.stats.utcMonth')}>{monthTitle(month, '')}</span>
             <button type="button" class="btn" aria-label={t('boards.stats.nextMonth')} title={t('boards.stats.nextMonth')} disabled={month >= currentMonth()}
               onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
+            {installations.length > 0 && (
+              <select class="field" aria-label={t('boards.stats.installation')} value={which}
+                onChange={(e) => setPicked(e.currentTarget.value)}>
+                <option value={ALL_INSTALLATIONS}>{t('boards.stats.allInstallations')}</option>
+                {installations.map((i, n) => (
+                  <option key={i.id} value={i.id}>{n === 0 ? t('boards.stats.thisInstallation', { name: i.name }) : i.name}</option>
+                ))}
+              </select>
+            )}
           </div>
+          {fleet.data?.sending && <Sending sending={fleet.data.sending} />}
 
           {stats.error ? <p class="warn-band" role="alert">{t('boards.stats.readFailed', { error: stats.error })}</p>
             : stats.data ? <Report r={stats.data} /> : <p class="muted" role="status">{t('boards.stats.loading')}</p>}
 
+          {installations.length > 0 && fleet.data && <Installations fleet={fleet.data} />}
+
           <section>
             <h2>{t('boards.stats.advisor')}</h2>
+            {installations.length > 0 && <p class="muted">{t('boards.stats.advisorLocal')}</p>}
             {advisor.error ? <p class="warn-band" role="alert">{t('boards.stats.advisorFailed', { error: advisor.error })}</p>
               : advisor.data ? <Advisor a={advisor.data} /> : <p class="muted" role="status">{t('boards.stats.loading')}</p>}
           </section>

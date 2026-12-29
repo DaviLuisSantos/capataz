@@ -321,6 +321,10 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
   not logged in.
 - `GET /usage`: the usage entries of the Web UI sidebar. `loginCommand` is the command that logs in again
   (`claude auth login`, on the Claude entry), or `null` when no login is needed.
+- `GET /fleet`: this installation, whether it receives data, those that sent it data (`installations`) and, when it sends,
+  `sending` (`hub`, `lastSuccessAt`, `error`). `GET /stats?installation=` takes `all`, an id or a name; 404 when none or more than one has it.
+- `POST /fleet/events`: what an installation sends to the central one, with `Authorization: Bearer <fleet token>`, from
+  loopback too. That token opens nothing else. 404 unless `Fleet:Receive` is on. Answers with the last event it has.
 - `GET /stats?from=&to=`: `byOutcome` is a list of `{ outcome, jobs, totals }` with the spend of the period by what
   became of its job: `used`, `answered`, `pending`, `discarded`, `failed`, `experiment` or `none`
   ([telemetry.md](telemetry.md)). `null` when nothing was spent.

@@ -611,6 +611,18 @@ export interface StatsReport {
   byOutcome?: { outcome: string; jobs: number; totals: Totals }[];
 }
 
+export interface Installation { id: string; name: string; version: string }
+
+/** `/fleet` */
+export interface FleetStatus {
+  installation: Installation;
+  receiving: boolean;
+  /** The others, whose data this server has. */
+  installations: (Installation & { firstSeenAt: string; lastSeenAt: string; events: number })[];
+  /** Absent when this installation sends nothing. */
+  sending?: { hub: string; lastSuccessAt?: string | null; error?: string | null } | null;
+}
+
 /** `/stats/advisor` */
 export interface AdvisorReport {
   decisions: number;

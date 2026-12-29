@@ -25,6 +25,7 @@ public sealed class CliArgs
         ["engine"] = ["new"],
         ["from"] = ["stats"],
         ["to"] = ["stats"],
+        ["installation"] = ["stats"],
         ["since"] = ["errors"],
         ["origin"] = ["errors"],
         ["name"] = ["paired"],

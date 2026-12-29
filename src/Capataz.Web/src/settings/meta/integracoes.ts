@@ -2,6 +2,11 @@ import type { PartialMeta } from '../types';
 
 export const META: Record<string, PartialMeta> = {
   'Remote.Listen': { group: 'Acesso remoto', tier: 'essential', control: 'text', label: 'Endereço para acesso remoto', description: 'Endereço extra em que o servidor escuta, exigindo token de fora desta máquina; vazio desliga o acesso remoto.', placeholder: '0.0.0.0:5317' },
+  'Fleet.Receive': { group: 'Várias instalações', tier: 'essential', control: 'switch', label: 'Receber dados de outras instalações', description: 'Esta instalação junta os dados de uso das outras em Estatísticas. As outras precisam do token que "capataz remote fleet-token" mostra aqui e do acesso remoto ligado.' },
+  'Fleet.Hub': { group: 'Várias instalações', tier: 'essential', control: 'url', label: 'Enviar dados de uso para', description: 'Endereço da instalação central. Vão tokens, custo, duração, modelo e resultado; nunca pedidos, respostas, código ou nomes de arquivo. Vazio não envia nada.', placeholder: 'http://10.147.17.5:5317' },
+  'Fleet.Token': { group: 'Várias instalações', tier: 'essential', control: 'text', label: 'Token da central', description: 'O que "capataz remote fleet-token" mostra na instalação central; só serve para enviar dados de uso.' },
+  'Fleet.Name': { group: 'Várias instalações', tier: 'essential', control: 'text', label: 'Nome desta instalação', description: 'Nome com que ela aparece na central; vazio usa o nome do computador.', placeholder: 'notebook' },
+  'Fleet.IntervalSeconds': { group: 'Várias instalações', tier: 'advanced', control: 'duration', label: 'Intervalo de envio', description: 'Tempo entre dois envios de dados de uso para a central.', durationUnit: 's', min: 5, step: 5 },
   'Notifiers': { group: 'Notificações', tier: 'essential', control: 'json', label: 'Webhooks de notificação', description: 'Endereços que recebem avisos do Capataz por webhook.', structuredEditor: 'notifiers' },
   'Telemetry.Otlp.Endpoint': { group: 'Telemetria', tier: 'essential', control: 'url', label: 'Endereço de envio da telemetria', description: 'Endereço OpenTelemetry (OTLP) para onde os rastros são enviados; vazio desliga a telemetria.', placeholder: 'http://localhost:4317' },
   'Telemetry.Otlp.Protocol': {

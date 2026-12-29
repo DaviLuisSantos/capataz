@@ -27,6 +27,7 @@ public static class RemoteAccess
         var options = app.ApplicationServices.GetRequiredService<IOptions<CapatazOptions>>().Value;
         var remote = options.Remote;
         var a2a = options.A2A;
+        var fleet = options.Fleet;
         var token = app.ApplicationServices.GetRequiredService<RemoteToken>();
         return app.Use(async (context, next) =>
         {
@@ -56,6 +57,13 @@ public static class RemoteAccess
 
             // The A2A agent card is public: it is where a client learns that the rest asks for a token.
             if (a2a.Enabled && IsAgentCard(context.Request))
+            {
+                await next(context);
+                return;
+            }
+
+            // Usage data of another installation: the endpoint checks its own token.
+            if (fleet.Receive && FleetEndpoints.IsIngest(context.Request))
             {
                 await next(context);
                 return;
@@ -94,13 +102,14 @@ public static class RemoteAccess
         || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The Bearer token of the request, else its cookie; null when neither is there.</summary>
-    private static string? Presented(HttpRequest request)
+    private static string? Presented(HttpRequest request) =>
+        Bearer(request) ?? (request.Cookies.TryGetValue(CookieName, out var cookie) ? cookie : null);
+
+    internal static string? Bearer(HttpRequest request)
     {
         var header = request.Headers.Authorization.ToString();
         const string scheme = "Bearer ";
-        if (header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
-            return header[scheme.Length..].Trim();
-        return request.Cookies.TryGetValue(CookieName, out var cookie) ? cookie : null;
+        return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : null;
     }
 
     private static void SetCookie(HttpContext context, string value) =>

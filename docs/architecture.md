@@ -10,6 +10,7 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 | `Completions` | `Jobs`, `Events`, `Budget` | chamada de texto por provider (`ITextCompletion`) |
 | `Kinds` | `Jobs`, `Workers`, `Budget` | o que cada tipo de entrega pede (`IKindRegistry`) |
 | `Artifacts` | `Jobs`, `Workers` | arquivos que os jobs entregam: guarda, coleta e retenção |
+| `Fleet` | `Jobs`, `Workers`, `Budget` | dados de uso de várias instalações em uma central: identidade, redução do evento, envio e `fleet.db` |
 | `Media` | `Jobs`, `Workers`, `Kinds` | linha do tempo, plano de frames e inspeção de vídeo |
 
 `Jobs` orquestra e pode usar todos. `Budget` pode usar `Workers`.

@@ -5,6 +5,31 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Remote access address',
     description: 'Extra address the server listens on, requiring a token from outside this machine; empty turns remote access off.',
   },
+  'Fleet.Receive': {
+    group: 'Several installations',
+    label: 'Receive data from other installations',
+    description: 'This installation gathers the usage data of the others in Statistics. They need the token that "capataz remote fleet-token" prints here, and remote access turned on.',
+  },
+  'Fleet.Hub': {
+    group: 'Several installations',
+    label: 'Send usage data to',
+    description: 'Address of the central installation. Tokens, cost, duration, model and outcome go; never requests, answers, code or file names. Empty sends nothing.',
+  },
+  'Fleet.Token': {
+    group: 'Several installations',
+    label: 'Token of the central installation',
+    description: 'What "capataz remote fleet-token" prints on the central installation; it only allows sending usage data.',
+  },
+  'Fleet.Name': {
+    group: 'Several installations',
+    label: 'Name of this installation',
+    description: 'Name it shows on the central installation; empty uses the name of the computer.',
+  },
+  'Fleet.IntervalSeconds': {
+    group: 'Several installations',
+    label: 'Sending interval',
+    description: 'Time between two sendings of usage data to the central installation.',
+  },
   'Notifiers': {
     group: 'Notifications',
     label: 'Notification webhooks',
