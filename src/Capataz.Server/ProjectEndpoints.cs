@@ -220,7 +220,7 @@ public static class ProjectEndpoints
         // The web asks this of every change request, also from another machine: one that is not about local Git goes on as a job.
         if (LocalGitIntent.Parse(request.Prompt) is not { } intent)
         {
-            return LocalGitIntent.IsMixed(request.Prompt) ? Blocked(LocalGitBlocks.Mixed) : Results.Ok(new { matched = false });
+            return LocalGitIntent.BlockOf(request.Prompt) is { } block ? Blocked(block) : Results.Ok(new { matched = false });
         }
         static IResult Blocked(string code) => Results.Ok(LocalGitResult.Refused(LocalGitBlocks.Of(code)));
         try

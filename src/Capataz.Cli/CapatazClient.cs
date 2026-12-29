@@ -132,7 +132,7 @@ public sealed partial class CapatazClient : IDisposable
         SendAsync<LocalGitResult>(HttpMethod.Post, "local-git", request, ct, LocalGitTimeout);
 
     /// <summary>A push may take as long as the server lets git run, more than once.</summary>
-    private static readonly TimeSpan LocalGitTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan LocalGitTimeout = TimeSpan.FromMinutes(6);
 
     public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Capataz.Core.Jobs;
 
 namespace Capataz.Tests;
@@ -70,13 +71,40 @@ public class LocalGitIntentTests
     [InlineData("Commit all changes after fixing the build")]
     [InlineData("commit do staged e depois roda os testes")]
     [InlineData("commit e push de tudo sem push")]
-    [InlineData("commit de tudo com a mensagem ajustes")]
-    [InlineData("commit do arquivo a.txt")]
     [InlineData("commit && rm -rf /")]
     [InlineData("commit && echo pwned")]
     public void RefusesWhatMixesGitWithSomethingElse(string prompt)
     {
         Assert.Null(LocalGitIntent.Parse(prompt));
         Assert.True(LocalGitIntent.IsMixed(prompt));
+    }
+
+    private sealed record Labeled(
+        string Text, bool Commit = false, bool Push = false, bool Staged = false, string? Message = null, string[]? Files = null, string? Block = null);
+
+    /// <summary>Requests as people type them, each with what it means. One without a label is work for an agent or a question.</summary>
+    [Fact]
+    public void Reads_the_labeled_requests()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "local-git-requests.json");
+        var requests = JsonSerializer.Deserialize<Labeled[]>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        var wrong = requests.Select(expected =>
+        {
+            var intent = LocalGitIntent.Parse(expected.Text);
+            return (expected, read: new Labeled(expected.Text, intent?.Commit ?? false, intent?.Push ?? false, intent?.Staged ?? false,
+                intent?.Message, intent?.Files, LocalGitIntent.BlockOf(expected.Text)));
+        }).Where(x => JsonSerializer.Serialize(x.expected) != JsonSerializer.Serialize(x.read));
+
+        Assert.Equal("", string.Join("\n", wrong.Select(x => $"{x.expected}\n  read as {x.read}")));
+    }
+
+    [Fact]
+    public void Suggests_a_message_from_the_files()
+    {
+        Assert.Equal("Adiciona b.txt", LocalGitMessage.Suggest("commit de tudo", [('A', "src/b.txt")]));
+        Assert.Equal("Update a.cs and b.cs", LocalGitMessage.Suggest("commit all changes", [('M', "a.cs"), ('A', "b.cs")]));
+        Assert.Equal("Atualiza 4 arquivos em src/x", LocalGitMessage.Suggest("commit de tudo",
+            [('M', "src/x/a"), ('M', "src/x/b"), ('D', "src/x/y/c"), ('M', "src/x/y/d")]));
     }
 }

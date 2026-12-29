@@ -12,9 +12,13 @@ public sealed record LocalGitBlocked(string Code, string Message, string? Detail
 /// <param name="Matched">False: the text is not about local Git and goes on as a job.</param>
 /// <param name="Staged">Only what is in the index is committed.</param>
 /// <param name="Partial">The commit was made and the push failed.</param>
+/// <param name="Message">The message of the commit; null when only commits are sent.</param>
+/// <param name="Suggested">The request gave no message: this one was made from the changed files.</param>
+/// <param name="Chosen">Only the files named in the request are committed.</param>
 public sealed record LocalGitResult(
     string Branch, string[] Files, string? Remote, string[] Commits, string? Confirmation, string? Commit, bool Pushed, string? Partial,
-    bool Staged = false, LocalGitBlocked? Blocked = null, bool Matched = true)
+    bool Staged = false, LocalGitBlocked? Blocked = null, bool Matched = true,
+    string? Message = null, bool Suggested = false, bool Chosen = false)
 {
     public static LocalGitResult Refused(LocalGitBlocked blocked) => new("", [], null, [], null, null, false, null, Blocked: blocked);
 }
@@ -36,6 +40,12 @@ public static class LocalGitBlocks
     public const string Behind = "behind";
     public const string Diverged = "diverged";
     public const string Changed = "changed";
+    public const string QuoteMessage = "quote_message";
+    public const string TooLong = "too_long";
+    public const string UnknownFiles = "unknown_files";
+    public const string HookFailed = "hook_failed";
+    public const string HookTimeout = "hook_timeout";
+    public const string HookChanged = "hook_changed";
 
     /// <summary>The refusal of a request that mixes local Git with other work, also where a job is created.</summary>
     public const string MixedMessage =
@@ -58,6 +68,12 @@ public static class LocalGitBlocks
         Behind => $"{detail} has commits that are not in your branch. Update it first, for example with git pull.",
         Diverged => $"Your branch and {detail} have diverged: each has commits the other lacks. Rebase or merge first.",
         Changed => "The repository changed since the preview, or the confirmation expired. Ask again to see the current state.",
+        QuoteMessage => "It is not clear where the commit message ends, so nothing was done. Put it in quotes, for example: commit all changes with the message \"Fix the login\" and push.",
+        TooLong => "The request starts with a commit or push of your checkout, but it is too long to be read as one, so nothing was done. Send the commit or push alone; a long commit message goes in quotes after \"with the message\".",
+        UnknownFiles => $"These files have no changes in the checkout: {detail}. Write the paths from the root of the repository.",
+        HookFailed => $"A git hook of the repository refused the commit, so nothing was committed. {detail}",
+        HookTimeout => $"The git hook {detail} did not finish in time, so nothing was committed. Commit in a terminal, or make the hook faster.",
+        HookChanged => $"The git hook {detail} changed the files of the commit, so what you agreed to is no longer what would be committed. Ask again to see the current state.",
         _ => code,
     }, detail);
 }

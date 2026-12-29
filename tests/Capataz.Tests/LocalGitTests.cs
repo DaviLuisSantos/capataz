@@ -198,4 +198,81 @@ public class LocalGitTests
         Assert.Equal(result.Commit, (await G("rev-parse", "HEAD")).Trim());
         Assert.Empty((await G("status", "--porcelain")).Trim());
     }
+
+    [Fact]
+    public async Task CommitsTheChosenFilesWithTheMessageOfTheRequest()
+    {
+        using var dir = new TempDir("local-files");
+        var repo = dir.Path;
+        Task<string> G(params string[] args) => new GitClient().RunCheckedAsync(repo, args);
+        await G("init", "-b", "main");
+        await G("config", "user.name", "Test");
+        await G("config", "user.email", "test@localhost");
+        foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+            File.WriteAllText(Path.Combine(repo, name), "first");
+        await G("add", "-A");
+        await G("commit", "-m", "init");
+        foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+            File.WriteAllText(Path.Combine(repo, name), "second");
+        await G("add", "b.txt");
+        const string Message = "Corrige a sessão\n\n- não perde o botão";
+        var request = new LocalGitRequest(repo, $"commit do arquivo a.txt com a mensagem \"{Message}\"");
+
+        var preview = await RunAsync(request);
+        Assert.Equal(["a.txt"], preview.Files);
+        Assert.Equal((Message, false), (preview.Message, preview.Suggested));
+        Assert.NotNull((await RunAsync(request with { Confirmation = preview.Confirmation })).Commit);
+
+        Assert.Equal(Message, (await G("log", "-1", "--format=%B")).Trim());
+        Assert.Equal(["M  b.txt", " M c.txt"], (await G("status", "--porcelain")).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+
+        Assert.Equal((LocalGitBlocks.UnknownFiles, "x.txt"),
+            await RunAsync(new LocalGitRequest(repo, "commit dos arquivos c.txt e x.txt")) is { Blocked: { } b } ? (b.Code, b.Detail) : default);
+        // The staged version of the file would be lost.
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "third");
+        Assert.Equal(LocalGitBlocks.StagedAndLoose, (await RunAsync(new LocalGitRequest(repo, "commit do arquivo b.txt"))).Blocked?.Code);
+    }
+
+    [Fact]
+    public async Task HooksOfTheRepositoryDecide()
+    {
+        using var dir = new TempDir("local-hooks");
+        var repo = dir.Path;
+        Task<string> G(params string[] args) => new GitClient().RunCheckedAsync(repo, args);
+        void Hook(string name, string body)
+        {
+            var path = Path.Combine(repo, ".git", "hooks", name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        async Task<LocalGitResult> CommitAsync()
+        {
+            var request = new LocalGitRequest(repo, "commit de tudo com a mensagem ajustes");
+            return await RunAsync(request with { Confirmation = (await RunAsync(request)).Confirmation });
+        }
+        await G("init", "-b", "main");
+        await G("config", "user.name", "Test");
+        await G("config", "user.email", "test@localhost");
+        await G("commit", "--allow-empty", "-m", "init");
+        var head = await G("rev-parse", "HEAD");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "content");
+
+        Hook("pre-commit", "git diff --cached --name-only; echo 'lint failed' >&2; exit 1");
+        var refused = (await CommitAsync()).Blocked;
+        Assert.Equal(LocalGitBlocks.HookFailed, refused?.Code);
+        Assert.Contains("lint failed", refused!.Detail);
+        Assert.Contains("a.txt", refused.Detail);
+
+        Hook("pre-commit", "echo formatted > a.txt; git add a.txt");
+        Assert.Equal((LocalGitBlocks.HookChanged, "pre-commit"), await CommitAsync() is { Blocked: { } b } ? (b.Code, b.Detail) : default);
+        Assert.Equal(head, await G("rev-parse", "HEAD"));
+
+        // Formatted once, the same hook has nothing more to change; commit-msg may edit the message.
+        Hook("commit-msg", "echo 'Refs: 1' >> \"$1\"");
+        Assert.NotNull((await CommitAsync()).Commit);
+        Assert.Equal("ajustes\nRefs: 1", (await G("log", "-1", "--format=%B")).Trim());
+        Assert.Empty(await G("status", "--porcelain"));
+    }
 }

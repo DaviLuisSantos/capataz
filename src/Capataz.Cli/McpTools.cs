@@ -183,7 +183,9 @@ public static partial class McpTools
             Effect.Write, ["repoPath", "prompt"], new()
             {
                 ["repoPath"] = Text("Absolute path of the root of the git repository, on the machine of the Capataz server."),
-                ["prompt"] = Text("Only the Git request: \"commit all changes\", \"commit the staged changes\", \"commit and push all changes\" or \"push\"."),
+                ["prompt"] = Text("Only the Git request: \"commit all changes\", \"commit the staged changes\", \"commit and push all changes\" or \"push\". "
+                    + "Optional: files (commit only the files a.txt and src/b.cs) and a message, in quotes (commit all changes with the message \"Fix the login\" and push). "
+                    + "Without a message the preview suggests one."),
                 ["confirmation"] = Text("The confirmation of the preview the user agreed to."),
             }, openWorld: true),
         Tool("capataz_sync_base",

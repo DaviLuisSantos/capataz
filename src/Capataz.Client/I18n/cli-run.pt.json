@@ -335,6 +335,9 @@
   "cli-run.localGit.nothing": "Nada a fazer.",
   "cli-run.localGit.commitAll": "Commit de todas as alterações na branch {branch} ({path}):",
   "cli-run.localGit.commitStaged": "Commit só do que está no índice (staged), na branch {branch} ({path}); o resto fica como está:",
+  "cli-run.localGit.commitFiles": "Commit só dos arquivos escolhidos, na branch {branch} ({path}); o resto fica como está:",
+  "cli-run.localGit.message": "Mensagem:",
+  "cli-run.localGit.suggested": "Mensagem sugerida (para usar outra, peça: commit ... com a mensagem \"...\"):",
   "cli-run.localGit.push": "Push dos commits da branch {branch} ({path}).",
   "cli-run.localGit.sends": "Envia para {remote}, com os commits já existentes:",
   "cli-run.localGit.confirm": "Continuar? [s/N] ",
@@ -355,5 +358,11 @@
   "cli-run.localGit.blocked.other_upstream": "A branch segue {detail}, e o Capataz só envia para a branch de mesmo nome no origin.",
   "cli-run.localGit.blocked.behind": "{detail} tem commits que não estão na sua branch. Atualize antes, por exemplo com git pull.",
   "cli-run.localGit.blocked.diverged": "Sua branch e {detail} divergiram: cada uma tem commits que a outra não tem. Faça rebase ou merge antes.",
+  "cli-run.localGit.blocked.quote_message": "Não dá para saber onde termina a mensagem do commit, e nada foi feito. Coloque-a entre aspas, por exemplo: commit de tudo com a mensagem \"Corrige o login\" e push.",
+  "cli-run.localGit.blocked.too_long": "O pedido começa com um commit ou push, mas é longo demais para ser lido assim, e nada foi feito. Envie só o commit ou push; uma mensagem longa vai entre aspas, depois de \"com a mensagem\".",
+  "cli-run.localGit.blocked.unknown_files": "Estes arquivos não têm alterações no repositório: {detail}. Escreva os caminhos a partir da raiz.",
+  "cli-run.localGit.blocked.hook_failed": "Um hook do git recusou o commit, e nada foi commitado. {detail}",
+  "cli-run.localGit.blocked.hook_timeout": "O hook {detail} não terminou a tempo, e nada foi commitado. Faça o commit no terminal ou deixe o hook mais rápido.",
+  "cli-run.localGit.blocked.hook_changed": "O hook {detail} mudou os arquivos do commit, que já não é o que você confirmou. Peça de novo para ver o estado atual.",
   "cli-run.localGit.blocked.changed": "O repositório mudou desde a prévia, ou a confirmação expirou. Peça de novo para ver o estado atual."
 }

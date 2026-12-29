@@ -12,6 +12,9 @@ interface LocalGitResponse {
   pushed: boolean;
   partial: string | null;
   staged?: boolean;
+  chosen?: boolean;
+  message?: string | null;
+  suggested?: boolean;
   blocked?: { code: string; message: string; detail?: string | null } | null;
 }
 
@@ -37,11 +40,15 @@ export async function tryLocalGit(repoPath: string, prompt: string): Promise<boo
   }
 
   const action = !initial.files.length ? t('session.localGit.push')
-    : initial.staged ? t('session.localGit.commitStaged') : t('session.localGit.commitAll');
+    : initial.staged ? t('session.localGit.commitStaged')
+    : initial.chosen ? t('session.localGit.commitFiles') : t('session.localGit.commitAll');
   const parts = [t('session.localGit.preview', {
     action, path: repoPath, branch: initial.branch, remote: initial.remote ?? t('session.localGit.noPush'),
   })];
   if (initial.files.length) parts.push(t('session.localGit.files', { items: initial.files.join('\n') }));
+  if (initial.message) {
+    parts.push(t(initial.suggested ? 'session.localGit.suggested' : 'session.localGit.message', { message: initial.message }));
+  }
   if (initial.commits.length) parts.push(t('session.localGit.commits', { items: initial.commits.join('\n') }));
 
   if (!window.confirm(parts.join('\n\n'))) return true;

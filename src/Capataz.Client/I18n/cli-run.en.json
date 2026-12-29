@@ -335,6 +335,9 @@
   "cli-run.localGit.nothing": "Nothing to do.",
   "cli-run.localGit.commitAll": "Commit all changes on branch {branch} ({path}):",
   "cli-run.localGit.commitStaged": "Commit only what is staged, on branch {branch} ({path}); the rest stays as it is:",
+  "cli-run.localGit.commitFiles": "Commit only the chosen files, on branch {branch} ({path}); the rest stays as it is:",
+  "cli-run.localGit.message": "Message:",
+  "cli-run.localGit.suggested": "Suggested message (for another one, ask: commit ... with the message \"...\"):",
   "cli-run.localGit.push": "Push the commits of branch {branch} ({path}).",
   "cli-run.localGit.sends": "Sends to {remote}, with the commits that already exist:",
   "cli-run.localGit.confirm": "Continue? [y/N] ",
@@ -355,5 +358,11 @@
   "cli-run.localGit.blocked.other_upstream": "The branch follows {detail}, and Capataz only pushes to the branch of the same name on origin.",
   "cli-run.localGit.blocked.behind": "{detail} has commits that are not in your branch. Update it first, for example with git pull.",
   "cli-run.localGit.blocked.diverged": "Your branch and {detail} have diverged: each has commits the other lacks. Rebase or merge first.",
+  "cli-run.localGit.blocked.quote_message": "It is not clear where the commit message ends, so nothing was done. Put it in quotes, for example: commit all changes with the message \"Fix the login\" and push.",
+  "cli-run.localGit.blocked.too_long": "The request starts with a commit or push, but it is too long to be read as one, so nothing was done. Send the commit or push alone; a long message goes in quotes, after \"with the message\".",
+  "cli-run.localGit.blocked.unknown_files": "These files have no changes in the repository: {detail}. Write the paths from its root.",
+  "cli-run.localGit.blocked.hook_failed": "A git hook refused the commit, so nothing was committed. {detail}",
+  "cli-run.localGit.blocked.hook_timeout": "The hook {detail} did not finish in time, so nothing was committed. Commit in a terminal, or make the hook faster.",
+  "cli-run.localGit.blocked.hook_changed": "The hook {detail} changed the files of the commit, which is no longer what you agreed to. Ask again to see the current state.",
   "cli-run.localGit.blocked.changed": "The repository changed since the preview, or the confirmation expired. Ask again to see the current state."
 }

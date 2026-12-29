@@ -383,7 +383,7 @@ public sealed partial class McpServer(
             : result.Partial is not null ? "The push failed (partial). Tell the user; to try it again, start over with the prompt \"push\"."
             : confirmation is not null ? "Done."
             : result.Confirmation is null ? "There is nothing to commit or push."
-            : "Nothing was changed yet. Show the user the branch, files, commits and remote, and only after they agree call this again with the same "
+            : "Nothing was changed yet. Show the user the branch, files, message, commits and remote, and only after they agree call this again with the same "
               + "arguments and this confirmation (valid for 5 minutes).";
         return result.Matched ? new { result, nextStep } : new { matched = false, nextStep };
     }
