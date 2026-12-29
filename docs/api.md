@@ -329,6 +329,10 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
 - `GET /stats?from=&to=`: `byOutcome` is a list of `{ outcome, jobs, totals }` with the spend of the period by what
   became of its job: `used`, `answered`, `pending`, `discarded`, `failed`, `experiment` or `none`
   ([telemetry.md](telemetry.md)). `null` when nothing was spent.
+  The optional `byActivity` list groups the same calls into `conversation`, `question`, `planning`, `code` and
+  `unclassified`. Each entry has `{ activity, jobs, totals, averageLatencyMs, byModel }`. The `byModel` list contains
+  `{ model, totals }` entries in descending call count order. A missing model is `unknown`. With no calls in the
+  period, `byActivity` is null. Older servers may omit it.
 
 ## Event model
 

@@ -63,6 +63,17 @@ public static class JobOutcomes { public const string Used = "used", Answered = 
 
 public sealed record OutcomeStats(string Outcome, int Jobs, Totals Totals);
 
+public static class JobActivities
+{
+    public const string Conversation = "conversation", Question = "question", Planning = "planning",
+        Code = "code", Unclassified = "unclassified";
+}
+
+public sealed record ModelStats(string Model, Totals Totals);
+
+public sealed record ActivityStats(string Activity, int Jobs, Totals Totals, double AverageLatencyMs,
+    IReadOnlyList<ModelStats> ByModel);
+
 public sealed record StatsReport(
     DateTimeOffset From,
     DateTimeOffset To,
@@ -78,7 +89,8 @@ public sealed record StatsReport(
     ReviewStats? Reviews = null,
     IReadOnlyList<ProviderStats>? ByProvider = null,
     SwarmStats? Swarm = null,
-    IReadOnlyList<OutcomeStats>? ByOutcome = null);
+    IReadOnlyList<OutcomeStats>? ByOutcome = null,
+    IReadOnlyList<ActivityStats>? ByActivity = null);
 
 public interface IStatsService
 {

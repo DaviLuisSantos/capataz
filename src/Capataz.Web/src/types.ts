@@ -585,6 +585,14 @@ export interface ProviderStats {
   totals: Totals;
 }
 
+export interface ActivityStats {
+  activity: string;
+  jobs: number;
+  totals: Totals;
+  averageLatencyMs: number;
+  byModel: { model: string; totals: Totals }[];
+}
+
 /** `/stats` */
 export interface StatsReport {
   from: string;
@@ -609,6 +617,7 @@ export interface StatsReport {
   } | null;
   routes?: { calls: number; diverged: number; byReason: Record<string, number> } | null;
   byOutcome?: { outcome: string; jobs: number; totals: Totals }[];
+  byActivity?: ActivityStats[] | null;
 }
 
 export interface Installation { id: string; name: string; version: string }
