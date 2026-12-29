@@ -17,7 +17,7 @@ jobs:
       # Segredo não pode ser usado em `if`; a assinatura liga só com a variável do repositório.
       SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && github.ref_type == 'tag' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v6
         with:
