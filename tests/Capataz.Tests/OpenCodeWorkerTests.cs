@@ -6,6 +6,7 @@ using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
+[Collection(FakeCliTimeLimitCollection.Name)]
 public class OpenCodeWorkerTests
 {
     /// <summary>
