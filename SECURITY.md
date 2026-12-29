@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-During the public beta, security fixes are provided **only for the latest beta release** (`0.1.0-beta.1` / latest `0.1.0-beta.*`).
+During the public beta, security fixes are provided **only for the latest beta release**.
 
 | Version | Supported |
 |---|---|
