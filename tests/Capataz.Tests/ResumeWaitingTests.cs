@@ -312,7 +312,7 @@ public class ResumeWaitingTests
             .WaitAsync(TestTimeouts.Flow);
 
         Assert.True(result.Cancelled);
-        return (await h.Worktrees.ResolveCommitAsync(repo.Path, $"refs/heads/{JobScheduler.BranchName(jobId, "A")}"), repo.InitialCommit);
+        return (await h.Worktrees.BranchTipAsync(repo.Path, JobScheduler.BranchName(jobId, "A")), repo.InitialCommit);
     }
 
     private sealed class ScriptedRunner(Func<SubtaskRunRequest, int, Task<SubtaskOutcome>> run) : ISubtaskRunner

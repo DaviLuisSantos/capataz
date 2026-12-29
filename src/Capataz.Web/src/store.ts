@@ -1883,6 +1883,7 @@ export async function discardJob(id: string) {
 }
 
 export async function mergeJob(id: string): Promise<MergeResponse> {
+  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/merge', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
@@ -1891,6 +1892,8 @@ export async function mergeJob(id: string): Promise<MergeResponse> {
     ? body
     : { status: r.status === 404 ? 'not_found' : 'error', message: body?.detail || body?.title || text || `HTTP ${r.status}` };
   if (res.status === 'merged') { await refreshJob(id); refreshJobs(); }
+  // The server started a base sync, as the "update base" button does.
+  if (res.status === 'outdated') { await refreshJob(id); void watchSync(id, before); }
   return res;
 }
 

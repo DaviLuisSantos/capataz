@@ -20,20 +20,25 @@ public sealed class BranchMerger(GitClient git)
     /// For a branch with files the repository ignores: git writes over an ignored file without a word, so one the merge would
     /// touch is kept beside the new one, and a file that cannot be replaced stops the merge before it starts.
     /// </param>
+    /// <param name="verifiedBase">
+    /// The commit of the user's branch the job was last verified with: when that branch has other commits since, the merge is
+    /// refused as <see cref="MergeStatuses.Outdated"/>, since nothing tested the two together. Null does not look.
+    /// </param>
     public async Task<MergeResponse> MergeAsync(
-        string repo, string branch, string jobId, CancellationToken ct, string? testedBase = null, bool keepIgnored = false)
+        string repo, string branch, string jobId, CancellationToken ct, string? testedBase = null, bool keepIgnored = false,
+        string? verifiedBase = null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (!keepIgnored)
-                return await MergeCoreAsync(repo, branch, jobId, testedBase, null, ct).ConfigureAwait(false);
+                return await MergeCoreAsync(repo, branch, jobId, testedBase, verifiedBase, null, ct).ConfigureAwait(false);
 
             var aside = new List<SetAside>();
             MergeResponse result;
             try
             {
-                result = await MergeCoreAsync(repo, branch, jobId, testedBase, aside, ct).ConfigureAwait(false);
+                result = await MergeCoreAsync(repo, branch, jobId, testedBase, verifiedBase, aside, ct).ConfigureAwait(false);
             }
             catch (LockedFilesException e)
             {
@@ -201,7 +206,7 @@ public sealed class BranchMerger(GitClient git)
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     private async Task<MergeResponse> MergeCoreAsync(
-        string repo, string branch, string jobId, string? testedBase, List<SetAside>? aside, CancellationToken ct)
+        string repo, string branch, string jobId, string? testedBase, string? verifiedBase, List<SetAside>? aside, CancellationToken ct)
     {
         var head = await git.RunAsync(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false);
         if (!head.Success || string.IsNullOrWhiteSpace(head.StdOut))
@@ -215,7 +220,7 @@ public sealed class BranchMerger(GitClient git)
                 $"{branch} was already merged into {current} ({earlier[..Math.Min(10, earlier.Length)]}); nothing was changed.");
 
         if (await SnapshotUnderAsync(repo, branch, ct).ConfigureAwait(false) is { } snapshot)
-            return await LandAsync(repo, current, branch, jobId, snapshot, testedBase is not null, aside, ct).ConfigureAwait(false);
+            return await LandAsync(repo, current, branch, jobId, snapshot, testedBase is not null, verifiedBase, aside, ct).ConfigureAwait(false);
 
         // Untracked files do not block a merge of other paths; git itself refuses if one would be overwritten.
         var status = await git.RunCheckedAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct).ConfigureAwait(false);
@@ -225,6 +230,9 @@ public sealed class BranchMerger(GitClient git)
         if (testedBase is not null && !await HasContentOfAsync(repo, testedBase, ct).ConfigureAwait(false))
             return new MergeResponse(MergeStatuses.Skipped, branch, null,
                 $"'{current}' is not where this job started: it has new commits, or earlier work of the thread is not merged.");
+
+        if (verifiedBase is not null && await AdvancedAsync(repo, verifiedBase, branch, ct).ConfigureAwait(false))
+            return Outdated(branch, current);
 
         if (aside is not null)
         {
@@ -277,7 +285,7 @@ public sealed class BranchMerger(GitClient git)
     /// HEAD and the same changes are merged into the files of the folder. The user's changes stay as they were.
     /// </summary>
     private async Task<MergeResponse> LandAsync(
-        string repo, string current, string branch, string jobId, string snapshot, bool automatic,
+        string repo, string current, string branch, string jobId, string snapshot, bool automatic, string? verifiedBase,
         List<SetAside>? aside, CancellationToken ct)
     {
         var head = (await git.RunCheckedAsync(repo, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
@@ -305,6 +313,11 @@ public sealed class BranchMerger(GitClient git)
                 since = earlier.Tip;
                 break;
             }
+
+        // The commit that landed the job this one continues is not news to it.
+        if (verifiedBase is not null && !landed.Any(l => l.Commit == head && l.Tip == since)
+            && await AdvancedAsync(repo, verifiedBase, tip, ct).ConfigureAwait(false))
+            return Outdated(branch, current);
 
         var (committed, conflicts) = await MergeTreeAsync(repo, since, head, tip, ct).ConfigureAwait(false);
         if (conflicts.Count > 0)
@@ -345,6 +358,15 @@ public sealed class BranchMerger(GitClient git)
 
         return new MergeResponse(MergeStatuses.Merged, branch, commit, $"Merged {branch} into {current}. Your uncommitted changes were left uncommitted.");
     }
+
+    /// <summary>HEAD has commits <paramref name="branch"/> does not, and not only the merge of the very content the job started from.</summary>
+    private async Task<bool> AdvancedAsync(string repo, string verifiedBase, string branch, CancellationToken ct) =>
+        !(await git.RunAsync(repo, ["merge-base", "--is-ancestor", "HEAD", branch], ct).ConfigureAwait(false)).Success
+        && !(await git.RunAsync(repo, ["diff", "--quiet", verifiedBase, "HEAD", "--"], ct).ConfigureAwait(false)).Success;
+
+    private static MergeResponse Outdated(string branch, string current) =>
+        new(MergeStatuses.Outdated, branch, null,
+            $"'{current}' has commits this job was not verified with: update the job with the base and merge again. Nothing was changed.");
 
     private static MergeResponse LandingConflict(string branch, string current, IReadOnlyList<string> files) =>
         new(MergeStatuses.Conflict, branch, null,

@@ -66,8 +66,8 @@ public class SnapshotMergeTests
 
     private static Action<string> Add(string file, string text) => dir => File.WriteAllText(Path.Combine(dir, file), text);
 
-    private static Task<MergeResponse> MergeAsync(TempGitRepo repo, string branch, string job, string? testedBase = null) =>
-        new BranchMerger(new GitClient()).MergeAsync(repo.Path, branch, job, CancellationToken.None, testedBase);
+    private static Task<MergeResponse> MergeAsync(TempGitRepo repo, string branch, string job, string? testedBase = null, string? verifiedBase = null) =>
+        new BranchMerger(new GitClient()).MergeAsync(repo.Path, branch, job, CancellationToken.None, testedBase, verifiedBase: verifiedBase);
 
     private static Task<string> SnapshotAsync(TempGitRepo repo) =>
         WorkingSnapshot.CreateAsync(new GitClient(), repo.Path, CancellationToken.None);
@@ -166,12 +166,12 @@ public class SnapshotMergeTests
         using var repo = await RepoAsync();
         var snapshot = await SnapshotAsync(repo);
         await WorkerAsync(repo, "job1", snapshot, Edit("code.txt", "nine", "NINE worker"));
-        var first = await MergeAsync(repo, "job1", "j1");
+        var first = await MergeAsync(repo, "job1", "j1", verifiedBase: snapshot);
         Assert.Equal(MergeStatuses.Merged, first.Status);
         // The second job reworks a line of the first: only the first job's tip is a correct base for it.
         await WorkerAsync(repo, "job2", "job1", Edit("code.txt", "NINE worker", "NINE again"));
 
-        var second = await MergeAsync(repo, "job2", "j2");
+        var second = await MergeAsync(repo, "job2", "j2", verifiedBase: "job1");
 
         Assert.Equal(MergeStatuses.Merged, second.Status);
         Assert.Equal(Original.Replace("nine", "NINE again"), await ShowAsync(repo, "HEAD:code.txt"));

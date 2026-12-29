@@ -103,9 +103,22 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return r.Success ? r.StdOut.Trim() : null;
     }
 
+    /// <summary>Creates <paramref name="branch"/> at <paramref name="commit"/>, in a new worktree. Fails when it exists somewhere else.</summary>
     public async Task CreateBranchWorktreeAsync(string repo, string path, string branch, string commit, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (JobRefs.IsInternal(branch))
+        {
+            var start = await ResolveCommitAsync(repo, commit, ct).ConfigureAwait(false) ?? throw new GitException($"'{commit}' is not a commit.");
+            var found = await LocateAsync(repo, branch, ct).ConfigureAwait(false);
+            if (found is null)
+                // The empty old value: only if nobody created it meanwhile.
+                await git.RunCheckedAsync(repo, ["update-ref", JobRefs.Of(branch), start, ""], ct).ConfigureAwait(false);
+            else if (found.Tip != start)
+                throw new GitException($"'{branch}' already exists.");
+            await AddOnRefAsync(repo, path, branch, found ?? new Located(JobRefs.Of(branch), start), ct).ConfigureAwait(false);
+            return;
+        }
         var first = await RunAddAsync(repo, path, ["worktree", "add", "-b", branch, path, commit], check: false, ct).ConfigureAwait(false);
         if (first.Success)
             return;
@@ -129,7 +142,87 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     public async Task CreateWorktreeOnBranchAsync(string repo, string path, string branch, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await AddWorktreeAsync(repo, path, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+        if (JobRefs.IsInternal(branch) && await LocateAsync(repo, branch, ct).ConfigureAwait(false) is { } found)
+            await AddOnRefAsync(repo, path, branch, found, ct).ConfigureAwait(false);
+        else
+            await AddWorktreeAsync(repo, path, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The worktree of a job stands on a detached HEAD, and its registration names the ref that keeps its commits
+    /// (<see cref="SaveHeadAsync"/>). A job of an earlier version has a branch, which is checked out as before.
+    /// </summary>
+    private async Task AddOnRefAsync(string repo, string path, string branch, Located at, CancellationToken ct)
+    {
+        if (at.Ref != JobRefs.Of(branch))
+        {
+            await AddWorktreeAsync(repo, path, ["worktree", "add", path, branch], ct).ConfigureAwait(false);
+            return;
+        }
+        await AddWorktreeAsync(repo, path, ["worktree", "add", "--detach", path, at.Tip], ct).ConfigureAwait(false);
+        var admin = FindAdminDirectory(path) ?? throw new GitException($"The worktree {path} has no registration.");
+        await WriteFollowedAsync(admin, at).ConfigureAwait(false);
+    }
+
+    /// <summary>A ref and the commit it is at.</summary>
+    private sealed record Located(string Ref, string Tip);
+
+    /// <summary>Where a branch is: for one of a job, its internal ref or, from an earlier version, a branch. Null when it does not exist.</summary>
+    private async Task<Located?> LocateAsync(string repo, string branch, CancellationToken ct)
+    {
+        string[] refs = JobRefs.IsInternal(branch) ? [JobRefs.Of(branch), JobRefs.Head(branch)] : [JobRefs.Head(branch)];
+        var listed = (await git.RunCheckedAsync(repo, ["for-each-ref", "--format=%(objectname) %(refname)", .. refs], ct).ConfigureAwait(false))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split(' ', 2)).ToDictionary(l => l[1], l => l[0], StringComparer.Ordinal);
+        return refs.Where(listed.ContainsKey).Select(r => new Located(r, listed[r])).FirstOrDefault();
+    }
+
+    /// <summary>The ref to write for a branch: the one it has, else the one it would be created with.</summary>
+    private async Task<string> RefAsync(string repo, string branch, CancellationToken ct) =>
+        !JobRefs.IsInternal(branch) ? JobRefs.Head(branch)
+        : (await LocateAsync(repo, branch, ct).ConfigureAwait(false))?.Ref ?? JobRefs.Of(branch);
+
+    /// <summary>In the registration of a worktree: the ref that keeps its commits and, in the second line, where it was left.</summary>
+    private const string FollowedFile = "capataz-ref";
+
+    private static Task WriteFollowedAsync(string admin, Located at) =>
+        File.WriteAllTextAsync(Path.Combine(admin, FollowedFile), $"{at.Ref}\n{at.Tip}\n", CancellationToken.None);
+
+    private static Located? ReadFollowed(string? admin)
+    {
+        if (admin is null || Path.Combine(admin, FollowedFile) is var file && !File.Exists(file))
+            return null;
+        return File.ReadAllLines(file) is [var name, var tip, ..] ? new Located(name, tip) : null;
+    }
+
+    /// <summary>
+    /// Brings the ref of a job's worktree to its HEAD, as git does with a checked out branch: without it a commit made there
+    /// is lost with the worktree. Does nothing for any other worktree. Throws when somebody else moved the ref.
+    /// </summary>
+    public async Task SaveHeadAsync(string worktree, CancellationToken ct = default)
+    {
+        if (!await TrySaveHeadAsync(worktree, forwardOnly: false, ct).ConfigureAwait(false))
+            throw new GitException($"The commits of {worktree} were not kept: its ref was moved meanwhile.");
+    }
+
+    private async Task<bool> TrySaveHeadAsync(string worktree, bool forwardOnly, CancellationToken ct)
+    {
+        var admin = FindAdminDirectory(worktree);
+        if (ReadFollowed(admin) is not { } at)
+            return true;
+        // Detached, the file has the commit itself; a worker may have checked out a branch of its own.
+        var head = (await File.ReadAllTextAsync(Path.Combine(admin!, "HEAD"), ct).ConfigureAwait(false)).Trim();
+        if (head.StartsWith("ref:", StringComparison.Ordinal))
+            head = await ResolveCommitAsync(worktree, "HEAD", ct).ConfigureAwait(false) ?? at.Tip;
+        if (head == at.Tip)
+            return true;
+        if (forwardOnly && !await IsAncestorAsync(worktree, at.Tip, head, ct).ConfigureAwait(false))
+            return false;
+        // The commit exists already: stopping between the ref and the note would make the next save fail.
+        if (!(await git.RunAsync(worktree, ["update-ref", at.Ref, head, at.Tip], CancellationToken.None).ConfigureAwait(false)).Success)
+            return false;
+        await WriteFollowedAsync(admin!, at with { Tip = head }).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>
@@ -253,6 +346,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         await git.RunCheckedAsync(worktree, StageAll, ct).ConfigureAwait(false);
         await StageIgnoredAsync(worktree, ct).ConfigureAwait(false);
         await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "--allow-empty", "-m", message], ct).ConfigureAwait(false);
+        await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
         return (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
     }
 
@@ -380,7 +474,9 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     {
         if (_ignoredOutputs.IsEmpty)
             return null;
-        var branch = (await git.RunAsync(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false)).StdOut.Trim();
+        var branch = ReadFollowed(FindAdminDirectory(worktree)) is { } followed
+            ? JobRefs.Name(followed.Ref)
+            : (await git.RunAsync(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct).ConfigureAwait(false)).StdOut.Trim();
         return _ignoredOutputs.FirstOrDefault(o => branch.StartsWith(o.Key, StringComparison.Ordinal)).Value;
     }
 
@@ -413,6 +509,7 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         if (files.Length == 0)
             return null;
         await git.RunCheckedAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "-m", message], ct).ConfigureAwait(false);
+        await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
         var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         return new CommitInfo(head, files);
     }
@@ -433,22 +530,34 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
             var files = unmerged.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             // Without a merge in progress (e.g. unknown branch) there is nothing to abort.
             await git.RunAsync(worktree, ["merge", "--abort"], CancellationToken.None).ConfigureAwait(false);
+            await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
             if (files.Length == 0)
                 throw new GitException($"git merge {branch} failed ({merge.ExitCode}): {merge.StdErr.Trim()} {merge.StdOut.Trim()}".Trim());
             return new MergeResult(false, null, branch, files);
         }
 
+        await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
         var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         return new MergeResult(true, head, null, []);
     }
 
-    /// <summary>Removes a worktree directory and its registration. Never touches the branch.</summary>
+    /// <summary>
+    /// Removes a worktree directory and its registration. The branch stays, with what a worker committed there by itself.
+    /// </summary>
     public async Task RemoveWorktreeAsync(string repo, string path, CancellationToken ct = default)
     {
         // Not `git worktree remove`: with installed dependencies it takes longer than git's timeout.
         if (Directory.Exists(path))
         {
             var admin = FindAdminDirectory(path);
+            try
+            {
+                await TrySaveHeadAsync(path, forwardOnly: true, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or GitException)
+            {
+                // A half-made worktree has nothing to keep.
+            }
             DependencyShelf.Keep(repo, path, reaper);
             // Renamed away and deleted in the background; a folder that cannot be renamed (something still open inside it,
             // on Windows) is deleted here.
@@ -546,8 +655,15 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
 
     public async Task<bool> BranchExistsAsync(string repo, string branch, CancellationToken ct = default)
     {
-        var r = await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{branch}"], ct).ConfigureAwait(false);
-        return r.Success;
+        return await BranchTipAsync(repo, branch, ct).ConfigureAwait(false) is not null;
+    }
+
+    /// <summary>The commit a branch is at; null when there is no such branch (a tag or a commit is not one).</summary>
+    public async Task<string?> BranchTipAsync(string repo, string branch, CancellationToken ct = default)
+    {
+        // By its short name git finds the internal ref first, then the branch of an earlier version.
+        var r = await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", JobRefs.IsInternal(branch) ? branch : JobRefs.Head(branch)], ct).ConfigureAwait(false);
+        return r.Success ? r.StdOut.Trim() : null;
     }
 
     public async Task<bool> IsAncestorAsync(string repo, string ancestor, string descendant, CancellationToken ct = default)
@@ -556,37 +672,48 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         return r.Success;
     }
 
-    /// <summary>Creates a local branch at <paramref name="commit"/>, or moves an existing one there (<c>git branch -f</c>).</summary>
-    public Task CreateBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
-        git.RunCheckedAsync(repo, ["branch", "-f", branch, commit], ct);
+    /// <summary>Creates a branch at <paramref name="commit"/>, or moves an existing one there. One of a job is an internal ref.</summary>
+    public async Task CreateBranchAsync(string repo, string branch, string commit, CancellationToken ct = default)
+    {
+        if (await RefAsync(repo, branch, ct).ConfigureAwait(false) is var name && name == JobRefs.Head(branch))
+            await git.RunCheckedAsync(repo, ["branch", "-f", branch, commit], ct).ConfigureAwait(false);
+        else
+            await git.RunCheckedAsync(repo, ["update-ref", name, commit], ct).ConfigureAwait(false);
+    }
 
-    /// <summary>Points a local branch at <paramref name="commit"/> (<c>git update-ref</c>); it may be checked out nowhere.</summary>
-    public Task MoveBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
-        git.RunCheckedAsync(repo, ["update-ref", $"refs/heads/{branch}", commit], ct);
+    /// <summary>Points a branch at <paramref name="commit"/> (<c>git update-ref</c>); it may be checked out nowhere.</summary>
+    public async Task MoveBranchAsync(string repo, string branch, string commit, CancellationToken ct = default) =>
+        await git.RunCheckedAsync(repo, ["update-ref", await RefAsync(repo, branch, ct).ConfigureAwait(false), commit], ct).ConfigureAwait(false);
 
     /// <summary>
     /// Same as <see cref="MoveBranchAsync"/>, only when the branch is still at <paramref name="expectedTip"/>; false when it is not.
     /// </summary>
     public async Task<bool> TryMoveBranchAsync(
         string repo, string branch, string commit, string expectedTip, CancellationToken ct = default) =>
-        (await git.RunAsync(repo, ["update-ref", $"refs/heads/{branch}", commit, expectedTip], ct).ConfigureAwait(false)).Success;
+        (await git.RunAsync(repo, ["update-ref", await RefAsync(repo, branch, ct).ConfigureAwait(false), commit, expectedTip], ct).ConfigureAwait(false)).Success;
 
     /// <summary>
     /// Whether a branch is checked out in the repository or in one of its worktrees that still exist, other than <paramref name="except"/>.
+    /// Never for an internal ref: git checks it out detached.
     /// </summary>
     public async Task<bool> IsCheckedOutAsync(string repo, string branch, string except, CancellationToken ct = default)
     {
-        var r = await git.RunAsync(repo, ["for-each-ref", "--format=%(worktreepath)", $"refs/heads/{branch}"], ct).ConfigureAwait(false);
+        var r = await git.RunAsync(repo, ["for-each-ref", "--format=%(worktreepath)", JobRefs.Head(branch)], ct).ConfigureAwait(false);
         return r.Success && r.StdOut.Trim() is { Length: > 0 } path && Directory.Exists(path)
             && !string.Equals(Path.GetFullPath(path), Path.GetFullPath(except),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
-    /// <summary>Force-deletes a local branch (<c>git branch -D</c>); does nothing when the branch does not exist.</summary>
+    /// <summary>Force-deletes a branch; does nothing when it does not exist.</summary>
     public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct = default)
     {
-        if (!await BranchExistsAsync(repo, branch, ct).ConfigureAwait(false))
+        if (await LocateAsync(repo, branch, ct).ConfigureAwait(false) is not { } found)
             return;
+        if (found.Ref != JobRefs.Head(branch))
+        {
+            await git.RunCheckedAsync(repo, ["update-ref", "-d", found.Ref], ct).ConfigureAwait(false);
+            return;
+        }
         var deleted = await git.RunAsync(repo, ["branch", "-D", branch], ct).ConfigureAwait(false);
         if (deleted.Success)
             return;
@@ -722,15 +849,21 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     }
 
     /// <summary>
-    /// <c>git reset --hard</c>: moves the branch checked out in the worktree to <paramref name="commit"/>, dropping
+    /// <c>git reset --hard</c>: moves the branch of the worktree to <paramref name="commit"/>, dropping
     /// the commits after it and any uncommitted change.
     /// </summary>
-    public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
-        git.RunCheckedAsync(worktreePath, ["reset", "--hard", "--quiet", commit], ct);
+    public async Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default)
+    {
+        await git.RunCheckedAsync(worktreePath, ["reset", "--hard", "--quiet", commit], ct).ConfigureAwait(false);
+        await SaveHeadAsync(worktreePath, ct).ConfigureAwait(false);
+    }
 
     /// <summary><c>git reset --soft</c>: the same, but what those commits did stays staged. Git refuses it during a merge.</summary>
-    public Task ResetSoftAsync(string worktreePath, string commit, CancellationToken ct = default) =>
-        git.RunCheckedAsync(worktreePath, ["reset", "--soft", "--quiet", commit], ct);
+    public async Task ResetSoftAsync(string worktreePath, string commit, CancellationToken ct = default)
+    {
+        await git.RunCheckedAsync(worktreePath, ["reset", "--soft", "--quiet", commit], ct).ConfigureAwait(false);
+        await SaveHeadAsync(worktreePath, ct).ConfigureAwait(false);
+    }
 
     internal static async Task DeleteDirectoryAsync(string path)
     {

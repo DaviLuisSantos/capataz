@@ -117,6 +117,9 @@ public sealed class JobBaseSyncer(
         }
     }
 
+    /// <summary>Whether a sync of the job is under way: its branch may have a merge nothing verified yet.</summary>
+    public bool IsSyncing(string jobId) => _running.ContainsKey(jobId);
+
     /// <summary>
     /// Runs the sync and answers when it ends; one at a time per job, <see cref="StartAsync"/> included: until the first ends,
     /// the base it merged may still leave the branch. Ends with job.synced as <see cref="StartAsync"/> does.
@@ -189,7 +192,7 @@ public sealed class JobBaseSyncer(
             return null;
         try
         {
-            var tip = await worktrees.ResolveCommitAsync(state.RepoPath, $"refs/heads/{branch}", CancellationToken.None).ConfigureAwait(false);
+            var tip = await worktrees.BranchTipAsync(state.RepoPath, branch, CancellationToken.None).ConfigureAwait(false);
             if (tip is null || string.Equals(tip, before, StringComparison.OrdinalIgnoreCase))
                 return null;
             return await DeliveryChangedAsync(state, tip, CancellationToken.None).ConfigureAwait(false) ? true : null;

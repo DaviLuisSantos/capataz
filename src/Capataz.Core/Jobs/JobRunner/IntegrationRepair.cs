@@ -23,7 +23,7 @@ internal sealed class IntegrationRepair(IRepairEngine repairEngine, WorktreeMana
     /// <summary>The repair engine commits on the integration branch itself; this guards the contract.</summary>
     private async Task EnsureBranchAtAsync(string repo, string branch, string commit, CancellationToken ct)
     {
-        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", ct).ConfigureAwait(false);
+        var tip = await worktrees.BranchTipAsync(repo, branch, ct).ConfigureAwait(false);
         if (!string.Equals(tip, commit, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"The repair commit {commit} is not the tip of {branch}.");
     }
@@ -34,7 +34,7 @@ internal sealed class IntegrationRepair(IRepairEngine repairEngine, WorktreeMana
     /// </summary>
     internal async Task<bool> RollBackAsync(string repo, string branch, string commit, string? discarded)
     {
-        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", CancellationToken.None).ConfigureAwait(false);
+        var tip = await worktrees.BranchTipAsync(repo, branch, CancellationToken.None).ConfigureAwait(false);
         if (string.Equals(tip, commit, StringComparison.OrdinalIgnoreCase))
             return true;
         var ours = tip is not null && (discarded is not null

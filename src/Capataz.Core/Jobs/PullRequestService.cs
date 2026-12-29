@@ -15,6 +15,7 @@ namespace Capataz.Core.Jobs;
 public sealed partial class PullRequestService(
     JobService jobs,
     GitClient git,
+    WorktreeManager worktrees,
     PullRequestClient client,
     IEventStore store,
     ILogger<PullRequestService> logger)
@@ -46,12 +47,8 @@ public sealed partial class PullRequestService(
         {
             var repo = state.RepoPath;
             var branch = state.IntegrationBranch;
-            var head = branch is null
-                ? null
-                : await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{branch}"], ct).ConfigureAwait(false);
-            if (branch is null || head is not { Success: true })
+            if (branch is null || await worktrees.BranchTipAsync(repo, branch, ct).ConfigureAwait(false) is not { } commit)
                 return new PullRequestResponse(PullRequestStatuses.NoIntegration, null, null, branch, $"Job '{jobId}' has no integration branch.");
-            var commit = head.StdOut.Trim();
 
             if (!(await git.RunAsync(repo, ["remote", "get-url", "origin"], ct).ConfigureAwait(false)).Success)
                 return Failed(jobId, null, branch, "The repository has no 'origin' remote.");
@@ -61,6 +58,7 @@ public sealed partial class PullRequestService(
             if (known is not null && await client.StatusAsync(repo, known.Number, ct).ConfigureAwait(false) is { IsOpen: false })
                 known = null;
             var target = known?.Branch ?? branch;
+            // The branch exists only on the remote: here the job keeps its internal ref.
             var push = await git.RunAsync(repo, ["push", "origin", $"{commit}:refs/heads/{target}"], ct).ConfigureAwait(false);
             if (!push.Success)
                 return Failed(jobId, known, target, $"git push failed: {push.StdErr.Trim()}");

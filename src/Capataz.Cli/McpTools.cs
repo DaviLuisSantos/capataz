@@ -163,7 +163,8 @@ public static partial class McpTools
                 ["saveTo"] = Text("Absolute path of a new file, on this machine, to write the artifact to."),
             }),
         Tool("capataz_merge_job",
-            "Merge the integration branch of a completed job into the current branch of the repository. Check unverified and the diff first.",
+            "Merge the integration branch of a completed job into the current branch of the repository. Check unverified and the diff first. "
+            + "Status outdated: the repository has new commits, so the job is being verified with them; call capataz_sync_base, which answers when that ends, and merge again.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_open_pr",
             "Publish a completed job as a GitHub pull request: pushes its integration branch to the origin remote and opens the pull request "

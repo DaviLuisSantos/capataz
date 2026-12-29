@@ -31,6 +31,7 @@ Each worker works in its own, without touching the files you have open.
 **Integration branch** (Branch de integração)
 The branch that joins the results of the subtasks, in the order of the plan.
 It is what the request delivers; your branch does not change until the merge.
+It is kept outside the list of branches: `git branch` does not show it.
 
 **Merge**
 Bringing the integration branch into your branch.

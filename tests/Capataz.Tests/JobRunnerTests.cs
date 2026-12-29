@@ -478,8 +478,8 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal("needs_human", failed.FailureKind);
         Assert.DoesNotContain(events, e => e.Type == JobEventTypes.JobCompleted);
         foreach (var id in new[] { "A", "B" })
-            Assert.Equal(JobScheduler.BranchName(jobId, id), await GitAsync("branch", "--list", JobScheduler.BranchName(jobId, id), "--format=%(refname:short)"));
-        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+            Assert.Equal(JobScheduler.BranchName(jobId, id), await GitAsync("for-each-ref", "--format=%(refname:short)", "refs/" + JobScheduler.BranchName(jobId, id)));
+        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("for-each-ref", "--format=%(refname:short)", "refs/" + JobIntegrator.BranchName(jobId)));
     }
 
     [Fact]
@@ -497,7 +497,7 @@ public sealed class JobRunnerTests : IAsyncLifetime
         Assert.Equal(["boom", "still broken"], failed.LastTestOutput);
         Assert.Equal("integration tests failed and could not be repaired", failed.Detail);
         Assert.Equal(["A"], failed.CompletedSubtasks);
-        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("branch", "--list", JobIntegrator.BranchName(jobId), "--format=%(refname:short)"));
+        Assert.Equal(JobIntegrator.BranchName(jobId), await GitAsync("for-each-ref", "--format=%(refname:short)", "refs/" + JobIntegrator.BranchName(jobId)));
     }
 
     [Fact]

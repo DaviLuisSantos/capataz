@@ -15,9 +15,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
         $"{BranchPrefix(jobId)}integration";
 
     /// <summary>What the names of all the branches of a job start with.</summary>
-    internal static string BranchPrefix(string jobId) => $"capataz/job-{JobSuffix(jobId)}/";
-
-    private readonly GitClient _git = new();
+    internal static string BranchPrefix(string jobId) => $"{JobRefs.Prefix}{JobSuffix(jobId)}/";
 
     internal static string JobSuffix(string jobId) => jobId[^Math.Min(8, jobId.Length)..];
 
@@ -43,7 +41,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
                 var commit = await worktrees.ResolveCommitAsync(r.RepoPath, r.OrderedBranches[0], ct).ConfigureAwait(false);
                 if (commit is not null && await worktrees.IsAncestorAsync(r.RepoPath, r.BaseCommit, commit, ct).ConfigureAwait(false))
                 {
-                    await _git.RunCheckedAsync(r.RepoPath, ["branch", "-f", branch, commit], ct).ConfigureAwait(false);
+                    await worktrees.CreateBranchAsync(r.RepoPath, branch, commit, ct).ConfigureAwait(false);
                     await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, commit)).ConfigureAwait(false);
                     return new IntegrationOutcome(IntegrationStatus.Merged, branch, commit, null, []);
                 }
@@ -60,7 +58,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
             {
                 if (await MergeAllInMemoryAsync(r, branch, ct).ConfigureAwait(false) is { } merged)
                 {
-                    await _git.RunCheckedAsync(r.RepoPath, ["branch", branch, merged], ct).ConfigureAwait(false);
+                    await worktrees.CreateBranchAsync(r.RepoPath, branch, merged, ct).ConfigureAwait(false);
                     await AppendAsync(r.JobId, JobEventTypes.IntegrationMerged, new IntegrationMerged(branch, merged)).ConfigureAwait(false);
                     return new IntegrationOutcome(IntegrationStatus.Merged, branch, merged, null, []);
                 }

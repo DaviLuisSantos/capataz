@@ -765,12 +765,32 @@ public sealed partial class McpServer(
         notifier.StartHeartbeat("Still syncing");
         try
         {
-            return JsonSerializer.Serialize(await client.SyncBaseAsync(jobId, ct, timeout).ConfigureAwait(false), CapatazJson.Options);
+            var result = await client.SyncBaseAsync(jobId, ct, timeout).ConfigureAwait(false);
+            if (result.Status == SyncStatuses.AlreadySyncing)
+                result = await EndOfSyncAsync(jobId, timeout, ct).ConfigureAwait(false);
+            return JsonSerializer.Serialize(result, CapatazJson.Options);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new InvalidOperationException(
                 $"The sync did not finish in {timeout.TotalSeconds:0} s. Call capataz_sync_base again with a larger timeoutSeconds.");
+        }
+    }
+
+    /// <summary>The result of a sync somebody else started, such as a merge that found new commits in the repository.</summary>
+    private async Task<JobBaseSyncResult> EndOfSyncAsync(string jobId, TimeSpan timeout, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        while (true)
+        {
+            var job = await client.GetJobAsync(jobId, cts.Token).ConfigureAwait(false);
+            if (!job.Syncing)
+                return job.LastSync is { } last
+                    ? new JobBaseSyncResult(last.Reason is not null && !last.Verified ? SyncStatuses.Failed : SyncStatuses.Ok,
+                        last.BaseCommit, last.IntegrationCommit, last.Repaired, last.Reason)
+                    : new JobBaseSyncResult(SyncStatuses.Failed, null, null, false, "The sync ended without a result.");
+            await Task.Delay(TimeSpan.FromSeconds(1), cts.Token).ConfigureAwait(false);
         }
     }
 

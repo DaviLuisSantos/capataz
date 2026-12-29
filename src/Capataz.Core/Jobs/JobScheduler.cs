@@ -1067,7 +1067,7 @@ public sealed class JobScheduler(
                 // The resume left the branch at the partial commit.
                 partial = worktrees is null
                     ? null
-                    : await worktrees.ResolveCommitAsync(request.RepoPath, $"refs/heads/{request.Branch}", ct).ConfigureAwait(false);
+                    : await worktrees.BranchTipAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
                 if (partial is null)
                     request = request with { Continues = null };
             }
@@ -2107,7 +2107,7 @@ public sealed class JobScheduler(
     /// the last 8 are random, so they keep branch names unique across jobs.
     /// </summary>
     public static string BranchName(string jobId, string subtaskId) =>
-        $"capataz/job-{jobId[^Math.Min(8, jobId.Length)..]}/{subtaskId}";
+        JobIntegrator.BranchPrefix(jobId) + subtaskId;
 
     private const int MaxDependencyReportChars = 800;
 

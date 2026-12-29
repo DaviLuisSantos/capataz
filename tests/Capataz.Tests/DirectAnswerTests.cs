@@ -86,7 +86,7 @@ public class DirectAnswerTests : IClassFixture<DirectAnswerTests.Host>
         // The question worktree is per repository; the other tests of the class leave theirs.
         Assert.Empty(Build.WorktreesIn(_factory.Paths.WorktreesDirectory));
         Assert.False(Directory.Exists(_factory.Paths.QuestionWorktree(job.RepoPath)));
-        Assert.Equal("", await GitAsync(repo, "branch", "--list", "capataz/*"));
+        Assert.Equal("", await GitAsync(repo, "for-each-ref", "refs/capataz", "refs/heads/capataz"));
         Assert.Equal(repo.InitialCommit, await GitAsync(repo, "rev-parse", "HEAD"));
         Assert.Equal("", await GitAsync(repo, "status", "--porcelain"));
     }
@@ -102,7 +102,7 @@ public class DirectAnswerTests : IClassFixture<DirectAnswerTests.Host>
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
         // Nothing in the user's folder is reverted.
         Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
-        Assert.Equal("", await GitAsync(repo, "branch", "--list", "capataz/*"));
+        Assert.Equal("", await GitAsync(repo, "for-each-ref", "refs/capataz", "refs/heads/capataz"));
         Assert.Equal(repo.InitialCommit, await GitAsync(repo, "rev-parse", "HEAD"));
     }
 

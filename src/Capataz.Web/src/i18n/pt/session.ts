@@ -518,6 +518,7 @@ export default {
   'session.derive.stepReview': 'revisão',
   'session.derive.mergeDone': 'Merge feito na sua branch',
   'session.derive.mergeDirty': 'Sua árvore de trabalho tem alterações não commitadas. Faça commit ou stash e tente de novo. Nada foi alterado.',
+  'session.derive.mergeOutdated': 'Sua branch tem commits novos, e este job não foi verificado com eles. A verificação está sendo refeita: faça o merge de novo quando ela terminar. Nada foi alterado.',
   'session.derive.mergeDetached': 'O repositório está com HEAD solto (sem branch). Entre numa branch e tente de novo.',
   'session.derive.mergeConflict': 'Conflito ao juntar{branch}. O merge foi abortado e o repositório ficou como estava.',
   'session.derive.mergeNoIntegration': 'Este pedido não tem branch de integração.',

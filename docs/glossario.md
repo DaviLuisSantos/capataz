@@ -29,6 +29,7 @@ Cada executor trabalha na sua, sem tocar nos arquivos que você tem abertos.
 **Branch de integração**
 A branch que junta o resultado das subtarefas, na ordem do plano.
 É a entrega do pedido; a sua branch não muda até o merge.
+Fica guardada fora da lista de branches: `git branch` não a mostra.
 
 **Merge**
 Trazer a branch de integração para a sua branch.

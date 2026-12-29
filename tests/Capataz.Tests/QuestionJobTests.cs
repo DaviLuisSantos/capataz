@@ -110,7 +110,7 @@ public class QuestionJobTests : IClassFixture<QuestionJobTests.Host>
             JobEventTypes.IntegrationMerged, JobEventTypes.RepairStarted, JobEventTypes.JobEscalated,
         ];
         Assert.DoesNotContain(frames, f => forbidden.Contains(f.Event));
-        Assert.Equal("", (await GitAsync(repo, "branch", "--list", "capataz/*")).Trim());
+        Assert.Equal("", (await GitAsync(repo, "for-each-ref", "refs/capataz", "refs/heads/capataz")).Trim());
         Assert.Equal(repo.InitialCommit, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
     }
 

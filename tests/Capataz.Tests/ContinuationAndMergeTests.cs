@@ -131,7 +131,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         // --no-ff: a merge commit has two parents, and the user's branch has the file.
         Assert.Equal(3, (await GitAsync(repo, "rev-list", "--parents", "-n", "1", "HEAD")).Trim().Split(' ').Length);
         Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")));
-        Assert.Equal("main", (await GitAsync(repo, "branch", "--show-current")).Trim());
+        Assert.Equal("main", (await GitAsync(repo, "branch", "--format=%(refname:short)")).Trim());
 
         // The merge is recorded on the job: the fold shows it merged, by whom and with which commit.
         Assert.True((await _client.GetJobAsync(job.Id)).Merged);
@@ -139,6 +139,32 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
             .Where(e => e.Type == JobEventTypes.JobMerged)).GetPayload<JobMerged>();
         Assert.Equal(head, merged.Commit);
         Assert.Equal("ui", merged.Source);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Merge_when_the_branch_advanced_verifies_the_job_with_the_new_commits_first()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var job = await RunJobAsync(repo.Path, "fake-a");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "mine.txt"), "mine\n");
+        await GitAsync(repo, "add", "mine.txt");
+        await GitAsync(repo, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-q", "-m", "mine");
+        var mine = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
+
+        var (status, body) = await MergeAsync(job.Id);
+
+        Assert.Equal((HttpStatusCode.Conflict, MergeStatuses.Outdated), (status, body.Status));
+        Assert.Equal(mine, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());
+        var synced = await _client.WaitForJobAsync(job.Id, j => j.LastSync is not null && !j.Syncing);
+        Assert.True(synced.LastSync!.Verified);
+
+        // The job ends its sync a moment after recording it.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((body = (await MergeAsync(job.Id)).Item2).Status == MergeStatuses.Outdated && DateTime.UtcNow < deadline)
+            await Task.Yield();
+        Assert.Equal(MergeStatuses.Merged, body.Status);
+        Assert.True(File.Exists(Path.Combine(repo.Path, "a.txt")) && File.Exists(Path.Combine(repo.Path, "mine.txt")));
     }
 
     [Fact]
@@ -156,7 +182,7 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         var discarded = Assert.Single((await _factory.Services.GetRequiredService<IEventStore>().ReadJobAsync(job.Id))
             .Where(e => e.Type == JobEventTypes.JobDiscarded)).GetPayload<JobDiscarded>();
         Assert.Contains(job.IntegrationBranch!, discarded.Deleted);
-        Assert.False((await repo.Git.RunAsync(repo.Path, ["rev-parse", "--verify", "--quiet", $"refs/heads/{job.IntegrationBranch}"])).Success);
+        Assert.False((await repo.Git.RunAsync(repo.Path, ["rev-parse", "--verify", "--quiet", job.IntegrationBranch!])).Success);
     }
 
     [Fact]
@@ -229,9 +255,10 @@ public class ContinuationAndMergeTests : IClassFixture<ContinuationAndMergeTests
         await GitAsync(repo, "commit", "-q", "-m", "user a.txt");
         var headBefore = (await GitAsync(repo, "rev-parse", "HEAD")).Trim();
 
-        var (status, body) = await MergeAsync(job.Id);
+        // Asked straight of the merger: for a completed job the new commit is verified first.
+        var body = await _factory.Services.GetRequiredService<BranchMerger>()
+            .MergeAsync(repo.Path, job.IntegrationBranch!, job.Id, CancellationToken.None);
 
-        Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(MergeStatuses.Conflict, body.Status);
         Assert.Contains("a.txt", body.Message);
         Assert.Equal(headBefore, (await GitAsync(repo, "rev-parse", "HEAD")).Trim());

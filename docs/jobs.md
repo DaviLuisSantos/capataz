@@ -80,6 +80,7 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
    direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
+   The branches of a job are not in your list of branches: see "Where the commits are" below.
 4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
    verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
    against the integrated result (see below). Without it the job skips the final verification and repair and
@@ -265,6 +266,14 @@ own tokens and cost. What is checked:
 A round that changes nothing, times out or fails leaves the earlier commit as the result. A round that skips a test or
 weakens one fails the subtask, with or without a verification command.
 
+**Where the commits are.** The branches of a job (`capataz/job-…/<subtask>`, `capataz/job-…/integration`) are refs under
+`refs/capataz/`, outside `refs/heads/`, and its worktrees stand on a detached HEAD: `git branch` does not list them and `git gc`
+keeps their commits. The name still works wherever git takes a revision (`git diff main capataz/job-…/integration`,
+`git merge capataz/job-…/integration`); to have a branch of your own from it, `git branch my-name capataz/job-…/integration`.
+Discarding the job deletes them. A pull request creates the branch on the remote only. Jobs of earlier versions, which had
+real branches, go on working in them, and those branches are only deleted when their job is discarded or starts over. A task
+created through `/tasks`, without a job, still leaves a real `capataz/{taskId}` branch.
+
 **Resume.** A job that is running when the server stops is marked `failed`: by the server itself when it is stopped
 (`interrupted (server shutting down)`), or at the next start when it crashed (`interrupted`). `POST /jobs/{id}/resume`
 (`capataz resume <id>`, or the **Retomar** button in the Web UI) runs it again in the same job: it writes `job.resumed`,
@@ -300,6 +309,8 @@ and its event does not repeat it:
 - **Merge into your branch:** its message carries `(Capataz job <id>)`. A merge of the same job whose merged side has the
   same files as the branch is not made again: the merge answers `merged` with the earlier commit. This covers the
   rebuilt integration branch of a resumed job: another commit with the same files.
+- **Your branch advanced:** a completed job is not merged into commits it was not verified with. The merge answers `outdated`,
+  leaves your branch where it is and starts the sync with the base, which runs the tests again; merge again when it ends.
 - **Push:** it is already idempotent in git, since pushing a commit the remote has changes nothing.
 
 **Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
@@ -318,7 +329,7 @@ peaked at 121.6 MB for the server and about 800 MB for the whole process tree (s
 After every subtask succeeds (and the job is not `planOnly`), Capataz does the rest without asking the lead to
 review anything: **the tests are the judge**.
 
-1. **Integrate.** A branch `capataz/job-{8 hex}/integration` is created from the base commit in its own
+1. **Integrate.** The integration branch, `capataz/job-{8 hex}/integration`, is created from the base commit in its own
    worktree and the subtask branches are merged into it in plan order (`integration.started`,
    `integration.merged` or `integration.conflict`). Your branch and the repo's main are never modified;
    the delivery is the integration branch plus its diff.

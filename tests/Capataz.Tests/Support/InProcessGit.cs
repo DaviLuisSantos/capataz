@@ -87,6 +87,13 @@ internal static class InProcessGit
         ["rev-parse", "--verify", "--quiet", "--end-of-options", var spec] => Verify(repo, spec),
         ["rev-parse", "--verify", "--quiet", var spec] when spec.StartsWith("refs/heads/", StringComparison.Ordinal) =>
             repo.Refs[spec] is null ? new GitResult(1, "", "") : Verify(repo, spec),
+        ["rev-parse", "--verify", "--quiet", var spec] when spec.StartsWith("capataz/", StringComparison.Ordinal) =>
+            repo.Refs["refs/" + spec] is null && repo.Refs["refs/tags/" + spec] is null && repo.Refs["refs/heads/" + spec] is null
+                && repo.Refs["refs/remotes/" + spec] is null ? new GitResult(1, "", "") : Verify(repo, spec),
+        ["for-each-ref", "--format=%(objectname) %(refname)", .. var names] => Refs(repo, names),
+        ["update-ref", "-d", var target] when Internal(target) && repo.Refs[target] is not null => DropRef(repo, target),
+        ["update-ref", var target, var commit] => SetRef(repo, target, commit, null),
+        ["update-ref", var target, var commit, var old] => SetRef(repo, target, commit, old),
 
         ["symbolic-ref", "-q", "HEAD"] => repo.Info.IsHeadDetached ? new GitResult(1, "", "") : Out(repo.Head.CanonicalName + "\n"),
         ["symbolic-ref", "--quiet", "--short", "HEAD"] => repo.Info.IsHeadDetached ? new GitResult(1, "", "") : Out(repo.Head.FriendlyName + "\n"),
@@ -168,6 +175,36 @@ internal static class InProcessGit
 
     private static GitResult? Verify(Repository repo, string spec) =>
         Peel(repo, spec) is { } commit ? Out(commit.Sha + "\n") : null;
+
+    /// <summary>Not a branch: what git refuses for one that is checked out, or writes in its log, stays with git.</summary>
+    private static bool Internal(string name) => name.StartsWith("refs/capataz/", StringComparison.Ordinal);
+
+    private static GitResult? Refs(Repository repo, string[] names)
+    {
+        // A name with something under it is a folder to git, which lists what it has.
+        if (names.Any(n => repo.Refs.FromGlob(n + "/*").Any()))
+            return null;
+        return Out(string.Concat(names.Order(StringComparer.Ordinal).Select(n => repo.Refs[n]).OfType<DirectReference>()
+            .Select(r => $"{r.TargetIdentifier} {r.CanonicalName}\n")));
+    }
+
+    /// <param name="old">Where the ref has to be; empty when it may not exist; null for anywhere.</param>
+    private static GitResult? SetRef(Repository repo, string name, string spec, string? old)
+    {
+        if (!Internal(name) || Peel(repo, spec) is not { } commit)
+            return null;
+        // git words the refusals.
+        if (old is not null && (repo.Refs[name] as DirectReference)?.TargetIdentifier != (old.Length == 0 ? null : old))
+            return null;
+        repo.Refs.Add(name, commit.Id, allowOverwrite: true);
+        return Ok;
+    }
+
+    private static GitResult DropRef(Repository repo, string name)
+    {
+        repo.Refs.Remove(name);
+        return Ok;
+    }
 
     private static GitResult? IsAncestor(Repository repo, string ancestor, string descendant)
     {
@@ -450,8 +487,9 @@ internal static class InProcessGit
         // What git answers by itself: nothing to merge, or a conflict with its markers.
         if (found.Sha == other.Sha || !repo.ObjectDatabase.CanMergeWithoutConflict(head, other))
             return null;
-        // The message names the branch; only a plain local branch is worded here.
-        if (repo.Branches[branch] is not { IsRemote: false })
+        // The message names the branch; only a plain local branch or the internal ref of a job is worded here.
+        var internalRef = repo.Refs["refs/" + branch] is not null && Internal("refs/" + branch);
+        if (!internalRef && repo.Branches[branch] is not { IsRemote: false })
             return null;
         var who = new Signature(name, email, DateTimeOffset.Now);
         if (commit && found.Sha == head.Sha)
@@ -461,7 +499,7 @@ internal static class InProcessGit
         }
         repo.Merge(other, who, new MergeOptions { FastForwardStrategy = FastForwardStrategy.NoFastForward, CommitOnSuccess = false });
         var into = repo.Info.IsHeadDetached ? " into HEAD" : repo.Head.FriendlyName is "main" or "master" ? "" : $" into {repo.Head.FriendlyName}";
-        var message = $"Merge branch '{branch}'{into}\n";
+        var message = $"Merge {(internalRef ? "commit" : "branch")} '{branch}'{into}\n";
         if (commit)
             repo.Commit(message, who, who, new CommitOptions { AllowEmptyCommit = true });
         else

@@ -520,6 +520,7 @@ export default {
   'session.derive.stepReview': 'review',
   'session.derive.mergeDone': 'Merged into your branch',
   'session.derive.mergeDirty': 'Your working tree has uncommitted changes. Commit or stash them and try again. Nothing was changed.',
+  'session.derive.mergeOutdated': 'Your branch has new commits, and this job was not verified with them. It is being verified again: merge again when that ends. Nothing was changed.',
   'session.derive.mergeDetached': 'The repository has a detached HEAD (no branch). Check out a branch and try again.',
   'session.derive.mergeConflict': 'Conflict while merging{branch}. The merge was aborted and the repository was left as it was.',
   'session.derive.mergeNoIntegration': 'This request has no integration branch.',

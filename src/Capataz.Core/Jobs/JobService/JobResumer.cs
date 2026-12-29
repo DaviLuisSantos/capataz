@@ -69,7 +69,7 @@ internal sealed class JobResumer(
         var kept = new List<string>();
         foreach (var s in state.Subtasks.Where(s => s.Status == SubtaskStatus.Succeeded))
         {
-            var tip = await worktrees.ResolveCommitAsync(state.RepoPath, $"refs/heads/{JobScheduler.BranchName(jobId, s.Id)}", ct)
+            var tip = await worktrees.BranchTipAsync(state.RepoPath, JobScheduler.BranchName(jobId, s.Id), ct)
                 .ConfigureAwait(false);
             if (tip is not null && (s.Commit is null || string.Equals(tip, s.Commit, StringComparison.OrdinalIgnoreCase)))
                 kept.Add(s.Id);
@@ -115,7 +115,7 @@ internal sealed class JobResumer(
 
     private async Task<bool> IsCommittedAndVerifiedAsync(string jobId, string repo, SubtaskState s, CancellationToken ct)
     {
-        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{JobScheduler.BranchName(jobId, s.Id)}", ct)
+        var tip = await worktrees.BranchTipAsync(repo, JobScheduler.BranchName(jobId, s.Id), ct)
             .ConfigureAwait(false);
         if (tip is null)
             return false;
@@ -150,7 +150,7 @@ internal sealed class JobResumer(
         foreach (var s in state.Plan.Subtasks.Where(s => !kept.Contains(s.Id) && DependenciesKept(s)))
         {
             var branch = JobScheduler.BranchName(jobId, s.Id);
-            var tip = await worktrees.ResolveCommitAsync(state.RepoPath, $"refs/heads/{branch}", ct).ConfigureAwait(false);
+            var tip = await worktrees.BranchTipAsync(state.RepoPath, branch, ct).ConfigureAwait(false);
             if (tip is null)
                 continue;
             for (var i = events.Count - 1; i >= 0; i--)

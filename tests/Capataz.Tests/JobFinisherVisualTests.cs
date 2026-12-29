@@ -126,7 +126,7 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         var accepted = events.First(e => e.Type == JobEventTypes.IntegrationMerged).GetPayload<IntegrationMerged>().Commit;
         var completed = Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
         Assert.Equal(accepted, completed.IntegrationCommit);
-        Assert.Equal(accepted, await _worktrees.ResolveCommitAsync(_repo.Path, "refs/heads/" + completed.IntegrationBranch));
+        Assert.Equal(accepted, await _worktrees.BranchTipAsync(_repo.Path, completed.IntegrationBranch!));
         // Whoever takes the newest of each sees the accepted commit, not the discarded ones.
         var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
         Assert.True(state.Unverified);

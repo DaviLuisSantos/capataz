@@ -271,6 +271,7 @@
   "cli-events.session.mergeDirty": "a arvore de trabalho tem alteracoes nao commitadas",
   "cli-events.session.mergeDetached": "o repositorio esta em HEAD destacado (sem branch)",
   "cli-events.session.mergeLocked": "um arquivo a substituir esta aberto em outro programa",
+  "cli-events.session.mergeOutdated": "a branch atual tem commits novos; o job esta sendo verificado com eles",
   "cli-events.session.mergeConflict": "conflito; o merge foi abortado e a branch ficou como estava",
   "cli-events.merge.kept": "O que ja estava na pasta foi mantido como {files}.",
   "cli-events.merge.failed": "Nao foi possivel devolver o nome original: {files}.",

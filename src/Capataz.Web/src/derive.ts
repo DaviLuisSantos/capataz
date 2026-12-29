@@ -226,6 +226,8 @@ export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
       return { ok: false, text: t('session.derive.mergeDetached') };
     case 'conflict':
       return { ok: false, text: t('session.derive.mergeConflict', { branch: br }) };
+    case 'outdated':
+      return { ok: false, text: t('session.derive.mergeOutdated') };
     case 'locked':
       return { ok: false, text: serverText(res.message).text };
     case 'no_integration':

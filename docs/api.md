@@ -353,11 +353,11 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
 `rejected` (tests failed), `failed`, `cancelled`.
 
-Lifecycle: create branch `capataz/{id}` + worktree at the base commit → run the worker → commit
+Lifecycle: create branch `capataz/{id}` (for a job's subtask, the internal ref of [jobs.md](jobs.md)) + worktree at the base commit → run the worker → commit
 everything → if nothing changed, finish as described in "No file changed" → otherwise create a clean detached worktree at the commit, run the
 test command there with a timeout, remove it → remove the task worktree (the branch is kept) →
 terminal event. On timeout or cancel the whole process tree is killed; a job's subtask cancelled by request also loses
-its branch (it holds no finished work), so a cancelled job leaves no worktree and no `capataz/*` branch of an unfinished
+its branch (it holds no finished work), so a cancelled job leaves no worktree and nothing of an unfinished
 subtask (branches of subtasks that already succeeded stay for `resume`; a standalone task keeps its branch). Tasks are queued in memory;
 on startup a task created through `/tasks` that is still `queued` is enqueued again from the event log, so it
 survives the restart. A task that was already running (or verifying), and any unfinished subtask of a job,

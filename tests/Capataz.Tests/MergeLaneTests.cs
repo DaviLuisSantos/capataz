@@ -45,7 +45,7 @@ public class MergeLaneTests
                 return new RepairOutcome(false, null, 1, 0, [], null, 0m, 0m, "needs_human");
             var commit = (await repo.Git.RunCheckedAsync(r.RepoPath,
                 ["commit-tree", r.MergeBranch + "^{tree}", "-p", r.Branch, "-p", r.MergeBranch!, "-m", "resolved"], ct)).Trim();
-            await repo.Git.RunCheckedAsync(r.RepoPath, ["update-ref", "refs/heads/" + r.Branch, commit], ct);
+            await repo.Git.RunCheckedAsync(r.RepoPath, ["update-ref", "refs/" + r.Branch, commit], ct);
             return new RepairOutcome(true, commit, 1, 0, [], null, 0m, 0m, null);
         }
     }

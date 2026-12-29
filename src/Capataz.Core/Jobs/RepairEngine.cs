@@ -1132,7 +1132,10 @@ public sealed class RepairEngine(
             {
                 // While the worktree has the branch checked out, git lets nobody else commit to it.
                 if (request.Trail is { } trail && tipBefore is not null)
-                    trail.Advance(tipBefore, await worktrees.ResolveCommitAsync(request.RepoPath, $"refs/heads/{request.Branch}", CancellationToken.None).ConfigureAwait(false));
+                {
+                    await worktrees.SaveHeadAsync(worktree, CancellationToken.None).ConfigureAwait(false);
+                    trail.Advance(tipBefore, await worktrees.BranchTipAsync(request.RepoPath, request.Branch, CancellationToken.None).ConfigureAwait(false));
+                }
             }
             catch (Exception e)
             {

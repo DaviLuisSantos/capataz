@@ -182,7 +182,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         Assert.Equal(head, await GitAsync(repo, "rev-parse", "HEAD"));
         Assert.Equal(status, await GitAsync(repo, "status", "--porcelain", "--untracked-files=all"));
         Assert.False(File.Exists(Path.Combine(repo.Path, WrittenFile)));
-        Assert.Equal("", await GitAsync(repo, "branch", "--list", "capataz/*"));
+        Assert.Equal("", await GitAsync(repo, "for-each-ref", "refs/capataz", "refs/heads/capataz"));
     }
 
     [Fact]

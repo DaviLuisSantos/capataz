@@ -201,7 +201,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
             leakedWorktrees = worktreeList.Replace("\r", "").Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
                 .Where(block => !block.Contains("branch refs/heads/main") && !block.Contains("\ndetached"))
                 .ToList();
-            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", "capataz/*"])).Trim();
+            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["for-each-ref", "--format=%(refname:short)", "refs/capataz", "refs/heads/capataz"])).Trim();
             if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
                 break;
             await Task.Delay(25);
@@ -239,7 +239,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
             leakedWorktrees = worktreeList.Replace("\r", "").Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
                 .Where(block => !block.Contains("branch refs/heads/main") && !block.Contains("\ndetached"))
                 .ToList();
-            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", integration])).Trim();
+            branches = (await repo.Git.RunCheckedAsync(repo.Path, ["for-each-ref", "refs/" + integration, "refs/heads/" + integration])).Trim();
             if ((leakedWorktrees.Count == 0 && branches.Length == 0) || DateTime.UtcNow > deadline)
                 break;
             await Task.Delay(25);
@@ -248,7 +248,7 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
         Assert.Empty(leakedWorktrees);
         Assert.Equal("", branches);
         // The completed subtask branches stay: a resume reuses them.
-        Assert.NotEqual("", (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", JobScheduler.BranchName(created.Id, "A")])).Trim());
+        Assert.NotEqual("", (await repo.Git.RunCheckedAsync(repo.Path, ["for-each-ref", "refs/" + JobScheduler.BranchName(created.Id, "A")])).Trim());
     }
 
     [Fact]

@@ -69,7 +69,7 @@ public class FailoverContinuationTests
     }
 
     private static async Task<string> BranchesAsync(TempGitRepo repo) =>
-        (await repo.Git.RunCheckedAsync(repo.Path, ["branch", "--list", "capataz/*", "--format=%(refname:short)"])).Trim();
+        (await repo.Git.RunCheckedAsync(repo.Path, ["for-each-ref", "--format=%(refname:short)", "refs/capataz", "refs/heads/capataz"])).Trim();
 
     /// <summary>Only the repository itself is registered as a worktree.</summary>
     private static async Task AssertNoWorktreeLeftAsync(TempGitRepo repo) =>

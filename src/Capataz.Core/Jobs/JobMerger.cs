@@ -9,11 +9,13 @@ using Microsoft.Extensions.Logging;
 namespace Capataz.Core.Jobs;
 
 /// <summary>Merges the integration branch of a finished job when the user asks for it.</summary>
+/// <param name="syncer">Verifies the job again when the user's branch advanced meanwhile.</param>
 /// <param name="store">Where a done merge is recorded (job.merged); without one it is not recorded.</param>
 public sealed class JobMerger(
     JobService jobs,
-    GitClient git,
+    WorktreeManager worktrees,
     BranchMerger merger,
+    JobBaseSyncer syncer,
     IEventStore store,
     FolderAdoption folders,
     ArtifactExporter exporter,
@@ -30,15 +32,23 @@ public sealed class JobMerger(
 
         var repo = state.RepoPath;
         if (state.IntegrationBranch is not { } branch
-            || (await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{branch}"], ct).ConfigureAwait(false)) is not { Success: true })
+            || !await worktrees.BranchExistsAsync(repo, branch, ct).ConfigureAwait(false))
             return new MergeResponse(MergeStatuses.NoIntegration, state.IntegrationBranch, null, $"Job '{jobId}' has no integration branch.");
+
+        if (syncer.IsSyncing(jobId))
+            return Verifying(branch);
 
         // What was changed in a folder without git meanwhile is committed first, so the merge does not find it dirty.
         if (FolderAdoption.IsAdopted(repo))
             await folders.SnapshotAsync(repo, ct).ConfigureAwait(false);
 
         var keepIgnored = JobKinds.CommitsOutputs(state.Kind);
-        var result = await merger.MergeAsync(repo, branch, jobId, ct, keepIgnored: keepIgnored).ConfigureAwait(false);
+        // Work that failed has no verification to redo, and in an adopted folder the new commits are Capataz's own snapshots.
+        var verifiedBase = state.Status == JobStatus.Completed && !FolderAdoption.IsAdopted(repo) ? state.BaseCommit : null;
+        var result = await merger.MergeAsync(repo, branch, jobId, ct, keepIgnored: keepIgnored, verifiedBase: verifiedBase).ConfigureAwait(false);
+        if (result.Status == MergeStatuses.Outdated
+            && (await syncer.StartAsync(jobId, ct).ConfigureAwait(false)).Status is JobBaseSyncStartStatus.Started or JobBaseSyncStartStatus.AlreadySyncing)
+            return Verifying(branch);
         if (result.Status != MergeStatuses.Merged)
             return result;
         if (store is not null)
@@ -55,4 +65,7 @@ public sealed class JobMerger(
         }
         return result;
     }
+
+    private static MergeResponse Verifying(string branch) => new(MergeStatuses.Outdated, branch, null,
+        "The repository has commits this job was not verified with. It is being verified with them now: merge again when that ends. Nothing was changed.");
 }

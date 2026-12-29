@@ -68,7 +68,7 @@ internal sealed class IntegrationMerger(
             return null;
         foreach (var subtask in ordered)
         {
-            if (await worktrees.ResolveCommitAsync(job.RepoPath, $"refs/heads/{subtask}", CancellationToken.None).ConfigureAwait(false) is not { } tip
+            if (await worktrees.BranchTipAsync(job.RepoPath, subtask, CancellationToken.None).ConfigureAwait(false) is not { } tip
                 || !await worktrees.IsAncestorAsync(job.RepoPath, tip, commit, CancellationToken.None).ConfigureAwait(false))
                 return null;
         }
@@ -84,7 +84,7 @@ internal sealed class IntegrationMerger(
     private async Task<ContinueResult> MergeRemainingAsync(
         string jobId, string repo, string branch, IReadOnlyList<string> remaining, CancellationToken ct)
     {
-        var tip = await worktrees.ResolveCommitAsync(repo, $"refs/heads/{branch}", ct).ConfigureAwait(false)
+        var tip = await worktrees.BranchTipAsync(repo, branch, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"The integration branch {branch} does not exist.");
         if (remaining.Count == 0)
             return new ContinueResult(tip, null, []);

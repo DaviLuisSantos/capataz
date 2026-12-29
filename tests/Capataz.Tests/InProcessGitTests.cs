@@ -153,6 +153,32 @@ public class InProcessGitTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public Task The_internal_refs_of_a_job() => CompareAsync(async (s, log) =>
+    {
+        const string One = "capataz/job-1/one", Two = "capataz/job-1/two";
+        var start = (await s.GitAsync(s.Repo, "rev-parse", "HEAD")).StdOut.Trim();
+        log(await s.GitAsync(s.Repo, "rev-parse", "--verify", "--quiet", One));
+        log(await s.GitAsync(s.Repo, "update-ref", "refs/" + One, start, ""));
+        log(await s.GitAsync(s.Repo, "worktree", "add", "--detach", "{out}/w", start));
+        File.WriteAllText(Path.Combine(s.Tree("w"), "one.txt"), "one\n");
+        log(await s.GitAsync(s.Tree("w"), "add", "-A"));
+        log(await s.GitAsync(s.Tree("w"), [.. Owner, "commit", "--quiet", "-m", "one"]));
+        var tip = (await s.GitAsync(s.Tree("w"), "rev-parse", "HEAD")).StdOut.Trim();
+        log(await s.GitAsync(s.Tree("w"), "update-ref", "refs/" + One, tip, start));
+        log(await s.GitAsync(s.Repo, "rev-parse", "--verify", "--quiet", One));
+        log(await s.GitAsync(s.Repo, "update-ref", "refs/" + Two, start));
+        log(await s.GitAsync(s.Repo, "branch", "-f", Two, start));
+        log(await s.GitAsync(s.Repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/" + Two, "refs/heads/" + Two, "refs/none"));
+        log(await s.GitAsync(s.Repo, "worktree", "add", "--detach", "{out}/m", start));
+        File.WriteAllText(Path.Combine(s.Tree("m"), "two.txt"), "two\n");
+        log(await s.GitAsync(s.Tree("m"), "add", "-A"));
+        log(await s.GitAsync(s.Tree("m"), [.. Owner, "commit", "--quiet", "-m", "two"]));
+        log(await s.GitAsync(s.Tree("m"), [.. Owner, "merge", "--no-edit", "--no-stat", "--end-of-options", One]) with { StdOut = "" });
+        log(await s.GitAsync(s.Repo, "update-ref", "-d", "refs/" + Two));
+    });
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public Task A_pooled_worktree_goes_back_and_branches_come_and_go() => CompareAsync(async (s, log) =>
     {
         log(await s.GitAsync(s.Repo, "--version"));

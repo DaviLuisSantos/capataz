@@ -291,7 +291,10 @@ branch checked out in your repository. It is the only action that changes your b
 (button "Merge" after a confirmation, or `/merge`) or through the automatic merge below. Answer `{ status, branch, commit, message }`: `200` when
 `merged`; `404` `not_found`; `409` for `not_finished` (job still running), `no_integration` (no integration
 branch), `dirty` (tracked files with uncommitted changes; untracked files are ignored), `detached` (detached HEAD)
-and `conflict` (the merge is aborted and the repository is left as it was, the message lists the files). One merge
+and `conflict` (the merge is aborted and the repository is left as it was, the message lists the files). `outdated`: your
+branch has commits the job was not verified with; nothing is merged, and the job is synced with the base and tested again
+(`syncing` in the job state), after which you merge again. It does not apply to a folder without git that Capataz adopted, nor to
+a job that failed. One merge
 runs at a time. Every commit Capataz writes (subtasks, repairs,
 integration, `--include-uncommitted` snapshot and merge) uses the git identity configured for the repository; without
 one, the fallback `Capataz <capataz@localhost>` is used.
