@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Capataz.Core.Processes;
 using Capataz.Tests.Support;
 
@@ -110,4 +111,56 @@ public class ProcessInterruptTests
 
         Assert.False(ProcessInterrupt.TryInterrupt(process));
     }
+
+    /// <summary>
+    /// The interrupt lets go of the console, which closes its handles: Console.Out would then write to whatever file gets
+    /// the same number next. It happened to the server's database.
+    /// </summary>
+    [Fact]
+    public void Interrupt_keeps_the_standard_output_handle_open_and_in_place()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        const int StdOutput = -11;
+        const uint ProtectFromClose = 2;
+        using var dir = new TempDir("capataz-interrupt");
+        using var file = new FileStream(Path.Combine(dir.Path, "out.txt"), FileMode.Create);
+        using var child = Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+        })!;
+        var handle = file.SafeFileHandle.DangerousGetHandle();
+        var original = GetStdHandle(StdOutput);
+        SetStdHandle(StdOutput, handle);
+        try
+        {
+            ProcessInterrupt.TryInterrupt(child);
+
+            Assert.Equal(handle, GetStdHandle(StdOutput));
+            Assert.True(GetHandleInformation(handle, out var flags));
+            Assert.Equal(ProtectFromClose, flags & ProtectFromClose);
+        }
+        finally
+        {
+            SetStdHandle(StdOutput, original);
+            SetHandleInformation(handle, ProtectFromClose, 0);
+            if (!child.HasExited)
+                child.Kill();
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int id);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetStdHandle(int id, IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetHandleInformation(IntPtr handle, out uint flags);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
 }
