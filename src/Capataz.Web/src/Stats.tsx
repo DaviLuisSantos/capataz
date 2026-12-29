@@ -10,7 +10,7 @@ import { monthTitle } from './quotaHistory';
 import { hasNormal, QuotaCards } from './Quotas';
 import { monthSummary, outcomeRows } from './statsSummary';
 import { budget, openSession,refreshHeader, loadExtra, threadOfJob } from './store';
-import type { AdvisorReport, FleetStatus, StatsReport, Totals } from './types';
+import type { ActivityStats, AdvisorReport, FleetStatus, StatsReport, Totals } from './types';
 import { Chip } from './ui';
 
 const nf0 = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 });
@@ -78,19 +78,29 @@ function Meter({ value, max, tone = '' }: { value: number; max: number; tone?: '
   return <div class="bar" aria-hidden="true"><div class={`bar-fill${tone ? ' ' + tone : ''}`} style={{ width: `${width}%` }} /></div>;
 }
 
-interface Row { key: string; name: string; totals: Totals; jobs?: number }
+const ACTIVITY_KEYS = {
+  conversation: 'boards.stats.activityConversation',
+  question: 'boards.stats.activityQuestion',
+  planning: 'boards.stats.activityPlanning',
+  code: 'boards.stats.activityCode',
+  unclassified: 'boards.stats.activityUnclassified',
+} as const;
 
-/** One line per role, worker or day; the bar compares tokens against the largest line. */
+interface Row { key: string; name: string; totals: Totals; jobs?: number; activity?: ActivityStats }
+
+/** The bar compares tokens against the largest row. */
 function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: Row[]; withJobs?: boolean }) {
   if (rows.length === 0) return <p class="muted">{NO_DATA}</p>;
   const max = Math.max(...rows.map((r) => tokensOf(r.totals)));
+  const withActivity = rows.some((r) => r.activity);
   const head = [
     first, ...(withJobs ? [t('boards.stats.requests')] : []), t('boards.stats.calls'), t('boards.stats.tokens'), t('boards.stats.cache'),
     t('boards.stats.noUsage'), t('boards.stats.money'), t('boards.stats.subscription'), t('boards.stats.duration'),
+    ...(withActivity ? [t('boards.stats.averageLatency'), t('boards.stats.models')] : []),
   ];
   return (
     <Table head={head}>
-      {rows.map(({ key, name, totals, jobs }) => (
+      {rows.map(({ key, name, totals, jobs, activity }) => (
         <tr key={key}>
           <th scope="row">{name}</th>
           {withJobs && <td>{num(jobs)}</td>}
@@ -98,6 +108,7 @@ function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: R
           <td class="bar-cell" title={t('boards.stats.inOut', { input: num(totals.inputTokens), output: num(totals.outputTokens) })}>
             {num(tokensOf(totals))}
             <Meter value={tokensOf(totals)} max={max} />
+            {activity && <div class="cell-sub">{t('boards.stats.inOut', { input: num(totals.inputTokens), output: num(totals.outputTokens) })}</div>}
           </td>
           <td title={t('boards.stats.cacheHelp')}>
             {num(totals.cachedInputTokens)}
@@ -107,6 +118,12 @@ function TotalsTable({ first, rows, withJobs = false }: { first: string; rows: R
           <td>{usd4(totals.cost.moneyUsd)}</td>
           <td>{usd4(totals.cost.subscriptionEquivalentUsd)}</td>
           <td>{dur(totals.durationMs)}</td>
+          {activity && (
+            <>
+              <td>{dec2(activity.averageLatencyMs)}</td>
+              <td>{activity.byModel.map((m) => <div key={m.model}>{m.model} ({num(m.totals.calls)})</div>)}</td>
+            </>
+          )}
         </tr>
       ))}
     </Table>
@@ -152,6 +169,10 @@ function sumTotals(list: Totals[]): Totals {
 function Report({ r }: { r: StatsReport }) {
   const total = r.total;
   const outcomes = outcomeRows(r);
+  const activities = (r.byActivity ?? []).filter((a) => a.jobs > 0 || a.totals.calls > 0).map((a) => {
+    const key = ACTIVITY_KEYS[a.activity as keyof typeof ACTIVITY_KEYS];
+    return { key: a.activity, name: key ? t(key) : a.activity, jobs: a.jobs, totals: a.totals, activity: a };
+  });
   const paidProviders = (r.byProvider ?? []).filter((p) => p.paid);
   const providerRows: Row[] = paidProviders.map((p) => ({
     key: p.provider,
@@ -210,6 +231,13 @@ function Report({ r }: { r: StatsReport }) {
           <h2>{t('boards.stats.byOutcome')}</h2>
           <TotalsTable first={t('boards.stats.outcome')} withJobs rows={outcomes} />
           <p class="muted">{t('boards.stats.pendingHelp')}</p>
+        </section>
+      )}
+
+      {activities.length > 0 && (
+        <section>
+          <h2>{t('boards.stats.byActivity')}</h2>
+          <TotalsTable first={t('boards.stats.activity')} withJobs rows={activities} />
         </section>
       )}
 

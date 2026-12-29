@@ -259,6 +259,17 @@ public static class Reports
             foreach (var o in outcomes)
                 w.WriteLine(Texts.T("cli-reports.reports.outcomeJobs", ("outcome", $"{OutcomeName(o.Outcome),-12}"), ("jobs", $"{o.Jobs,3}"), ("totals", TotalsLine(o.Totals))));
         }
+        if (r.ByActivity is { Count: > 0 } activities)
+        {
+            w.WriteLine(Texts.T("cli-reports.reports.byActivity"));
+            foreach (var a in activities)
+            {
+                var models = string.Join(", ", a.ByModel.Select(m => $"{m.Model} ({m.Totals.Calls})"));
+                w.WriteLine(Texts.T("cli-reports.reports.activityJobs", ("activity", ActivityName(a.Activity)),
+                    ("jobs", a.Jobs), ("totals", TotalsLine(a.Totals)), ("input", a.Totals.InputTokens),
+                    ("output", a.Totals.OutputTokens), ("latency", $"{a.AverageLatencyMs:0.##}"), ("models", models)));
+            }
+        }
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine(Texts.T("cli-reports.reports.byWorker"));
@@ -272,6 +283,16 @@ public static class Reports
                 w.WriteLine(Texts.T("cli-reports.reports.dayJobs", ("date", d.Date), ("jobs", $"{d.Jobs,3}"), ("totals", TotalsLine(d.Totals))));
         }
     }
+
+    private static string ActivityName(string activity) => activity switch
+    {
+        JobActivities.Conversation => Texts.T("cli-reports.reports.activityConversation"),
+        JobActivities.Question => Texts.T("cli-reports.reports.activityQuestion"),
+        JobActivities.Planning => Texts.T("cli-reports.reports.activityPlanning"),
+        JobActivities.Code => Texts.T("cli-reports.reports.activityCode"),
+        JobActivities.Unclassified => Texts.T("cli-reports.reports.activityUnclassified"),
+        _ => activity,
+    };
 
     private static string OutcomeName(string outcome) => outcome switch
     {
