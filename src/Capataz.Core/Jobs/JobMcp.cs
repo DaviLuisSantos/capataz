@@ -80,7 +80,7 @@ public sealed class JobMcp(
 
     /// <summary>
     /// What a change of the job may use. Code, a question and a task without a job are not restricted and get no configured
-    /// server; a code subtask or a team member subtask with a credential may get the Capataz server.
+    /// server; a code subtask, to ask and to check that it compiles, or a team member subtask with a credential may get the Capataz server.
     /// </summary>
     public async Task<JobTools> ToolsAsync(string? jobId, string worker, string? subtaskId, CancellationToken ct)
     {
@@ -115,7 +115,9 @@ public sealed class JobMcp(
             credential = memberId is null ? null : run.TokenFor(memberId);
         }
         var hasTeamCredential = memberId is not null && credential is not null;
-        if (!canAsk && !hasTeamCredential)
+        var canCompile = options.Value.Repair.WorkerCompileTool && asking.InjectCapatazMcp
+            && JobKinds.Normalize(job.Kind) == JobKinds.Code;
+        if (!canAsk && !hasTeamCredential && !canCompile)
             return null;
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -124,6 +126,8 @@ public sealed class JobMcp(
             // The server that runs the job, also when it does not listen on the default port.
             ["CAPATAZ_URL"] = $"http://127.0.0.1:{options.Value.Port}",
         };
+        if (!canAsk && !hasTeamCredential)
+            env[McpAccess.CannotAskVariable] = "1";
         if (hasTeamCredential)
         {
             env["CAPATAZ_MEMBER_ID"] = memberId!;

@@ -121,6 +121,34 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_build_repair_keeps_the_attempt_that_fails_less_and_undoes_the_one_that_fails_more()
+    {
+        static string Errors(int count) => string.Concat(Enumerable.Range(1, count).Select(i => $"A.cs(1,1): error CS000{i}: x{i}\n"));
+        var found = new List<string>();
+        var prompts = new List<string>();
+        var builds = new Queue<string>([Errors(1), Errors(3), Errors(1)]);
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add((await File.ReadAllTextAsync(file, ct)).ReplaceLineEndings("\n"));
+            await File.WriteAllTextAsync(file, builds.Dequeue(), ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 3; o.Rung2Attempts = 0; });
+
+        await engine.RepairAsync(Request("job1", "fixer") with
+        {
+            FailureOutputTail = Errors(2).Split('\n'),
+            VerifyCommand = OperatingSystem.IsWindows() ? "type build.txt & exit /b 1" : "cat build.txt; exit 1",
+        }, null, CancellationToken.None);
+
+        // The third attempt starts from the first one's work, not from the second's.
+        Assert.Equal(["broken\n", Errors(1), Errors(1)], found);
+        Assert.Contains("failures went from 2 to 1", prompts[1]);
+        Assert.Contains("undone because it made things worse", prompts[2]);
+    }
+
+    [Fact]
     public async Task The_next_attempt_at_check_findings_reads_the_findings_of_the_last_check_not_its_json()
     {
         var report = "{\n\"findings\": [{\"severity\": \"warning\", \"code\": \"overflow\", \"message\": \"glow\"},\n"

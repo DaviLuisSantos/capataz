@@ -135,8 +135,8 @@ public sealed class FreeCallScopeTests : IDisposable
     public async Task Gateway_lane_recovers_the_context_outside_the_original_flow()
     {
         using var session = Begin();
-        using var gateway = new Capataz.Core.Workers.OpenRouterGateway(
-            Build.FreeQuotaTracker(Options.Create(new CapatazOptions()), null, time), time, "https://example.invalid");
+        using var gateway = Build.OpenRouterGateway(
+            Build.FreeQuotaTracker(Options.Create(new CapatazOptions()), null, time), time);
         Capataz.Core.Workers.OpenRouterGateway.Lane lane;
         using (FreeCallScope.EnterTask(job, "child"))
             lane = new(gateway, "test", _ => ValueTask.CompletedTask);

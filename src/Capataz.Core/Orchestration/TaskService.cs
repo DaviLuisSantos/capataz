@@ -6,6 +6,7 @@ using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Tasks;
 using Capataz.Core.Workers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -219,6 +220,21 @@ public sealed class CapatazInitializer(
     /// </summary>
     public IReadOnlyList<string> AutoResumeJobIds => _autoResumeJobIds;
 
+    /// <summary>At shutdown: what is in the log goes into the database file, so the next start finds one whole file. Best effort.</summary>
+    public async Task CheckpointAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            await db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);", ct).ConfigureAwait(false);
+            SqliteConnection.ClearPool((SqliteConnection)db.Database.GetDbConnection());
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not checkpoint the database at shutdown");
+        }
+    }
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         _interruptedJobIds.Clear();
@@ -229,6 +245,14 @@ public sealed class CapatazInitializer(
         var startedAt = time.GetUtcNow();
         await using (var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
+            // A new database has nothing to check, and its file must not exist before the first migration.
+            if (File.Exists(paths.DatabasePath) && new FileInfo(paths.DatabasePath).Length > 0)
+            {
+                await db.Database.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await DatabaseHealth.EnsureAsync((SqliteConnection)db.Database.GetDbConnection(), paths.DatabasePath, paths.Root, logger, ct)
+                    .ConfigureAwait(false);
+                await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);
+            }
             await DatabaseBackup.BackupIfPendingAsync(db, paths.DatabasePath, paths.Root, DatabaseBackup.CurrentVersion(), ct).ConfigureAwait(false);
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct).ConfigureAwait(false);

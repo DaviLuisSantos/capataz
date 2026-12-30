@@ -7,6 +7,7 @@ using Capataz.Client;
 using Capataz.Core;
 using Capataz.Core.Contracts;
 using Capataz.Core.Api;
+using Capataz.Core.Approvals;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
@@ -27,15 +28,16 @@ public sealed partial class McpServer(
     CapatazClient client, TextReader input, TextWriter output, Func<CancellationToken, Task<bool>>? insideWorker = null,
     TimeProvider? time = null, Func<string, string?>? environment = null)
 {
-    /// <summary>The one tool a client outside a worker does not get.</summary>
+    /// <summary>The tools a client outside a worker does not get.</summary>
     private const string AskCaller = "capataz_ask_caller";
+    private const string CheckCompile = "capataz_check_compile";
 
     /// <summary>What a worker reads when its question ends without an answer.</summary>
     private const string GoOn = "Go on with the most reasonable assumption and state it in your final message.";
 
     private static readonly HashSet<string> WorkerTools = new(StringComparer.Ordinal)
     {
-        AskCaller, "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
+        AskCaller, CheckCompile, "capataz_ask_advisor", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
         "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
     };
 
@@ -43,7 +45,7 @@ public sealed partial class McpServer(
     /// What a worker is shown when Capataz itself gave it this server (<c>CAPATAZ_SUBTASK_ID</c>): it is there to ask, and
     /// every other description would only cost it tokens.
     /// </summary>
-    private static readonly HashSet<string> AskingTools = new(StringComparer.Ordinal) { AskCaller, "capataz_ask_advisor" };
+    private static readonly HashSet<string> AskingTools = new(StringComparer.Ordinal) { AskCaller, CheckCompile, "capataz_ask_advisor" };
 
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
 
@@ -76,9 +78,10 @@ public sealed partial class McpServer(
         if (team.Required)
             return team.Context is null ? [] : [.. McpTools.All.Where(tool => MemberAllows(team.Context, McpTools.NameOf(tool)))];
         if (!await InsideWorkerAsync(ct).ConfigureAwait(false))
-            return [.. McpTools.All.Where(t => McpTools.NameOf(t) != AskCaller)];
+            return [.. McpTools.All.Where(t => McpTools.NameOf(t) is not (AskCaller or CheckCompile))];
         var shown = string.IsNullOrWhiteSpace(Variable("CAPATAZ_SUBTASK_ID")) ? WorkerTools : AskingTools;
-        return [.. McpTools.All.Where(t => shown.Contains(McpTools.NameOf(t)))];
+        var cannotAsk = !string.IsNullOrWhiteSpace(Variable(McpAccess.CannotAskVariable));
+        return [.. McpTools.All.Where(t => shown.Contains(McpTools.NameOf(t)) && !(cannotAsk && McpTools.NameOf(t) == AskCaller))];
     }
 
     private string? Variable(string name) => (environment ?? Environment.GetEnvironmentVariable)(name);
@@ -301,8 +304,8 @@ public sealed partial class McpServer(
             throw new InvalidOperationException($"'{toolName}' is not allowed by the authenticated team member's role.");
         if (!team.Required && !WorkerTools.Contains(toolName) && await InsideWorkerAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException($"'{toolName}' is not available to a worker of a Capataz job. Do the subtask yourself.");
-        if (!team.Required && toolName == AskCaller && !await InsideWorkerAsync(ct).ConfigureAwait(false))
-            throw new InvalidOperationException($"'{AskCaller}' is only for a worker of a Capataz job. Ask the user directly.");
+        if (!team.Required && toolName is AskCaller or CheckCompile && !await InsideWorkerAsync(ct).ConfigureAwait(false))
+            throw new InvalidOperationException($"'{toolName}' is only for a worker of a Capataz job." + (toolName == AskCaller ? " Ask the user directly." : ""));
 
         @params.TryGetProperty("arguments", out var args);
         // A tool result, not a protocol error: the model reads it and can correct the call.
@@ -351,6 +354,7 @@ public sealed partial class McpServer(
             "capataz_team_status" => (await client.GetTeamStatusAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
             "capataz_sync_base" => await ToolSyncBaseAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_ask_advisor" => await ToolAskAdvisorAsync(args, ct).ConfigureAwait(false),
+            CheckCompile => await ToolCheckCompileAsync(args, notifier, ct).ConfigureAwait(false),
             AskCaller => await ToolAskCallerAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_reply_question" => await ToolReplyQuestionAsync(args, ct).ConfigureAwait(false),
             "capataz_workers" => (await client.GetWorkersAsync(ct).ConfigureAwait(false)).GetRawText(),
@@ -565,6 +569,16 @@ public sealed partial class McpServer(
         return answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("answer", out var text) && text.ValueKind == JsonValueKind.String
             ? text.GetString()!
             : answer.GetRawText();
+    }
+
+    private async Task<string> ToolCheckCompileAsync(JsonElement args, Notifier notifier, CancellationToken ct)
+    {
+        var jobId = OptionalString(args, "jobId") ?? Variable("CAPATAZ_JOB_ID");
+        var subtaskId = OptionalString(args, "subtaskId") ?? Variable("CAPATAZ_SUBTASK_ID");
+        if (string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(subtaskId))
+            throw new InvalidOperationException("Pass jobId and subtaskId: CAPATAZ_JOB_ID and CAPATAZ_SUBTASK_ID are not set.");
+        notifier.StartHeartbeat("Compiling");
+        return ToText(await client.CheckCompileAsync(jobId, subtaskId, ct).ConfigureAwait(false));
     }
 
     /// <summary>Whatever ends the question, the worker gets a text it can act on.</summary>

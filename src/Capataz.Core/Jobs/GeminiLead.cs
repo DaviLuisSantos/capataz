@@ -63,11 +63,11 @@ public sealed class GeminiLead(IGeminiClient gemini, IOptions<CapatazOptions> op
             && (resp.RateLimited || resp.DailyQuotaExhausted) && !ct.IsCancellationRequested)
             resp = await AskAsync(false).ConfigureAwait(false);
 
-        // Each free model has an allowance of its own. Without the main one's, the next full model plans before the reserve lead is
+        // Each free model has an allowance of its own. Without the main one's, or with it down, the next full model plans before the reserve lead is
         // asked: its plan comes in seconds, or a refusal does. A reserve that is free too is no better than the light model and takes
         // minutes, so before that one the light model tries as well.
         var mainOut = handsOver && !simple && string.IsNullOrWhiteSpace(resp.Content)
-            && (resp.RateLimited || resp.DailyQuotaExhausted);
+            && (resp.RateLimited || resp.DailyQuotaExhausted || resp.ModelUnavailable);
         var others = FullModels(o).Concat(ReserveIsFree(o) ? [gemini.RouterModel] : [])
             .Where(m => !string.Equals(m, model, StringComparison.OrdinalIgnoreCase)).ToList();
         if (mainOut && !ct.IsCancellationRequested && others is [var second, .. var rest])

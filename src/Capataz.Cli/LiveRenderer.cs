@@ -21,7 +21,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.SwarmDecided, JobEventTypes.PlanAmended, JobEventTypes.SubtaskBlocked, JobEventTypes.SwarmNotice, JobEventTypes.WaveVerified,
         JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded, JobEventTypes.PlanWaiting,
         JobEventTypes.SubtaskWaiting, JobEventTypes.SubtaskRetryRequested,
-        EventTypes.WorkerSilent, EventTypes.WorkerResumed,
+        EventTypes.WorkerSilent, EventTypes.WorkerResumed, EventTypes.WorkerNudged,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,

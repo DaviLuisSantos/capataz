@@ -65,6 +65,7 @@
   "cli-events.event.workerStarted": "{worker} started",
   "cli-events.event.workerSilent": "the worker has gone silent",
   "cli-events.event.workerResumed": "the worker is giving output again",
+  "cli-events.event.workerNudged": "notice to the worker: {text}",
   "cli-events.event.retryRequested": "retry of {id} requested{worker}{scratch}",
   "cli-events.event.retryWorker": " with {worker}",
   "cli-events.event.retryFromScratch": " from scratch",

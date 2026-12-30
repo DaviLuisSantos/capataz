@@ -189,6 +189,17 @@ public sealed class OpenRouterOptions
     /// <summary>Seconds a call waits for the first token before trying something else.</summary>
     public int FirstTokenTimeoutSeconds { get; set; } = 15;
 
+    /// <summary>Seconds a free model called by a CLI may stay silent in the middle of its answer; 0 = no limit.</summary>
+    public int SseInterTokenTimeoutSeconds { get; set; } = 18;
+
+    /// <summary>The same before its first token, which waits in a queue; 0 = the limit above.</summary>
+    public int SseFirstTokenTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Free models OpenRouter itself may use when the one a CLI asked for does not answer (at most two are sent). Empty = none.
+    /// </summary>
+    public List<string> FallbackModels { get; set; } = [];
+
     /// <summary>Daily free-request allowance for the account (1.000 RPD on a free OpenRouter account).</summary>
     public int DailyFreeLimit { get; set; } = 50;
 

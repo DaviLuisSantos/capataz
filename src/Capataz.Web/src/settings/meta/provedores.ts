@@ -612,4 +612,7 @@ export const META: Record<string, PartialMeta> = {
   },
   'Gemini.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
   'OpenRouter.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
+  'OpenRouter.SseFirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token na CLI', description: 'Quanto tempo um modelo gratuito usado pelo OpenCode pode levar para começar a responder antes de outro ser tentado; 0, vale o limite abaixo.' },
+  'OpenRouter.SseInterTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Silêncio no meio da resposta', description: 'Quanto tempo um modelo gratuito usado pelo OpenCode pode parar no meio da resposta antes de ser cortado e outro ser tentado; 0, sem limite.' },
+  'OpenRouter.FallbackModels': { group: 'Modelos', tier: 'advanced', label: 'Modelos para o OpenRouter trocar', description: 'Modelos gratuitos que o próprio OpenRouter usa quando o pedido pelo OpenCode não responde. No máximo dois são enviados.' },
 };

@@ -149,6 +149,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("workerSilent");
             case EventTypes.WorkerResumed:
                 return Event("workerResumed");
+            case EventTypes.WorkerNudged:
+                return Event("workerNudged", ("text", Str(p, "text")));
             case JobEventTypes.SubtaskRetryRequested:
                 return Event("retryRequested", ("id", Str(p, "subtaskId")),
                     ("worker", Str(p, "worker") is { Length: > 0 } retryWorker ? Event("retryWorker", ("worker", retryWorker)) : ""),

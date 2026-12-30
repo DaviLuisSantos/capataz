@@ -413,6 +413,11 @@ public sealed partial class CapatazClient : IDisposable
             $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/question",
             new { question, options }, ct, QuestionTimeout);
 
+    /// <summary>POST /jobs/{id}/subtasks/{subtaskId}/compile: whether what the worker changed so far compiles.</summary>
+    public Task<JsonElement> CheckCompileAsync(string jobId, string subtaskId, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/compile", null, ct, QuestionTimeout);
+
     /// <summary>POST /jobs/{id}/questions/{questionId}/reply: the caller's answer to a pending question.</summary>
     public Task ReplyQuestionAsync(string jobId, string questionId, string answer, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Post,

@@ -147,7 +147,8 @@ A job of any origin (Web UI, CLI, API or MCP) may receive a question, except a d
 set. The answer comes from the question card of the Web UI, from `capataz reply <jobId> "<answer>" [--question <id>]`,
 from `/reply [@id] <answer>` in `capataz chat`, or over MCP (`capataz_reply_question`). `InjectCapatazMcp` only gives the
 server to a code subtask (not a question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP
-servers (`claude` and the ACP workers). There it shows two tools, the question to the caller and the advisor. For `claude`, those runs go without
+servers (`claude` and the ACP workers). There it shows the question to the caller, the advisor and `capataz_check_compile`; the last one alone also brings the server to a run nobody would
+answer (`Repair:WorkerCompileTool`). For `claude`, those runs go without
 `--safe-mode`, which would also switch off the servers of `--mcp-config`; with `Lean` they get an empty
 `--setting-sources` instead, so no settings, hooks or plugins of the user or of the repository load.
 
@@ -167,6 +168,21 @@ Any line of the worker counts as output. The time a tool runs, or a question wai
 silence. After 90 seconds the worker is shown as silent (`worker.silent`, then `worker.resumed` when it is back). At
 `MaxIdleSeconds` the subtask commits what was done and another worker goes on from there; when there is no other, the same
 one gets one more try. A worker stopped for a loop goes to the repair instead.
+
+## Runs without progress (`Trajectory`)
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Trajectory:EarlyEscalate` | bool | Stops the run when a limit below is reached; off, the rule is only recorded (default: `true`). |
+| `Capataz:Trajectory:MaxCallsWithoutFileChange` | int | Tool calls without changing a file that stop a change task; 0 = off (default: `60`). |
+| `Capataz:Trajectory:NudgeCallsWithoutFileChange` | int | The same, for a first notice in the worker's session; 0 = off (default: `20`). |
+| `Capataz:Trajectory:SecondNudgeCallsWithoutFileChange` | int | The same, for a firmer notice; 0 = off (default: `45`). |
+| `Capataz:Trajectory:MaxEditThrashPerFile` | int | Edits of one file, with the same tool error back after each, that bring a notice; 0 = off (default: `3`). |
+| `Capataz:Trajectory:MaxNoChangeNudges` | int | Times a worker that ended without changing any file or saying why is sent back in its session before the task fails with `no_changes_confirmed`; 0 = off (default: `2`). |
+| `Capataz:Trajectory:MaxRepeatedCall`, `MaxRepeatedError` | int | Times one call, or one tool error, may repeat in a run; 0 = off (default: `0`). |
+
+A notice (`worker.nudged`) reaches only a worker that takes messages in its running session; for the others it is only
+recorded (`delivered: false`), and the run goes on.
 
 ## Test strength (`TestStrength`)
 
@@ -298,9 +314,13 @@ servers were left out and why.
 | `Capataz:ContextPacket:Enabled` | bool | Puts the contents of the files a subtask touches into its prompt (default: `true`). |
 | `Capataz:ContextPacket:MaxChars` | int | Maximum characters of the whole context packet (default: `32000`). |
 | `Capataz:ContextPacket:MaxFileChars` | int | Maximum characters read from one file of the context packet (default: `12000`). |
-| `Capataz:Repair:WarmAttempts` | int | Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none (default: `1`). |
+| `Capataz:Repair:WarmAttempts` | int | Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none (default: `2`). |
 | `Capataz:Repair:WarmCompileCheck` | bool | Compiles a subtask in its live worktree to decide on a warm repair round (default: `true`). |
+| `Capataz:Repair:WorkerCompileTool` | bool | Gives the worker of a code subtask the tool `capataz_check_compile`, which builds the projects of the files it changed (`dotnet build`, `tsc --noEmit`) elsewhere, without running tests; needs `WorkerQuestions:InjectCapatazMcp` and a worker that takes stdio MCP servers (default: `true`). |
 | `Capataz:OpenRouter:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
+| `Capataz:OpenRouter:SseFirstTokenTimeoutSeconds` | int | Seconds a free model called by a CLI (OpenCode) may take to its first token; keep-alives do not count (default: `30`). |
+| `Capataz:OpenRouter:SseInterTokenTimeoutSeconds` | int | Seconds the same model may stay silent in the middle of its answer before it is cut and another one tried (default: `18`; `0` = no limit). |
+| `Capataz:OpenRouter:FallbackModels` | list | Free models OpenRouter itself may use when the one a CLI asked for does not answer; at most two are sent (default: empty). |
 | `Capataz:Gemini:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
 | `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). A paid provider (`claude`, `codex`, `dsh`, `anthropic`, `gemini` without `FreeTierOnly`, `openrouter` with a model that is not free) never starts beside a free one. |
 | `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |

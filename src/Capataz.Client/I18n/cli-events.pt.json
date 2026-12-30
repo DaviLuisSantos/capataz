@@ -65,6 +65,7 @@
   "cli-events.event.workerStarted": "{worker} começou",
   "cli-events.event.workerSilent": "o worker está sem saída",
   "cli-events.event.workerResumed": "o worker voltou a dar saída",
+  "cli-events.event.workerNudged": "aviso ao worker: {text}",
   "cli-events.event.retryRequested": "pedido para refazer {id}{worker}{scratch}",
   "cli-events.event.retryWorker": " com {worker}",
   "cli-events.event.retryFromScratch": " do zero",

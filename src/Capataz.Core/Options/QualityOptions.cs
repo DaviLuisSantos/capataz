@@ -50,10 +50,13 @@ public sealed class RepairOptions
     public int Rung2Attempts { get; set; } = 1;
 
     /// <summary>Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none.</summary>
-    public int WarmAttempts { get; set; } = 1;
+    public int WarmAttempts { get; set; } = 2;
 
     /// <summary>Compiles a subtask in its live worktree to decide on a warm repair round.</summary>
     public bool WarmCompileCheck { get; set; } = true;
+
+    /// <summary>Gives the worker of a code subtask a tool that compiles what it changed, while it still edits.</summary>
+    public bool WorkerCompileTool { get; set; } = true;
 
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }

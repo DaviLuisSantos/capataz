@@ -251,7 +251,7 @@ window is too small for it get no packet. See `Capataz:ContextPacket` in `docs/c
 **Warm repair.** A subtask whose check fails goes back to the **same worker in the same worktree** before the repair
 ladder: `task.warm_repair` (attempt, command, output tail), a new run with the request, the last 60 output lines and
 "fix only what the output shows", a new commit, the test guard again and the check again. A worker that can resume its
-session (`IResumableWorker`) gets only the failure, in that session. `Repair:WarmAttempts` (default `1`, `0` turns it off)
+session (`IResumableWorker`) gets only the failure, in that session. `Repair:WarmAttempts` (default `2`, `0` turns it off)
 limits the rounds; there is none after a step limit, a failed dependency install or a check that timed out, nor with
 less than 30 s of the worker's time left. `worker.started` / `worker.finished` are written once per round, each with its
 own tokens and cost. What is checked:

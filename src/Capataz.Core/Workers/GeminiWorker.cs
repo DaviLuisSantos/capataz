@@ -350,6 +350,11 @@ public sealed class GeminiWorker(
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
                             cooldownSeconds: daily ? null : GeminiClient.RetrySeconds(resp, body, _time.GetUtcNow()));
                     }
+                    else if (status == 503)
+                    {
+                        freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: false, dailyExhausted: false,
+                            cooldownSeconds: GeminiClient.OverloadedCooldownSeconds);
+                    }
                     var overTheMinute = paced && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
                         && (shortLimits[model] = shortLimits.GetValueOrDefault(model) + 1) < MaxShortLimits;
                     if (status >= 500)

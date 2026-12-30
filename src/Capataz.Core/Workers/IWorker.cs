@@ -132,6 +132,12 @@ public static class WorkerFailures
     /// <summary>Warning of a task that succeeded without changing any file.</summary>
     public const string NoChangesWarning = "no files changed";
 
+    /// <summary>
+    /// Prefix of the failure of a change task whose worker changed nothing, not even when sent back in the same session
+    /// (<see cref="TrajectoryOptions.MaxNoChangeNudges"/>): the same worker is not worth another turn.
+    /// </summary>
+    public const string NoChangesConfirmed = "no_changes_confirmed";
+
     /// <summary>Prefix of the failure of a run whose output matched <c>Command:FailOnOutput</c> (a denied permission).</summary>
     public const string Denied = "worker_denied";
 
@@ -214,7 +220,12 @@ public static class WorkerFailures
 public static class WorkerPrompts
 {
     public const string EditOnly =
-        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project>";
+        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project (the tool capataz_check_compile, when you have it, is allowed)>";
+
+    /// <summary>Sent in the same session to a worker that ended a change task without changing any file or saying why.</summary>
+    public const string NoChangeNudge =
+        "You ended without changing any file in the repository, so the task is not done. Make the concrete change now. "
+        + "If no edit is possible, say exactly what blocks it and end with the line STATUS: no_change - <why>.";
 
     public const string ReadOnly =
         "<instruction: read-only task; do not create or change any file; do not run tests, builds or any command that compiles or executes the project; reply with the answer as your final message>";

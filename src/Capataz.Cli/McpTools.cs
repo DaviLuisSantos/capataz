@@ -34,7 +34,7 @@ public static partial class McpTools
     /// <summary>The same for a worker of a job, which must do its subtask and not delegate it.</summary>
     public const string WorkerInstructions =
         "You are a worker of a Capataz job: do the subtask yourself. Ask with capataz_ask_caller only when the request leaves "
-        + "open something that changes the result and the repository does not settle; otherwise decide and go on.";
+        + "open something that changes the result and the repository does not settle; otherwise decide and go on. After editing code, capataz_check_compile says whether it compiles.";
 
     /// <summary>What a tool does to the user's work; sent as the MCP tool annotations.</summary>
     private enum Effect { Read, Write, Destructive }
@@ -284,6 +284,14 @@ public static partial class McpTools
             {
                 ["question"] = Text("The question, with the context needed to answer it."),
                 ["options"] = TextList("The answers you are choosing between."),
+                ["jobId"] = Text("Your job. Omit it when the server set it for you."),
+                ["subtaskId"] = Text("Your subtask. Omit it when the server set it for you."),
+            }),
+        Tool("capataz_check_compile",
+            "Only for a worker of a job: compiles the projects of the files you changed so far (dotnet build, tsc) and returns the errors. "
+            + "It runs no test and changes no file. Call it after the edits, before your final message.",
+            Effect.Read, [], new()
+            {
                 ["jobId"] = Text("Your job. Omit it when the server set it for you."),
                 ["subtaskId"] = Text("Your subtask. Omit it when the server set it for you."),
             }),

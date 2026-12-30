@@ -94,6 +94,49 @@ public class TrajectoryTests
     }
 
     [Fact]
+    public void TrajectoryTracker_nudges_at_20_and_45_calls_and_escalates_at_60_without_file_change()
+    {
+        var at = new List<(int Call, string Rule)>();
+        var call = 0;
+        var tracker = new TrajectoryTracker(onNudge: n => at.Add((call, n.Rule)));
+
+        string? reason = null;
+        while (reason is null && call < 100)
+            reason = tracker.FeedActivity(new WorkerActivity(++call, "read", $"file{call}", null, null));
+
+        Assert.Equal([(20, NudgeRules.NoFileChange), (45, NudgeRules.NoFileChange)], at);
+        Assert.Equal(60, call);
+    }
+
+    [Fact]
+    public void Tracker_detects_agent_monologue_and_edit_thrash()
+    {
+        const string say = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"I will edit it.\"}]}}";
+        var rules = new List<string>();
+        var tracker = new TrajectoryTracker(onNudge: n => rules.Add(n.Rule));
+
+        tracker.FeedLine(say);
+        tracker.FeedLine(say);
+        tracker.FeedActivity(new WorkerActivity(1, "read", "a", null, null));
+        tracker.FeedLine(say);
+        tracker.FeedLine(say);
+        Assert.Empty(rules);
+        tracker.FeedLine(say);
+        Assert.Equal([NudgeRules.Monologue], rules);
+
+        // Edits that build a file up are progress; the same error after each of them is not.
+        for (var i = 0; i < 5; i++)
+            tracker.FeedActivity(new WorkerActivity(null, "edit", "built.cs", null, null));
+        Assert.Single(rules);
+        for (var i = 0; i < 3; i++)
+        {
+            tracker.FeedActivity(new WorkerActivity(null, "edit", "stuck.cs", null, null));
+            tracker.FeedLine(Error);
+        }
+        Assert.Equal([NudgeRules.Monologue, NudgeRules.EditThrash], rules);
+    }
+
+    [Fact]
     public void In_shadow_mode_the_rule_is_recorded_but_never_cancels()
     {
         var tracker = new TrajectoryTracker(Rule(noChange: 2, escalate: false), readOnly: false);

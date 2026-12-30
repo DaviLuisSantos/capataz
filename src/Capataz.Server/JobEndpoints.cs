@@ -44,6 +44,7 @@ public static partial class JobEndpoints
         jobs.MapPost("/{id}/steer", SteerLatestAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/retry", RetryAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/question", QuestionAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/compile", CompileAsync);
         jobs.MapPost("/{id}/questions/{questionId}/reply", Reply);
         app.MapPost("/chat/warmup", Warmup);
         return app;
@@ -142,6 +143,12 @@ public static partial class JobEndpoints
             _ => Results.Problem(statusCode: 409, title: "Job finished.", detail: r.Detail),
         };
     }
+
+    /// <summary>A running worker compiles what it changed so far: 200 with the result; 404 when no worker of the subtask runs.</summary>
+    private static async Task<IResult> CompileAsync(string id, string subtaskId, SubtaskCompileCheck check, CancellationToken ct) =>
+        await check.RunAsync(id, subtaskId, ct) is { } result
+            ? Results.Ok(result)
+            : Results.Problem(statusCode: 404, title: "Subtask not running.", detail: $"No worker of subtask '{subtaskId}' is running in job '{id}'.");
 
     /// <summary>The caller's answer to a pending question: 200; 400 when empty or too long; 409 when it no longer waits.</summary>
     private static IResult Reply(string id, string questionId, [FromBody] ReplyRequest? body, WorkerQuestionBroker broker)

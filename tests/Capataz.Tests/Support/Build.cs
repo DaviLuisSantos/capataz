@@ -913,6 +913,15 @@ internal static class Build
             balance: balance!,
             env: env);
 
+    public static OpenRouterGateway OpenRouterGateway(
+        IFreeQuotaTracker quota, TimeProvider time, HttpClient? http = null, IModelQuarantine? quarantine = null,
+        Action<OpenRouterOptions>? configure = null)
+    {
+        var options = new OpenRouterOptions { BaseUrl = "https://upstream.test/api/v1" };
+        configure?.Invoke(options);
+        return new(quota, time, options, quarantine ?? new FileModelQuarantine(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("n"))), http);
+    }
+
     public static WorkerHealthTracker WorkerHealthTracker(
         IOptions<CapatazOptions>? options = null,
         TimeProvider? time = null,

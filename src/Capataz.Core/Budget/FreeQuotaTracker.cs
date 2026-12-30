@@ -166,7 +166,7 @@ public sealed class FreeQuotaTracker(
     }
 
     // A local refusal is not a provider request. Give back only an open slot.
-    internal void ReleaseUnsent(string provider, string model)
+    public void ReleaseUnsent(string provider, string model)
     {
         lock (_gate)
         {

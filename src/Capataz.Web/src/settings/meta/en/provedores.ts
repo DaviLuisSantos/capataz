@@ -564,4 +564,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   },
   'Gemini.FirstTokenTimeoutSeconds': { group: 'Limits', label: 'Wait for the first token', description: 'How long a call waits for the first piece of the answer before trying something else; 0 = no limit of its own.' },
   'OpenRouter.FirstTokenTimeoutSeconds': { group: 'Limits', label: 'Wait for the first token', description: 'How long a call waits for the first piece of the answer before trying something else; 0 = no limit of its own.' },
+  'OpenRouter.SseFirstTokenTimeoutSeconds': { group: 'Limits', label: 'Wait for the first token in a CLI', description: 'How long a free model used by OpenCode may take to start answering before another one is tried; 0 = the limit below.' },
+  'OpenRouter.SseInterTokenTimeoutSeconds': { group: 'Limits', label: 'Silence in the middle of the answer', description: 'How long a free model used by OpenCode may stop in the middle of its answer before it is cut and another one tried; 0 = no limit.' },
+  'OpenRouter.FallbackModels': { group: 'Models', label: 'Models OpenRouter may switch to', description: 'Free models OpenRouter itself uses when the one OpenCode asked for does not answer. At most two are sent.' },
 };

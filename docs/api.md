@@ -227,6 +227,7 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_reply_question` | `jobId`, `questionId`, `answer` | Answers a worker's question; only for a client outside the worker |
 | `capataz_retry_subtask` | `jobId`, `subtaskId`, `worker?`, `model?`, `effort?`, `fromScratch?` | Runs a running subtask again, with another worker, model or effort; same rules and errors as the retry route above |
 | `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
+| `capataz_check_compile` | `jobId?`, `subtaskId?` | Only inside a worker: compiles the projects of the files changed so far; runs no test (`POST /jobs/{id}/subtasks/{subtaskId}/compile`) |
 | `capataz_open_pr` | `jobId`, `title?`, `body?`, `base?`, `draft?` | Pushes the branch of a finished job and publishes a pull request on GitHub; not available inside a worker |
 | `capataz_local_git` | `repoPath`, `prompt`, `confirmation?` | Commit or push of the user's checkout: the first call only returns the preview and a `confirmation`, the second does it; not available inside a worker |
 | `capataz_pause_job` | `jobId` | Pauses a running job; not available inside a worker |
@@ -366,6 +367,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 | `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |
+| `worker.nudged` | `rule, text, delivered`: a worker without progress was told so, or one that changed nothing was sent back (`no_changes`) |
 | `checkout.changed` | `worker, files, total, subtaskId?`: files of your checkout changed while the worker ran; `files` has at most 20 relative paths and `total` counts them all. A warning only ([jobs.md](jobs.md)) |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
