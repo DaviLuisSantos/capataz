@@ -61,6 +61,9 @@ public static class WorkerValues
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
 /// <param name="AllowWebSearch">True to allow built-in WebSearch on read-only runs when the worker options also enable it.</param>
 /// <param name="NoFiles">True for a chat with no folder and no attachments: there is nothing to read, so claude gets no file tools.</param>
+/// <param name="CompileCheck">
+/// Compiles what the run changed so far and says the result, for a worker that runs its tools inside Capataz; null = not offered.
+/// </param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
@@ -71,7 +74,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     CommandPolicy? Commands = null,
     string? ReadFolder = null,
     bool AllowWebSearch = false,
-    bool NoFiles = false);
+    bool NoFiles = false,
+    Func<CancellationToken, Task<string>>? CompileCheck = null);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(

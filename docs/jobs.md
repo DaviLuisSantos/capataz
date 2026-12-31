@@ -393,6 +393,7 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 | `Capataz:Repair:OutputTailLines` | `60` | Failure output lines given to the repairer |
 | `Capataz:Repair:DelayCostUsd` | `0.02` | Cost (US$) of the time a failed rung-1 attempt wastes, in the expected-value rule of rung 1 |
 | `Capataz:Repair:RaceAfterRung2` | `false` | Race two workers of different model families on a subtask the escalation could not repair |
+| `Capataz:Repair:ShrinkOnFailure` | `true` | When a subtask of a code job fails for good and it ran out of time or steps, or has three files or more, a lead splits it into two or three smaller ones that take its place. Works with `Swarm:Mode` off and in a job of one subtask, also one that skipped the lead; not in an atomic plan, a team or a race. Counts in `Swarm:MaxAmendments` |
 | `Capataz:Router:Bandit:Pacing` / `PacingEta` / `LambdaMinPerUsd` | `false` / `0.5` / `0.1` | Daily pacing of the bandit's cost weight to the money budget |
 | `Capataz:Router:Bandit:KnnPrior` / `KnnK` / `KnnMaxWeight` / `KnnMinSimilarity` | `false` / `10` / `3` / `0.2` | Contextual prior of the bandit from the most similar past tasks (see "Bandit kNN prior") |
 | `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |

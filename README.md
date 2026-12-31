@@ -109,6 +109,7 @@ Use the agents you already have, alone or together:
 | Gemini | Gemini API |
 | GitHub Copilot | Copilot CLI (`copilot`) |
 | OpenCode | `opencode` CLI, with OpenRouter models |
+| Free models over HTTP (`free-http`) | OpenRouter and OpenAI-compatible APIs, without a CLI |
 | Antigravity | `agy` CLI, one worker per configured profile |
 | Your own | Any agent that speaks the Agent Client Protocol (ACP), or any command, added in the settings |
 

@@ -395,6 +395,7 @@ export default {
   'job.teamGraph.addedBy.partial': 'Entrou no plano para terminar o que {id} deixou.',
   'job.teamGraph.addedBy.missing_task': 'Entrou no plano porque {id} encontrou trabalho que faltava.',
   'job.teamGraph.addedBy.failure': 'Entrou no plano no lugar de {id}, que falhou.',
+  'job.teamGraph.addedBy.shrink': 'Entrou no plano como parte menor de {id}, que falhou.',
   'job.teamGraph.blockedWhy': 'Um pedido desta subtarefa foi recusado: {reason}.',
   'job.teamGraph.integratedNote': 'O trabalho já está junto com o das outras.',
   'job.planReview.title': 'Revisão do plano',

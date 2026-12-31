@@ -236,6 +236,60 @@ public sealed class OpenAiCompatibleOptions
     public string SchemaMode { get; set; } = "json_schema";
 }
 
+/// <summary>
+/// The worker that calls free models over HTTP inside Capataz, without a CLI (<c>free-http</c>): an alternative to
+/// <see cref="OpenCodeOptions"/>, off until enabled.
+/// </summary>
+public sealed class FreeHttpOptions
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Tried in order, each as <c>provider/model</c>: <c>openrouter</c> or a name of
+    /// <see cref="CapatazOptions.OpenAiCompatible"/>. The provider must be enabled and have its key; of OpenRouter, only free models.
+    /// </summary>
+    public List<string> Models { get; set; } =
+    [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/openrouter/free",
+    ];
+
+    public int TimeoutSeconds { get; set; } = 900;
+
+    /// <summary>Answers a run may ask of the models; at the limit its changes are kept and the verification decides.</summary>
+    public int MaxTurns { get; set; } = 50;
+
+    /// <summary>Seconds a model may take to start its answer before the next one is tried; 0 = the limit below.</summary>
+    public int FirstTokenTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Seconds a model may stay silent in the middle of its answer before the next one is tried; 0 = no limit.</summary>
+    public int InterTokenTimeoutSeconds { get; set; } = 15;
+
+    public int MaxContextTokens { get; set; } = 128_000;
+
+    /// <summary>
+    /// <c>compact-anchored</c>: edits by line anchors, compiles after each round of edits and asks to fix what does not compile;
+    /// <c>frontier</c>: edits by exact text and compiles only when the model asks.
+    /// </summary>
+    public string HarnessProfile { get; set; } = HarnessProfiles.CompactAnchored;
+
+    /// <summary>Model families (openai, google, qwen...) that get <c>frontier</c> whatever <see cref="HarnessProfile"/> says.</summary>
+    public List<string> FrontierFamilies { get; set; } = [];
+}
+
+/// <summary>How much help the tools of <see cref="FreeHttpOptions"/> give the model.</summary>
+public static class HarnessProfiles
+{
+    public const string Frontier = "frontier";
+    public const string CompactAnchored = "compact-anchored";
+
+    /// <summary>The profile of a model by its family; an unknown value is the default one.</summary>
+    public static bool IsAnchored(FreeHttpOptions options, string? family) =>
+        !string.Equals(options.HarnessProfile?.Trim(), Frontier, StringComparison.OrdinalIgnoreCase)
+        && !(family is not null && options.FrontierFamilies.Contains(family, StringComparer.OrdinalIgnoreCase));
+}
+
 /// <summary>The OpenCode CLI worker.</summary>
 public sealed class OpenCodeOptions
 {

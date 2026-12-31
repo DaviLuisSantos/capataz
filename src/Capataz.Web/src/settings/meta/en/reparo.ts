@@ -14,6 +14,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Repair.MaxClaudeCalls': { group: TRIES, label: 'Maximum Claude calls in repair', description: 'Limits how many times Claude can be called to repair a failure.' },
   'Repair.CrossModelRung1': { group: TRIES, label: 'Repair with another model family', description: 'The first repair attempt goes to a worker from a different model family than the one that failed. After "no changes" or a loop, with no other family, it goes to another worker of the same one.' },
   'Repair.RaceAfterRung2': { group: TRIES, label: 'Race if the reinforced repair fails', description: 'If the attempts run out, two workers from different families try in parallel and the work that passes verification is kept.' },
+  'Repair.ShrinkOnFailure': { group: TRIES, label: 'Split the subtask that failed', description: 'If a large subtask fails for good (out of time or steps, or three files or more), a lead splits it into two or three smaller ones.' },
 
   'Repair.Rung1Worker': { group: MODELS, label: 'Fixed worker for cheap repair', description: 'Pins which worker does the first repair stage.' },
   'Repair.CleanCrossFamilyReset': { group: MODELS, label: 'Start over when switching family', description: 'When the next attempt is from another model family, the branch goes back to its starting point before it, unless a check found that the last attempt improved the delivery.' },

@@ -470,6 +470,8 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
 
         var swarm = await SwarmAsync(events, from, to, ct).ConfigureAwait(false);
         var (byOutcome, byActivity) = await BreakdownsAsync(usage, ct).ConfigureAwait(false);
+        var resilience = ResilienceStats.Compute(
+            await store.ReadByTypesAsync(ResilienceStats.Types, from, to, ct).ConfigureAwait(false));
         return new StatsReport(
             from, to, jobs, approved,
             jobs == 0 ? 0 : (double)approved / jobs,
@@ -489,7 +491,8 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
             byProvider,
             swarm,
             byOutcome,
-            byActivity);
+            byActivity,
+            resilience);
     }
 
     private sealed class JobFate

@@ -646,6 +646,7 @@ export default {
   'session.event.amended.partial': '{id} left a part undone: {n} more subtask(s)',
   'session.event.amended.missing_task': '{id} found missing work: {n} more subtask(s)',
   'session.event.amended.failure': '{id} failed and was replaced by {n} subtask(s)',
+  'session.event.amended.shrink': '{id} failed and was split into {n} smaller subtask(s)',
   'session.event.amended.nothing': '{id} reported pending work, but nothing is missing',
   'session.event.blocked': 'request of {id} refused ({reason}): {asked}',
   'session.event.blocked.repeated': 'it had asked for the same',

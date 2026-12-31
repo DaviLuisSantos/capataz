@@ -105,6 +105,14 @@ public sealed class RepairOptions
     /// on it, in parallel, and keep the one whose work passes the verification (the smaller diff when both do).
     /// </summary>
     public bool RaceAfterRung2 { get; set; }
+
+    /// <summary>
+    /// When a subtask of a code job fails for good and it ran out of time or steps, or has three files or more, ask a lead to
+    /// split it into two or three smaller ones that take its place, also without <see cref="SwarmOptions.Mode"/>. Counts in
+    /// <see cref="SwarmOptions.MaxAmendments"/>.
+    /// </summary>
+    public bool ShrinkOnFailure { get; set; } = true;
+
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
 
     /// <summary>

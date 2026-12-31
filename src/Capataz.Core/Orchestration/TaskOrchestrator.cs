@@ -204,6 +204,17 @@ public sealed class TaskOrchestrator(
             : new WorkerSettings(state.Model, state.Effort, session);
     }
 
+    /// <summary>The compile check of <see cref="WorkerSettings.CompileCheck"/>, as the text the model reads.</summary>
+    private async Task<string> CompileForAsync(TaskState state, string worktreePath, CancellationToken ct)
+    {
+        const int maxChars = 4_000;
+        var check = await SubtaskCompileCheck.CheckAsync(new GitClient(), worktrees, verifier, paths, state, worktreePath, ct).ConfigureAwait(false);
+        if (check.Passed)
+            return check.Tool == FastCompileCheck.None ? "compile: nothing you changed compiles" : "compile: ok";
+        var errors = string.Join('\n', check.Diagnostics);
+        return $"{FreeHttpWorker.CompileFailed}\n{(errors.Length <= maxChars ? errors : errors[^maxChars..])}";
+    }
+
     private async Task<Terminal> ExecuteAsync(
         TaskState state, string worktreePath, LinkedOriginals originals, Progress progress, CancellationToken cancellationToken)
     {
@@ -308,6 +319,8 @@ public sealed class TaskOrchestrator(
                 McpServers = tools.Mcp.Servers.Count > 0 ? tools.Mcp.Servers : null,
                 McpApproval = approvalRun is null ? null : approvals.EndpointFor(approvalRun, state.JobId!, options.Value.Port),
             };
+        if (worker is FreeHttpWorker && !readOnly)
+            settings = (settings ?? new WorkerSettings()) with { CompileCheck = token => CompileForAsync(state, worktreePath, token) };
         var keepsSession = settings?.KeepSession == true;
         using var sessions = new TaskSessions(worker as IResumableWorker);
         // Kept for a warm round, to send back a worker that changed nothing and, by the workers that need it, to take a

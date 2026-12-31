@@ -39,6 +39,7 @@ public class SqlitePragmaInterceptorTests
         Assert.True(await DatabaseHealth.EnsureAsync(connection, path, dir.Path, NullLogger.Instance));
         Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM search_text WHERE search_text MATCH 'resilient'"));
         Assert.Single(Directory.GetDirectories(Path.Combine(dir.Path, DatabaseBackup.Folder), "damaged-*"));
+        Assert.InRange(Assert.Single(DatabaseHealth.Rebuilds(dir.Path)), DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow);
     }
 
     [Fact]

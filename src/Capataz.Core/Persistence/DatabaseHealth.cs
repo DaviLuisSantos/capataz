@@ -10,6 +10,9 @@ public static class DatabaseHealth
     /// <summary>The full-text tables: all they hold can be rebuilt from their own content.</summary>
     private static readonly string[] SearchTables = ["search_text", "search_trigram"];
 
+    private const string DamagedPrefix = "damaged-";
+    private const string StampFormat = "yyyyMMddHHmmssfff";
+
     /// <returns>True when the full-text indexes were rebuilt.</returns>
     /// <exception cref="InvalidOperationException">The damage is not only in the indexes: a person has to restore a backup.</exception>
     public static async Task<bool> EnsureAsync(
@@ -49,6 +52,23 @@ public static class DatabaseHealth
         return problems.Count == 0 ? true : throw Damaged(databasePath, problems[0], null);
     }
 
+    /// <summary>When the indexes were found damaged, from the copies kept of the files.</summary>
+    public static IReadOnlyList<DateTimeOffset> Rebuilds(string dataDirectory)
+    {
+        try
+        {
+            var folder = Path.Combine(dataDirectory, DatabaseBackup.Folder);
+            return !Directory.Exists(folder) ? [] : [.. Directory.EnumerateDirectories(folder, DamagedPrefix + "*")
+                .Select(d => DateTimeOffset.TryParseExact(Path.GetFileName(d)[DamagedPrefix.Length..], StampFormat, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var at) ? at : (DateTimeOffset?)null)
+                .OfType<DateTimeOffset>().Order()];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>Every problem is in the full-text tables or in the tables they keep their index in.</summary>
     internal static bool OnlySearch(IReadOnlyList<string> problems) =>
         problems.Count > 0 && problems.All(p => SearchTables.Any(t => p.Contains(t, StringComparison.OrdinalIgnoreCase)));
@@ -67,8 +87,8 @@ public static class DatabaseHealth
 
     private static string Copy(string databasePath, string dataDirectory)
     {
-        var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-        var folder = Directory.CreateDirectory(Path.Combine(dataDirectory, DatabaseBackup.Folder, "damaged-" + stamp)).FullName;
+        var stamp = DateTime.UtcNow.ToString(StampFormat, CultureInfo.InvariantCulture);
+        var folder = Directory.CreateDirectory(Path.Combine(dataDirectory, DatabaseBackup.Folder, DamagedPrefix + stamp)).FullName;
         foreach (var file in new[] { databasePath, databasePath + "-wal", databasePath + "-shm" }.Where(File.Exists))
         {
             using var from = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

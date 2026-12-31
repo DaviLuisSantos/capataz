@@ -13,15 +13,29 @@ public static class RepairPrompt
     /// <param name="similarJob">What fixed and what failed in a past job like this one (see <c>MemoryRecall.ForRepairAsync</c>); null when none.</param>
     /// <param name="failureReason">What the repaired run failed with; it tells a loop from the step limit. Null when unknown.</param>
     /// <param name="earlierSaid">What the earlier attempts of this repair that changed no file said, one line each; null when none did.</param>
+    /// <param name="deadEnds">The attempts of this repair that failed (<see cref="DeadEndLedger.Render"/>); null when none did.</param>
+    /// <param name="handoff">What the working copy is, for a model that takes over from one of another family; null for the others.</param>
+    /// <param name="style">How this attempt must go about it, when it differs from the smallest fix; null when it does not.</param>
     public static string Build(
         RepairRequest request, IReadOnlyList<string> conflictFiles, IReadOnlyList<string> failureOutput, string? similarJob = null,
-        string? failureReason = null, IReadOnlyList<string>? earlierSaid = null)
+        string? failureReason = null, IReadOnlyList<string>? earlierSaid = null, string? deadEnds = null, string? handoff = null,
+        string? style = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("You are repairing work that did not pass verification. Fix it with the smallest possible change.");
+        sb.Append("You are repairing work that did not pass verification. ")
+            .AppendLine(style ?? "Fix it with the smallest possible change.");
+        if (handoff is not null)
+            sb.AppendLine("You take over from another model and start with a clean context: this message has all you need of what came before.");
         sb.AppendLine();
-        sb.AppendLine("## Original task");
+        sb.AppendLine(handoff is null ? "## Original task" : "## Original task (the exact goal)");
         sb.AppendLine(request.OriginalPrompt.Trim());
+
+        if (handoff is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Verified state");
+            sb.AppendLine(handoff);
+        }
 
         if (request.ChangedFiles.Count > 0)
         {
@@ -118,6 +132,16 @@ public static class RepairPrompt
             sb.AppendLine("~~~~");
         }
 
+        if (deadEnds is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Dead ends");
+            sb.AppendLine("Attempts of this repair that did not work. Do NOT repeat an approach of this list: find what they all missed.");
+            sb.AppendLine("~~~~text");
+            sb.AppendLine(Fenced(deadEnds));
+            sb.AppendLine("~~~~");
+        }
+
         if (!string.IsNullOrWhiteSpace(similarJob))
         {
             sb.AppendLine();
@@ -127,6 +151,13 @@ public static class RepairPrompt
             sb.AppendLine("~~~~text");
             sb.AppendLine(Fenced(similarJob));
             sb.AppendLine("~~~~");
+        }
+
+        if (handoff is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Next step");
+            sb.AppendLine("Find the cause of the problem above in the code and fix it, and nothing else.");
         }
 
         if (!string.IsNullOrWhiteSpace(request.VerifyCommand))

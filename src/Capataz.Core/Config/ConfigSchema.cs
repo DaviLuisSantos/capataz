@@ -46,7 +46,8 @@ public static class ConfigSchema
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];
 
     private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
-    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity", "anthropic"];
+    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "free-http", "copilot", "antigravity", "anthropic"];
+    private static readonly string[] HarnessProfileChoices = [HarnessProfiles.CompactAnchored, HarnessProfiles.Frontier];
     private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter", "anthropic"];
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh", "anthropic"];
     // The providers that can be given images; the OpenAI-compatible ones are added by name.
@@ -603,6 +604,8 @@ public static class ConfigSchema
                 return [.. ProviderChoices];
             if (string.Equals(path, "Router.Advisor", StringComparison.OrdinalIgnoreCase))
                 return [.. AdvisorChoices];
+            if (string.Equals(path, "FreeHttp.HarnessProfile", StringComparison.OrdinalIgnoreCase))
+                return [.. HarnessProfileChoices];
             if (string.Equals(path, "Router.Multidimensional.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. MultidimensionalModeChoices];
             if (string.Equals(path, "Router.Multidimensional.ActiveActions", StringComparison.OrdinalIgnoreCase))

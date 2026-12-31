@@ -39,6 +39,7 @@
   "cli-events.event.amended.partial": "{id} deixou uma parte por fazer: {n} subtarefa(s) a mais",
   "cli-events.event.amended.missing_task": "{id} encontrou trabalho que faltava: {n} subtarefa(s) a mais",
   "cli-events.event.amended.failure": "{id} falhou e foi trocada por {n} subtarefa(s)",
+  "cli-events.event.amended.shrink": "{id} falhou e foi dividida em {n} subtarefa(s) menor(es)",
   "cli-events.event.amended.nothing": "{id} avisou de trabalho pendente, mas não falta nada",
   "cli-events.event.blocked": "pedido de {id} recusado ({reason}): {asked}",
   "cli-events.event.blocked.repeated": "já tinha pedido o mesmo",

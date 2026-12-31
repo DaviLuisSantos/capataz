@@ -27,7 +27,13 @@ public sealed class SubtaskCompileCheck(
         var worktree = paths.TaskWorktree(taskId);
         if (!Directory.Exists(worktree))
             return null;
+        return await CheckAsync(git, worktrees, verifier, paths, state, worktree, ct).ConfigureAwait(false);
+    }
 
+    /// <summary>The same check for a worker whose tools run inside Capataz.</summary>
+    internal static async Task<CompileCheckResult> CheckAsync(
+        GitClient git, WorktreeManager worktrees, Verifier verifier, DataPaths paths, TaskState state, string worktree, CancellationToken ct)
+    {
         var commit = await WorkingSnapshot.CreateAsync(git, worktree, ct).ConfigureAwait(false);
         var changed = await worktrees.ChangedFilesAsync(state.RepoPath, state.BaseCommit, commit, ct).ConfigureAwait(false);
         // Only what changed: the command of the job may build far more than the worker needs to know now.

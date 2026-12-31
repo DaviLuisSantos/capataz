@@ -19,11 +19,8 @@ public sealed class GeminiWorker(
     Func<string, string?>? environment = null,
     IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault, IResumableWorker
 {
-    // A task forgets its conversations when it ends; the number and the age bound what is left behind.
-    private const int MaxKeptConversations = 16;
-    private static readonly TimeSpan KeptConversationLifetime = TimeSpan.FromMinutes(30);
-    private sealed record Conversation(List<object> Contents, string RootDir, string Model, DateTimeOffset At);
-    private readonly Dictionary<string, Conversation> _kept = new(StringComparer.Ordinal);
+    private sealed record Conversation(List<object> Contents, string Model);
+    private readonly KeptConversations<Conversation> _kept = new(time ?? TimeProvider.System);
 
     private const int MaxTurns = 25;
 
@@ -44,11 +41,7 @@ public sealed class GeminiWorker(
 
     public bool CanResume(WorkerSettings? settings) => settings is { KeepSession: true, ChatMode: false };
 
-    public void ForgetSession(string sessionId)
-    {
-        lock (_kept)
-            _kept.Remove(sessionId);
-    }
+    public void ForgetSession(string sessionId) => _kept.Forget(sessionId);
 
     public string? DefaultModel
     {
@@ -119,7 +112,7 @@ public sealed class GeminiWorker(
         var resume = keep ? WorkerValues.Clean(settings!.ResumeSession) : null;
         var rootDir = Path.GetFullPath(workingDirectory);
         Conversation? earlier = null;
-        if (resume is not null && (earlier = Take(resume, rootDir)) is null)
+        if (resume is not null && (earlier = _kept.Take(resume, rootDir)) is null)
             return new WorkerResult(1, null, null, false, false, Elapsed(started), SessionUnusable: true, ApiCalls: Snapshot());
 
         // A resumed conversation stays on the model that answered it.
@@ -467,7 +460,7 @@ public sealed class GeminiWorker(
                         if (modelParts.Count == 0) modelParts.Add(new { text = "Done." });
                         contents.Add(new { role = "model", parts = modelParts });
                         sessionId = resume ?? Guid.NewGuid().ToString("N");
-                        Keep(sessionId, new Conversation(contents, rootDir, model, _time.GetUtcNow()));
+                        _kept.Keep(sessionId, rootDir, new Conversation(contents, model));
                     }
                     return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         SessionId: sessionId, ApiCalls: Snapshot());
@@ -537,31 +530,6 @@ public sealed class GeminiWorker(
             var err = $"Gemini worker error: {ex.Message}";
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
-        }
-    }
-
-    /// <summary>Removes and returns the conversation; null when it is unknown, expired or of another folder.</summary>
-    private Conversation? Take(string sessionId, string rootDir)
-    {
-        lock (_kept)
-        {
-            return _kept.Remove(sessionId, out var kept) && kept.RootDir == rootDir
-                && _time.GetUtcNow() - kept.At < KeptConversationLifetime
-                    ? kept
-                    : null;
-        }
-    }
-
-    private void Keep(string sessionId, Conversation conversation)
-    {
-        lock (_kept)
-        {
-            foreach (var (id, old) in _kept.ToList())
-                if (conversation.At - old.At >= KeptConversationLifetime)
-                    _kept.Remove(id);
-            while (_kept.Count >= MaxKeptConversations)
-                _kept.Remove(_kept.MinBy(e => e.Value.At).Key);
-            _kept[sessionId] = conversation;
         }
     }
 
@@ -784,7 +752,7 @@ public sealed class GeminiWorker(
         return output.ToString();
     }
 
-    private static string ResolveInside(string rootDir, string? relPath)
+    internal static string ResolveInside(string rootDir, string? relPath)
     {
         var candidate = string.IsNullOrWhiteSpace(relPath) ? rootDir : Path.GetFullPath(Path.Combine(rootDir, relPath));
         var normalizedRoot = rootDir.EndsWith(Path.DirectorySeparatorChar) ? rootDir : rootDir + Path.DirectorySeparatorChar;

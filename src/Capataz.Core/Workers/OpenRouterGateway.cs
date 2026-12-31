@@ -63,8 +63,15 @@ public sealed class OpenRouterGateway(
         private int _requests;
         private int _rateLimitHits;
         private int _errors;
+        private int _stalls;
 
         internal void RecordRequest() => Interlocked.Increment(ref _requests);
+
+        internal void RecordStall()
+        {
+            Interlocked.Increment(ref _errors);
+            Interlocked.Increment(ref _stalls);
+        }
 
         internal void RecordError(bool rateLimited = false)
         {
@@ -74,7 +81,7 @@ public sealed class OpenRouterGateway(
         }
 
         public ApiCallMetrics Snapshot() => new(Volatile.Read(ref _requests),
-            RateLimitHits: Volatile.Read(ref _rateLimitHits), Errors: Volatile.Read(ref _errors));
+            RateLimitHits: Volatile.Read(ref _rateLimitHits), Errors: Volatile.Read(ref _errors), Stalls: Volatile.Read(ref _stalls));
 
         internal Lane(OpenRouterGateway owner, string id, Func<TimeSpan?, ValueTask> onWait)
         {
@@ -275,7 +282,10 @@ public sealed class OpenRouterGateway(
         catch (Exception ex)
         {
             // Sent or not, the slot is spent, and the request counts for the day.
-            if (ex is not FreeCallContext.Refused)
+            var stalled = limits is { Expired: true } && !lane.Closed.IsCancellationRequested;
+            if (stalled)
+                lane.RecordStall();
+            else if (ex is not FreeCallContext.Refused)
                 lane.RecordError();
             if (free && ex is not FreeCallContext.Refused)
                 quota.RecordAttempt(Provider, model, 0, rateLimited: false, dailyExhausted: false);
@@ -284,9 +294,9 @@ public sealed class OpenRouterGateway(
                 context.Response.Abort();
                 return true;
             }
-            if (limits is { Expired: true } && !lane.Closed.IsCancellationRequested)
+            if (stalled)
             {
-                await AbortAsync(context, Silent(model, limits.Stall())).ConfigureAwait(false);
+                await AbortAsync(context, Silent(model, limits!.Stall())).ConfigureAwait(false);
                 return true;
             }
             if (ex is not HttpRequestException)
@@ -413,7 +423,7 @@ public sealed class OpenRouterGateway(
         }
         catch (SseWatch.Stalled stall)
         {
-            lane.RecordError();
+            lane.RecordStall();
             NoteSubProviderFailure(host);
             var message = Silent(answered ?? model, stall);
             if (!open)

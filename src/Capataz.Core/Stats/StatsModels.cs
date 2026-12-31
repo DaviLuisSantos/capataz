@@ -90,7 +90,8 @@ public sealed record StatsReport(
     IReadOnlyList<ProviderStats>? ByProvider = null,
     SwarmStats? Swarm = null,
     IReadOnlyList<OutcomeStats>? ByOutcome = null,
-    IReadOnlyList<ActivityStats>? ByActivity = null);
+    IReadOnlyList<ActivityStats>? ByActivity = null,
+    ResilienceStats? Resilience = null);
 
 public interface IStatsService
 {

@@ -39,6 +39,13 @@ public sealed class FileModelQuarantine(string path) : IModelQuarantine
                 Save(Entries());
     }
 
+    public IReadOnlyList<QuarantinedModel> Active(DateTimeOffset now)
+    {
+        lock (_gate)
+            return [.. Entries().Values.Where(e => e.Until > now).OrderBy(e => e.Until)
+                .Select(e => new QuarantinedModel(e.Provider, e.Model, e.Until, e.Reason))];
+    }
+
     private static string Key(string provider, string model) =>
         $"{provider.Trim()}|{model.Trim()}".ToLowerInvariant();
 

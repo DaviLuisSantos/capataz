@@ -21,6 +21,9 @@ internal sealed class JobPlanner(
     /// <summary>How many files the search of the request adds (<see cref="LexicalPrefetch"/>).</summary>
     private const int MaxLikelyFiles = 8;
 
+    /// <summary>The same search when it takes the place of an explorer that gave nothing.</summary>
+    private const int MaxSearchedFiles = 24;
+
     /// <summary>Told to a lead whose plan had only exploration.</summary>
     internal const string ExploredForLead =
         "The plan only explored the repository. That exploration was done: its result is in the explorer handoff. Plan the changes now; every subtask must change files.";
@@ -209,7 +212,8 @@ internal sealed class JobPlanner(
 
             var teamPlan = TeamPlanning.ApplyMembers(result.Plan, job.Team);
             var validation = PlanValidator.Validate(teamPlan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind,
-                qualityGates: job.Team?.QualityGates == true);
+                qualityGates: job.Team?.QualityGates == true,
+                verified: !string.IsNullOrWhiteSpace(job.BuildCommand) || !string.IsNullOrWhiteSpace(job.TestCommand));
             if (validation.IsValid && validation.Plan is { } checkedPlan)
             {
                 var (valid, added, decision) = await swarm.ShapeAsync(job, checkedPlan, validation.AddedDependencies, ct).ConfigureAwait(false);
@@ -229,9 +233,11 @@ internal sealed class JobPlanner(
             if (validation.Exploration.Count > 0 && !explored)
             {
                 explored = true;
-                if (await preparation.ExploreAsync(
-                        jobId, job, checkout.Directory, job.ExplorerTrial?.Worker,
-                        ExplorerSwarm.FocusesOf(validation.Exploration, Math.Max(1, explorers)), repoMap, ct).ConfigureAwait(false) is { } found)
+                var found = await preparation.ExploreAsync(
+                    jobId, job, checkout.Directory, job.ExplorerTrial?.Worker,
+                    ExplorerSwarm.FocusesOf(validation.Exploration, Math.Max(1, explorers)), repoMap, ct).ConfigureAwait(false)
+                    ?? await SearchedAsync(checkout.Directory, job.Prompt, validation.Exploration, likelyFiles, ct).ConfigureAwait(false);
+                if (found is not null)
                 {
                     inputs = inputs with { Explorer = inputs.Explorer is null ? found : $"{inputs.Explorer}\n\n{found}" };
                     previousError = ExploredForLead;
@@ -317,6 +323,24 @@ internal sealed class JobPlanner(
             .ToList();
         await eventLog.AppendAsync(jobId, JobEventTypes.RaceStarted, new RaceStarted(contestants)).ConfigureAwait(false);
         return race;
+    }
+
+    /// <summary>
+    /// What a search finds for the exploration the lead asked, when no explorer could run: the files, and the text of those that
+    /// are not among <paramref name="known"/>, which the lead already has. Null when nothing matches.
+    /// </summary>
+    private static async Task<string?> SearchedAsync(
+        string directory, string prompt, IReadOnlyList<Subtask> exploration, IReadOnlyList<string> known, CancellationToken ct)
+    {
+        var asked = string.Join('\n', exploration.Select(s => $"{s.Title} {s.Description}").Append(prompt));
+        var files = await LexicalPrefetch.RankAsync(directory, asked, MaxSearchedFiles, ct).ConfigureAwait(false);
+        if (files.Count == 0)
+            return null;
+        var list = "No explorer was available. A search of the repository found these files for what the plan wanted to explore:\n"
+            + string.Join('\n', files.Select(f => $"- {f}"));
+        var texts = await ReferencedFilesReader.ReadPathsAsync(directory, [.. files.Except(known)], ct: ct).ConfigureAwait(false);
+        // The reader's title says the request named the files: only its file sections are kept.
+        return texts is null ? list : $"{list}\n{texts[texts.IndexOf("\n### ", StringComparison.Ordinal)..]}";
     }
 
     /// <summary>

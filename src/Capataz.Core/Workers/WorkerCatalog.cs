@@ -99,6 +99,10 @@ public static class WorkerDefaults
         new(OpenCodeWorker.WorkerName, "OpenCode CLI over free OpenRouter models. For simple changes. Has a shell and network.",
             WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 5, QuotaSource: "opencode",
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
+        // Models, family and enablement follow Capataz:FreeHttp (see Resolve).
+        new(FreeHttpWorker.WorkerName, "Free models called over HTTP, without a CLI. For simple changes. Edits files; has no shell and no network access.",
+            WorkerBilling.Free, Shell: false, Network: false, Models: [], Efforts: [], CostRank: 5, QuotaSource: null,
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
             WorkerBilling.Money, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 25, QuotaSource: null,
@@ -184,6 +188,19 @@ public static class WorkerDefaults
                         ? "openrouter" : "opencode",
                 };
             }
+        }
+        if (string.Equals(entry.Name, FreeHttpWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
+        {
+            entry = entry with
+            {
+                Models = options.FreeHttp.Models,
+                ModelFamily = FreeHttpWorker.FamilyOf(options.FreeHttp.Models.FirstOrDefault()),
+                MaxContextTokens = options.FreeHttp.MaxContextTokens,
+                Enabled = options.FreeHttp.Enabled,
+                // Only a list served by OpenRouter alone ends with its allowance.
+                QuotaSource = options.FreeHttp.Models.Count > 0
+                    && options.FreeHttp.Models.All(m => m.Trim().StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase)) ? "openrouter" : null,
+            };
         }
         if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
             && options.Gemini.FreeTierOnly)
@@ -310,6 +327,13 @@ public sealed class WorkerCatalog(
             // The worker reads the key from this variable; without it every run fails.
             if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
                 && (!options.Value.OpenCode.Enabled || string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))))
+            {
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
+                continue;
+            }
+
+            if (string.Equals(entry.Name, FreeHttpWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
+                && FreeHttpWorker.Routes(options.Value, readEnv).Count == 0)
             {
                 steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;

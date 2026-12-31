@@ -347,6 +347,13 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
   `unclassified`. Each entry has `{ activity, jobs, totals, averageLatencyMs, byModel }`. The `byModel` list contains
   `{ model, totals }` entries in descending call count order. A missing model is `unknown`. With no calls in the
   period, `byActivity` is null. Older servers may omit it.
+  The optional `resilience` counts what the guards against stuck runs did: `sentBack` and `noChangesAvoided` (runs that
+  changed nothing and were sent back, and those that then changed something), `loopNudges`, `shrinks` and
+  `shrinksDelivered` (see [jobs.md](jobs.md)) and `streamStalls` (answers of free models cut because they went silent).
+  `null` when there was nothing to count.
+- `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. `quarantined` lists the
+  models that are out now because their provider does not have them (`provider, model, until, reason`), and
+  `searchIndexRebuilds` when the search index of the database was rebuilt at startup in the period.
 
 ## Event model
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -64,9 +65,14 @@ public sealed partial class OpenRouterClient(
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
     private readonly RequestRateWindow _rate = new(time ?? TimeProvider.System);
 
+    // How the schema goes to each model that refused it; the others get it as json_schema.
+    private readonly ConcurrentDictionary<string, SchemaWay> _schemaWays = new(StringComparer.OrdinalIgnoreCase);
+
+    private enum SchemaWay { JsonSchema, JsonObject, PromptOnly }
+
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
 
-    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null);
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null, bool SchemaRefused = false);
 
     public static int RetrySeconds(HttpResponseMessage response, DateTimeOffset now)
     {
@@ -253,6 +259,14 @@ public sealed partial class OpenRouterClient(
                     attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
             }
 
+            // The same model again, with the schema in the prompt: a call of its own, which the quotas count.
+            if (attempt.SchemaRefused)
+            {
+                next--;
+                lastError = attempt.Error;
+                continue;
+            }
+
             if (!attempt.TryNext)
                 return Failure(attempt.Error, candidate, started);
 
@@ -366,9 +380,10 @@ public sealed partial class OpenRouterClient(
         using var limits = new StreamLimits(timeout, firstTokenSeconds, _time, ct);
         try
         {
+            var way = string.IsNullOrWhiteSpace(schema) ? SchemaWay.JsonSchema : _schemaWays.GetValueOrDefault(model);
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(StreamBody(model, prompt, images, schema), Encoding.UTF8, "application/json"),
+                Content = new StringContent(StreamBody(model, prompt, images, schema, way), Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
@@ -386,8 +401,12 @@ public sealed partial class OpenRouterClient(
                 return ParseResponse(answer, model);
 
             var status = (int)resp.StatusCode;
+            var refused = status == 400 && !string.IsNullOrWhiteSpace(schema) && way != SchemaWay.PromptOnly && NamesSchema(answer);
+            if (refused)
+                _schemaWays[model] = way + 1;
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
-                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null);
+                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null,
+                SchemaRefused: refused);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true)
         {
@@ -401,10 +420,19 @@ public sealed partial class OpenRouterClient(
         }
     }
 
-    private static string StreamBody(string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema)
+    /// <summary>The error is about the answer format, not about the rest of the request.</summary>
+    private static bool NamesSchema(string answer) =>
+        answer.Contains("response_format", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("schema", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("json_object", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("structured output", StringComparison.OrdinalIgnoreCase);
+
+    private static string StreamBody(string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema, SchemaWay way)
     {
-        var body = JsonNode.Parse(
-            ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode, images))!;
+        var body = JsonNode.Parse(way == SchemaWay.JsonSchema
+            ? ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode, images)
+            : ChatCompletionsProtocol.Body(model, JsonText.WithSchema(prompt, schema!), way == SchemaWay.JsonObject ? schema : null,
+                ChatCompletionsProtocol.JsonObjectMode, images))!;
         body["stream"] = true;
         // The usage comes in a chunk of its own, right before [DONE].
         body["stream_options"] = new JsonObject { ["include_usage"] = true };

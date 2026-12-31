@@ -132,6 +132,9 @@ public static partial class ServiceCollectionExtensions
                 .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>(),
                     sp.GetRequiredService<OpenRouterGateway>(), sp.GetRequiredService<IFreeQuotaTracker>(),
                     sp.GetRequiredService<IModelQuarantine>(), sp.GetRequiredService<IModelCatalogDiscovery>()),
+                // The free models without a CLI in the middle, off until Capataz:FreeHttp:Enabled.
+                new FreeHttpWorker(o, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IFreeQuotaTracker>(),
+                    sp.GetRequiredService<IModelQuarantine>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)

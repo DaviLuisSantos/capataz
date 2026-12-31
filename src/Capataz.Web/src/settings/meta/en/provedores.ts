@@ -439,6 +439,52 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Maximum context',
     description: 'Context size, in tokens, assumed for the OpenCode models.',
   },
+  // Free models over HTTP
+  'FreeHttp.Enabled': {
+    group: 'HTTP worker',
+    label: 'Enable the HTTP worker',
+    description: 'Turns on the free-http worker, which calls the free models straight through their API, without a CLI. An alternative to OpenCode.',
+  },
+  'FreeHttp.Models': {
+    group: 'HTTP worker',
+    label: 'Models in order of preference',
+    description: 'Each as provider/model. The provider is openrouter or one of the OpenAI-compatible ones, enabled and with a key. From OpenRouter, only free models.',
+  },
+  'FreeHttp.TimeoutSeconds': {
+    group: 'HTTP worker',
+    label: 'Time limit per run',
+    description: 'Maximum time for one run of the HTTP worker.',
+  },
+  'FreeHttp.MaxTurns': {
+    group: 'HTTP worker',
+    label: 'Maximum answers per run',
+    description: 'How many answers one run may ask of the models. At the limit, what it changed is kept and goes to verification.',
+  },
+  'FreeHttp.FirstTokenTimeoutSeconds': {
+    group: 'HTTP worker',
+    label: 'Maximum time until the answer starts',
+    description: 'If a model does not start answering within this time, the next one on the list takes over; 0 = the maximum silence applies.',
+  },
+  'FreeHttp.InterTokenTimeoutSeconds': {
+    group: 'HTTP worker',
+    label: 'Maximum silence in the middle of an answer',
+    description: 'If a model stops answering for this long, the next one on the list takes over; 0 = no limit.',
+  },
+  'FreeHttp.MaxContextTokens': {
+    group: 'HTTP worker',
+    label: 'Maximum context',
+    description: 'Context size, in tokens, assumed for the models of the HTTP worker. Close to it, old tool results leave the conversation.',
+  },
+  'FreeHttp.HarnessProfile': {
+    group: 'HTTP worker',
+    label: 'Help from the tools',
+    description: 'compact-anchored: edits by checked line numbers and compiles after each round of edits. frontier: edits by exact text and compiles only when the model asks.',
+  },
+  'FreeHttp.FrontierFamilies': {
+    group: 'HTTP worker',
+    label: 'Families that always use frontier',
+    description: 'Model families (openai, google, qwen...) that get the frontier profile whatever the option above says.',
+  },
   // DeepSeek
   'Dsh.Model': {
     group: 'Models',

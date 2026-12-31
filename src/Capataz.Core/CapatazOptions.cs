@@ -275,6 +275,8 @@ public sealed class CapatazOptions
 
     public OpenCodeOptions OpenCode { get; set; } = new();
 
+    public FreeHttpOptions FreeHttp { get; set; } = new();
+
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<WebhookNotifierOptions> Notifiers { get; set; } = [];

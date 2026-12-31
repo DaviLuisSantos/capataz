@@ -36,6 +36,8 @@ namespace Capataz.Core.Jobs;
 /// What a worker said in an attempt that changed nothing goes into the next prompt. It can end the repair: with success when
 /// the subtask itself changed nothing and the worker says nothing needs to, and with failure when it needs a file it may not
 /// edit, or when a second worker says nothing needs changing where the verification decides.
+/// What failed attempts tried is kept (<see cref="DeadEndEntry"/>): the next ones are told not to repeat it, and a failed repair
+/// hands it over in its outcome.
 /// </summary>
 public sealed class RepairEngine(
     WorkerRegistry workers,
@@ -66,6 +68,8 @@ public sealed class RepairEngine(
     private const string CancelledReason = "cancelled";
     private const int MaxDiagnosticDiffChars = 12_000;
     private const int MaxSaidChars = 400;
+    private const int MaxApproachChars = 200;
+    private const int MaxApproachFiles = 6;
     /// <summary>A longer final message is the worker talking about its work, not a CLI saying the quota is over.</summary>
     private const int MaxQuotaNoticeChars = 300;
 
@@ -249,7 +253,8 @@ public sealed class RepairEngine(
             return Succeeded(run, raced);
 
         return new RepairOutcome(false, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, NeedsHuman, cause,
-            BestCommit: run.Best is { IsStart: false, Check: not null } best ? best.Commit : null, LastReason: WhyStopped(run));
+            BestCommit: run.Best is { IsStart: false, Check: not null } best ? best.Commit : null, LastReason: WhyStopped(run),
+            DeadEnds: run.DeadEnds.Count == 0 ? null : run.DeadEnds);
     }
 
     /// <summary>
@@ -276,8 +281,10 @@ public sealed class RepairEngine(
 
     /// <summary>
     /// The race after a failed escalation: the cheapest eligible worker of each of two model families (not the
-    /// escalation worker, not a direct one) repairs the subtask from the branch as it is, each on a branch of its own and
-    /// in parallel (each attempt takes its process slot). A contestant whose work passes the verification can win; with two,
+    /// escalation worker, not a direct one) repairs the subtask, each on a branch of its own and in parallel (each attempt takes
+    /// its process slot). They differ on purpose: the first goes on from the best commit of the repair (the branch as it is, without
+    /// one) with the smallest fix, and the second starts over from where the repair began, by another way than the ones that failed.
+    /// A contestant whose work passes the verification can win; with two,
     /// the race judge's ranking decides (tests left alone, then the smaller diff, then the lower cost). The winner's commit
     /// becomes the tip of the repaired branch. Null when there is no race (off, not a subtask, fewer than two families,
     /// a contestant refused by the budget) or no contestant passed.
@@ -312,21 +319,39 @@ public sealed class RepairEngine(
             }
         }
 
-        var start = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
-        if (start is null)
+        var tip = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
+        if (tip is null)
             return null;
+        var best = run.Best is { IsStart: false } kept ? kept : null;
+        // The base of the job would not have the work of the subtasks this one depends on.
+        var clean = run.Start ?? tip;
+        string[] starts = [best?.Commit ?? tip, clean];
 
         await AppendAsync(request, JobEventTypes.EscalationStarted,
             new EscalationStarted(target, 2, RaceRung, string.Join('+', picks.Select(p => p.Name)))).ConfigureAwait(false);
         var branches = picks.Select((_, i) => $"{request.Branch}-race-{i + 1}").ToList();
         // The contestants read the same earlier job as the ladder: it is recalled once per repair.
         var similarJob = SimilarJobAsync(request, run, ct);
-        var runs = picks.Select(_ => new RunState(run.LastOutput) { SimilarJob = similarJob, Racing = true }).ToList();
+        List<RunState> runs =
+        [
+            new(best?.Tail ?? run.LastOutput)
+            {
+                SimilarJob = similarJob, Racing = true,
+                Style = "Make the smallest surgical fix that solves the cause: keep the approach that is already in the working copy.",
+            },
+            new(clean == tip ? run.LastOutput : request.FailureOutputTail)
+            {
+                SimilarJob = similarJob, Racing = true,
+                Style = "Solve it by a clean alternative approach, different from the ones already tried, changing only what it needs.",
+            },
+        ];
+        // Only the one that starts over hears of the approaches that failed: the other goes on with one of them.
+        runs[1].DeadEnds.AddRange(run.DeadEnds);
         runs.ForEach(r => r.Said.AddRange(run.Said));
         try
         {
-            foreach (var branch in branches)
-                await worktrees.CreateBranchAsync(request.RepoPath, branch, start, ct).ConfigureAwait(false);
+            for (var i = 0; i < branches.Count; i++)
+                await worktrees.CreateBranchAsync(request.RepoPath, branches[i], starts[i], ct).ConfigureAwait(false);
 
             var attempts = picks.Select((pick, i) => RunAttemptAsync(
                 request with { Branch = branches[i] }, target, trigger, RaceRung, i + 1,
@@ -349,9 +374,10 @@ public sealed class RepairEngine(
             {
                 if (attempts[i].Result.Commit is not { } commit)
                     continue;
-                var diff = await worktrees.DiffAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false);
+                // Measured from the same commit, whatever each one started from.
+                var diff = await worktrees.DiffAsync(request.RepoPath, clean, commit, ct).ConfigureAwait(false);
                 var report = TestGuard.Analyze(
-                    await worktrees.DiffNameStatusAsync(request.RepoPath, start, commit, ct).ConfigureAwait(false), "", isTest,
+                    await worktrees.DiffNameStatusAsync(request.RepoPath, clean, commit, ct).ConfigureAwait(false), "", isTest,
                     mayChange: mayChange);
                 passed.Add(new RaceCandidate(commit, picks[i].Name, branches[i], null, ChangedLines(diff), runs[i].CostUsd, i,
                     report.TouchesExistingTests));
@@ -369,6 +395,7 @@ public sealed class RepairEngine(
         }
         finally
         {
+            run.DeadEnds.AddRange(runs.SelectMany(r => r.DeadEnds).Except(run.DeadEnds).ToList());
             foreach (var r in runs)
             {
                 if (r.Tokens is not null)
@@ -581,6 +608,7 @@ public sealed class RepairEngine(
         var started = _clock.GetTimestamp();
 
         var originals = new LinkedOriginals();
+        run.Attempted = null;
         var result = await ExecuteAsync(request, route, worker, run, originals, o, log, ct).ConfigureAwait(false);
         if (originals.Damage() is { } damage)
         {
@@ -601,7 +629,11 @@ public sealed class RepairEngine(
         run.LastReason = result is { Said: { } why, Reason: not null } ? $"{result.Reason}: {why}" : result.Reason;
         var succeeded = result.Commit is not null || result.NoChanges;
         if (!succeeded)
+        {
             Heed(run, workerName, result);
+            if (!result.Cancelled && DeadEndOf(workerName, ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model), run.Attempted, result) is { } deadEnd)
+                run.DeadEnds.Add(deadEnd);
+        }
 
         await AppendAsync(request, JobEventTypes.RepairFinished,
             new RepairFinished(target, rung, attempt, succeeded, workerName, result.Tokens, result.CostUsd, elapsedMs, result.Reason, result.Quota, result.Left, result.Said)).ConfigureAwait(false);
@@ -630,14 +662,40 @@ public sealed class RepairEngine(
     }
 
     /// <summary>
+    /// What a failed attempt tried. Null for one that tried nothing: a provider that refused the call, or a worker that changed no
+    /// file, which <see cref="RunState.Said"/> has.
+    /// </summary>
+    private static DeadEndEntry? DeadEndOf(
+        string worker, string family, (IReadOnlyList<string> Files, string? Message)? attempted, AttemptResult result)
+    {
+        var reason = result.Reason ?? "failed";
+        if (attempted is not { Files.Count: > 0 } did)
+        {
+            var ranOut = reason == "worker timed out" || FailureClassifier.Classify(reason).Class == FailureClass.StuckOrMaxSteps;
+            return ranOut ? new DeadEndEntry(worker, family, "left no change", "", reason) : null;
+        }
+        var approach = $"changed {string.Join(", ", did.Files.Take(MaxApproachFiles))}"
+            + (did.Files.Count > MaxApproachFiles ? $" and {did.Files.Count - MaxApproachFiles} more" : "");
+        if (WorkerStatus.Parse(did.Message).Message?.ReplaceLineEndings(" ").Trim() is { Length: > 0 } said)
+            approach += $" (\"{(said.Length > MaxApproachChars ? said[..MaxApproachChars] + "..." : said)}\")";
+        var failures = FailureFingerprint.Extract(result.Output);
+        return failures.Signatures.Count == 0
+            ? new DeadEndEntry(worker, family, approach, "", reason)
+            : new DeadEndEntry(worker, family, approach, failures.DigestHash, $"{failures.Describe()}, first: {failures.Signatures[0]}");
+    }
+
+    /// <summary>
     /// Compares what a failed build or test says now with the best attempt so far: a better one becomes the best, and the next
     /// attempt is told not to undo it. False when it got worse, and then the branch goes back to the best.
     /// </summary>
-    private static bool Judge(RunState run, string commit, IReadOnlyList<string> output)
+    private static bool Judge(RunState run, string commit, IReadOnlyList<string> output, bool whole = true)
     {
         if (run.Best is not { Check: null, Failures: { } before } best)
             return true;
         var now = FailureFingerprint.Extract(output);
+        // Part of the tests can show that it got worse, never that it got better: the others did not run.
+        if (!whole && !before.IsStrictlyBetterThan(now))
+            return true;
         if (now.IsStrictlyBetterThan(before))
         {
             run.Best = new BestAttempt(commit, null, output, IsStart: false, Improved: true, now);
@@ -747,6 +805,8 @@ public sealed class RepairEngine(
             // Before any merge is started: the reset would drop it.
             var family = ModelFamilies.Of(WorkerDefaults.Resolve(workerName, o), route.Model);
             string? discarded = null;
+            var takesOver = o.Repair.CleanCrossFamilyReset && run.Previous is { } last
+                && !string.Equals(last.Family, family, StringComparison.OrdinalIgnoreCase);
             if (o.Repair.CleanCrossFamilyReset
                 && run.Best is not { Improved: true }
                 && run.Previous is { Base: { } start } previous
@@ -780,7 +840,10 @@ public sealed class RepairEngine(
             var prompt = RepairPrompt.Build(request, conflicts, run.LastOutput,
                 await SimilarJobAsync(request, run, ct).ConfigureAwait(false),
                 await FailureReasonAsync(request, ct).ConfigureAwait(false),
-                run.Said.Count == 0 ? null : run.Said.Select(s => $"{s.Worker}: {s.Text}").ToList());
+                run.Said.Count == 0 ? null : run.Said.Select(s => $"{s.Worker}: {s.Text}").ToList(),
+                DeadEndLedger.Render(run.DeadEnds),
+                takesOver ? VerifiedState(run, before) : null,
+                run.Style);
             if (discarded is not null)
                 prompt += DiscardedAttempt(discarded);
             else if (run.Progress is { } progress)
@@ -1029,6 +1092,8 @@ public sealed class RepairEngine(
                     }
                 }
             }
+            run.Attempted = (before is null ? conflicts : await worktrees.ChangedFilesAsync(worktree, before, commit, ct).ConfigureAwait(false),
+                work.FinalMessage);
 
             if (string.IsNullOrWhiteSpace(request.VerifyCommand))
             {
@@ -1089,7 +1154,7 @@ public sealed class RepairEngine(
                 {
                     var fastOutput = fast.OutputTail.TakeLast(Math.Max(1, o.Repair.OutputTailLines)).ToArray();
                     if (!fast.TimedOut && !fast.InstallFailed)
-                        worse = !Judge(run, commit, fastOutput);
+                        worse = !Judge(run, commit, fastOutput, whole: false);
                     return new AttemptResult(null, tokens, cost, quota, fastOutput,
                         fast.TimedOut ? "verification timed out" : $"verification failed (exit {fast.ExitCode})");
                 }
@@ -1277,6 +1342,17 @@ public sealed class RepairEngine(
         hub?.Publish(StreamEvent.Transient(taskId, EventTypes.WorkerActivity, _clock.GetUtcNow(),
             JsonSerializer.SerializeToElement(activity, JsonSerializerOptions.Web), request.JobId, request.SubtaskId));
 
+    /// <summary>What the working copy is, for a worker of another family than the one before it.</summary>
+    private static string VerifiedState(RunState run, string? commit)
+    {
+        var at = commit is { Length: > 10 } ? commit[..10] : commit;
+        if (run.Best is { IsStart: false } best && best.Commit == commit)
+            return $"The working copy is at {at}, the best result of this repair so far: it has the work of an earlier attempt. Build on it.";
+        return commit == run.Start
+            ? $"The working copy is at {at}, as it was before this repair: no change of the attempts before you is in it."
+            : $"The working copy is at {at}, with the changes of an earlier attempt of this repair.";
+    }
+
     /// <summary>The prompt section about a failed attempt that was taken off the branch.</summary>
     private static string DiscardedAttempt(string diff)
     {
@@ -1386,6 +1462,12 @@ public sealed class RepairEngine(
         /// <summary>What the attempts that changed nothing said, and who said nothing needs changing.</summary>
         public readonly List<(string Worker, string Text)> Said = [];
         public readonly HashSet<string> SaidNoChange = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>What the attempts that failed tried.</summary>
+        public readonly List<DeadEndEntry> DeadEnds = [];
+        /// <summary>What the attempt under way committed and its last message; null until it commits.</summary>
+        public (IReadOnlyList<string> Files, string? Message)? Attempted;
+        /// <summary>How a contestant of the race must go about it.</summary>
+        public string? Style;
         /// <summary>No further attempt would help.</summary>
         public bool Halted;
         /// <summary>A contestant of the race: it only wins with a commit.</summary>

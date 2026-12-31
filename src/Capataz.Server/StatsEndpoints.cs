@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Api;
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Fleet;
 using Capataz.Core.Jobs;
@@ -68,7 +69,7 @@ public static class StatsEndpoints
     }
 
     private static async Task<IResult> GetFreeCallsAsync(string? from, string? to, string? jobId,
-        DataPaths paths, IEventStore store, TimeProvider time, IOptions<CapatazOptions> settings, CancellationToken ct)
+        DataPaths paths, IEventStore store, TimeProvider time, IOptions<CapatazOptions> settings, IModelQuarantine quarantine, CancellationToken ct)
     {
         if (!TryParse(to, time.GetUtcNow(), out var end)
             || !TryParse(from, end < DateTimeOffset.MinValue.AddDays(7) ? DateTimeOffset.MinValue : end.AddDays(-7), out var start)
@@ -77,7 +78,9 @@ public static class StatsEndpoints
         var config = settings.Value.FreeCalls;
         var report = await FreeCallTelemetry.ReadAsync(paths.Root, store, start, end, ct, jobId);
         return Results.Ok(new { config.Enabled, config.CollectTelemetry, config.ReservePercent, config.UnknownLimit,
-            report.TrackingSince, report.Current, report.Previous, report.SavingsPercent, report.Jobs });
+            report.TrackingSince, report.Current, report.Previous, report.SavingsPercent, report.Jobs,
+            Quarantined = quarantine.Active(time.GetUtcNow()),
+            SearchIndexRebuilds = DatabaseHealth.Rebuilds(paths.Root).Where(at => at >= start && at < end).ToList() });
     }
 
     private static async Task<IResult> GetEfficiencyAsync(string? from, string? to, IStatsService stats, TimeProvider time, CancellationToken ct)

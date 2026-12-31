@@ -113,6 +113,42 @@ public class SwarmAmendmentTests
         Assert.Equal(ReplanAction.None, replanner.Decide(next, board, "a1-one", Failed("a1-one")).Action);
     }
 
+    [Theory]
+    [InlineData("max_steps: worker timed out after 900s", 1, AmendmentTriggers.Shrink)]
+    [InlineData("Worker timed out after 900s; process tree killed.", 1, AmendmentTriggers.Shrink)]
+    [InlineData("build failed: error CS0103", 3, AmendmentTriggers.Shrink)]
+    [InlineData("build failed: error CS0103", 2, null)]
+    [InlineData(JobScheduler.NoWorkerWithQuota, 3, null)]
+    public void A_large_subtask_that_failed_is_split_also_when_nobody_waits_for_it(string reason, int files, string? trigger)
+    {
+        var plan = P(S("A") with { Files = [.. Enumerable.Range(1, files).Select(i => $"{i}.txt")] });
+        var board = new SwarmBoard(plan, ["A"]);
+        board.Start("A");
+        var replanner = new Replanner(3, 8, shrinkOnly: true);
+
+        Assert.Equal(trigger, replanner.Decide(plan, board, "A", Failed("A", reason)).Trigger);
+        Assert.Null(replanner.Decide(plan, board, "A", Failed("A", reason) with { NeedsUser = true }).Trigger);
+        Assert.Null(replanner.Decide(plan, board, "A", Done("A", Needs("new.txt"), partial: "the rest")).Trigger);
+    }
+
+    [Fact]
+    public async Task The_only_subtask_of_a_job_is_split_when_it_fails_and_its_parts_run_in_sequence()
+    {
+        SubtaskOutcome Run(SubtaskRunRequest r) =>
+            r.Subtask.Id == "main" ? Failed("main", "max_steps: worker timed out after 900s") : Done(r.Subtask.Id);
+
+        var (result, runner, state) = await RunAsync(new Replanner(3, 8, shrinkOnly: true), P(S("main")), Run, S("one"), S("two"));
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["main", "a1-one", "a1-two"], runner.Requests.Select(r => r.Subtask.Id));
+        Assert.Equal(["a1-one"], runner.Requests[2].Subtask.DependsOn);
+        Assert.All(runner.Requests, r => Assert.False(r.Swarm));
+        Assert.All(state.Subtasks, s => Assert.Equal(AmendmentTriggers.Shrink, s.AddedBy));
+
+        var (same, _, _) = await RunAsync(new Replanner(3, 8, shrinkOnly: true), P(S("main")), Run, S("again"));
+        Assert.Contains("subtask main failed", same.FailureReason);
+    }
+
     [Fact]
     public async Task Facts_are_kept_only_when_the_commit_confirms_them()
     {
@@ -140,7 +176,10 @@ public class SwarmAmendmentTests
     }
 
     private static async Task<(ScheduleResult Result, ScriptedRunner Runner, JobState State)> RunAsync(
-        Plan plan, Func<SubtaskRunRequest, SubtaskOutcome> run, params Subtask[] written)
+        Plan plan, Func<SubtaskRunRequest, SubtaskOutcome> run, params Subtask[] written) => await RunAsync(new Replanner(3, 8), plan, run, written);
+
+    private static async Task<(ScheduleResult Result, ScriptedRunner Runner, JobState State)> RunAsync(
+        Replanner replanner, Plan plan, Func<SubtaskRunRequest, SubtaskOutcome> run, params Subtask[] written)
     {
         using var repo = await TempGitRepo.CreateAsync();
         await using var h = await CoreHarness.CreateAsync();
@@ -148,7 +187,7 @@ public class SwarmAmendmentTests
         await h.Store.AppendAsync(jobId, JobEventTypes.PlanCreated, new PlanCreated(1, plan, [], []), new EventScope(jobId, null), default);
         var runner = new ScriptedRunner(run);
         var usage = new LeadUsage(null, 0.5m, 10, null, false);
-        var swarm = new SwarmRun(plan, new Replanner(3, 8), (_, _) => Task.FromResult(new AmendmentDraft(written, null, usage)), ["fake"]);
+        var swarm = new SwarmRun(plan, replanner, (_, _) => Task.FromResult(new AmendmentDraft(written, null, usage)), ["fake"]);
 
         var result = await Build.JobScheduler(runner, h.Store, h.Repair, paths: h.Paths)
             .RunAsync(jobId, plan, job, 60, CancellationToken.None, swarm: swarm).WaitAsync(TestTimeout);

@@ -407,7 +407,7 @@ Parallel work stays inside the per-minute limits:
 
 Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
 `Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
-não a workers de código, lead ou crítico. `cerebras`, `groq` e `nvidia` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
+não a lead ou crítico; para código, só pelo worker `free-http` ([abaixo](#http-worker-for-free-models-freehttp)). `cerebras`, `groq` e `nvidia` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
 
 | Campo | Padrão | Significado |
 | --- | --- | --- |
@@ -480,6 +480,69 @@ Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `C
 ```
 
 A resposta é gratuita para o custo registrado (0). Os mesmos nomes valem em `Memory:Providers`.
+
+### Free-Tier Stacking
+
+Cada provider gratuito tem um limite próprio, então vale somar vários e dar a cada um o trabalho que cabe no seu. Nenhum
+vem ligado; os limites abaixo mudam por conta e modelo, confira os da sua.
+
+| Provider | Uso indicado | Por quê |
+| --- | --- | --- |
+| Groq | Triagem e roteador (`Router:Providers`), títulos | Resposta rápida; o limite diário do preset (100) é pequeno para código |
+| Cerebras | Títulos, roteador e microedições de poucos arquivos pelo `free-http` | Resposta rápida; o contexto de 8192 do preset não comporta tarefa grande |
+| NVIDIA NIM | Reserva de código no `free-http` | Limite diário folgado |
+| Mistral | Reserva de código no `free-http` | Declarado por configuração (exemplo acima). No plano gratuito, os pedidos podem ser usados para treino: não use em repositório privado sem concordar com isso |
+| OpenRouter | Base dos workers de código | 20 pedidos por minuto e 50 por dia nos modelos `:free`; com US$ 10 ou mais em créditos já comprados, 1.000 por dia. Ajuste `OpenRouter:DailyFreeLimit` |
+
+Fontes: [limites do OpenRouter](https://openrouter.ai/docs/api_reference/limits.md) e
+[plano gratuito da Mistral](https://help.mistral.ai/en/articles/455206-how-can-i-try-the-api-for-free-with-the-experiment-plan),
+lidas em 30/12/2026.
+
+Exemplo: Groq na triagem, e código no OpenRouter com a NVIDIA de reserva:
+
+```json
+{
+  "Capataz": {
+    "OpenAiCompatible": { "groq": { "Enabled": true }, "nvidia": { "Enabled": true } },
+    "Router": { "Providers": ["groq", "gemini"] },
+    "FreeHttp": {
+      "Enabled": true,
+      "Models": [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "openrouter/openrouter/free"
+      ]
+    }
+  }
+}
+```
+
+## HTTP worker for free models (`FreeHttp`)
+
+The worker `free-http` calls the free models straight through their `chat/completions` API and runs their tools inside the
+worktree, without a CLI in the middle. It is an alternative to `opencode`, off by default; both can be on. When a model is
+limited (429), silent, failing or gone (404, then left out for 24 hours), the next one goes on with the same conversation.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `false` | Turns the worker on. It is only offered while one of `Models` can be called |
+| `Models` | three of OpenRouter | Tried in order, each as `provider/model`: `openrouter` or a name of `OpenAiCompatible`. The provider must be enabled and have its key. Of OpenRouter, only free models are called |
+| `TimeoutSeconds` | `900` | Limit of a run that asks for none |
+| `MaxTurns` | `50` | Answers a run may ask of the models; at the limit its changes are kept and the verification decides |
+| `FirstTokenTimeoutSeconds` | `30` | Silence before the answer starts that moves to the next model |
+| `InterTokenTimeoutSeconds` | `15` | The same in the middle of the answer |
+| `MaxContextTokens` | `128000` | Close to it, the oldest tool results leave the conversation |
+| `HarnessProfile` | `compact-anchored` | `compact-anchored`: edits by line number with a check of the line (`42:a3`), compiles after each round of edits and does not let the run end on a broken build without a try to fix it. `frontier`: edits by exact text and compiles only when the model asks |
+| `FrontierFamilies` | empty | Model families (`openai`, `google`, `qwen`...) that always get `frontier` |
+
+**With `FreeCalls:Enabled` on (the base configuration), the caps of that section come first.** Each answer of a model is one
+call: on a 50-a-day OpenRouter account with 80% kept in reserve, a job gets at most 10, and a provider without a known daily
+limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask. The first 429 also pauses the whole job instead of
+moving to the next model. A change usually needs more answers than that: before you rely on this worker, lower `ReservePercent`,
+set `DailyRequestLimit`, or turn `FreeCalls:Enabled` off, knowing that this lets jobs spend more of your allowance.
+
+Its tools read, search, edit and create files of the worktree and compile what changed. There is no shell and no network, the
+files of git cannot be changed, and it takes no MCP servers.
 
 ## Repository memory (`Memory`)
 

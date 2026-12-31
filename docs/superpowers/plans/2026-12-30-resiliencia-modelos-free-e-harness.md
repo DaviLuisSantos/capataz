@@ -26,27 +26,27 @@ Atualizado em 2026-12-30. Ao retomar no Claude Code, leia esta seção, execute 
 | **Onda 3** | 3.2 | Loop semântico (5 cenários OpenHands) + `TrajectoryTracker.EarlyEscalate = true` com *nudge* pré-kill via `WorkerSteering` | feito |
 | **Onda 3** | 3.3 | Compilação/typecheck in-session: a rodada quente já existe (`CompileCheck`); faltam a ferramenta MCP, a 2ª rodada, o `tsc` e as regras de arquitetura | feito |
 | **Onda 3** | 3.4 | `FailureFingerprint` + rungs monotônicos anti-*revert spiral* no `RepairEngine` | feito |
-| **Onda 4** | 4.1 | `DeadEndLedger` + *Fresh Context Handoff* no `RepairEngine` / `RepairPrompt` | pendente |
-| **Onda 4** | 4.2 | Protocolo *Shrink Task* (re-decomposição dinâmica) no `Replanner` / `JobScheduler` | pendente |
-| **Onda 4** | 4.3 | Corrida divergente no Rung 3 (`RaceAfterRung2`): `BestCommit` vs. base limpa + `DeadEndLedger` | pendente |
-| **Onda 4** | 4.4 | `LeadPlanParser` saneamento determinístico + fallback do schema + auto-aceite no `PlanValidator` + reforço do auto-explore (já existe) + presets *Free-Tier Stacking* | parcial no código |
-| **Onda 5** | 5.1 | Worker HTTP in-process `FreeHttpWorker` (OpenAI-compatible com function calling, SSE watchdog e `FreeCallContext`) | pendente |
-| **Onda 5** | 5.2 | `AnchoredFileEditor` (*hashline*) + `HarnessProfile` (`frontier` vs. `compact-anchored`) | pendente |
-| **Onda 5** | 5.3 | Contadores de observabilidade em `/stats` e verificação final ponta a ponta | pendente |
+| **Onda 4** | 4.1 | `DeadEndLedger` + *Fresh Context Handoff* no `RepairEngine` / `RepairPrompt` | feito |
+| **Onda 4** | 4.2 | Protocolo *Shrink Task* (re-decomposição dinâmica) no `Replanner` / `JobScheduler` | feito |
+| **Onda 4** | 4.3 | Corrida divergente no Rung 3 (`RaceAfterRung2`): `BestCommit` vs. base limpa + `DeadEndLedger` | feito |
+| **Onda 4** | 4.4 | `LeadPlanParser` saneamento determinístico + fallback do schema + auto-aceite no `PlanValidator` + reforço do auto-explore (já existe) + presets *Free-Tier Stacking* | feito |
+| **Onda 5** | 5.1 | Worker HTTP in-process `FreeHttpWorker` (OpenAI-compatible com function calling, SSE watchdog e `FreeCallContext`) | feito |
+| **Onda 5** | 5.2 | `AnchoredFileEditor` (*hashline*) + `HarnessProfile` (`frontier` vs. `compact-anchored`) | feito |
+| **Onda 5** | 5.3 | Contadores de observabilidade em `/stats` e verificação final ponta a ponta | feito; as taxas finais dependem de uma bateria real de jobs |
 
-**Próximo passo: Onda 4, tarefa 4.1.** Ondas 1 a 3 estão commitadas na `main`. Suíte .NET depois da Onda 3: 4731 passaram, 12 ignorados, 0 falhas; `npm test`: 722 passaram. Faltam a recompilação do sistema instalado e a revisão final do diff das cinco ondas.
+**As cinco ondas estão no código.** Falta medir os critérios de aceitação da tarefa 5.3 depois de uma bateria real de jobs, comparando com a linha de base de 24/12: `GET /stats` traz `resilience`, e `GET /stats/free-calls`, os modelos em quarentena e as reconstruções do índice de busca.
 
 Notas do que foi feito:
 - O watchdog SSE vale só para modelos free. Os 18s podem cortar um provedor que segura uma chamada de ferramenta grande; o tempo é configurável.
 - Monólogo e edição repetida são detectados no `TrajectoryTracker` e só geram aviso; o monólogo só conta antes da primeira edição.
 - O `FastCompileCheck` roda pelo `Verifier`, num commit descartável, nunca na worktree do worker.
-
-Desenho já levantado para a Onda 4 (nada disto está escrito):
-- 4.1: registrar o beco sem saída em `RunAttemptAsync`, quando a tentativa falha; resumo = arquivos alterados. Levar a lista em `RepairOutcome`, para o `Shrink`.
-- 4.2: `Replanner` com modo só-shrink, `SwarmRun` sem `Lane` nem `Tell`. O `JobScheduler` anula o `swarm` com menos de 2 subtarefas (perto da linha 127) e passa `Swarm: stops.Replanner is not null` aos workers: os dois precisam distinguir o modo só-shrink. `RepairAsync` do scheduler perde `ChangedFiles` na falha. `IsOfProvider` pode barrar timeout: conferir `FailureClassifier`. Planos atômicos ficam de fora, porque o lead disse que não se dividem.
-- 4.2: o gatilho novo pede texto em `cli-events`, `session.event.amended.*` e `job.teamGraph.addedBy.*`, nos dois idiomas.
-- 4.3: A parte de `run.Best`, B de `run.Start` (a base do job não teria as dependências da subtarefa).
-- 4.4: `OpenRouterClient.StreamBody` envia sempre `json_schema`; é ali que entra o fallback do HTTP 400. O caso sem explorador fica em `JobPlanner`, logo após `validation.Exploration`.
+- O `Shrink` vale para subtarefa de código que estourou tempo ou passos, ou que tem 3 arquivos ou mais. Não entra em plano atômico, equipe, corrida, pergunta nem conversa, e conta em `Swarm:MaxAmendments`.
+- `RaceAfterRung2` continua desligado por padrão, porque custa duas execuções a mais.
+- O worker `free-http` fica desligado até `FreeHttp:Enabled`; o `opencode` continua como estava. Perfil padrão `compact-anchored`; `frontier` por opção ou por família de modelo.
+- Mistral ficou só na documentação (exemplo de configuração), porque o plano gratuito pode usar os pedidos para treino. Groq, Cerebras e NVIDIA já tinham preset.
+- Com `FreeCalls:Enabled` (ligado em `config/base.json`), o teto de chamadas por job e a pausa no primeiro 429 valem também para o `free-http`: a troca de modelo no 429 só acontece com ele desligado. A proteção foi mantida; o efeito está em `docs/config.md`.
+- A revisão independente achou nove defeitos; oito foram corrigidos e o do `FreeCalls` ficou documentado. O `GeminiWorker` ainda regrava em UTF-8 um arquivo que não é UTF-8.
+- Os cortes de SSE são contados em `worker.finished` (`apiCalls.stalls`), então valem também para jobs já encerrados.
 
 **Pré-requisitos e ordem recomendada:**
 1. Execute uma Onda por vez; dentro de cada Onda, conclua as tarefas na ordem numérica.
