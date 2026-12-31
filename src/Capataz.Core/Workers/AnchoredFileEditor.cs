@@ -64,10 +64,10 @@ public static partial class AnchoredFileEditor
         return Format(lines, startLine - ContextLines, startLine + written - 1 + ContextLines);
     }
 
-    /// <summary><c>42:a3</c> as a line and its hash; null when it is not an anchor.</summary>
+    /// <summary><c>42:a3</c>, also with the code after it, as a line and its hash; null when it is not an anchor.</summary>
     internal static (int Line, string Hash)? ParseAnchor(string? anchor)
     {
-        var parts = (anchor ?? "").Trim().TrimEnd('|').Split(':');
+        var parts = (anchor ?? "").Split('|')[0].Trim().Split(':');
         return parts.Length == 2 && int.TryParse(parts[0], out var line) && parts[1].Trim() is { Length: 2 } hash ? (line, hash) : null;
     }
 

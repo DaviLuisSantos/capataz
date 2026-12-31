@@ -532,7 +532,7 @@ limited (429), silent, failing or gone (404, then left out for 24 hours), the ne
 | `FirstTokenTimeoutSeconds` | `30` | Silence before the answer starts that moves to the next model |
 | `InterTokenTimeoutSeconds` | `15` | The same in the middle of the answer |
 | `MaxContextTokens` | `128000` | Close to it, the oldest tool results leave the conversation |
-| `HarnessProfile` | `compact-anchored` | `compact-anchored`: edits by line number with a check of the line (`42:a3`), or by exact text for a file the prompt already shows, compiles after each round of edits and does not let the run end on a broken build without a try to fix it. `frontier`: edits by exact text and compiles only when the model asks |
+| `HarnessProfile` | `compact-anchored` | `compact-anchored`: edits by line number with a check of the line (`42:a3`; the number alone is enough until the run changes the file) or by exact text, compiles after each round of edits and does not let the run end on a broken build without a try to fix it. `frontier`: edits by exact text and compiles only when the model asks |
 | `FrontierFamilies` | empty | Model families (`openai`, `google`, `qwen`...) that always get `frontier` |
 
 **With `FreeCalls:Enabled` on (the base configuration), the caps of that section come first.** Each answer of a model is one

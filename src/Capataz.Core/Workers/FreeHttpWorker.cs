@@ -126,6 +126,7 @@ public sealed class FreeHttpWorker(
         private readonly long _started = worker._time.GetTimestamp();
         private readonly bool _readOnly = readOnlyPrompt || settings?.ChatMode == true;
         private readonly Dictionary<string, int> _failures = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
         private List<FreeHttpRoute> _routes = [];
         private List<JsonObject> _messages = [];
         private int _at;
@@ -509,7 +510,7 @@ public sealed class FreeHttpWorker(
                 if (call.Name == FreeHttpTools.CheckCompile && !_readOnly && settings?.CompileCheck is not null)
                     result = await CompileAsync(ct).ConfigureAwait(false);
                 else
-                    (result, wrote) = FreeHttpTools.Run(root, call.Name, arguments.RootElement, _readOnly, anchored, ct);
+                    (result, wrote) = FreeHttpTools.Run(root, call.Name, arguments.RootElement, _readOnly, anchored, _changed, ct);
                 await onProgress(new OutputLine(OutputStream.StdOut, GeminiWorker.EndLine(id, result))).ConfigureAwait(false);
                 return (result, wrote);
             }
@@ -567,7 +568,7 @@ public sealed class FreeHttpWorker(
     private static string Instructions(bool chat, bool readOnly) =>
         chat ? WorkerPrompts.ChatSystem
         : readOnly ? "You are a careful engineer reading a repository. Use the tools to look; you cannot change files. End with the answer."
-        : "You are a careful engineer changing a repository through tools. Look at a file before you edit it. Change only what the task needs, "
+        : "You are a careful engineer changing a repository through tools. Look at a file before you edit it, unless the task already shows it. Change only what the task needs, "
             + "in the style of the code around it. Call several tools at once when they do not depend on each other. "
             + "Keep going until the change is made: a plan or a question is not a result. Then end with a short summary, without calling a tool.";
 

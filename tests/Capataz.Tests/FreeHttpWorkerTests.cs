@@ -165,6 +165,24 @@ public sealed class FreeHttpWorkerTests
     }
 
     [Fact]
+    public async Task Bare_line_numbers_are_taken_only_while_the_file_is_as_it_was_shown()
+    {
+        using var dir = new TempDir("capataz-free-http-bare");
+        var file = Path.Combine(dir.Path, "a.txt");
+        File.WriteAllText(file, "one\ntwo\nthree\n");
+        var api = new ScriptedApi(
+            (HttpStatusCode.OK, Call("edit_file", new { path = "a.txt", start = 1, end = "1| one", new_text = "ONE\nmore" })),
+            // Line 2 is another now: by its old number the wrong line would go away.
+            (HttpStatusCode.OK, Call("edit_file", new { path = "a.txt", start = "2", end = "2", new_text = "TWO" })),
+            (HttpStatusCode.OK, Say("done")));
+
+        await RunAsync(api, dir.Path, new WorkerSettings());
+
+        Assert.Equal("ONE\nmore\ntwo\nthree\n", File.ReadAllText(file));
+        Assert.Contains("Nothing changed", api.Bodies[^1]);
+    }
+
+    [Fact]
     public async Task A_cut_answer_goes_on_and_failures_count_only_in_a_row()
     {
         using var dir = new TempDir("capataz-free-http-cut");

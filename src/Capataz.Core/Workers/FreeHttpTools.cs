@@ -46,9 +46,12 @@ internal static class FreeHttpTools
         return tools;
     }
 
-    /// <summary>Runs a tool; <c>Wrote</c> when a file changed. An error is text for the model, never an exception.</summary>
+    /// <summary>
+    /// Runs a tool; <c>Wrote</c> when a file changed. An error is text for the model, never an exception.
+    /// <paramref name="changed"/> are the files this run wrote: the line numbers the model saw of them may be old.
+    /// </summary>
     public static (string Result, bool Wrote) Run(
-        string root, string name, JsonElement args, bool readOnly, bool anchored, CancellationToken ct)
+        string root, string name, JsonElement args, bool readOnly, bool anchored, HashSet<string> changed, CancellationToken ct)
     {
         try
         {
@@ -58,8 +61,8 @@ internal static class FreeHttpTools
                 "list_files" => (GeminiWorker.ListFilesTool(root, args), false),
                 "grep" => (Grep(root, args, ct), false),
                 "edit_file" or "write_file" when readOnly => ("Tool error: this task is read-only; files cannot be changed.", false),
-                "edit_file" => Edit(root, args),
-                "write_file" => Write(root, args),
+                "edit_file" => Edit(root, args, changed),
+                "write_file" => Write(root, args, changed),
                 _ => ($"Unknown tool '{name}'.", false),
             };
         }
@@ -89,7 +92,7 @@ internal static class FreeHttpTools
         return sb.ToString();
     }
 
-    private static (string, bool) Edit(string root, JsonElement args)
+    private static (string, bool) Edit(string root, JsonElement args, HashSet<string> changed)
     {
         var path = Writable(root, Required(args, "path"));
         if (!File.Exists(path))
@@ -106,18 +109,29 @@ internal static class FreeHttpTools
                 return ("Tool error: old_text is not in the file. Read it again and copy the text exactly.", false);
             if (content.IndexOf(wanted, at + 1, StringComparison.Ordinal) >= 0)
                 return ("Tool error: old_text is in the file more than once. Give more of the lines around it.", false);
-            return Save(root, path, content, string.Concat(content.AsSpan(0, at), newText.ReplaceLineEndings(newLine), content.AsSpan(at + wanted.Length)));
+            return Save(root, path, changed, content, string.Concat(content.AsSpan(0, at), newText.ReplaceLineEndings(newLine), content.AsSpan(at + wanted.Length)));
         }
-        if (AnchoredFileEditor.ParseAnchor(Str(args, "start")) is not { } start || AnchoredFileEditor.ParseAnchor(Str(args, "end")) is not { } end)
+        // A small model often sends only the number, also of lines it saw with anchors. It is right while the file is as it was shown.
+        var known = changed.Contains(path) ? [] : AnchoredFileEditor.Split(content);
+        if (AnchorOf(args, "start", known) is not { } start || AnchorOf(args, "end", known) is not { } end)
             return (WithoutAnchors(content, args), false);
         var (ok, result) = AnchoredFileEditor.ApplyAnchoredEdit(content, start.Line, start.Hash, end.Line, end.Hash, newText);
         if (!ok)
             return ($"Tool error: {result}", false);
-        var (saved, wrote) = Save(root, path, content, result);
+        var (saved, wrote) = Save(root, path, changed, content, result);
         return (wrote ? $"{saved} The lines now, with their new anchors:\n{AnchoredFileEditor.Around(result, start.Line, newText)}" : saved, wrote);
     }
 
-    /// <summary>The answer to an edit by bare line numbers, as the prompt shows them: the lines with the anchors, to save a read.</summary>
+    /// <summary>The anchor of an argument, or of its bare line number when it is one of the <paramref name="known"/> lines.</summary>
+    private static (int Line, string Hash)? AnchorOf(JsonElement args, string name, List<string> known) =>
+        AnchoredFileEditor.ParseAnchor(Str(args, name)) is { } anchor ? anchor
+        : BareLine(args, name) is { } line && line >= 1 && line <= known.Count ? (line, AnchoredFileEditor.HashOf(known[line - 1])) : null;
+
+    /// <summary>A line number alone, or with its code as in <c>42| code</c>; not one with a wrong hash.</summary>
+    private static int? BareLine(JsonElement args, string name) =>
+        Int(args, name) ?? (int.TryParse(Str(args, name)?.Split('|')[0], out var line) ? line : null);
+
+    /// <summary>The answer to an edit whose line numbers may be old: the lines with the anchors, to save a read.</summary>
     private static string WithoutAnchors(string content, JsonElement args)
     {
         const string error = "Tool error: give start and end as anchors, such as 42:a3, or old_text with the exact text to replace. Nothing changed.";
@@ -132,7 +146,7 @@ internal static class FreeHttpTools
     private static int? LineOf(JsonElement args, string name) =>
         Int(args, name) ?? (int.TryParse(Str(args, name)?.Split(':', '|')[0], out var line) ? line : null);
 
-    private static (string, bool) Write(string root, JsonElement args)
+    private static (string, bool) Write(string root, JsonElement args, HashSet<string> changed)
     {
         var path = Writable(root, Required(args, "path"));
         var content = Str(args, "content") ?? throw new ArgumentException("content is required.");
@@ -140,7 +154,7 @@ internal static class FreeHttpTools
         if (before?.Contains("\r\n", StringComparison.Ordinal) == true)
             content = content.ReplaceLineEndings("\r\n");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        return Save(root, path, before, content);
+        return Save(root, path, changed, before, content);
     }
 
     /// <summary>The text of a file that will be written again: in another encoding, every accent of it would be lost.</summary>
@@ -159,7 +173,7 @@ internal static class FreeHttpTools
     }
 
     /// <summary>Writes the text with the byte order mark the file had; a new file gets none.</summary>
-    private static (string, bool) Save(string root, string path, string? before, string after)
+    private static (string, bool) Save(string root, string path, HashSet<string> changed, string? before, string after)
     {
         var name = Path.GetRelativePath(root, path);
         if (before == after)
@@ -171,6 +185,7 @@ internal static class FreeHttpTools
             marked = file.ReadByte() == 0xEF && file.ReadByte() == 0xBB && file.ReadByte() == 0xBF;
         }
         File.WriteAllText(path, after, new UTF8Encoding(marked));
+        changed.Add(path);
         return ($"{(before is null ? "Created" : "Changed")} {name}.", true);
     }
 
