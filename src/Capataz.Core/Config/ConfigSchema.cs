@@ -65,7 +65,6 @@ public static class ConfigSchema
     private static readonly string[] SandboxModeChoices = ["off", "os"];
     private static readonly string[] UpdateChannelChoices = ["stable", "beta"];
     private static readonly string[] McpTypeChoices = ["http", "sse", "stdio"];
-    private static readonly NullabilityInfoContext Nullability = new();
     private const int MaxDepth = 10;
 
     /// <summary>
@@ -389,6 +388,9 @@ public static class ConfigSchema
         private readonly JsonObject _startupLayered =
             ConfigLayers.Merge(ConfigLayers.Merge(startup.Base, startup.Detected), startup.Machine);
 
+        // One per run: it is not safe for two threads, and two requests may read the configuration at once.
+        private readonly NullabilityInfoContext _nullability = new();
+
         public List<ConfigField> Fields { get; } = [];
 
         public void Walk(Type type, object defaults, List<string> path, int depth)
@@ -465,7 +467,7 @@ public static class ConfigSchema
             var path = string.Join('.', segments);
             var full = Full(segments);
             var nullable = Nullable.GetUnderlyingType(property.PropertyType) is not null
-                || Nullability.Create(property).WriteState == NullabilityState.Nullable;
+                || _nullability.Create(property).WriteState == NullabilityState.Nullable;
             // Names that hold credentials, and lists of objects containing URLs/headers (webhooks): the values never leave the server.
             var isObjectList = kind == "list" && TryList(type, out var element) && !IsScalar(element);
             var secret = IsSecret(property.Name)
