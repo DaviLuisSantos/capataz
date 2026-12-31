@@ -805,10 +805,10 @@ public sealed class GeminiWorker(
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
-        if (File.Exists(path) && new FileInfo(path).Length <= (long)content.Length * 4 + 4
-            && File.ReadAllText(path) == content)
+        // Text refuses a file in another encoding, which would lose its accents.
+        if (File.Exists(path) && FreeHttpTools.Text(path) == content)
             return "No change: file already contains this text.";
-        File.WriteAllText(path, content, Encoding.UTF8);
+        File.WriteAllText(path, content, FreeHttpTools.EncodingOf(path));
         return $"Wrote {content.Length} chars to {Path.GetRelativePath(rootDir, path)}.";
     }
 
@@ -819,13 +819,13 @@ public sealed class GeminiWorker(
             return $"File not found: {path}";
         var oldText = Str(args, "old_text") ?? "";
         var newText = Str(args, "new_text") ?? "";
-        var text = File.ReadAllText(path);
+        var text = FreeHttpTools.Text(path);
         var idx = text.IndexOf(oldText, StringComparison.Ordinal);
         if (idx < 0)
             return "old_text not found in file.";
         var updated = string.Concat(text.AsSpan(0, idx), newText, text.AsSpan(idx + oldText.Length));
         if (text == updated) return "No change: identical replacement.";
-        File.WriteAllText(path, updated, Encoding.UTF8);
+        File.WriteAllText(path, updated, FreeHttpTools.EncodingOf(path));
         return $"Edited {Path.GetRelativePath(rootDir, path)}.";
     }
 

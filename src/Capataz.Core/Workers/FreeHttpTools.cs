@@ -158,7 +158,7 @@ internal static class FreeHttpTools
     }
 
     /// <summary>The text of a file that will be written again: in another encoding, every accent of it would be lost.</summary>
-    private static string Text(string path)
+    internal static string Text(string path)
     {
         var bytes = File.ReadAllBytes(path);
         var start = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
@@ -172,19 +172,22 @@ internal static class FreeHttpTools
         }
     }
 
+    /// <summary>UTF-8 with the byte order mark the file has now; without it for a new file.</summary>
+    internal static UTF8Encoding EncodingOf(string path)
+    {
+        if (!File.Exists(path))
+            return new UTF8Encoding(false);
+        using var file = File.OpenRead(path);
+        return new UTF8Encoding(file.ReadByte() == 0xEF && file.ReadByte() == 0xBB && file.ReadByte() == 0xBF);
+    }
+
     /// <summary>Writes the text with the byte order mark the file had; a new file gets none.</summary>
     private static (string, bool) Save(string root, string path, HashSet<string> changed, string? before, string after)
     {
         var name = Path.GetRelativePath(root, path);
         if (before == after)
             return ($"Tool error: {name} already has exactly this text; nothing changed.", false);
-        var marked = false;
-        if (before is not null)
-        {
-            using var file = File.OpenRead(path);
-            marked = file.ReadByte() == 0xEF && file.ReadByte() == 0xBB && file.ReadByte() == 0xBF;
-        }
-        File.WriteAllText(path, after, new UTF8Encoding(marked));
+        File.WriteAllText(path, after, EncodingOf(path));
         changed.Add(path);
         return ($"{(before is null ? "Created" : "Changed")} {name}.", true);
     }
