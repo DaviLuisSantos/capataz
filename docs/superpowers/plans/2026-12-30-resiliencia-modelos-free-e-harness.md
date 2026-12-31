@@ -20,7 +20,7 @@ Atualizado em 2026-12-30. Ao retomar no Claude Code, leia esta seção, execute 
 | **Onda 1** | 1.3 | Circuito persistente para contas mortas/fatais: a base já existe; falta cobrir com teste as mensagens reais e o pré-swap | feito |
 | **Onda 2** | 2.1 | SSE inter-token watchdog (18s, ignorando keep-alive `:`) no `OpenRouterGateway` | feito |
 | **Onda 2** | 2.2 | Injeção nativa de `provider` (`sort: throughput`, `allow_fallbacks: true`, `ignore`) e `models[]` + quarentena dinâmica de sub-provedores | feito |
-| **Onda 2** | 2.3 | Corte de retry infinito no `OpenCodeWorker` + quarentena persistente de `404`/`ProviderModelNotFoundError` + confirmação de que `reservations.db` recebe linhas | feito; falta confirmar `reservations.db` com um job real |
+| **Onda 2** | 2.3 | Corte de retry infinito no `OpenCodeWorker` + quarentena persistente de `404`/`ProviderModelNotFoundError` + confirmação de que `reservations.db` recebe linhas | feito; `reservations.db` confirmado em 30/12 com um job real (2 chamadas) |
 | **Onda 2** | 2.4 | Failover 0 ms em `Gemini HTTP 503`: o `GeminiWorker` já troca de modelo; faltam o `GeminiLead` e o cooldown curto | feito |
 | **Onda 3** | 3.1 | Stop-Hook (`PreCompletionChecklist`) contra *lazy stop* (`no changes`) na mesma sessão/worktree | feito |
 | **Onda 3** | 3.2 | Loop semântico (5 cenários OpenHands) + `TrajectoryTracker.EarlyEscalate = true` com *nudge* pré-kill via `WorkerSteering` | feito |
