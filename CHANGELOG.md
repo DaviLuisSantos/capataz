@@ -47,6 +47,8 @@ All notable changes to Capataz will be documented in this file.
 - Parallel subtasks on free models no longer pile up on one model or go over the limit per minute: OpenCode runs spread
   over `OpenCode.Models`, their requests to OpenRouter are counted and wait for a slot, and Gemini is limited per model
   instead of over all of them. See "Free-tier routing" in `docs/config.md`.
+- `capataz update --wait` (and `--rollback --wait`) right after another update no longer takes the end of the earlier one for
+  its own and returns before anything was installed.
 - The cost of a Claude run that resumes a session no longer counts again what the session had already cost (while the
   server has not been restarted since).
 

@@ -65,7 +65,8 @@ agy plugin install https://github.com/DaviLuisSantos/capataz/tree/main/plugins/c
 ```
 
 Gemini CLI uses `gemini-extension.json` at the root of the repository:
-`gemini extensions install https://github.com/DaviLuisSantos/capataz`.
+`gemini extensions install https://github.com/DaviLuisSantos/capataz`. Gemini turns MCP servers off in a folder that is not
+trusted: if the `capataz` tools are missing, run `/permissions` in Gemini and trust the folder.
 
 ## Data
 

@@ -164,4 +164,29 @@ public class CliRestartTests
         Assert.Equal(1, await runner.RunAsync(["update", "--wait"], CancellationToken.None));
         Assert.Contains("cancelled", _err.ToString());
     }
+
+    [Fact]
+    public async Task Update_wait_ignores_the_end_of_the_update_that_ran_just_before()
+    {
+        using var data = new TempDir();
+        void Status(string phase, int pid) => File.WriteAllText(
+            Path.Combine(data.Path, "update-status.json"), $$"""{"phase":"{{phase}}","message":"m","pid":{{pid}},"startedAt":"2026-12-31T10:00:00Z"}""");
+        Status("done", 1);
+        var asked = false;
+        var polls = 0;
+        _server.Routes["GET health"] = _ =>
+        {
+            if (asked && ++polls == 2) Status("failed", 2);
+            return Health(10);
+        };
+        _server.Routes["POST admin/update"] = _ =>
+        {
+            asked = true;
+            return FakeCapatazHandler.Json(new { status = "updating", runningJobs = 0 });
+        };
+        var runner = new CliRunner(_out, _err, _server) { DataDirectory = data.Path, ReconnectDelay = TimeSpan.FromMilliseconds(5) };
+
+        Assert.Equal(1, await runner.RunAsync(["update", "--rollback", "--wait"], CancellationToken.None));
+        Assert.DoesNotContain("done", _out.ToString());
+    }
 }

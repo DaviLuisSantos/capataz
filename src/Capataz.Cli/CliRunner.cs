@@ -835,7 +835,7 @@ public sealed class CliRunner(
             return await CheckUpdateAsync(args, client, channel, ct).ConfigureAwait(false);
 
         // A status file left by an earlier run must not count as this update finishing.
-        var requestedAt = DateTime.UtcNow;
+        var earlier = Updater.ReadProgress(dataDirectory);
 
         // Off Windows only the installed package updates: a clone in the current folder is not the target.
         var repo = args.Get("repo") ?? (OperatingSystem.IsWindows() ? Updater.FindCheckout(WorkingDirectory) : null);
@@ -858,7 +858,7 @@ public sealed class CliRunner(
             }
             stdout.WriteLine(Texts.T("cli-run.update.background", ("url", client.BaseUri)));
             stdout.WriteLine(Texts.T("cli-run.log", ("path", Updater.LogPath(dataDirectory))));
-            return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+            return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, earlier, ct).ConfigureAwait(false) : 0;
         }
 
         var result = await client.TriggerUpdateAsync(
@@ -878,7 +878,7 @@ public sealed class CliRunner(
                 return 1;
         }
         stdout.WriteLine(Texts.T("cli-run.log", ("path", Updater.LogPath(dataDirectory))));
-        return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, requestedAt, ct).ConfigureAwait(false) : 0;
+        return args.Has("wait") ? await WaitForUpdateAsync(client, dataDirectory, earlier, ct).ConfigureAwait(false) : 0;
     }
 
     /// <summary>Internal <c>update --apply-detached</c>: the copied executable applies the package update.</summary>
@@ -1000,26 +1000,17 @@ public sealed class CliRunner(
     }
 
     /// <summary>Follows the status file and the new <c>/health</c> until the server that comes back answers.</summary>
-    private async Task<int> WaitForUpdateAsync(CapatazClient client, string dataDirectory, DateTime requestedAt, CancellationToken ct)
+    private async Task<int> WaitForUpdateAsync(CapatazClient client, string dataDirectory, UpdateProgress? earlier, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow.AddMinutes(10);
-        var statusPath = Updater.StatusPath(dataDirectory);
         UpdateProgress? last = null;
         var downSeen = false;
         while (DateTime.UtcNow < deadline)
         {
-            UpdateProgress? progress = null;
-            try
-            {
-                // File times are coarser than DateTime.UtcNow: a status written just after the request can carry an
-                // earlier time, so allow 2 s.
-                if (File.Exists(statusPath) && File.GetLastWriteTimeUtc(statusPath) >= requestedAt.AddSeconds(-2))
-                    progress = Updater.ReadProgress(dataDirectory);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
+            // By run, not by time: right after another update, its "done" is recent and would end this wait too early.
+            var progress = Updater.ReadProgress(dataDirectory);
+            if (progress is not null && progress.Run == earlier?.Run)
                 progress = null;
-            }
             if (progress is not null && progress.Phase != last?.Phase)
             {
                 stdout.WriteLine($"  {progress.Phase}: {progress.Message}");
@@ -1047,7 +1038,7 @@ public sealed class CliRunner(
             }
             if (health is null)
                 downSeen = true;
-            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
         }
         stderr.WriteLine(Texts.T("cli-run.update.timeout", ("log", last?.Log ?? Updater.LogPath(dataDirectory))));
         return 1;
