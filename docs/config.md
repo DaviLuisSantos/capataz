@@ -537,9 +537,11 @@ limited (429), silent, failing or gone (404, then left out for 24 hours), the ne
 
 **With `FreeCalls:Enabled` on (the base configuration), the caps of that section come first.** Each answer of a model is one
 call: on a 50-a-day OpenRouter account with 80% kept in reserve, a job gets at most 10, and a provider without a known daily
-limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask. The first 429 also pauses the whole job instead of
-moving to the next model. A change usually needs more answers than that: before you rely on this worker, lower `ReservePercent`,
-set `DailyRequestLimit`, or turn `FreeCalls:Enabled` off, knowing that this lets jobs spend more of your allowance.
+limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask. At the cap the job
+pauses. A 429 does not pause it while another model can answer: this worker moves to the next one and leaves the limited model
+out for the rest of the run. With none left, the job pauses until the first of them can be called again. A change usually needs
+more answers than the cap allows: before you rely on this worker, lower `ReservePercent`, set `DailyRequestLimit`, or turn
+`FreeCalls:Enabled` off, knowing that this lets jobs spend more of your allowance.
 
 Its tools read, search, edit and create files of the worktree and compile what changed. There is no shell and no network, the
 files of git cannot be changed, and it takes no MCP servers.

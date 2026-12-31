@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -37,6 +38,47 @@ public sealed class FreeHttpWorkerTests
         Assert.Equal((4, 1), (result.ApiCalls!.Requests, result.ApiCalls.RateLimitHits));
         Assert.Equal(1, checks);
         Assert.Contains("compile: ok", api.Bodies[^1]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Under_the_job_cap_a_429_moves_on_and_pauses_only_when_no_model_is_left(bool allLimited)
+    {
+        using var dir = new TempDir("capataz-free-http-cap");
+        var limited = (HttpStatusCode.TooManyRequests, """{"error":{"message":"slow down"}}""");
+        var api = new ScriptedApi(limited, allLimited ? limited : (HttpStatusCode.OK, Say("done")));
+        var pauses = new List<string>();
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(Options()), null, TimeProvider.System);
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, TimeProvider.System, pauses.Add);
+        using var context = job.Enter();
+
+        var result = await RunAsync(api, dir.Path, new WorkerSettings(), quota);
+
+        Assert.Equal(["a/first:free", "b/second:free"], api.Models);
+        Assert.Equal((allLimited, allLimited ? 1 : 0), (result.Cancelled, pauses.Count));
+        Assert.Equal(allLimited, job.Previous?.ResumeAt > DateTimeOffset.UtcNow);
+        Assert.Equal(allLimited ? null : "done", result.FinalMessage);
+    }
+
+    [Fact]
+    public async Task The_job_cap_still_ends_the_run_with_a_pause()
+    {
+        using var dir = new TempDir("capataz-free-http-ceiling");
+        var api = new ScriptedApi([.. Enumerable.Range(0, 5).Select(i => (HttpStatusCode.OK, Call("read_file", new { path = $"{i}.txt" })))]);
+        var pauses = new List<string>();
+        var options = Options();
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(options), null, TimeProvider.System);
+        var daily = quota.GetSnapshot("openrouter", null).DailyRequestLimit!.Value;
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
+            new FreeCallOptions { Enabled = true, ReservePercent = 100 - (200 + daily - 1) / daily }, TimeProvider.System, pauses.Add);
+        using var context = job.Enter();
+
+        var result = await RunAsync(api, dir.Path, new WorkerSettings(), quota);
+
+        Assert.True(result.Cancelled);
+        Assert.Equal(2, api.Models.Count);
+        Assert.Contains("Free call limit reached", Assert.Single(pauses));
     }
 
     [Fact]
@@ -151,8 +193,8 @@ public sealed class FreeHttpWorkerTests
         return options;
     }
 
-    private static Task<WorkerResult> RunAsync(ScriptedApi api, string dir, WorkerSettings settings) =>
-        new FreeHttpWorker(Options(), TimeProvider.System, new Quota(), new NoQuarantine(), Env, new HttpClient(api)).RunAsync(
+    private static Task<WorkerResult> RunAsync(ScriptedApi api, string dir, WorkerSettings settings, IFreeQuotaTracker? quota = null) =>
+        new FreeHttpWorker(Options(), TimeProvider.System, quota ?? new Quota(), new NoQuarantine(), Env, new HttpClient(api)).RunAsync(
             dir, "Change the second line", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, settings);
 
     /// <summary>A tool call in two pieces, as the servers stream it.</summary>

@@ -267,7 +267,7 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
 
     protected override async Task<HttpResponseMessage> SendReservedAsync(HttpClient http, HttpRequestMessage request,
         HttpCompletionOption completion, CancellationToken token, string provider, string model, IFreeQuotaTracker? quota,
-        Action? onSend)
+        Action? onSend, bool returnRateLimit)
     {
         long id;
         try
@@ -298,7 +298,7 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
             onSend?.Invoke();
             var response = await http.SendAsync(request, completion, linked.Token).ConfigureAwait(false);
             status = (int)response.StatusCode;
-            if (status == 429 && Enforcing)
+            if (status == 429 && Enforcing && !returnRateLimit)
             {
                 // Close admission before reading the error body or saving a potentially large diff.
                 Interlocked.Exchange(ref owner.blocked, 1);

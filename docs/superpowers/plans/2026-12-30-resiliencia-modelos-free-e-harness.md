@@ -44,8 +44,8 @@ Notas do que foi feito:
 - `RaceAfterRung2` continua desligado por padrão, porque custa duas execuções a mais.
 - O worker `free-http` fica desligado até `FreeHttp:Enabled`; o `opencode` continua como estava. Perfil padrão `compact-anchored`; `frontier` por opção ou por família de modelo.
 - Mistral ficou só na documentação (exemplo de configuração), porque o plano gratuito pode usar os pedidos para treino. Groq, Cerebras e NVIDIA já tinham preset.
-- Com `FreeCalls:Enabled` (ligado em `config/base.json`), o teto de chamadas por job e a pausa no primeiro 429 valem também para o `free-http`: a troca de modelo no 429 só acontece com ele desligado. A proteção foi mantida; o efeito está em `docs/config.md`.
-- A revisão independente achou nove defeitos; oito foram corrigidos e o do `FreeCalls` ficou documentado. O `GeminiWorker` ainda regrava em UTF-8 um arquivo que não é UTF-8.
+- Com `FreeCalls:Enabled` (ligado em `config/base.json`), o teto de chamadas por job vale também para o `free-http`. No 429 ele passa ao próximo modelo e só pausa o job quando não sobra nenhum (decidido em 30/12); os outros workers continuam pausando no primeiro 429. Detalhes em `docs/config.md`.
+- A revisão independente achou nove defeitos; todos foram corrigidos; no do `FreeCalls`, o teto por job foi mantido. O `GeminiWorker` ainda regrava em UTF-8 um arquivo que não é UTF-8.
 - Os cortes de SSE são contados em `worker.finished` (`apiCalls.stalls`), então valem também para jobs já encerrados.
 
 **Pré-requisitos e ordem recomendada:**

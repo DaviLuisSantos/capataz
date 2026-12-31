@@ -26,9 +26,13 @@ internal abstract class FreeCallContext
     }
 
     /// <summary>Sends directly without a context or for a paid call; otherwise the context reserves the call first.</summary>
+    /// <param name="returnRateLimit">
+    /// The caller has other models to try: it gets the 429 instead of the job being paused, records it, does not call that
+    /// model again and calls <see cref="Stop"/> when none is left.
+    /// </param>
     internal static async Task<HttpResponseMessage> SendAsync(HttpClient http, HttpRequestMessage request,
         HttpCompletionOption completion, CancellationToken token, string provider, string model, IFreeQuotaTracker? quota,
-        bool free = true, Action? onSend = null)
+        bool free = true, Action? onSend = null, bool returnRateLimit = false)
     {
         var context = Current;
         if (context is null || !free)
@@ -36,11 +40,11 @@ internal abstract class FreeCallContext
             onSend?.Invoke();
             return await http.SendAsync(request, completion, token).ConfigureAwait(false);
         }
-        return await context.SendReservedAsync(http, request, completion, token, provider, model, quota, onSend)
+        return await context.SendReservedAsync(http, request, completion, token, provider, model, quota, onSend, returnRateLimit)
             .ConfigureAwait(false);
     }
 
     protected abstract Task<HttpResponseMessage> SendReservedAsync(HttpClient http, HttpRequestMessage request,
         HttpCompletionOption completion, CancellationToken token, string provider, string model, IFreeQuotaTracker? quota,
-        Action? onSend);
+        Action? onSend, bool returnRateLimit);
 }
