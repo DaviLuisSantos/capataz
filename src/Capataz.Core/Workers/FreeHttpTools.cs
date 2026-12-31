@@ -12,6 +12,7 @@ internal static class FreeHttpTools
     private const int MaxReadChars = 24_000;
     private const int MaxMatches = 80;
     private const int MaxLineChars = 240;
+    private const int MaxAnchoredLines = 200;
     private const long MaxSearchedBytes = 1_000_000;
 
     public static JsonArray Declarations(bool readOnly, bool anchored, bool compiles)
@@ -31,10 +32,11 @@ internal static class FreeHttpTools
         if (readOnly)
             return tools;
         tools.Add(anchored
-            ? Tool("edit_file", "Replace the lines from start to end, both included, with new_text. Give the anchors read_file showed. "
-                    + "To insert, replace a line with itself and the new ones; to delete, send an empty new_text.",
-                """{"path":{"type":"string"},"start":{"type":"string","description":"Anchor of the first line, such as 42:a3"},"end":{"type":"string","description":"Anchor of the last line"},"new_text":{"type":"string","description":"The new lines, without anchors"}}""",
-                "path", "start", "end", "new_text")
+            ? Tool("edit_file", "Change a file in one of two ways. With start and end, the anchors read_file showed: replaces those lines, both included, "
+                    + "with new_text. With old_text, for a file you saw without anchors: replaces that text, which must be in the file exactly once, "
+                    + "so there is no need to read the file first. To insert, repeat the line and add the new ones; to delete, send an empty new_text.",
+                """{"path":{"type":"string"},"start":{"type":"string","description":"Anchor of the first line, such as 42:a3"},"end":{"type":"string","description":"Anchor of the last line"},"old_text":{"type":"string","description":"Instead of start and end: the exact text to replace, without line numbers"},"new_text":{"type":"string","description":"The new lines, without anchors"}}""",
+                "path", "new_text")
             : Tool("edit_file", "Replace old_text, which must be in the file exactly once, with new_text.",
                 """{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}""", "path", "old_text", "new_text"));
         tools.Add(Tool("write_file", "Create a file, or replace all of its content.",
@@ -107,13 +109,28 @@ internal static class FreeHttpTools
             return Save(root, path, content, string.Concat(content.AsSpan(0, at), newText.ReplaceLineEndings(newLine), content.AsSpan(at + wanted.Length)));
         }
         if (AnchoredFileEditor.ParseAnchor(Str(args, "start")) is not { } start || AnchoredFileEditor.ParseAnchor(Str(args, "end")) is not { } end)
-            return ("Tool error: start and end must be anchors as read_file shows them, such as 42:a3.", false);
+            return (WithoutAnchors(content, args), false);
         var (ok, result) = AnchoredFileEditor.ApplyAnchoredEdit(content, start.Line, start.Hash, end.Line, end.Hash, newText);
         if (!ok)
             return ($"Tool error: {result}", false);
         var (saved, wrote) = Save(root, path, content, result);
         return (wrote ? $"{saved} The lines now, with their new anchors:\n{AnchoredFileEditor.Around(result, start.Line, newText)}" : saved, wrote);
     }
+
+    /// <summary>The answer to an edit by bare line numbers, as the prompt shows them: the lines with the anchors, to save a read.</summary>
+    private static string WithoutAnchors(string content, JsonElement args)
+    {
+        const string error = "Tool error: give start and end as anchors, such as 42:a3, or old_text with the exact text to replace. Nothing changed.";
+        if ((LineOf(args, "start") ?? LineOf(args, "end")) is not { } start)
+            return error;
+        var end = Math.Clamp(LineOf(args, "end") ?? start, start, start + MaxAnchoredLines);
+        var lines = AnchoredFileEditor.Format(AnchoredFileEditor.Split(content), start - 2, end + 2);
+        return lines.Length == 0 ? error : $"{error} These are the lines now, with their anchors:\n{lines}";
+    }
+
+    /// <summary>The line number of an argument that may lack the hash.</summary>
+    private static int? LineOf(JsonElement args, string name) =>
+        Int(args, name) ?? (int.TryParse(Str(args, name)?.Split(':', '|')[0], out var line) ? line : null);
 
     private static (string, bool) Write(string root, JsonElement args)
     {

@@ -145,6 +145,26 @@ public sealed class FreeHttpWorkerTests
     }
 
     [Fact]
+    public async Task What_the_prompt_showed_can_be_edited_without_reading_the_file()
+    {
+        using var dir = new TempDir("capataz-free-http-packet");
+        var file = Path.Combine(dir.Path, "a.txt");
+        File.WriteAllText(file, "one\ntwo\nthree\n");
+        var anchor = AnchoredFileEditor.FormatWithAnchors("one\ntwo\nthree\n").Split('\n')[1].Split('|')[0];
+        // The prompt numbers the lines without the hash: the text is enough, and a bare number is answered with the anchors.
+        var api = new ScriptedApi(
+            (HttpStatusCode.OK, Call("edit_file", new { path = "a.txt", old_text = "one", new_text = "ONE" })),
+            (HttpStatusCode.OK, Call("edit_file", new { path = "a.txt", start = 2, end = "2", new_text = "TWO" })),
+            (HttpStatusCode.OK, Say("done")));
+
+        await RunAsync(api, dir.Path, new WorkerSettings());
+
+        Assert.Equal("ONE\ntwo\nthree\n", File.ReadAllText(file));
+        Assert.Contains("old_text", JsonDocument.Parse(api.Bodies[0]).RootElement.GetProperty("tools").GetRawText());
+        Assert.Contains($"{anchor}| two", api.Bodies[^1]);
+    }
+
+    [Fact]
     public async Task A_cut_answer_goes_on_and_failures_count_only_in_a_row()
     {
         using var dir = new TempDir("capataz-free-http-cut");
