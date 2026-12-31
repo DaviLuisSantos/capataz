@@ -412,9 +412,11 @@ public sealed partial class OpenRouterClient(
     }
 
     /// <summary>Puts the deltas of a streamed answer together and reads them as an answer that came in one piece.</summary>
-    private static async Task<Attempt> ReadStreamAsync(
+    private async Task<Attempt> ReadStreamAsync(
         HttpResponseMessage response, string model, StreamLimits limits, Func<string, ValueTask>? onDelta)
     {
+        var policy = options.Value.StuckDetection;
+        var repetition = policy.Enabled ? new StreamRepetition(policy.StopRepeatedText) : null;
         var content = new StringBuilder();
         string? answeredBy = null;
         JsonElement? usage = null;
@@ -448,6 +450,8 @@ public sealed partial class OpenRouterClient(
                 if (!choices[0].TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
                     continue;
                 var text = GetString(delta, "content");
+                if (repetition?.Stop(text) == true)
+                    return Failed("stuck_loop: repeated response blocks", tryNext: false);
                 content.Append(text);
                 // A model that reasons first is answering, even though its reasoning is not part of the content.
                 if (!string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(GetString(delta, "reasoning")))

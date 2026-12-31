@@ -170,6 +170,8 @@ public sealed class JobService
         };
         if (validated.Origin?.Channel != JobOrigin.Mcp)
             return await StartAcceptedAsync(settled, validated, ct).ConfigureAwait(false);
+        if (settled.IdempotencyKey is { } token && (string.IsNullOrWhiteSpace(token) || token.Length > 128))
+            throw new ArgumentException("idempotencyKey must have 1 to 128 characters.");
 
         // One at a time, so two copies of a request that arrive together do not both miss each other.
         await _mcpAccept.WaitAsync(ct).ConfigureAwait(false);
@@ -207,6 +209,15 @@ public sealed class JobService
         foreach (var e in events.OrderByDescending(e => e.OccurredAt))
         {
             var earlier = e.GetPayload<JobAccepted>().Request;
+            if (request.IdempotencyKey is { } token && earlier.Origin?.Channel == JobOrigin.Mcp
+                && earlier.IdempotencyKey == token)
+            {
+                if (KeyOf(earlier) != key)
+                    throw new ArgumentException("idempotencyKey already belongs to a different request.");
+                if (await GetAsync(e.TaskId, ct).ConfigureAwait(false) is { } original)
+                    return original with { Duplicate = true };
+                throw new InvalidOperationException("The accepted job could not be recovered.");
+            }
             if (earlier.Origin?.Channel != JobOrigin.Mcp || KeyOf(earlier) != key
                 || await GetAsync(e.TaskId, ct).ConfigureAwait(false) is not { } job)
                 continue;

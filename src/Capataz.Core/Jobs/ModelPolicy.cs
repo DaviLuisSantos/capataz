@@ -1,4 +1,5 @@
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
 using Capataz.Core.Routing;
@@ -44,7 +45,8 @@ public sealed class ModelPolicy(
     Capataz.Core.Stats.IRepairStats repairStats,
     IWorkerHealth health,
     IRouteSelector selector,
-    IRouteShadowSink shadowSink) : IModelPolicy
+    IRouteShadowSink shadowSink,
+    IFreeQuotaTracker freeQuota) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
@@ -64,6 +66,55 @@ public sealed class ModelPolicy(
     private CapatazOptions Current => options?.Value ?? _defaults;
 
     public async Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var choice = await ChooseRouteAsync(request, ct).ConfigureAwait(false);
+        if (!choice.Proceed || request.Role is not (CallRole.Subtask or CallRole.Repair)
+            || FreeCallScope.Current is not { Enforcing: true } scope)
+            return choice;
+        var route = choice.Route;
+        var balance = scope.RouteBalance(Current, route.Worker, route.Model, freeQuota);
+        if (balance is not { Allowed: false })
+            return choice;
+
+        ct.ThrowIfCancellationRequested();
+        var created = await CreatedAsync(request.JobId).ConfigureAwait(false);
+        var decision = created?.Decision;
+        var probe = request.PlannedReason is RouteReasons.WorkerFallback or RouteReasons.Spread;
+        if (catalog is not null && decision?.ModelPinned != true && created?.Race is not > 1 && !probe)
+        {
+            var automatic = decision?.AutoWorkers == true && created?.Paired is null;
+            var names = automatic ? catalog.All.Select(e => e.Name) : request.AllowedWorkers;
+            var pool = names.Where(n => !Is(n, route.Worker)
+                && request.ExcludedWorkers?.Contains(n, StringComparer.OrdinalIgnoreCase) != true
+                && !ReservedWorkers.Blocks(n, Current, request.Complexity ?? decision?.Complexity, request.ForceClaude)).ToList();
+            if (pool.Count > 0)
+            {
+                var tokens = created?.PromptTokens;
+                var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, tokens).ConfigureAwait(false);
+                foreach (var entry in eligible.Where(e => !e.Direct && e.Billing == WorkerBilling.Free
+                    && (request.Role != CallRole.Repair || e.CheapRepair)
+                    && health?.IsAvailable(e.Name) != false && ContextFit.Fits(e, tokens, Current.ContextRouting)
+                    && scope.RouteBalance(Current, e.Name, null, freeQuota)?.Allowed != false)
+                    .OrderBy(e => e.CostRank).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (budget is not null && (await budget.CheckWorkerAsync(entry.Name, [entry.Name],
+                        request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false)).Action != BudgetAction.Allow)
+                        continue;
+                    return Go(request, entry.Name, null, null, RouteReasons.QuotaSwap);
+                }
+            }
+        }
+        // A speculative fallback probe must not pause the caller while it still has candidates.
+        if (!probe)
+        {
+            ct.ThrowIfCancellationRequested();
+            scope.Stop(balance.Detail, balance.RetryAt);
+            scope.Token.ThrowIfCancellationRequested();
+        }
+        return Stop(request, balance.Detail);
+    }
+
+    private async Task<PolicyChoice> ChooseRouteAsync(PolicyRequest request, CancellationToken ct)
     {
         var choice = await ChooseLegacyAsync(request, ct).ConfigureAwait(false);
         var multi = Current.Router.Multidimensional;

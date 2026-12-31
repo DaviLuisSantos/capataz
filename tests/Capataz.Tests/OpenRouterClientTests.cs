@@ -37,7 +37,7 @@ public sealed class OpenRouterClientTests
         TimeProvider? time = null,
         int maxPerMinute = 20,
         string? apiKey = "test-key",
-        List<string>? configured = null)
+        List<string>? configured = null, bool stopRepeatedText = false)
     {
         var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
@@ -57,6 +57,7 @@ public sealed class OpenRouterClientTests
             },
         };
 
+        options.StuckDetection.StopRepeatedText = stopRepeatedText;
         return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), time, _ => apiKey);
     }
 
@@ -265,6 +266,18 @@ public sealed class OpenRouterClientTests
 
         Assert.Equal("whole", response.Content);
         Assert.Equal(["half"], pieces);
+    }
+
+    [Fact]
+    public async Task A_repeating_stream_stops_without_sending_another_model_the_question()
+    {
+        var models = new List<string>();
+        var chunk = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = new string('a', 128) } } } });
+        var stream = string.Concat(Enumerable.Repeat($"data: {chunk}\n\n", 20));
+        var client = Client(_ => Sse(new MemoryStream(Encoding.UTF8.GetBytes(stream))), models, stopRepeatedText: true);
+        var response = await Chat(client);
+        Assert.Contains("stuck_loop", response.Error);
+        Assert.Single(models);
     }
 
     [Fact]

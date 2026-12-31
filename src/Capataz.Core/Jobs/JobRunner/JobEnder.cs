@@ -25,7 +25,9 @@ internal sealed class JobEnder(
         }
 
         await DeleteIntegrationBranchAsync(jobId, repo).ConfigureAwait(false);
-        await eventLog.AppendAsync(jobId, JobEventTypes.JobCancelled, new JobCancelled(JobRunner.CancelledReason, completed)).ConfigureAwait(false);
+        var quota = Budget.FreeCallScope.Current?.PauseReason;
+        await eventLog.AppendAsync(jobId, JobEventTypes.JobCancelled,
+            new JobCancelled(quota ?? JobRunner.CancelledReason, completed, Paused: quota is not null)).ConfigureAwait(false);
     }
 
     /// <summary>A failed cleanup is logged and does not change the job's result.</summary>

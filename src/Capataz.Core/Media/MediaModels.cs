@@ -35,6 +35,7 @@ public sealed record FrameSample(int Frame, double Seconds, string SceneId, stri
 }
 
 /// <summary>The frames a stage renders as stills; <paramref name="Width"/> and <paramref name="Height"/> are the composition's.</summary>
-public sealed record StageFrames(IReadOnlyList<FrameSample> Samples, int Width, int Height);
+public sealed record StageFrames(IReadOnlyList<FrameSample> Samples, int Width, int Height,
+    double? Fps = null, int? DurationInFrames = null, string? PropsFile = null);
 
 public sealed record MediaExpectation(double DurationSeconds, int Width, int Height, double Fps, bool HasNarration);

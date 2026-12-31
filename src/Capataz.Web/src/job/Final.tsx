@@ -318,6 +318,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     return (
       <Box tone="info" vez={false} label={t('job.final.paused')} title={t('job.final.paused')} meta={`${time} · ${cost}`}>
         <p class="fbox-text">{t('job.final.pausedText')}</p>
+        {j.reason && j.reason !== 'cancelled' && <p class="fbox-text">{j.reason}</p>}
         {j.question && j.answer && <Answer text={j.answer} />}
         {canContinue(j) && (
           <div class="row-btns"><button type="button" class="btn" onClick={onResume}>{t('job.final.resume')}</button></div>

@@ -206,7 +206,7 @@ public sealed partial class OpenCodeWorker(
             processEnvironment["OPENCODE_DB"] = databasePath;
             await DatabaseReadyAsync(exe, workingDirectory, processEnvironment).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        var chat = settings?.ChatMode == true;
+        var chat = settings?.ChatMode == true || WorkerPrompts.IsReadOnly(prompt);
         prompt = WorkerPrompts.EnsureEditOnly(WorkerPrompts.ForRun(prompt, settings));
         var givenConfig = Environment.GetEnvironmentVariable("OPENCODE_CONFIG_CONTENT");
         if (chat)
@@ -347,7 +347,7 @@ public sealed partial class OpenCodeWorker(
                         await onProgress(line).ConfigureAwait(false);
                     }
                     // OpenCode keeps retrying a 429: a used-up daily allowance will not come back during this run.
-                    if ((isLog && (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls))
+                    if (run.LoopDetected || (isLog && (run.RateLimitHits >= MaxRateLimitHits || run.FailedCalls >= MaxFailedCalls))
                         || (free && run.DailyFreeLimit))
                         await giveUp.CancelAsync().ConfigureAwait(false);
                 },
@@ -357,6 +357,10 @@ public sealed partial class OpenCodeWorker(
             apiCalls = apiCalls.Add(lane?.Snapshot());
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
+            if (run.LoopDetected && !cancellationToken.IsCancellationRequested && !process.TimedOut)
+                return new WorkerResult(1, tokens, null, false, false, clock.GetElapsedTime(started),
+                    FailureReason: "stuck_loop: OpenCode repeated identical tool results without progress.",
+                    ApiCalls: apiCalls, LoopDetected: true);
             // Several OpenCode processes starting together dispute its database, and the loser exits before calling the model.
             if (!process.TimedOut && !process.Cancelled && !run.Stopped && run.Tokens is null && run.FinalMessage is null
                 && run.ErrorTail is { } startError && LockedDatabase().IsMatch(startError)
@@ -621,14 +625,15 @@ public sealed partial class OpenCodeWorker(
                 FailedCalls++;
         }
 
-        private RequestFingerprint _recentTool = new();
+        public bool LoopDetected { get; private set; }
+        private RequestFingerprint _recentTool = new(3);
 
         private void ReadEvent(JsonElement root)
         {
             var type = Text(root, "type");
             var part = Child(root, "part");
 
-            if (type == "tool_use" && part is { } tool && FreeCallContext.Current is { Enforcing: true } budget)
+            if (type == "tool_use" && part is { } tool && FreeCallContext.Current is { Enforcing: true })
             {
                 var name = Text(tool, "tool");
                 if (name is not null && Child(tool, "state") is { } state
@@ -636,11 +641,11 @@ public sealed partial class OpenCodeWorker(
                     && (name is "read" or "glob" or "grep" or "list" || Text(state, "status") == "error")
                     && (Text(state, "output") ?? Text(state, "error")) is { } result)
                 {
-                    if (_recentTool.Observe(name, result, input.ToString()))
-                        budget.Stop("OpenCode repeated a tool call twice without progress.");
+                    if (_recentTool.Observe(name, result, WorkerActivityParser.Fingerprint(input) ?? ""))
+                        LoopDetected = true;
                 }
                 else
-                    _recentTool = new();
+                    _recentTool = new(3);
             }
 
             if (type == "error")

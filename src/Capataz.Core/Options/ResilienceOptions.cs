@@ -33,7 +33,9 @@ public sealed class CircuitBreakerOptions
 public sealed class StuckDetectionOptions
 {
     public bool Enabled { get; set; } = true;
-    public int RepeatToolThreshold { get; set; } = 4;
+    /// <summary>Stop on three identical long blocks. Off records only a content-free counter.</summary>
+    public bool StopRepeatedText { get; set; }
+    public int RepeatToolThreshold { get; set; } = 3;
     public int RepeatOutputThreshold { get; set; } = 3;
 
     /// <summary>

@@ -141,7 +141,7 @@ public static partial class DocumentSections
         return picked.Count == 0 ? null : string.Join(Separator, picked.OrderBy(p => p.Order).Select(p => p.Text));
     }
 
-    private static string Format(DocumentSection section)
+    internal static string Format(DocumentSection section)
     {
         var titles = new[] { section.DocumentTitle, section.Heading }
             .Where(t => !string.IsNullOrEmpty(t))

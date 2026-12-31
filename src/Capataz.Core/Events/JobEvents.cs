@@ -405,7 +405,7 @@ public sealed record JobFailed(
     FailureCategory Category = FailureCategory.Other,
     string? Detail = null);
 
-public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
+public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks, bool Paused = false);
 
 public sealed record JobEscalated(string NewJobId, string Reason);
 

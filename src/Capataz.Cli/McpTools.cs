@@ -90,6 +90,7 @@ public static partial class McpTools
             + "then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
             Effect.Write, ["prompt", "question"], new()
             {
+                ["idempotencyKey"] = Text("Unique submission identifier (1–128 characters). Reuse with identical arguments after a lost response to retrieve the original job for 24 hours, including terminal jobs."),
                 ["repoPath"] = Text("Absolute path of the git repository, on the machine of the Capataz server. May be omitted when continuesFrom is provided (inherits the continued job's repository)."),
                 ["prompt"] = Text("The complete request. The worker does not see your conversation: name the files, the expected result and what must not change."),
                 ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."),

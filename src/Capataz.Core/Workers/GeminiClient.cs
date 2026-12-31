@@ -353,7 +353,14 @@ public sealed class GeminiClient(
             string? body;
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
             {
-                body = await ReadStreamAsync(resp, limits, onDelta).ConfigureAwait(false);
+                var policy = options.Value.StuckDetection;
+                var repetition = policy.Enabled ? new StreamRepetition(policy.StopRepeatedText) : null;
+                body = await ReadStreamAsync(resp, limits, onDelta, repetition).ConfigureAwait(false);
+                if (body is null && repetition?.Detected == true && policy.StopRepeatedText)
+                {
+                    freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
+                    return new GeminiResponse(null, null, null, ElapsedMs(started), [], "stuck_loop: repeated response blocks");
+                }
                 if (body is null)
                     return new GeminiResponse(null, null, null, ElapsedMs(started), [], "gemini returned an incomplete stream",
                         ModelUnavailable: true);
@@ -427,7 +434,7 @@ public sealed class GeminiClient(
     /// thoughts, every grounding source and the last usage. Null when the stream ended before the model did.
     /// </summary>
     private static async Task<string?> ReadStreamAsync(
-        HttpResponseMessage response, StreamLimits limits, Func<string, ValueTask>? onDelta)
+        HttpResponseMessage response, StreamLimits limits, Func<string, ValueTask>? onDelta, StreamRepetition? repetition)
     {
         var text = new StringBuilder();
         var sources = new List<JsonElement>();
@@ -475,6 +482,8 @@ public sealed class GeminiClient(
                     limits.TokenArrived();
                     if (part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True)
                         continue;
+                    if (repetition?.Stop(piece) == true)
+                        return null;
                     text.Append(piece);
                     if (onDelta is not null)
                         await onDelta(piece).ConfigureAwait(false);

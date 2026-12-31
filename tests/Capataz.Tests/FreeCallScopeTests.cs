@@ -2,6 +2,9 @@ using System.Net;
 using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
+using Capataz.Core.Jobs;
+using Capataz.Core.Workers;
+using Capataz.Core.Events;
 using Capataz.Tests.Support;
 using Microsoft.Extensions.Options;
 
@@ -36,6 +39,107 @@ public sealed class FreeCallScopeTests : IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/");
         using var response = await FreeCallScope.SendAsync(http, request, HttpCompletionOption.ResponseHeadersRead,
             CancellationToken.None, provider, model, tracker);
+    }
+
+    [Fact]
+    public async Task Pf_motion_pilot_and_compiler_share_the_session_ceiling_after_restart()
+    {
+        var settings = new CapatazOptions();
+        settings.Gemini.FreeTierOnly = true;
+        var model = settings.Gemini.Model;
+        settings.Gemini.FreeLimits[model] = new() { RequestsPerDay = 20 };
+        settings.OpenCode.Models = ["openrouter/example:free"];
+        settings.OpenCode.Enabled = true;
+        var tracker = Build.FreeQuotaTracker(Options.Create(settings), null, time);
+        using (var session = Begin())
+        using (FreeCallScope.EnterTask(job, "direcao-piloto"))
+        {
+            for (var i = 0; i < 4; i++)
+                await Call("gemini", model, tracker);
+        }
+        // The daily counter now has ample room. The original session ceiling remains authoritative.
+        settings.Gemini.FreeLimits[model] = new() { RequestsPerDay = 250 };
+        tracker = Build.FreeQuotaTracker(Options.Create(settings), null, time);
+        for (var i = 0; i < 4; i++)
+            tracker.RecordAttempt("gemini", model, 0, false, false);
+        using var resumed = Begin();
+        using var task = FreeCallScope.EnterTask(job, "direcao-compilador");
+        var scope = FreeCallScope.Current!;
+        var balance = scope.RouteBalance(settings, "gemini", model, tracker)!;
+        Assert.False(balance.Allowed);
+        Assert.Equal("Gemini · sessão 4/4 · dia 4/250", balance.Detail);
+        var policy = new ModelPolicy(null!, Options.Create(settings), null!, new Catalog(settings),
+            null!, null!, null!, null!, tracker);
+        var request = new PolicyRequest(CallRole.Subtask, job, scope.TaskId, 1, 0,
+            "gemini", model, null, ["gemini", "opencode", "dsh"], false, RouteReasons.Plan);
+        var choice = await policy.ChooseAsync(request, CancellationToken.None);
+        Assert.True(choice.Proceed);
+        Assert.Equal("opencode", choice.Route.Worker);
+        Assert.Equal(RouteReasons.QuotaSwap, choice.Route.Reason);
+        settings.Repair.Rung1Worker = "gemini";
+        settings.Repair.Rung1Attempts = 1;
+        var repair = await policy.ChooseAsync(request with { Role = CallRole.Repair, Rung = 1,
+            PlannedReason = RouteReasons.Repair }, CancellationToken.None);
+        Assert.Equal("opencode", repair.Route.Worker);
+        Assert.Equal(RouteReasons.QuotaSwap, repair.Route.Reason);
+        Assert.Equal(4, sends);
+        Assert.False(resumed.Paused);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            policy.ChooseAsync(request with { AllowedWorkers = ["gemini", "dsh"] }, CancellationToken.None));
+        Assert.Equal(4, sends);
+        Assert.Equal(balance.Detail, resumed.PauseReason);
+        Assert.Equal("direcao-compilador", resumed.Previous!.Step);
+    }
+
+    private sealed class Catalog(CapatazOptions settings) : IWorkerCatalog
+    {
+        public IReadOnlyList<WorkerEntry> All => new[] { "gemini", "opencode", "dsh" }.Select(Get).ToList();
+        public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, settings);
+        public Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude,
+            CancellationToken ct, int? promptTokens = null) =>
+            Task.FromResult(new Eligibility([.. candidates.Select(Get)], []));
+    }
+
+    [Fact]
+    public async Task A_sibling_winning_the_last_slot_refuses_only_the_losing_first_send()
+    {
+        var settings = new CapatazOptions();
+        settings.OpenRouter.DailyFreeLimit = 5;
+        var tracker = Build.FreeQuotaTracker(Options.Create(settings), null, time);
+        using var session = Begin();
+        using var loser = FreeCallScope.EnterTask(job, "loser");
+        var scope = FreeCallScope.Current!;
+        var interrupted = false;
+        using var watch = scope.WatchFirstSend(() => interrupted = true);
+        Assert.True(scope.Inspect("openrouter", "a:free", tracker.GetSnapshot("openrouter")).Allowed);
+        using (FreeCallScope.EnterTask(job, "winner"))
+            await Call("openrouter", "b:free", tracker);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Call("openrouter", "a:free", tracker));
+        Assert.Equal(1, sends);
+        Assert.True(interrupted);
+        Assert.False(watch!.Refusal!.Allowed);
+        Assert.False(session.Paused);
+        Assert.False(session.Token.IsCancellationRequested);
+        Assert.Equal(0, pauses);
+    }
+
+    [Fact]
+    public async Task Preview_shares_unknown_task_allowance_without_consuming_it()
+    {
+        using var session = Begin();
+        using var context = FreeCallScope.EnterTask(job, "part");
+        var scope = FreeCallScope.Current!;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(scope.Inspect("openrouter", "a:free", null).Allowed);
+            Assert.True(scope.Inspect("gemini", "x", null).Allowed);
+            await Call("openrouter", "a:free");
+        }
+        Assert.False(scope.Inspect("gemini", "y", null).Allowed);
+        using var sibling = FreeCallScope.EnterTask(job, "sibling");
+        Assert.True(FreeCallScope.Current!.Inspect("gemini", "y", null).Allowed);
+        Assert.Equal(3, sends);
+        Assert.False(session.Paused);
     }
 
     [Fact]

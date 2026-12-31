@@ -169,6 +169,7 @@
   "cli-events.event.jobCompleted": "job concluído",
   "cli-events.event.jobFailed": "job falhou: {reason}",
   "cli-events.event.jobCancelled": "job cancelado: {reason}",
+  "cli-events.event.jobPaused": "job pausado: {reason}",
   "cli-events.event.planCreated": "plano criado",
   "cli-events.event.planSubtasks": "plano criado: {n} subtarefa(s){reused}",
   "cli-events.event.planReused": "(reaproveitado do job {id}, sem chamar o lead)",

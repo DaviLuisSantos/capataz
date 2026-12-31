@@ -178,6 +178,11 @@ internal sealed class JobRequestValidator(
         if (request.WebSearch == true && !isChat && request.Question != true)
             Error("webSearch", "WebSearch só é permitido em conversa (chat) ou pergunta (question), nunca em jobs que alteram arquivos.");
 
+        if (request.WebSearch == true && !settings.ClaudeWorker.AllowWebSearch)
+            Error("webSearch", "Pesquisa web desativada. Ative a pesquisa nas configurações ou remova o pedido de pesquisa.");
+        if (request.WebSearch == true && given is { Count: > 0 } && !given.Contains("claude", StringComparer.OrdinalIgnoreCase))
+            Error("webSearch", "Pesquisa web incompatível com o executor. Selecione Claude ou desative a pesquisa.");
+
         ValidateCallerFields(request, isChat, Error);
 
         string? repoRoot = null;

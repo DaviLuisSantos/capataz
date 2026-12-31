@@ -331,6 +331,8 @@ export default {
   'job.previewTab.openLightbox': 'Enlarge image {name}',
   'job.previewTab.lightboxLabel': 'Full-size preview of {name}',
   'job.previewTab.closeLightbox': 'Close full-size preview',
+  'job.previewTab.askScene': 'Ask about {scene}',
+  'job.previewTab.sceneReference': 'Scene {scene}, frame {frame} ({seconds} s), artifact {id}, version {version}. Consult the project code and timeline. This reference does not include the image. If context is missing, say what you could not verify.',
   'job.previewTab.at': '{seconds} s',
   'job.previewTab.fromCheck': 'Automated check',
   'job.previewTab.fromCritic': 'Visual critic',

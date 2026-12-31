@@ -97,8 +97,7 @@ public sealed class RepairEngine(
     }
 
     /// <summary>
-    /// What the run of the subtask failed with, from the job's log: a loop and the step limit are the same kind of repair, but
-    /// only the second leaves its work on the branch. Null for the other kinds or when the log does not say.
+    /// What the run of the subtask failed with, from the job's log: loops and step limits can both leave guarded work on the branch. Null for the other kinds or when the log does not say.
     /// </summary>
     private async Task<string?> FailureReasonAsync(RepairRequest request, CancellationToken ct)
     {
@@ -113,12 +112,33 @@ public sealed class RepairEngine(
         var o = options.Value;
         var run = new RunState(request.FailureOutputTail);
         var target = request.SubtaskId is null ? "integration" : $"subtask:{request.SubtaskId}";
+        var loop = (await FailureReasonAsync(request, ct).ConfigureAwait(false))
+            ?.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal) == true;
+        if (loop)
+        {
+            // A restart or a resume must not replenish the budget. Only verified completion or an explicit
+            // request to start from scratch begins a new recovery epoch.
+            var history = await store.ReadJobAsync(request.JobId, 0, ct).ConfigureAwait(false);
+            foreach (var item in history.Reverse())
+            {
+                if (item.Type == JobEventTypes.SubtaskCompleted
+                    && item.GetPayload<SubtaskCompleted>().SubtaskId == request.SubtaskId)
+                    break;
+                if (item.Type == JobEventTypes.SubtaskRetryRequested
+                    && item.GetPayload<SubtaskRetryRequested>() is { FromScratch: true } retry && retry.SubtaskId == request.SubtaskId)
+                    break;
+                if (item.Type == JobEventTypes.RepairStarted
+                    && item.GetPayload<RepairStarted>() is { Trigger: WorkerFailures.Stuck, Rung: > 0 } prior && prior.Target == target)
+                    return new RepairOutcome(false, null, 0, 0, run.LastOutput, null, 0, 0, NeedsHuman, null,
+                        LastReason: "stuck_loop: automatic recovery already attempted; review saved work before retrying");
+            }
+        }
         var trigger = request.Kind switch
         {
             RepairKind.IntegrationConflict => "merge_conflict",
             RepairKind.IntegrationTest => "test_failed",
             RepairKind.SubtaskNoChanges => "no_changes",
-            RepairKind.SubtaskMaxSteps => WorkerFailures.MaxSteps,
+            RepairKind.SubtaskMaxSteps => loop ? WorkerFailures.Stuck : WorkerFailures.MaxSteps,
             RepairKind.CriticFeedback => "critic_feedback",
             RepairKind.CheckFindings => "check_findings",
             RepairKind.VisualFeedback => "visual_feedback",
@@ -126,6 +146,13 @@ public sealed class RepairEngine(
         };
 
         var (allowed, force) = await JobBudgetContextAsync(request).ConfigureAwait(false);
+
+        bool Free(string worker, string? model) =>
+            Routing.UnifiedRouteSelector.IsFreeModel(model) || catalog?.Get(worker).Billing == WorkerBilling.Free;
+        var freeLoop = loop && Free(request.RepairedWorkerName, request.Model);
+        if (freeLoop)
+            allowed = allowed.Where(name => Free(name, string.Equals(name, request.RepairedWorkerName,
+                StringComparison.OrdinalIgnoreCase) ? request.Model : null)).ToArray();
 
         async Task<PolicyChoice> ChooseAsync(
             int rung, int attempt, string planned, string? plannedModel = null, string? plannedEffort = null,
@@ -135,6 +162,8 @@ public sealed class RepairEngine(
                 new PolicyRequest(CallRole.Repair, request.JobId, request.SubtaskId, attempt, rung, planned, plannedModel, plannedEffort,
                     allowed, force, RouteReasons.Repair, excluded, request.Kind),
                 ct).ConfigureAwait(false);
+            if (choice.Proceed && freeLoop && !Free(choice.Route.Worker, choice.Route.Model))
+                choice = choice with { Proceed = false, StopReason = "stuck_loop: no eligible free recovery route" };
             if (!choice.Proceed && choice.StopReason is not null)
             {
                 run.Stops.Add($"rung {rung} stopped: {choice.StopReason}");
@@ -189,6 +218,8 @@ public sealed class RepairEngine(
                 return Damaged(run);
             if (outcome.NoChanges)
                 return NothingToChange(run, outcome.Said);
+            if (loop)
+                run.Halted = true;
             if (run.Halted)
                 break;
             if (!attemptedRung1.Contains(rung1Name, StringComparer.OrdinalIgnoreCase))
@@ -220,11 +251,15 @@ public sealed class RepairEngine(
             {
                 escalated = true;
                 if (o.Repair.Rung1Attempts > 0)
-                    await AppendAsync(request, JobEventTypes.EscalationStarted, new EscalationStarted(target, 1, 2, escalation.Name, skippedBy)).ConfigureAwait(false);
+                    await AppendAsync(request, JobEventTypes.EscalationStarted, new EscalationStarted(target, 1, 2, choice.Route.Worker, skippedBy)).ConfigureAwait(false);
             }
 
             run.RungUsed = 2;
-            var outcome = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, escalation, run, o, log, ct).ConfigureAwait(false);
+            var selected = string.Equals(choice.Route.Worker, escalation.Name, StringComparison.OrdinalIgnoreCase)
+                ? escalation : workers.Find(choice.Route.Worker);
+            var outcome = await RunAttemptAsync(request, target, trigger, 2, attempt, choice.Route, selected, run, o, log, ct).ConfigureAwait(false);
+            if (loop)
+                run.Halted = true;
             if (outcome.Commit is not null)
                 return Succeeded(run, outcome.Commit);
             if (run.Damage is not null)
@@ -236,7 +271,7 @@ public sealed class RepairEngine(
         }
 
         // Rung 3, when configured: two workers of different model families race on the subtask.
-        var raced = run.Halted ? null
+        var raced = run.Halted || loop ? null
             : await RaceAsync(request, target, trigger, run, allowed, force, o, log, ct).ConfigureAwait(false);
         if (run.Damage is not null)
             return Damaged(run);
@@ -288,6 +323,7 @@ public sealed class RepairEngine(
         var (eligible, _) = await catalog.EligibleAsync(pool, force, ct).ConfigureAwait(false);
         var picks = RaceRoster.Pick(eligible
             .Where(e => !e.Direct && !string.Equals(e.Name, escalation.Name, StringComparison.OrdinalIgnoreCase)
+                && FreeCallScope.Current?.RouteBalance(o, e.Name, null)?.Allowed != false
                 && workers.Find(e.Name) is not null)
             .ToList(), 2);
         if (picks is null)
@@ -795,7 +831,7 @@ public sealed class RepairEngine(
             await worktrees.RecordIgnoredAsync(worktree, ct).ConfigureAwait(false);
 
             var timeout = TimeSpan.FromSeconds(Math.Max(1, o.SubtaskTimeoutSeconds));
-            var activities = new WorkerActivityParser();
+            var activities = new WorkerActivityParser(completedOnly: true);
             var detector = o.StuckDetection.Enabled ? new StuckDetector(o.StuckDetection, _clock) : null;
             // A repair changes files: the trajectory rule applies as on the subtask path (escalating only when it is on).
             var trajectory = new TrajectoryTracker(o.Trajectory, readOnly: false, _clock);
@@ -848,7 +884,7 @@ public sealed class RepairEngine(
                                 {
                                     trajectory.FeedLine(line.Text);
                                 }
-                                if (tripped is not null)
+                                if ((tripped ?? trajectory.TriggeredReason) is not null)
                                     try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                             },
                             stuckCts.Token,
@@ -887,6 +923,8 @@ public sealed class RepairEngine(
             if (silent)
                 await TellAsync(null).ConfigureAwait(false);
             // A worker that loops or goes mute is stopped; the attempt fails and the ladder goes on.
+            if (work.LoopDetected && !ct.IsCancellationRequested)
+                return new AttemptResult(null, tokens, cost, quota, [], work.FailureReason ?? WorkerFailures.Stuck);
             if ((detector?.TriggeredReason ?? trajectory.TriggeredReason) is { } stuckReason)
             {
                 if (StuckDetector.IsSilence(stuckReason))

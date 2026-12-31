@@ -51,6 +51,16 @@ public static class McpAccess
         return tools;
     }
 
+
+    // Trusted controls approval in edit jobs. It never grants a chat a wildcard or an approval channel.
+    public static ResolvedMcpServer? ReadOnly(ResolvedMcpServer server)
+    {
+        var tools = (server.ReadTools ?? []).Select(t => t?.Trim())
+            .Where(t => !string.IsNullOrEmpty(t) && t.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        return tools.Length == 0 ? null : server with { Trusted = false, ReadTools = tools };
+    }
+
     /// <summary>The server and the tool of a full name such as <c>mcp__mail__send_mail</c>.</summary>
     public static (string Server, string Tool) Split(string fullName)
     {

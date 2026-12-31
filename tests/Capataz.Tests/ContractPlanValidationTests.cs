@@ -50,6 +50,20 @@ public class ContractPlanValidationTests
         Assert.Contains(r.Errors, e => e.Contains("never atomic", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("src/scenes/intro.tsx", true, true)]
+    [InlineData("scenes/intro.html", true, true)]
+    [InlineData("src/scenes/intro.tsx", false, false)]
+    [InlineData("../scenes/intro.tsx", true, false)]
+    [InlineData("src/scenes/*.tsx", true, false)]
+    [InlineData("src/Root.tsx", true, false)]
+    public void Only_existing_isolated_scenes_can_reuse_a_contract(string file, bool timeline, bool valid)
+    {
+        var result = PlanValidator.Validate(new Plan([S("intro", file)], Atomic: true), Workers,
+            fileExists: path => path == file || path == "DESIGN.md" || timeline && path == "timeline.json", kind: Motion);
+        Assert.Equal(valid, result.IsValid);
+    }
+
     [Fact]
     public void A_code_plan_is_validated_as_today()
     {

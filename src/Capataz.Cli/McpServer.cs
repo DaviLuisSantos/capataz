@@ -246,7 +246,8 @@ public sealed partial class McpServer(
         {
             var errPayload = new
             {
-                content = new[] { new { type = "text", text = ex.Message } },
+                content = new[] { new { type = "text", text = string.IsNullOrWhiteSpace(ex.Message)
+                    ? $"Capataz: {ex.GetType().Name}. Check capataz_list_jobs before repeating a submission." : ex.Message } },
                 isError = true,
             };
             return JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = errPayload }, CapatazJson.Options);
@@ -464,7 +465,8 @@ public sealed partial class McpServer(
             TestsMayChange: OptionalStringList(args, "testsMayChange"),
             Swarm: OptionalString(args, "swarm"),
             Profile: OptionalString(args, "profile"),
-            Approval: OptionalString(args, "approval"));
+            Approval: OptionalString(args, "approval"),
+            IdempotencyKey: OptionalString(args, "idempotencyKey"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 

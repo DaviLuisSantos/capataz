@@ -886,6 +886,7 @@ public static class JobProjection
 
                 case JobEventTypes.JobCancelled:
                     var jx = e.GetPayload<JobCancelled>();
+                    pauseRequested |= jx.Paused;
                     status = JobStatus.Cancelled;
                     reason = jx.Reason;
                     terminalCompleted = jx.CompletedSubtasks;

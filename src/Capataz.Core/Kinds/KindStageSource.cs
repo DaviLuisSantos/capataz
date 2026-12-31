@@ -61,11 +61,33 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         }
 
         // The composition ends up in a shell command: only what Remotion accepts as an id gets there.
-        var composition = Composition(json);
+        var settings = engine is RemotionEngine ? repo?.Remotion : null;
+        var composition = settings?.Composition ?? Composition(json);
         if (!Regex.IsMatch(composition, @"^[\p{L}\p{Nd}][\p{L}\p{Nd}-]*\z"))
             return Setup("timeline.json is invalid: composition takes only letters, digits and hyphens");
 
-        return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height),
+        if (settings?.PropsFile is { } path)
+        {
+            if (!Regex.IsMatch(path, @"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.json\z")
+                || path.Split('/').Any(p => p is "" or "." or ".." or ".git"))
+                return Setup("remotion.propsFile must be a relative JSON path inside the project");
+            var props = await readFile(path, ct);
+            if (string.IsNullOrWhiteSpace(props)) return Setup("remotion.propsFile is missing from the commit or empty");
+            try
+            {
+                using var document = JsonDocument.Parse(props);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return Setup("remotion.propsFile must contain a JSON object");
+            }
+            catch (JsonException) { return Setup("remotion.propsFile contains invalid JSON"); }
+        }
+        var preview = timeline.Scenes.FirstOrDefault(s => s.Id == settings?.PreviewScene);
+        if (settings?.PreviewScene is not null && preview is null)
+            return Setup("remotion.previewScene does not exist in timeline.json");
+        var count = Math.Round(timeline.DurationSeconds * timeline.Fps, MidpointRounding.AwayFromZero);
+        if (!double.IsFinite(count) || count < 1 || count > int.MaxValue)
+            return Setup("timeline.json has an invalid frame count");
+        return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height,
+            timeline.Fps, (int)count, settings?.PropsFile, preview),
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
     }
 

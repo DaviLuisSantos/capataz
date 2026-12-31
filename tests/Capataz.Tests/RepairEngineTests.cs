@@ -489,7 +489,7 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_repair_after_a_loop_is_told_that_nothing_of_it_was_kept()
+    public async Task A_repair_after_a_loop_checks_existing_work_and_changes_strategy()
     {
         await _store.AppendAsync("task1", EventTypes.TaskFailed, new TaskFailed($"{WorkerFailures.Stuck}: repeated read"), new EventScope("job1", "s1"));
         string? prompt = null;
@@ -501,6 +501,18 @@ public class RepairEngineTests : IAsyncLifetime
 
         Assert.Contains("kept repeating the same actions", prompt);
         Assert.DoesNotContain("partial changes", prompt);
+    }
+
+    [Fact]
+    public async Task A_loop_allows_one_recovery_even_after_reopening_the_job()
+    {
+        await _store.AppendAsync("task1", EventTypes.TaskFailed, new TaskFailed("stuck_loop: repeated read"), new EventScope("job1", "s1"));
+        var request = Request("job1", "fixer") with { Kind = RepairKind.SubtaskMaxSteps, FailureOutputTail = [] };
+        var first = Engine(Bad("fixer"), Bad("claude"), o => o.Rung1Attempts = 3);
+        await first.RepairAsync(request, null, CancellationToken.None);
+        var resumed = await Engine(Bad("fixer"), Bad("claude")).RepairAsync(request, null, CancellationToken.None);
+        Assert.Contains("already attempted", resumed.LastReason);
+        Assert.Single((await EventTypesAsync("job1")), type => type == JobEventTypes.RepairStarted);
     }
 
     [Fact]

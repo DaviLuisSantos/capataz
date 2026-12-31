@@ -32,7 +32,8 @@ public static class McpJobView
     public static object Job(JobState job, ToolCall? last = null) => new
     {
         job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         job.Unverified,
         NextStep = NextStep(job),
@@ -120,7 +121,8 @@ public static class McpJobView
     public static object Waited(JobState job, string? stat) => new
     {
         JobId = job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         Branch = job.IntegrationBranch,
         job.Unverified,
@@ -144,7 +146,8 @@ public static class McpJobView
     public static object Summary(JobSummary job) => new
     {
         job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         job.Unverified,
         Prompt = Cut(job.Prompt, MaxListPrompt),
@@ -193,6 +196,8 @@ public static class McpJobView
                 + (untested ? " It has no testCommand: if it changes code, the result will NOT be verified." : "");
         }
 
+        if (job.Paused)
+            return "Check the pause reason before calling capataz_resume_job. Completed subtasks are kept.";
         return job.Status switch
         {
             JobStatus.Planned => "Review the plan, then run it with capataz_execute_plan.",

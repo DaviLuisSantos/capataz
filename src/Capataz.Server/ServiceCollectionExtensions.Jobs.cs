@@ -51,7 +51,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IModelPolicy>(sp => new ModelPolicy(
             store: sp.GetRequiredService<IEventStore>(), options: sp.GetRequiredService<IOptions<CapatazOptions>>(), budget: sp.GetRequiredService<IBudgetGuard>(),
             catalog: sp.GetRequiredService<IWorkerCatalog>(), repairStats: sp.GetRequiredService<Capataz.Core.Stats.IRepairStats>(), health: sp.GetRequiredService<IWorkerHealth>(),
-            selector: sp.GetRequiredService<Capataz.Core.Routing.IRouteSelector>(), shadowSink: sp.GetRequiredService<Capataz.Core.Routing.IRouteShadowSink>()));
+            selector: sp.GetRequiredService<Capataz.Core.Routing.IRouteSelector>(), shadowSink: sp.GetRequiredService<Capataz.Core.Routing.IRouteShadowSink>(),
+            freeQuota: sp.GetRequiredService<Capataz.Core.Contracts.IFreeQuotaTracker>()));
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
@@ -171,7 +172,6 @@ public static partial class ServiceCollectionExtensions
             slots: sp.GetRequiredService<ProcessSlots>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
-            approvals: sp.GetRequiredService<McpApprovalBroker>(),
             recall: sp.GetRequiredService<MemoryRecall>(),
             jobMcp: sp.GetRequiredService<JobMcp>()));
         services.AddSingleton<GitSyncer>();

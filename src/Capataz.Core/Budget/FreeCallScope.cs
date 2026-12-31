@@ -21,6 +21,25 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
     private readonly object gate;
     private int paused;
     private int blocked;
+    internal string? PauseReason { get; private set; }
+    private readonly ConcurrentDictionary<string, FirstSend> pending = new();
+    internal sealed class FirstSend(FreeCallScope scope, Action cancel) : IDisposable
+    {
+        internal Balance? Refusal { get; private set; }
+        internal void Decline(Balance balance)
+        {
+            Refusal = balance;
+            cancel();
+        }
+        public void Dispose() => scope.owner.pending.TryRemove(new KeyValuePair<string, FirstSend>(scope.TaskId, this));
+    }
+
+    // Only an attempt that has sent nothing can safely be rerouted after losing a slot to a sibling.
+    internal FirstSend? WatchFirstSend(Action cancel)
+    {
+        var watch = new FirstSend(this, cancel);
+        return Enforcing && owner.pending.TryAdd(TaskId, watch) ? watch : null;
+    }
     internal override bool Enforcing => options.Enabled;
     internal string TaskId { get; }
     private readonly FreeCallScope owner;
@@ -132,6 +151,7 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
     {
         if (!Enforcing || Interlocked.Exchange(ref owner.paused, 1) != 0)
             return;
+        owner.PauseReason = reason;
         try
         {
             Note("pauses=pauses+1");
@@ -218,14 +238,48 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         return connection;
     }
 
-    // An unresolved send might have reached the provider. It still consumes a slot after a crash.
-    private long Reserve(string provider, string model, FreeQuotaSnapshot? snapshot)
+    internal sealed record Balance(bool Allowed, long Used, int? Ceiling, string Detail, DateTimeOffset? RetryAt);
+
+    internal Balance? RouteBalance(CapatazOptions settings, string worker, string? model, IFreeQuotaTracker? tracker = null)
+    {
+        if (!Enforcing)
+            return null;
+        if (worker.Equals("gemini", StringComparison.OrdinalIgnoreCase) && settings.Gemini.FreeTierOnly)
+        {
+            if (string.IsNullOrWhiteSpace(model))
+                model = Workers.GeminiClient.IsAllowedFreeModel(settings.Gemini.Model, settings.Gemini.FreeModels)
+                    ? settings.Gemini.Model.Trim()
+                    : settings.Gemini.FreeModels.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)
+                        && !m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))?.Trim() ?? "gemini-4-hydrogen";
+            model = model.Trim();
+            return Inspect("gemini", model, tracker?.GetSnapshot("gemini", model));
+        }
+        if (worker.Equals("opencode", StringComparison.OrdinalIgnoreCase))
+        {
+            model ??= settings.OpenCode.Models.FirstOrDefault();
+            if (model?.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) != true)
+                return null;
+            model = model["openrouter/".Length..];
+        }
+        else if (worker.Equals("openrouter", StringComparison.OrdinalIgnoreCase))
+            model ??= settings.OpenRouter.Models.FirstOrDefault();
+        else
+            return null;
+        return model is not null && Workers.OpenRouterLimits.IsFreeModel(model)
+            ? Inspect("openrouter", model, tracker?.GetSnapshot("openrouter")) : null;
+    }
+
+    // The preview never takes a slot. The send repeats this calculation inside an immediate transaction.
+    internal Balance Inspect(string provider, string model, FreeQuotaSnapshot? snapshot)
+    {
+        using var db = Open();
+        using var command = db.CreateCommand();
+        return ReadBalance(command, provider, model, snapshot);
+    }
+
+    private Balance ReadBalance(SqliteCommand command, string provider, string model, FreeQuotaSnapshot? snapshot)
     {
         var bucket = FreeCallIdentity.Key(session, "", provider, model);
-        using var db = Open();
-        using var transaction = db.BeginTransaction(deferred: false);
-        using var command = db.CreateCommand();
-        command.Transaction = transaction;
         command.Parameters.AddWithValue("$session", session);
         command.Parameters.AddWithValue("$task", TaskId);
         command.Parameters.AddWithValue("$bucket", bucket);
@@ -247,10 +301,28 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         if (used == 0 && snapshot?.DailyRequestLimit is int limit)
             ceiling = FreeSessionLimit.Ceiling(Math.Max(0, limit - snapshot.UsedRequestsToday),
                 options.ReservePercent, options.UnknownLimit);
-        // Other jobs can reduce the actual remaining balance during this session.
-        if (Enforcing && ceiling.HasValue && snapshot?.DailyRequestLimit is { } today && snapshot.UsedRequestsToday >= today)
-            return 0;
-        if (Enforcing && (ceiling.HasValue ? used >= ceiling.Value : taskUsed >= options.UnknownLimit))
+        var count = ceiling.HasValue ? used : taskUsed;
+        var quota = ceiling.HasValue ? $"sessão {used}/{ceiling}" : $"tarefa {taskUsed}/{options.UnknownLimit}";
+        var day = snapshot?.DailyRequestLimit is { } daily ? $"dia {snapshot.UsedRequestsToday}/{daily}" : "dia desconhecido";
+        var exhausted = snapshot is { DailyExhausted: true } ||
+            snapshot?.DailyRequestLimit is { } today && snapshot.UsedRequestsToday >= today;
+        var retry = exhausted ? snapshot?.ResetsAt :
+            snapshot?.CooldownUntil is { } until && until > clock.GetUtcNow() ? until : (DateTimeOffset?)null;
+        var allowed = !Enforcing || !exhausted && retry is null && count < (ceiling ?? options.UnknownLimit);
+        var name = provider == "gemini" ? "Gemini" : "OpenRouter";
+        return new(allowed, count, ceiling, $"{name} · {quota} · {day}" +
+            (retry is null ? "" : $" · {retry:O}"), retry);
+    }
+
+    // An unresolved send might have reached the provider. It still consumes a slot after a crash.
+    private long Reserve(string provider, string model, FreeQuotaSnapshot? snapshot, out Balance balance)
+    {
+        using var db = Open();
+        using var transaction = db.BeginTransaction(deferred: false);
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        balance = ReadBalance(command, provider, model, snapshot);
+        if (!balance.Allowed)
             return 0;
         command.CommandText = """
             INSERT INTO calls(session,task,bucket,model,provider,started,ceiling)
@@ -259,7 +331,7 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         command.Parameters.AddWithValue("$provider", provider);
         command.Parameters.AddWithValue("$model", model);
         command.Parameters.AddWithValue("$started", clock.GetUtcNow().ToString("O"));
-        command.Parameters.AddWithValue("$ceiling", (object?)ceiling ?? DBNull.Value);
+        command.Parameters.AddWithValue("$ceiling", (object?)balance.Ceiling ?? DBNull.Value);
         var id = (long)command.ExecuteScalar()!;
         transaction.Commit();
         return id;
@@ -270,18 +342,24 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         Action? onSend)
     {
         long id;
+        Balance balance;
+        FirstSend? watch;
         try
         {
             lock (owner.gate)
             {
                 token.ThrowIfCancellationRequested();
                 if (Paused || Volatile.Read(ref owner.blocked) != 0) throw new Refused(Token);
-                id = Reserve(provider, model, quota?.GetSnapshot(provider, provider == "gemini" ? model : null));
+                id = Reserve(provider, model, quota?.GetSnapshot(provider, provider == "gemini" ? model : null), out balance);
+                owner.pending.TryRemove(TaskId, out watch);
             }
             if (id == 0)
             {
                 LocalRefusal();
-                Stop($"Free call limit reached ({provider}, {TaskId})");
+                if (watch is not null)
+                    watch.Decline(balance);
+                else
+                    Stop(balance.Detail, balance.RetryAt);
                 throw new Refused(Token);
             }
         }

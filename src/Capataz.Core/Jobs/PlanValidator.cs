@@ -88,7 +88,7 @@ public static partial class PlanValidator
 
         var contract = kind?.ContractOf(subtasks.Count);
         string? owner = null;
-        if (contract is not null)
+        if (contract is not null && !(kind?.Name == "motion" && IsSceneRevision(plan, contract, fileExists)))
         {
             errors.AddRange(ContractErrors(plan, contract));
             if (errors.Count > 0)
@@ -154,6 +154,18 @@ public static partial class PlanValidator
             plan.Summary,
             plan.Atomic);
         return new(true, result, [], added);
+    }
+
+    // Only a single, existing scene can reuse the contract. Contract protection still applies in the scheduler.
+    private static bool IsSceneRevision(Plan plan, IReadOnlyList<string> globs, Func<string, bool>? exists)
+    {
+        if (!plan.Atomic || exists is null || plan.Subtasks is not [{ Files: [var file] }]) return false;
+        var path = file.Replace('\\', '/');
+        if (path.Split('/') is not [.., "scenes", var scene] || path.Split('/').Any(p => p is "" or "." or "..")
+            || path.Contains(':') || path.IndexOfAny(['*', '?']) >= 0
+            || Path.GetExtension(scene) is not (".html" or ".tsx" or ".jsx" or ".js" or ".ts")
+            || ContractPlan.Matches(path, globs)) return false;
+        return exists(path) && exists("timeline.json") && exists("DESIGN.md");
     }
 
     private static IEnumerable<string> ContractErrors(Plan plan, IReadOnlyList<string> globs)

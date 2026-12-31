@@ -167,6 +167,9 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
     {
         var payload = new
         {
+            propsFile = frames?.PropsFile,
+            fps = frames?.Fps,
+            durationInFrames = frames?.DurationInFrames,
             width = frames?.Width ?? 0,
             height = frames?.Height ?? 0,
             samples = (frames?.Samples ?? []).Select(s => new

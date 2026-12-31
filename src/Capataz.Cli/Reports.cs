@@ -22,7 +22,7 @@ public static class Reports
     /// Status name, with "completed (unverified)" for a job that finished without a test command and
     /// "completed (partial)" for one whose worker left something undone.
     /// </summary>
-    public static string StatusLabel(JobState job) => (job.Unverified, job.Partial is not null) switch
+    public static string StatusLabel(JobState job) => job.Paused ? "paused" : (job.Unverified, job.Partial is not null) switch
     {
         (true, true) => Texts.T("cli-reports.reports.completedUnverifiedPartial"),
         (true, false) => Texts.T("cli-reports.reports.completedUnverified"),
@@ -82,7 +82,7 @@ public static class Reports
         var created = Texts.T("cli-reports.reports.columnCreated");
         w.WriteLine($"{"ID",-32} {"STATUS",-10} {cost,9} {time,8}  {created,-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-32} {(j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{OneLine(j.Prompt)}");
+            w.WriteLine($"{j.Id,-32} {(j.Paused ? "paused" : j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{OneLine(j.Prompt)}");
     }
 
     /// <summary>Why the text, video or document a job delivers is not verified; null for code, which a test command verifies.</summary>

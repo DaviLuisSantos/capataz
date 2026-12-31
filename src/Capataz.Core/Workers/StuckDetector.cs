@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Capataz.Core.Workers;
 
 /// <summary>
-/// Detects repeated identical tool invocations, A/B ping-pong between two invocations, or identical error/output lines
+/// Detects repeated identical tool invocations, cycles of two to four invocations, or identical error/output lines
 /// within a worker run.
 /// Thread-safe: worker stdout/stderr callbacks and optional idle checks may read/update simultaneously.
 /// </summary>
@@ -66,6 +66,12 @@ public sealed partial class StuckDetector
             if (TriggeredReason is not null)
                 return TriggeredReason;
 
+            if (activity.Changed == true)
+            {
+                _lastActivity = null;
+                _recentActivities.Clear();
+                return null;
+            }
             if (_lastActivity == key)
                 _activityRepeats++;
             else
@@ -88,7 +94,7 @@ public sealed partial class StuckDetector
         }
     }
 
-    /// <summary>Trips when the last <c>PingPongWindow</c> activities strictly alternate between two signatures.</summary>
+    /// <summary>Checks the configured alternating window and three complete cycles of length three or four.</summary>
     private string? DetectPingPong((string Tool, string? Target, string? Scope, string? Input) key)
     {
         var size = _options.PingPongWindow;
@@ -96,20 +102,24 @@ public sealed partial class StuckDetector
             return null;
 
         _recentActivities.Enqueue(key);
-        if (_recentActivities.Count > size)
+        if (_recentActivities.Count > Math.Max(size, 12))
             _recentActivities.Dequeue();
-        if (_recentActivities.Count < size)
-            return null;
-
         var window = _recentActivities.ToArray();
-        if (window.Length < 2 || window[0] == window[1])
-            return null;
-        for (var i = 2; i < window.Length; i++)
+        if (size >= 2 && window.Length >= size)
         {
-            if (window[i] != window[i - 2])
-                return null;
+            var start = window.Length - size;
+            if (window[start] != window[start + 1]
+                && window.AsSpan(start + 2).SequenceEqual(window.AsSpan(start, size - 2)))
+                return $"ping-pong: {Describe(window[start])} <-> {Describe(window[start + 1])}";
         }
-        return $"ping-pong: {Describe(window[0])} <-> {Describe(window[1])}";
+        for (var period = 3; period <= 4; period++)
+        {
+            var start = window.Length - 3 * period;
+            if (start >= 0 && window.AsSpan(start, period).ToArray().Distinct().Count() >= 3
+                && window.AsSpan(start + period).SequenceEqual(window.AsSpan(start, 2 * period)))
+                return $"repeated cycle of {period} tool calls without progress";
+        }
+        return null;
     }
 
     private static string Describe((string Tool, string? Target, string? Scope, string? Input) key)

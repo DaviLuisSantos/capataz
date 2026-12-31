@@ -377,7 +377,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("jobFailed", ("reason", Reason(Str(p, "reason"))))
                     + (Str(p, "detail") is { Length: > 0 } detail ? $" - {Reason(detail).ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobCancelled:
-                return Event("jobCancelled", ("reason", Str(p, "reason")));
+                return Event(p.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True
+                    ? "jobPaused" : "jobCancelled", ("reason", Str(p, "reason")));
             default:
                 return type;
         }

@@ -36,6 +36,57 @@ public sealed class MotionEngineTests
         Assert.Equal("remotion", EngineDetector.Detect(HyperFramesPackage, repo));
     }
 
+    private static Task<IReadOnlyList<CheckStage>> SceneStages(string props = "data/input.json", string scene = "body",
+        string composition = "PfVideo", string json = "{}")
+    {
+        var files = new Dictionary<string,string>
+        {
+            ["package.json"] = """{"dependencies":{"remotion":"4.0.550"}}""",
+            ["timeline.json"] = """{"fps":30,"width":640,"height":360,"scenes":[{"id":"intro","start":0,"duration":2},{"id":"body","start":2,"duration":3},{"id":"end","start":5,"duration":1}]}""",
+            ["data/input.json"] = json,
+        };
+        var config = new RepoConfig(null, null, null, Remotion: new(composition, props, scene));
+        return new KindStageSource(Options.Create(new CapatazOptions())).StagesAsync(
+            new KindRegistry().Resolve("motion", config), config,
+            (path, _) => Task.FromResult(files.GetValueOrDefault(path)), default);
+    }
+
+    [Fact]
+    public async Task One_composition_and_props_for_geometry_scene_and_full_delivery()
+    {
+        var stages = await SceneStages(json: """{"slug":"amostra"}""");
+        var frames = stages.Single(s => s.Id == "geometry").Frames!;
+        Assert.Equal("data/input.json", frames.PropsFile);
+        Assert.Equal(30d, frames.Fps);
+        Assert.Equal(180, frames.DurationInFrames);
+        var preview = stages.Single(s => s.Id == "scene-preview");
+        Assert.Contains("--frames=45-164", preview.Command);
+        Assert.Equal("integration", preview.When);
+        foreach (var stage in stages.Where(s => s.Id is "scene-preview" or "render" or "stills"))
+        {
+            Assert.Contains("render PfVideo ", stage.Command);
+            Assert.Contains("--props=data/input.json", stage.Command);
+        }
+        var final = Assert.Single(stages, s => s.When == "final");
+        Assert.DoesNotContain("--frames", final.Command);
+        Assert.Equal(["out/video.mp4"], final.Collect);
+        Assert.Contains("--frames=0-74", (await SceneStages(scene: "intro")).Single(s => s.Id == "scene-preview").Command);
+        Assert.Contains("--frames=135-179", (await SceneStages(scene: "end")).Single(s => s.Id == "scene-preview").Command);
+    }
+
+    [Theory]
+    [InlineData("../outside.json", "body", "Main", "{}")]
+    [InlineData("data/x&start.json", "body", "Main", "{}")]
+    [InlineData("missing.json", "body", "Main", "{}")]
+    [InlineData("data/input.json", "missing", "Main", "{}")]
+    [InlineData("data/input.json", "body", "x;echo", "{}")]
+    [InlineData("data/input.json", "body", "Main", "[]")]
+    [InlineData("data/input.json", "body", "Main", "{")]
+    public async Task Invalid_inputs_fail_before_any_render(string path, string scene, string composition, string json)
+    {
+        Assert.Equal("setup", Assert.Single(await SceneStages(path, scene, composition, json)).Id);
+    }
+
     [Fact]
     public void Remotion_stills_are_one_render_with_a_frame_list()
     {

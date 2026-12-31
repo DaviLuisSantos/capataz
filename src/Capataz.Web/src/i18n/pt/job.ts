@@ -329,6 +329,8 @@ export default {
   'job.previewTab.openLightbox': 'Ampliar imagem {name}',
   'job.previewTab.lightboxLabel': 'Visualização ampliada de {name}',
   'job.previewTab.closeLightbox': 'Fechar visualização ampliada',
+  'job.previewTab.askScene': 'Perguntar sobre {scene}',
+  'job.previewTab.sceneReference': 'Cena {scene}, quadro {frame} ({seconds} s), versão {version} do artefato {id}. Consulte o código e a timeline do projeto. Esta referência não inclui a imagem. Se faltar contexto, indique o que não pôde verificar.',
   'job.previewTab.at': '{seconds} s',
   'job.previewTab.fromCheck': 'Checagem automática',
   'job.previewTab.fromCritic': 'Crítico visual',

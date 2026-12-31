@@ -1698,7 +1698,10 @@ export async function sendPrompt(
   if (folder && !read) body.includeUncommitted = true;
   if (race) body.race = race;
   if (folder && !read && opts.reproTest) body.reproTest = true;
-  if (opts.webSearch && !profile && !review && (!folder || read)) body.webSearch = true;
+  if (opts.webSearch && !profile && !review && (!folder || read)) {
+    if (worker !== 'auto' && worker !== 'claude') throw new Error(tr('session.composer.noWeb'));
+    body.webSearch = true;
+  }
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
   if (profile) body.profile = profile;

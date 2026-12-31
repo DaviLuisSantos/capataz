@@ -662,7 +662,7 @@ internal static class Build
             repairStats: repairStats!,
             health: health!,
             selector: selector!,
-            shadowSink: shadowSink!);
+            shadowSink: shadowSink!, freeQuota: null!);
 
     public static OllamaClient OllamaClient(
         IOptions<CapatazOptions> options,

@@ -305,8 +305,8 @@ internal sealed class JobPreparer(
             List<McpServerConfig> servers = chat
                 ? [.. (validated.McpServers ?? []).Select(n => settings.McpServers.GetValueOrDefault(n.Trim())).OfType<McpServerConfig>()]
                 : [];
-            if (servers.Count > 0
-                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace && servers.All(s => McpAccess.CanUse(e.Mcp, s.Trusted))), null)
+            if (servers.Any(s => s.ReadTools is { Count: > 0 })
+                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace && e.Mcp == McpSupport.Gated), null)
                     .ConfigureAwait(false) is { Eligible: [var withMcp, ..] })
                 chosen = [withMcp.Name];
             // A chat without a repository can only be answered in place: the first worker that may do so.

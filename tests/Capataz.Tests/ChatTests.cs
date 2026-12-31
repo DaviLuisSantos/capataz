@@ -228,6 +228,7 @@ public class ChatTests : IClassFixture<ChatTests.Host>
     [Fact]
     public async Task Chat_in_a_repository_answers_in_place_without_a_worktree()
     {
+        _host.ChatWorker.Calls.Clear();
         using var repo = await TempGitRepo.CreateAsync();
         var head = repo.InitialCommit;
 
@@ -243,13 +244,16 @@ public class ChatTests : IClassFixture<ChatTests.Host>
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
         Assert.Equal("Hello from chat.", job.Answer);
         Assert.Equal(repo.Path, job.RepoPath);
+        var call = Assert.Single(_host.ChatWorker.Calls);
+        Assert.NotEqual(repo.Path, call.Directory);
+        Assert.True(call.Settings!.NoFiles);
         Assert.Null(job.IntegrationBranch);
         Assert.Equal(head, (await repo.Git.RunCheckedAsync(repo.Path, ["rev-parse", "HEAD"])).Trim());
         Assert.Equal("", (await repo.Git.RunCheckedAsync(repo.Path, ["status", "--porcelain"])).Trim());
     }
 
     [Fact]
-    public async Task Chat_task_records_the_resolved_workspace_mcp_servers()
+    public async Task Chat_never_grants_a_trusted_server_to_a_worker_without_tool_isolation()
     {
         while (_host.ChatWorker.Calls.TryDequeue(out _)) { }
 
@@ -275,24 +279,29 @@ public class ChatTests : IClassFixture<ChatTests.Host>
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
         Assert.Equal(workspaceId, job.WorkspaceId);
 
-        // The direct answer ran the (fake) worker in the workspace files folder with the resolved servers:
-        // both catalog names became ResolvedMcpServer entries on the worker settings; the unknown name was skipped.
+
         var call = Assert.Single(_host.ChatWorker.Calls);
-        Assert.Equal(Path.Combine(_host.Root.Paths.Root, "workspace-files", workspaceId), call.Directory);
+        Assert.Equal(Path.Combine(_host.Root.Paths.Root, "chat"), call.Directory);
         Assert.True(call.Settings!.ChatMode);
-        Assert.NotNull(call.Settings.McpServers);
-        var servers = call.Settings.McpServers!;
-        Assert.Equal(2, servers.Count);
-        var greet = servers[0];
-        Assert.Equal("greet", greet.Name);
-        Assert.Equal("http", greet.Type);
-        Assert.Equal("https://mcp.example.test/greet", greet.Url);
-        Assert.Equal("k", greet.Headers!["X-Api-Key"]);
-        var echo = servers[1];
-        Assert.Equal("echo", echo.Name);
-        Assert.Equal("stdio", echo.Type);
-        Assert.Equal("node", echo.Command);
-        Assert.Equal(["server.js"], echo.Args!);
+        Assert.True(call.Settings.NoFiles);
+        Assert.Null(call.Settings.McpServers);
+        Assert.Null(call.Settings.McpApproval);
+    }
+
+
+    [Fact]
+    public async Task Required_connector_or_web_incompatibility_stops_before_inference()
+    {
+        _host.ChatWorker.Calls.Clear();
+        var (failed, _) = await ChatAsync(new { prompt = "Read", chat = true, mcpServers = new[] { "greet" },
+            allowedWorkers = new[] { "fake-chat" } });
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.Contains("incompatible", failed.Reason);
+        var refused = await _client.PostAsJsonAsync("/jobs", new { prompt = "Search", chat = true,
+            webSearch = true, allowedWorkers = new[] { "fake-chat" } });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("incompatível", await refused.Content.ReadAsStringAsync());
+        Assert.Empty(_host.ChatWorker.Calls);
     }
 
     [Fact]

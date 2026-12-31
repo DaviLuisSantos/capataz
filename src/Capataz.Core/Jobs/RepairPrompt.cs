@@ -75,8 +75,9 @@ public static class RepairPrompt
         {
             sb.AppendLine();
             sb.AppendLine("## Problem");
-            sb.AppendLine("The original attempt was stopped because it kept repeating the same actions without making progress, and none of");
-            sb.AppendLine("its changes were kept. Take a different approach and make the edits the task requires.");
+            sb.AppendLine("The original attempt was stopped because it kept repeating the same actions without making progress.");
+            sb.AppendLine("Inspect the current diff first. Preserve valid work. Use a different approach and verify the missing result.");
+            sb.AppendLine("Do not repeat an external side effect unless you have checked that it did not happen.");
         }
         else if (request.Kind == RepairKind.SubtaskMaxSteps)
         {

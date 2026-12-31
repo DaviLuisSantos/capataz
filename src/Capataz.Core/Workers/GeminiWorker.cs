@@ -137,7 +137,7 @@ public sealed class GeminiWorker(
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
-        var chat = settings?.ChatMode == true;
+        var chat = settings?.ChatMode == true || WorkerPrompts.IsReadOnly(prompt);
         var stream = settings?.StreamText == true;
         var commands = settings?.Commands;
         var tools = chat ? ReadOnlyToolDeclarations
@@ -182,7 +182,7 @@ public sealed class GeminiWorker(
 
         try
         {
-            var repetitions = new RequestFingerprint();
+            var repetitions = new RequestFingerprint(3);
             for (var turn = 0; turn < MaxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -297,6 +297,11 @@ public sealed class GeminiWorker(
                         body = stream && answer.IsSuccessStatusCode
                             ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
                             : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
+                    }
+                    catch (FreeCallContext.Refused)
+                    {
+                        answer?.Dispose();
+                        return Fail("Free quota reservation refused before sending", Elapsed(started), totalIn, totalOut);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
                     {
@@ -479,25 +484,26 @@ public sealed class GeminiWorker(
                     var result = chat && fnName is not ("read_file" or "read_files" or "list_files")
                         ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
                         : await ExecuteToolAsync(rootDir, fnName, fnArgs, commands, ct).ConfigureAwait(false);
-                    await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
-                    // A successful edit changes the workspace even if the tool always replies "ok".
-                    var readOnly = fnName is "read_file" or "read_files" or "list_files";
-                    var failedTool = result.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
-                        || result.StartsWith("Tool error:", StringComparison.OrdinalIgnoreCase)
-                        || result.StartsWith("exit=", StringComparison.Ordinal) && !result.StartsWith("exit=0", StringComparison.Ordinal);
-                    if (FreeCallContext.Current?.Enforcing != false && (readOnly || failedTool))
+                    var changed = fnName switch
                     {
-                        if (repetitions.Observe(fnName, result, fnArgs.ToString()))
+                        "write_file" => result.StartsWith("Wrote ", StringComparison.Ordinal),
+                        "edit_file" => result.StartsWith("Edited ", StringComparison.Ordinal),
+                        "edit_files" => result.Contains("\": Edited ", StringComparison.Ordinal),
+                        _ => false,
+                    };
+                    await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result, changed))).ConfigureAwait(false);
+                    if (FreeCallContext.Current?.Enforcing != false && !changed)
+                    {
+                        if (repetitions.Observe(fnName, result, WorkerActivityParser.Fingerprint(fnArgs) ?? ""))
                         {
-                            const string reason = "Gemini repeated a tool call twice without progress.";
-                            FreeCallContext.Current?.Stop(reason);
+                            const string reason = "stuck_loop: Gemini repeated identical tool results without progress.";
                             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                                StepLimitHit: true, ApiCalls: Snapshot(), FailureReason: reason);
+                                LoopDetected: true, ApiCalls: Snapshot(), FailureReason: reason);
                         }
                     }
                     else
                     {
-                        repetitions = new RequestFingerprint();
+                        repetitions = new RequestFingerprint(3);
                     }
                     responseParts.Add(new
                     {
@@ -659,6 +665,7 @@ public sealed class GeminiWorker(
         return JsonSerializer.Serialize(new
         {
             type = "tool_call",
+            awaitResult = callId is not null,
             callId,
             tool,
             input = new
@@ -675,11 +682,11 @@ public sealed class GeminiWorker(
     }
 
     /// <summary>
-    /// The end of one tool call as a synthetic <c>tool_call_update</c> line (not <c>tool_result</c>: that would feed the
-    /// trajectory tracker). The tools answer with plain text, so a failure is read from the text: the
+    /// The end of one tool call as a synthetic <c>tool_call_update</c> line with the observed edit effect.
+    /// The tools answer with plain text, so a failure is read from the text: the
     /// <c>exit=N</c> head of a command, or one of the tool's own error messages.
     /// </summary>
-    public static string EndLine(string callId, string result)
+    public static string EndLine(string callId, string result, bool changed = false)
     {
         int? exitCode = null;
         string? error = null;
@@ -694,6 +701,8 @@ public sealed class GeminiWorker(
             }
         }
         else if (result.StartsWith("Tool error:", StringComparison.Ordinal)
+                 || result.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
+                 || result.StartsWith("old_text not found", StringComparison.Ordinal)
                  || result.StartsWith("Unknown tool", StringComparison.Ordinal)
                  || result.StartsWith("File not found", StringComparison.Ordinal)
                  || result.StartsWith("Failed to start", StringComparison.Ordinal)
@@ -706,6 +715,8 @@ public sealed class GeminiWorker(
         return JsonSerializer.Serialize(new
         {
             type = "tool_call_update",
+            changed,
+            resultDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(result)))[..16],
             callId,
             status = error is null ? "completed" : "failed",
             exitCode,
@@ -821,6 +832,9 @@ public sealed class GeminiWorker(
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
+        if (File.Exists(path) && new FileInfo(path).Length <= (long)content.Length * 4 + 4
+            && File.ReadAllText(path) == content)
+            return "No change: file already contains this text.";
         File.WriteAllText(path, content, Encoding.UTF8);
         return $"Wrote {content.Length} chars to {Path.GetRelativePath(rootDir, path)}.";
     }
@@ -837,6 +851,7 @@ public sealed class GeminiWorker(
         if (idx < 0)
             return "old_text not found in file.";
         var updated = string.Concat(text.AsSpan(0, idx), newText, text.AsSpan(idx + oldText.Length));
+        if (text == updated) return "No change: identical replacement.";
         File.WriteAllText(path, updated, Encoding.UTF8);
         return $"Edited {Path.GetRelativePath(rootDir, path)}.";
     }

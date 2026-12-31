@@ -130,6 +130,20 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Lost_mcp_response_recovers_the_accepted_job_by_idempotency_key()
+    {
+        var service = Start();
+        var request = Request() with { Origin = new JobOrigin(JobOrigin.Mcp), IdempotencyKey = "pf-motion-1" };
+        var accepted = await service.AcceptAsync(request);
+        _router.Release();
+        await WaitTerminalAsync(service, accepted.Id);
+        var recovered = await service.AcceptAsync(request);
+        Assert.Equal(accepted.Id, recovered.Id);
+        Assert.True(recovered.Duplicate);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.AcceptAsync(request with { Prompt = "another job" }));
+    }
+
+    [Fact]
     public async Task A_request_an_ai_client_repeats_returns_the_job_it_already_has()
     {
         var service = Start();

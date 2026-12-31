@@ -323,12 +323,11 @@ public sealed class JobRunner
                 }
             }
 
-            // A chat without a repository has no folder of its own for the scheduler: if it was not answered above it ends
-            // here, never in the folder of the server.
-            if (job.Chat && string.IsNullOrWhiteSpace(job.RepoPath))
+            // Never downgrade a conversation or a required tool to a scheduler run with other permissions.
+            if (job.Chat || job.WebSearch || (job.Question && job.McpServers is { Count: > 0 }))
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto.", [], null, null, FailureCategoryClassifier.Classify("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto."))).ConfigureAwait(false);
+                    new JobFailed("Nenhum executor disponível para responder diretamente com as permissões solicitadas.", [], null, null, FailureCategoryClassifier.Classify("Nenhum executor disponível para responder diretamente com as permissões solicitadas."))).ConfigureAwait(false);
                 return;
             }
 

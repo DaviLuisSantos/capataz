@@ -30,7 +30,18 @@ public sealed class RemotionEngine(int? renderTimeoutSeconds = null, IReadOnlyLi
     {
         var frames = string.Join(",", samples.Select(s => s.Frame.ToString(CultureInfo.InvariantCulture)));
         var size = scale.ToString("0.###", CultureInfo.InvariantCulture);
-        var stageFrames = new StageFrames(samples, project.Width, project.Height);
+        var stageFrames = new StageFrames(samples, project.Width, project.Height, project.Fps, project.DurationInFrames, project.PropsFile);
+        var props = project.PropsFile is null ? "" : $" --props={project.PropsFile}";
+        var preview = new List<CheckStage>();
+        if (project.Preview is { } scene && project.Fps is { } fps && project.DurationInFrames is { } count)
+        {
+            // Remotion accepts inclusive endpoints. Keep a half second of each adjacent transition.
+            var first = Math.Clamp((int)Math.Floor((scene.Start - .5) * fps), 0, count - 1);
+            var last = (int)Math.Clamp(Math.Ceiling((scene.Start + scene.Duration + .5) * fps) - 1, first, count - 1);
+            preview.Add(new("scene-preview",
+                $"npx remotion render {project.Composition} out/.capataz/scene.mp4 --frames={first}-{last} --scale={size}{props}",
+                "integration", Collect: ["out/.capataz/scene.mp4"], TimeoutSeconds: renderTimeoutSeconds));
+        }
 
         return
         [
@@ -42,12 +53,13 @@ public sealed class RemotionEngine(int? renderTimeoutSeconds = null, IReadOnlyLi
                 "integration", Parse: "findings-json",
                 Frames: stageFrames,
                 PromoteWarnings: promoteWarnings),
+            .. preview,
             new("stills",
-                $"npx remotion render {project.Composition} out/.capataz/frames --sequence --frames={frames} --scale={size} --image-format=jpeg",
+                $"npx remotion render {project.Composition} out/.capataz/frames --sequence --frames={frames} --scale={size} --image-format=jpeg{props}",
                 "integration", Collect: ["out/.capataz/frames/**"],
                 Frames: stageFrames),
-            new("render", $"npx remotion render {project.Composition} out/video.mp4", "final",
-                Collect: ["out/**/*.mp4", "out/**/*.webm"], TimeoutSeconds: renderTimeoutSeconds),
+            new("render", $"npx remotion render {project.Composition} out/video.mp4{props}", "final",
+                Collect: ["out/video.mp4"], TimeoutSeconds: renderTimeoutSeconds),
         ];
     }
 }

@@ -46,10 +46,13 @@ public static partial class JobEndpoints
         jobs.MapPost("/{id}/subtasks/{subtaskId}/question", QuestionAsync);
         jobs.MapPost("/{id}/questions/{questionId}/reply", Reply);
         app.MapPost("/chat/warmup", Warmup);
+        app.MapPost("/chat/access", (AccessRequest body, DirectAnswerer answerer, CancellationToken ct) =>
+            answerer.PreviewAsync(body.Worker ?? "auto", body.WorkspaceId, body.McpServers, ct));
         return app;
     }
 
     /// <summary>The body of <c>POST /chat/warmup</c>: what identifies the first message of a new chat conversation.</summary>
+    public sealed record AccessRequest(string? Worker, string? WorkspaceId, string[]? McpServers);
     public sealed record WarmupRequest(
         string? WorkspaceId = null, string? RepoPath = null, List<string>? McpServers = null, string? Model = null, string? Effort = null);
 

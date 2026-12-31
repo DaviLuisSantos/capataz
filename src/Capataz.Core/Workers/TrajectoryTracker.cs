@@ -110,7 +110,7 @@ public sealed partial class TrajectoryTracker
                 _consecutiveErrors = 0;
             _lastCallFailed = false;
             _calls++;
-            var fileChange = IsFileChange(activity);
+            var fileChange = activity.Changed ?? IsFileChange(activity);
             if (fileChange)
             {
                 _fileChanges++;
@@ -212,6 +212,8 @@ public sealed partial class TrajectoryTracker
                 return null;
             switch (Str(root, "type"))
             {
+                case "tool_call_update" when Str(root, "status") == "failed":
+                    return Normalize(Str(root, "error") ?? "tool error");
                 case "tool_result":
                     return Str(root, "status") is { } status && status != "completed"
                         ? Normalize(Str(root, "result") ?? status) : null;

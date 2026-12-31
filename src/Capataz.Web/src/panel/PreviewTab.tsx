@@ -206,7 +206,14 @@ function Findings({ findings }: { findings: FrameFinding[] }) {
   );
 }
 
-function Item({ group, alone, findingsOf, onOpenImage }: {
+export function sceneReference(a: Artifact) {
+  const { scene, frame, seconds } = a.meta ?? {};
+  if (!scene || !/^\d+$/.test(frame ?? '') || !/^\d+(?:\.\d+)?$/.test(seconds ?? '')) return null;
+  return t('job.previewTab.sceneReference', { scene: JSON.stringify(scene), frame, seconds, version: String(a.version), id: a.id });
+}
+
+function Item({ pane, group, alone, findingsOf, onOpenImage }: {
+  pane: string;
   group: ArtifactGroup;
   alone: boolean;
   findingsOf: (a: Artifact) => FrameFinding[];
@@ -242,6 +249,10 @@ function Item({ group, alone, findingsOf, onOpenImage }: {
       )}
       <figcaption style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
         <span class="mono" title={a.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.name}</span>
+        {a.meta?.scene && sceneReference(a) && <button type="button" class="act-btn"
+          onClick={() => window.dispatchEvent(new CustomEvent('capataz:scene-reference', {
+            detail: { pane, reference: sceneReference(a) },
+          }))}>{t('job.previewTab.askScene', { scene: a.meta.scene })}</button>}
         {a.meta?.seconds && <span class="muted">{t('job.previewTab.at', { seconds: a.meta.seconds })}</span>}
         {canCompare && (
           <select class="doc-pick" aria-label={t('job.previewTab.version', { name: a.name })} value={a.id}
@@ -280,7 +291,7 @@ function Item({ group, alone, findingsOf, onOpenImage }: {
   );
 }
 
-export function PreviewTab({ thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
+export function PreviewTab({ k, thread, state }: { k: string; thread: Thread | null; workspaceId: string | null; state: PanelState }) {
   const jobId = state.jobId ?? thread?.jobs.at(-1)?.id;
   const list = (jobId ? artifacts.value[jobId] : undefined) ?? [];
   const job = jobId ? jobData.value[jobId]?.j : null;
@@ -291,7 +302,7 @@ export function PreviewTab({ thread, state }: { k: string; thread: Thread | null
   const findingsOf = (a: Artifact) => (a.mime.startsWith('image/') ? findingsFor(a.meta, job?.checks, job?.visual) : []);
   const openImage = (a: Artifact) => { if (isImageArtifact(a)) setLightbox(a); };
   const items = (groups: ArtifactGroup[]) => groups.map((g) => (
-    <Item key={`${jobId}/${g.name}`} group={g} alone={groups.length === 1 && groups === finals} findingsOf={findingsOf} onOpenImage={openImage} />
+    <Item pane={k} key={`${jobId}/${g.name}`} group={g} alone={groups.length === 1 && groups === finals} findingsOf={findingsOf} onOpenImage={openImage} />
   ));
   const flagged = previews.filter((g) => findingsOf(g.versions[0]).length > 0);
   return (

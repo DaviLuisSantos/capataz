@@ -450,7 +450,7 @@ public sealed class TaskOrchestrator(
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(state.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
         WorkerResult result;
-        var activities = new WorkerActivityParser();
+        var activities = new WorkerActivityParser(completedOnly: true);
         var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();
         // A run that waits for the user's approval is silent, not stuck.
         if (settings?.McpApproval is not null && stuckOptions.MaxIdleSeconds > 0)
@@ -524,7 +524,7 @@ public sealed class TaskOrchestrator(
                             {
                                 trajectory.FeedLine(line.Text);
                             }
-                            if (tripped is not null)
+                            if ((tripped ?? trajectory.TriggeredReason) is not null)
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                         },
                         runCts.Token,
@@ -666,7 +666,8 @@ public sealed class TaskOrchestrator(
         async Task<Delivery> StoppedHalfwayAsync(string reason)
         {
             CommitInfo? left = null;
-            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && JobScheduler.IsProviderFailure(reason))
+            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && (JobScheduler.IsProviderFailure(reason)
+                || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)))
             {
                 try
                 {
@@ -684,7 +685,9 @@ public sealed class TaskOrchestrator(
         if (StuckDetector.IsSilence(round.StuckReason))
             return await StoppedHalfwayAsync(round.StuckReason).ConfigureAwait(false);
         if (round.StuckReason is not null)
-            return new Delivery(Failed($"{WorkerFailures.Stuck}: {round.StuckReason}"));
+            return await StoppedHalfwayAsync($"{WorkerFailures.Stuck}: {round.StuckReason}").ConfigureAwait(false);
+        if (result.LoopDetected && !cancellationToken.IsCancellationRequested)
+            return await StoppedHalfwayAsync(result.FailureReason ?? WorkerFailures.Stuck).ConfigureAwait(false);
         if (result.TimedOut)
         {
             // In a warm round the earlier commit stands; half a fix is not added to it.

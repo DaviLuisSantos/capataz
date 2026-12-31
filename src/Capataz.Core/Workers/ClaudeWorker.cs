@@ -98,7 +98,8 @@ public sealed class ClaudeWorker(
             args.AddRange(["--resume", settings.ResumeSession, "--fork-session"]);
         var hasMcp = !string.IsNullOrWhiteSpace(mcpConfigPath);
         // --safe-mode also switches off the servers of --mcp-config, so a run with MCP goes without it.
-        if (options.Lean && !hasMcp) args.Add("--safe-mode");
+        if (readOnly && hasMcp) args.AddRange(["--setting-sources", ""]);
+        else if (options.Lean && !hasMcp) args.Add("--safe-mode");
         // Without --safe-mode the user's settings would load, with their hooks: each one runs at every start of the
         // CLI and costs seconds per message. The project's settings stay for the servers a user chose; a run that only got
         // the Capataz server did not choose any, so it loads none, and the hooks of the repository do not run.
@@ -110,11 +111,13 @@ public sealed class ClaudeWorker(
         {
             args.AddRange(["--mcp-config", mcpConfigPath!]);
             if (!options.StablePrefix) args.Add("--strict-mcp-config");
-            var allowed = McpAccess.PreApproved(settings?.McpServers ?? []);
+            var allowed = McpAccess.PreApproved(readOnly
+                ? (settings?.McpServers ?? []).Select(McpAccess.ReadOnly).OfType<ResolvedMcpServer>().ToList()
+                : settings?.McpServers ?? []);
             if (allowed.Count > 0)
                 args.AddRange(["--allowedTools", string.Join(",", allowed)]);
             // Without it, a tool that is not in --allowedTools is refused by the CLI.
-            if (settings?.McpApproval is not null)
+            if (!readOnly && settings?.McpApproval is not null)
                 args.AddRange(["--permission-prompt-tool", McpAccess.ApprovalToolFullName]);
         }
         var model = WorkerValues.Clean(settings?.Model) ?? (chat ? WorkerValues.Clean(options.ChatModel) : null) ?? options.Model;

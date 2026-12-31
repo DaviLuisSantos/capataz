@@ -1133,6 +1133,7 @@ public sealed class JobScheduler(
 
             SubtaskOutcome outcome;
             var retriedSilent = false;
+            var recheckedBalance = false;
 
             async Task HandOverAsync(PolicyChoice next)
             {
@@ -1163,10 +1164,28 @@ public sealed class JobScheduler(
 
             while (true)
             {
-                (outcome, var retry) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn).ConfigureAwait(false);
+                (outcome, var retry, var refused) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn,
+                    !recheckedBalance).ConfigureAwait(false);
                 // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
                 leftBranch = !outcome.Succeeded && outcome.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) != true;
                 partial = outcome.PartialCommit ?? partial;
+                if (refused is not null && retry is null && !ct.IsCancellationRequested && !outcome.Succeeded)
+                {
+                    recheckedBalance = true;
+                    var next = await _policy.ChooseAsync(new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id,
+                        1, 0, request.Subtask.Worker, request.Model, request.Effort, job.AllowedWorkers,
+                        job.ForceClaude, RouteReasons.Plan, Complexity: job.Decision?.Complexity), ct).ConfigureAwait(false);
+                    if (next.Proceed && catalog?.Get(next.Route.Worker).Billing == WorkerBilling.Free
+                        && !string.Equals(next.Route.Worker, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tried.Add(request.Subtask.Worker);
+                        await HandOverAsync(next).ConfigureAwait(false);
+                        continue;
+                    }
+                    FreeCallScope.Current?.Stop(refused.Detail, refused.RetryAt);
+                    ct.ThrowIfCancellationRequested();
+                    break;
+                }
                 // A run that ended well before the request reached it keeps its result.
                 if (retry is not null && !outcome.Succeeded && !ct.IsCancellationRequested)
                 {
@@ -1299,11 +1318,11 @@ public sealed class JobScheduler(
     /// One attempt, which a person may stop to have the subtask run again: the request comes with the outcome. A contestant
     /// of a race cannot be stopped that way.
     /// </summary>
-    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry)> RunAttemptAsync(
-        SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn)
+    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry, FreeCallScope.Balance? Refused)> RunAttemptAsync(
+        SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn, bool allowRecheck)
     {
         if (race)
-            return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null);
+            return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null, null);
 
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
         void Stop()
@@ -1311,6 +1330,7 @@ public sealed class JobScheduler(
             try { attempt.Cancel(); } catch (ObjectDisposedException) { }
         }
         SubtaskOutcome outcome;
+        using var watch = allowRecheck ? FreeCallScope.Current?.WatchFirstSend(Stop) : null;
         using (retries.Track(request.JobId, request.Subtask.Id, Stop))
         {
             try
@@ -1323,7 +1343,7 @@ public sealed class JobScheduler(
                 outcome = new SubtaskOutcome(request.Subtask.Id, "", false, SubtaskRetryRegistry.Reason, null);
             }
         }
-        return (outcome, retries.Take(request.JobId, request.Subtask.Id));
+        return (outcome, retries.Take(request.JobId, request.Subtask.Id), watch?.Refusal);
     }
 
     /// <summary>
@@ -1410,7 +1430,9 @@ public sealed class JobScheduler(
 
     private static SubtaskRunRequest WithRoute(SubtaskRunRequest request, PolicyChoice choice) => request with
     {
-        Subtask = request.Subtask with { Worker = choice.Route.Worker },
+        Subtask = string.Equals(request.Subtask.Worker, choice.Route.Worker, StringComparison.OrdinalIgnoreCase)
+            ? request.Subtask
+            : request.Subtask with { Worker = choice.Route.Worker, Model = null, Effort = null },
         Model = choice.Route.Model,
         Effort = choice.Route.Effort,
         Route = choice.Route,

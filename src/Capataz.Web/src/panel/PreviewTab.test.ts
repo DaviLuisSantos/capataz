@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n';
 import { artifactUrl, type Artifact } from './previewState';
 import {
+  sceneReference,
   CompareGrid,
   LightboxView,
   Media,
@@ -17,6 +18,14 @@ import previewTabSource from './PreviewTab.tsx?raw';
 vi.mock('dompurify', () => ({
   default: { addHook: vi.fn(), sanitize: (html: string) => html },
 }));
+
+it('identifies the exact scene and artifact without inventing missing frame metadata', () => {
+  const frame = { id: 'art-371', name: 'frame.jpg', role: 'preview', mime: 'image/jpeg', size: 10, version: 3,
+    meta: { frame: '45', seconds: '1.5', scene: 'abertura' } };
+  const ref = sceneReference(frame);
+  for (const value of ['abertura', '45', '1.5', 'art-371', '3']) expect(ref).toContain(value);
+  expect(sceneReference({ ...frame, meta: {} })).toBeNull();
+});
 
 interface NodeLike {
   type?: unknown;

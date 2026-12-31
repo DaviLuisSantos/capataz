@@ -44,6 +44,9 @@ function parseFramesFile(filePath) {
     .filter(Boolean);
 
   return {
+    propsFile: parsed?.propsFile,
+    fps: parsed?.fps,
+    durationInFrames: parsed?.durationInFrames,
     width: typeof parsed?.width === 'number' && parsed.width > 0 ? parsed.width : null,
     height: typeof parsed?.height === 'number' && parsed.height > 0 ? parsed.height : null,
     samples,
@@ -478,7 +481,13 @@ async function main() {
     browser = await openBrowser('chrome');
     const hook = inspectPagesOnClose(browser);
 
-    const composition = await selectComposition({ serveUrl, id: compositionId, puppeteerInstance: browser });
+    const inputProps = parsedFrames.propsFile ? JSON.parse(fs.readFileSync(parsedFrames.propsFile, 'utf8').replace(/^\uFEFF/, '')) : {};
+    const composition = await selectComposition({ serveUrl, id: compositionId, puppeteerInstance: browser, inputProps });
+    for (const field of ['width', 'height', 'fps', 'durationInFrames']) {
+      const expected = parsedFrames[field];
+      if (expected != null && Math.abs(composition[field] - expected) > 0.00001)
+        throw new Error(`Composition ${compositionId}: ${field}=${composition[field]}, timeline.json expects ${expected}. Check composition and props.`);
+    }
     const canvasWidth = composition.width || parsedFrames.width || 1920;
     const canvasHeight = composition.height || parsedFrames.height || 1080;
     const fps = composition.fps || 30;
@@ -490,7 +499,7 @@ async function main() {
 
       hook.result = null;
       hook.inspect = (page) => page.evaluate(inspectDomInPage, { canvasWidth, canvasHeight, timeSeconds });
-      await renderStill({ composition, serveUrl, frame, output: null, puppeteerInstance: browser });
+      await renderStill({ composition, serveUrl, inputProps, frame, output: null, puppeteerInstance: browser });
       hook.inspect = null;
 
       // A frame nobody looked at must not pass as a frame without findings.

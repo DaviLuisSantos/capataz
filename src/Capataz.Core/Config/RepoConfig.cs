@@ -18,6 +18,9 @@ public sealed record RepoHooks(
 /// <summary>A page of the preview to open in the browser, and the size of the window.</summary>
 public sealed record VisualCheck(string Path = "/", int Width = 1280, int Height = 800, string? Name = null);
 
+/// <summary>Composition and tracked JSON input shared by Remotion checks and rendering.</summary>
+public sealed record RemotionSettings(string? Composition = null, string? PropsFile = null, string? PreviewScene = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -39,7 +42,8 @@ public sealed record RepoConfig(
     string? PreviewCommand = null,
     string? PreviewUrl = null,
     IReadOnlyList<VisualCheck>? VisualChecks = null,
-    TeamOptions? Team = null)
+    TeamOptions? Team = null,
+    RemotionSettings? Remotion = null)
 {
     public const string FileName = ".capataz.json";
 

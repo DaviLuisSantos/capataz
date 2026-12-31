@@ -69,15 +69,26 @@ public class StuckDetectorTests
         Assert.Equal(reason, detector.TriggeredReason);
     }
 
-    [Fact]
-    public void Cycle_of_three_calls_does_not_trigger_ping_pong()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Stops_on_the_third_complete_cycle(int period)
     {
-        var detector = new StuckDetector(new StuckDetectionOptions { PingPongWindow = 6 });
-        string[] tools = ["Read", "Edit", "Bash"];
-
-        for (var i = 0; i < 12; i++)
-            Assert.Null(detector.FeedActivity(new WorkerActivity(i, tools[i % 3], "a.cs", null, null)));
-        Assert.Null(detector.TriggeredReason);
+        var detector = new StuckDetector();
+        for (var i = 0; i < 60; i++)
+        {
+            var reason = detector.FeedActivity(new WorkerActivity(i, "Read", $"page-{i % period}", null, null));
+            if (i < period * 3 - 1)
+                Assert.Null(reason);
+            else
+            {
+                Assert.NotNull(reason);
+                return;
+            }
+        }
+        Assert.Fail("Replayed all 60 calls of the stalled pilot.");
     }
 
     [Fact]

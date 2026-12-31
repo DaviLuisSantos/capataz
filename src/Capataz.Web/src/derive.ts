@@ -391,7 +391,9 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'checkout.changed': return mk(t('session.tag.checkout'), 'warn',
       t('session.event.checkoutChanged', { sub, worker: workerShort(p.worker), files: (p.files || []).join(', ') }).trim());
     case 'mcp.skipped': return mk(t('session.tag.mcp'), 'warn',
-      t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') }));
+      t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') })
+        + (p.reason === 'incompatible' || p.reason === 'approval' || p.reason === 'unavailable'
+          ? ' · ' + t(`session.composer.connector.${p.reason as 'incompatible' | 'approval' | 'unavailable'}`) : ''));
     case 'subtask.steered': {
       const how = p.method === 'restart' ? t('session.event.restarted') : p.method === 'turn_interrupt' ? t('session.event.turnInterrupted')
         : p.method === 'session_cancel' ? t('session.event.promptCancelled') : String(p.method || '');

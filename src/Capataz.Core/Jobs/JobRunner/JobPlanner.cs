@@ -74,7 +74,7 @@ internal sealed class JobPlanner(
 
         // The caller wrote the plan: neither the lead nor an earlier plan is asked.
         if (job.Caller?.Plan is { } theirs)
-            return await CallerPlanAsync(jobId, job, theirs).ConfigureAwait(false);
+            return await CallerPlanAsync(jobId, job, theirs, ct).ConfigureAwait(false);
 
         if (job.SkipPlan)
         {
@@ -293,9 +293,12 @@ internal sealed class JobPlanner(
     }
 
     /// <summary>The caller's plan, validated as the lead's is: the validator only adds the order of shared files.</summary>
-    private async Task<Plan?> CallerPlanAsync(string jobId, JobCreated job, Plan theirs)
+    private async Task<Plan?> CallerPlanAsync(string jobId, JobCreated job, Plan theirs, CancellationToken ct)
     {
+        await using var checkout = theirs.Atomic && JobKinds.Normalize(job.Kind) == JobKinds.Motion
+            ? await checkouts.LeadCheckoutAsync(jobId, job, ct).ConfigureAwait(false) : null;
         var validation = PlanValidator.Validate(TeamPlanning.ApplyMembers(theirs, job.Team), job.AllowedWorkers,
+            fileExists: checkout is null ? null : path => ReferencedFilesReader.Exists(checkout.Directory, path),
             kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null), qualityGates: job.Team?.QualityGates == true);
         if (JobRequestValidator.PlanProblem(validation) is { } problem)
         {

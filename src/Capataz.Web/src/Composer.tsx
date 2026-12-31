@@ -15,7 +15,7 @@ import type { ConfigView, JobState, ModeChoice, PlanChoice, RemoteBehind, Reques
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
 import { KINDS, continuedKind, needsTestCommand, type Kind } from './panel/previewState';
-import { getJson } from './api';
+import { getJson, postJson } from './api';
 import { fieldAt, view as configView } from './settings/state';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
@@ -30,6 +30,12 @@ function ensureConfigLoaded() {
 }
 
 interface TeamProfileChoice { name: string; mode: string; approval?: string | null }
+interface ChatAccess {
+  web: boolean;
+  files: boolean;
+  transcript: boolean;
+  connectors: Record<string, 'auto' | 'read' | 'incompatible' | 'unavailable' | 'approval'>;
+}
 
 /** Common model names per worker, offered as shortcuts in the chat composer; any other name can be typed. */
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
@@ -94,6 +100,18 @@ export function Composer({
   // The folder decides, consistently with Pane and sendPrompt: without one the session is a conversation (chat).
   const folder = sessionFolder(k);
   const isChat = !folder;
+  useEffect(() => {
+    function reference(event: Event) {
+      const detail = (event as CustomEvent<{ pane: string; reference: string }>).detail;
+      if (locked || detail?.pane !== k || !detail.reference) return;
+      onTurn('talk');
+      onOptions?.({ profile: undefined, race: 0, reproTest: false, webSearch: false });
+      onValue([detail.reference, value.trim()].filter(Boolean).join('\n\n') + '\n');
+      ta.current?.focus();
+    }
+    window.addEventListener('capataz:scene-reference', reference);
+    return () => window.removeEventListener('capataz:scene-reference', reference);
+  }, [k, locked, value, onTurn, onOptions, onValue]);
   const [teamProfiles, setTeamProfiles] = useState<{ folder: string; profiles: TeamProfileChoice[] } | null>(null);
   useEffect(() => {
     let current = true;
@@ -271,9 +289,24 @@ export function Composer({
   useEffect(() => { ensureConfigLoaded(); }, []);
   const allowWebSearch = fieldAt('ClaudeWorker.AllowWebSearch')?.effective === true;
   const canWebSearch = !options.profile && (turn === 'talk' || (isChat && turn === 'auto'));
-  const showWebSearch = allowWebSearch && canWebSearch && !!onOptions;
+  const effectiveWorker = worker === 'auto' ? workspace?.defaultWorker || 'auto' : worker;
+  const [access, setAccess] = useState<ChatAccess | null>(null);
+  const [accessFailed, setAccessFailed] = useState(false);
   useEffect(() => {
-    if ((!canWebSearch || (configView.value !== null && !allowWebSearch)) && options.webSearch && onOptions) {
+    let current = true;
+    setAccess(null);
+    setAccessFailed(false);
+    if (!canWebSearch) return;
+    void postJson<ChatAccess>('/chat/access', { worker: effectiveWorker, workspaceId: saveTo, mcpServers })
+      .then(a => { if (current) setAccess(a); })
+      .catch(() => { if (current) setAccessFailed(true); });
+    return () => { current = false; };
+  }, [canWebSearch, effectiveWorker, saveTo, mcpServers.join('\u0000'), allowWebSearch]);
+  const showWebSearch = canWebSearch && !!onOptions && (allowWebSearch || options.webSearch);
+  const files = attachments.length || access?.files && (folder || saveTo);
+  const required = options.mcpServers ?? [];
+  useEffect(() => {
+    if (!canWebSearch && options.webSearch && onOptions) {
       onOptions({ webSearch: false });
     }
   }, [canWebSearch, allowWebSearch, options.webSearch]);
@@ -333,6 +366,20 @@ export function Composer({
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>{t('session.shared.cancel')}</button>}
         </div>
       ))}
+      {canWebSearch && (accessFailed || access) && (
+        <div class="queue-band" role="status">
+          <span class="queue-text">
+            {accessFailed ? t('session.composer.checkFailed') : [
+              access?.web ? t('session.composer.webReady') : t('session.composer.noWeb'),
+              files ? t('session.composer.filesReady') : t('session.composer.contextOnly'),
+              access?.transcript || attachments.some(a => /\.(srt|vtt)$/i.test(a.name)) || value.includes('-->')
+                ? t('session.composer.transcript') : t('session.composer.noTranscript'),
+            ].join(' · ')}
+          </span>
+          {allowWebSearch && !access?.web && workerList.some(w => w.name === 'claude') &&
+            <button type="button" class="link-btn" onClick={() => onWorker('claude')}>{t('session.composer.chooseClaude')}</button>}
+        </div>
+      )}
       {locked && (
         <div class="lock-band" role="status">
           <LockIcon />
@@ -510,6 +557,7 @@ export function Composer({
           )}
           {showWebSearch && (
             <button type="button" class={`pill select${options.webSearch ? ' on' : ''}`}
+              disabled={!access?.web && !options.webSearch}
               aria-pressed={!!options.webSearch}
               title={t('shell.composer.webSearchTitle')}
               onClick={() => onOptions({ webSearch: !options.webSearch })}>
@@ -517,10 +565,16 @@ export function Composer({
             </button>
           )}
           {mcpServers.map((name) => (
-            <button type="button" key={name} class="pill select"
-              title={t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
-              onClick={() => wsId && openWorkspaceHub(wsId)}>
+            <button type="button" key={name} class={`pill select${required.includes(name) ? ' on' : ''}`}
+              aria-pressed={required.includes(name)}
+              title={canWebSearch ? t('session.composer.requireConnector') : t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
+              onClick={() => {
+                if (!canWebSearch || !onOptions) { if (wsId) openWorkspaceHub(wsId); return; }
+                const next = required.includes(name) ? required.filter(n => n !== name) : [...required, name];
+                onOptions({ mcpServers: next });
+              }}>
               <Icon name="wrench" size={12} /> {name}
+              {canWebSearch && access && ' · ' + t(`session.composer.connector.${access.connectors[name] ?? 'unavailable'}`)}
             </button>
           ))}
           {!isChat && mode !== 'read' && (

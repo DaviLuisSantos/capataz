@@ -121,4 +121,6 @@ public sealed record CreateJobRequest(
     string? Profile = null,
     string? Approval = null,
     /// <summary>Allows read-only chat or question runs to search the web when the server enables <c>ClaudeWorker:AllowWebSearch</c>.</summary>
-    bool? WebSearch = null);
+    bool? WebSearch = null,
+    /// <summary>Optional stable identifier for retries of the same MCP submission within 24 hours.</summary>
+    string? IdempotencyKey = null);
