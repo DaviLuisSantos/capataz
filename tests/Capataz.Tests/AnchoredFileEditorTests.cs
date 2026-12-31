@@ -42,4 +42,23 @@ public sealed class AnchoredFileEditorTests
         Assert.False(ok);
         Assert.Contains($"3:{AnchorOf(changed, 3).Hash}|     int x = 9;", error);
     }
+
+    [Theory]
+    [InlineData("42:a3", true)]
+    [InlineData(" 42:a3 ", true)]
+    [InlineData("42:a3|", true)]
+    [InlineData("42:a3| int x = 1;", true)]
+    [InlineData("42:a3| a ? b : c", true)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("42", false)]
+    [InlineData("42| int x = 1;", false)]
+    [InlineData("42:abc", false)]
+    [InlineData("x:a3", false)]
+    public void ParseAnchor_reads_an_anchor_with_or_without_the_code_after_it(string? anchor, bool isAnchor)
+    {
+        var expected = isAnchor ? ((int, string)?)(42, "a3") : null;
+
+        Assert.Equal(expected, AnchoredFileEditor.ParseAnchor(anchor));
+    }
 }
