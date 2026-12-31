@@ -511,7 +511,7 @@ public sealed class FreeHttpWorker(
                     result = await CompileAsync(ct).ConfigureAwait(false);
                 else
                     (result, wrote) = FreeHttpTools.Run(root, call.Name, arguments.RootElement, _readOnly, anchored, _changed, ct);
-                await onProgress(new OutputLine(OutputStream.StdOut, GeminiWorker.EndLine(id, result))).ConfigureAwait(false);
+                await onProgress(new OutputLine(OutputStream.StdOut, GeminiWorker.EndLine(id, result, wrote))).ConfigureAwait(false);
                 return (result, wrote);
             }
         }

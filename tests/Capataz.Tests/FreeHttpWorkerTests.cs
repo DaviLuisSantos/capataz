@@ -176,8 +176,12 @@ public sealed class FreeHttpWorkerTests
             (HttpStatusCode.OK, Call("edit_file", new { path = "a.txt", start = "2", end = "2", new_text = "TWO" })),
             (HttpStatusCode.OK, Say("done")));
 
-        await RunAsync(api, dir.Path, new WorkerSettings());
+        var lines = new List<string>();
+        await RunAsync(api, dir.Path, new WorkerSettings(), progress: lines);
 
+        // Only what changed a file counts as progress.
+        Assert.Equal([true, false], lines.Where(l => l.Contains("tool_call_update"))
+            .Select(l => JsonDocument.Parse(l).RootElement.GetProperty("changed").GetBoolean()));
         Assert.Equal("ONE\nmore\ntwo\nthree\n", File.ReadAllText(file));
         Assert.Contains("Nothing changed", api.Bodies[^1]);
     }
@@ -231,9 +235,9 @@ public sealed class FreeHttpWorkerTests
         return options;
     }
 
-    private static Task<WorkerResult> RunAsync(ScriptedApi api, string dir, WorkerSettings settings, IFreeQuotaTracker? quota = null) =>
+    private static Task<WorkerResult> RunAsync(ScriptedApi api, string dir, WorkerSettings settings, IFreeQuotaTracker? quota = null, List<string>? progress = null) =>
         new FreeHttpWorker(Options(), TimeProvider.System, quota ?? new Quota(), new NoQuarantine(), Env, new HttpClient(api)).RunAsync(
-            dir, "Change the second line", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, CancellationToken.None, settings);
+            dir, "Change the second line", TimeSpan.FromSeconds(30), line => { progress?.Add(line.Text); return ValueTask.CompletedTask; }, CancellationToken.None, settings);
 
     /// <summary>A tool call in two pieces, as the servers stream it.</summary>
     private static string Call(string name, object arguments)
