@@ -79,6 +79,9 @@ public sealed class CapatazOptions
     /// <summary>Where <c>capataz update</c> publishes from and into (Windows; see <see cref="UpdateOptions"/>).</summary>
     public UpdateOptions Update { get; set; } = new();
 
+    /// <summary>Periodic backups of the data directory.</summary>
+    public BackupOptions Backup { get; set; } = new();
+
     public string CodexExecutable { get; set; } = "codex";
 
     /// <summary>Runs Codex workers and the quota reading through one warm `codex app-server` process.</summary>
@@ -271,6 +274,8 @@ public sealed class CapatazOptions
         !string.IsNullOrWhiteSpace(name) && OpenAiCompatible.TryGetValue(name.Trim(), out var o) && o.Enabled ? o : null;
 
     public OpenCodeOptions OpenCode { get; set; } = new();
+
+    public FreeHttpOptions FreeHttp { get; set; } = new();
 
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

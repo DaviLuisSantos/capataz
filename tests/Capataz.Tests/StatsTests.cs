@@ -156,6 +156,55 @@ public class StatsTests
     }
 
     [Fact]
+    public async Task Spend_by_activity_counts_every_call_once_including_jobs_created_before_the_period()
+    {
+        var before = UsageEnv.Utc(2026, 2, 28);
+        var at = UsageEnv.Utc(2026, 3, 9);
+        using var env = await UsageEnv.CreateAsync(before);
+        var created = new JobCreated("repo", "prompt", null, null, ["dsh"], "main", "abc", false);
+        async Task Create(string id, JobCreated job) =>
+            await env.Store.AppendAsync(id, JobEventTypes.JobCreated, job, new EventScope(id, null));
+
+        await Create("chat", created with { Chat = true, Question = true });
+        await Create("question", created with { Question = true });
+        await Create("plan", created with { PlanOnly = true });
+        await Create("change", created with { PlanOnly = true });
+        await env.PlanCreatedAsync("chat", at, UsageEnv.Lead(1, 1, 0.01m, 100));
+        await env.WorkerAsync("question", "read", "dsh", 2, 1, 0.02m, 100, at);
+        await env.WorkerAsync("plan", "draft", "dsh", 4, 1, 0.04m, 100, at);
+        await env.PlanCreatedAsync("change", at, UsageEnv.Lead(8, 1, 0.08m, 101));
+        var scope = new EventScope("change", "s1");
+        await env.Store.AppendAsync("change", JobEventTypes.PlanApproved, new PlanApproved(), new EventScope("change", null));
+        await env.Store.AppendAsync("edit", EventTypes.WorkerStarted, new WorkerStarted("dsh", "fast"), scope);
+        await env.Store.AppendAsync("edit", EventTypes.WorkerFinished,
+            new WorkerFinished(0, new TokenUsage(16, 3, 5, 1, 0), 100, false, false, null, 0.16m), scope);
+        await env.RepairFinishedAsync("change", 1, "dsh", 32, 1, 0.32m, 100, at);
+        await env.Store.AppendAsync("loose", EventTypes.WorkerStarted, new WorkerStarted("dsh", "fast"));
+        await env.Store.AppendAsync("loose", EventTypes.WorkerFinished, new WorkerFinished(0, null, 100, false, false, null));
+        await env.PlanCreatedAsync("missing", at, UsageEnv.Lead(64, 1, 0.64m, 100));
+
+        var report = await new StatsService(env.Store, Options.Create(new CapatazOptions()))
+            .GetAsync(UsageEnv.Utc(2026, 3, 1, 0), UsageEnv.Utc(2026, 4, 1, 0), default);
+        var activities = Assert.IsAssignableFrom<IReadOnlyList<ActivityStats>>(report.ByActivity);
+        Assert.Equal(
+            [
+                ("conversation", 1, 1L), ("question", 1, 2L), ("planning", 2, 12L),
+                ("code", 1, 48L), ("unclassified", 1, 64L),
+            ],
+            activities.Select(a => (a.Activity, a.Jobs, a.Totals.InputTokens)));
+        Assert.Equal(100.5, activities.Single(a => a.Activity == "planning").AverageLatencyMs);
+        var code = activities.Single(a => a.Activity == "code");
+        Assert.Equal([("fast", 2), ("unknown", 1)], code.ByModel.Select(m => (m.Model, m.Totals.Calls)));
+        Assert.Equal("m", Assert.Single(activities.Single(a => a.Activity == "conversation").ByModel).Model);
+
+        var totals = activities.Select(a => a.Totals).ToList();
+        Assert.Equal(report.Total, new Totals(totals.Sum(t => t.InputTokens), totals.Sum(t => t.OutputTokens),
+            new CostPair(totals.Sum(t => t.Cost.MoneyUsd), totals.Sum(t => t.Cost.SubscriptionEquivalentUsd)),
+            totals.Sum(t => t.DurationMs), totals.Sum(t => t.Calls), totals.Sum(t => t.CachedInputTokens),
+            totals.Sum(t => t.CacheWriteInputTokens), totals.Sum(t => t.CallsWithoutUsage)));
+    }
+
+    [Fact]
     public async Task Spend_is_grouped_by_what_became_of_each_job()
     {
         var at = UsageEnv.Utc(2026, 3, 9);

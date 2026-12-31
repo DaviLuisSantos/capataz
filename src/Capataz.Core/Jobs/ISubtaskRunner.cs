@@ -96,7 +96,10 @@ public sealed record PriorAttempt(string Worker, string Branch, string Reason, I
 
 /// <param name="PartialCommit">Commit, on the request's branch, of the partial work of an attempt that failed.</param>
 /// <param name="Partial">What the worker said is left, also when the work was accepted.</param>
+/// <param name="DeadEnds">What the repairs of a subtask that failed tried.</param>
+/// <param name="NeedsUser">It failed for something only the user can fix (<see cref="RepairOutcome.Cause"/>).</param>
 public sealed record SubtaskOutcome(
     string SubtaskId, string TaskId, bool Succeeded, string? Reason, string? Commit, bool NoChanges = false,
     string? Report = null, IReadOnlyList<string>? ChangedFiles = null, string? PartialCommit = null,
-    WorkerHandoff? Handoff = null, string? Partial = null, string? SessionId = null);
+    WorkerHandoff? Handoff = null, string? Partial = null, string? SessionId = null,
+    IReadOnlyList<DeadEndEntry>? DeadEnds = null, bool NeedsUser = false);

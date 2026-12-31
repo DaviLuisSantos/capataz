@@ -63,6 +63,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<McpApprovalBroker>();
         services.AddSingleton<WorkerQuestionBroker>();
+        services.AddSingleton<SubtaskCompileCheck>();
         // The same executable that runs serve also runs mcp: only the last argument changes.
         services.AddSingleton(_ => Client.ServerBootstrap.ServeCommand(
             Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location) is { } serve

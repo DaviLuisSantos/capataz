@@ -83,6 +83,7 @@ export default {
 
   'common.derive.workerSilent': '{sub} executor sem saída há {time}',
   'common.derive.workerResumed': '{sub} o executor voltou a responder',
+  'common.derive.workerNudged': '{sub} aviso ao executor: {text}',
 
   'common.store.notification.question': 'Capataz · pergunta do executor',
 

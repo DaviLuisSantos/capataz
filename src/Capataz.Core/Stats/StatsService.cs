@@ -25,7 +25,8 @@ internal sealed record UsageRecord(
     string? ApiKeyHash = null,
     string Provider = "",
     string? JobId = null,
-    Contracts.ApiCallMetrics? ApiCalls = null);
+    Contracts.ApiCallMetrics? ApiCalls = null,
+    string? Model = null);
 
 /// <summary>Turns usage-bearing events into <see cref="UsageRecord"/>s; shared by the stats service and the budget guard.</summary>
 internal static class UsageCollector
@@ -81,20 +82,36 @@ internal static class UsageCollector
 
     public static List<UsageRecord> Collect(IEnumerable<TaskEvent> events, IEnumerable<TaskEvent> started, CapatazOptions options)
     {
-        var startedByTask = new Dictionary<string, List<(int Seq, string Worker)>>();
-        foreach (var s in started.Where(e => e.Type == EventTypes.WorkerStarted).OrderBy(e => e.Id))
-        {
-            if (!startedByTask.TryGetValue(s.TaskId, out var list))
-                startedByTask[s.TaskId] = list = [];
-            list.Add((s.Seq, s.GetPayload<WorkerStarted>().Worker));
-        }
-
+        var workers = new Dictionary<string, WorkerStarted>();
+        var repairs = new Dictionary<(string Task, string Target, int Rung, int Attempt, string Worker), string?>();
+        var reviews = new Dictionary<(string Task, UsageRole Role), (string Provider, string? Model)>();
         var records = new List<UsageRecord>();
-        foreach (var e in events.OrderBy(e => e.Id))
+        foreach (var e in started.Concat(events).OrderBy(e => e.Id))
         {
             var first = records.Count;
             switch (e.Type)
             {
+                case EventTypes.WorkerStarted:
+                    workers[e.TaskId] = e.GetPayload<WorkerStarted>();
+                    continue;
+                case JobEventTypes.RepairStarted:
+                {
+                    var p = e.GetPayload<RepairStarted>();
+                    repairs[(e.TaskId, p.Target, p.Rung, p.Attempt, p.Worker)] = p.Route?.Model;
+                    continue;
+                }
+                case JobEventTypes.VisualStarted:
+                {
+                    var p = e.GetPayload<VisualStarted>();
+                    reviews[(e.TaskId, UsageRole.Visual)] = (p.Provider, p.Model);
+                    continue;
+                }
+                case JobEventTypes.TextStarted:
+                {
+                    var p = e.GetPayload<TextStarted>();
+                    reviews[(e.TaskId, UsageRole.Text)] = (p.Provider, p.Model);
+                    continue;
+                }
                 // The entry router's Claude call: it counts as a call, but it is not a plan.
                 case JobEventTypes.JobCreated:
                     if (e.GetPayload<JobCreated>().Decision?.Usage is { } route)
@@ -124,15 +141,11 @@ internal static class UsageCollector
                 case EventTypes.WorkerFinished:
                 {
                     var p = e.GetPayload<WorkerFinished>();
-                    var worker = "unknown";
-                    if (startedByTask.TryGetValue(e.TaskId, out var list))
-                    {
-                        foreach (var (seq, name) in list)
-                            if (seq < e.Seq) worker = name;
-                    }
+                    var start = workers.GetValueOrDefault(e.TaskId);
+                    var worker = start?.Worker ?? "unknown";
                     records.Add(Make(UsageRole.Worker, worker, p.Tokens, p.EstimatedCostUsd, p.DurationMs, e.OccurredAt,
                         string.Equals(worker, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase), options,
-                        ExtractApiKeyHash(e.Payload)) with { ApiCalls = p.ApiCalls });
+                        ExtractApiKeyHash(e.Payload)) with { ApiCalls = p.ApiCalls, Model = start?.Model });
                     break;
                 }
                 // The advisor is always Claude on the subscription: it counts as a Claude call.
@@ -142,7 +155,7 @@ internal static class UsageCollector
                     records.Add(new UsageRecord(UsageRole.Advisor, AdvisorName, false, p.Tokens?.InputTokens ?? 0,
                         p.Tokens?.OutputTokens ?? 0, p.CostUsd ?? 0m, p.DurationMs, e.OccurredAt, true,
                         p.Tokens?.CachedInputTokens ?? 0, p.Tokens?.CacheWriteInputTokens ?? 0, p.Tokens is not null,
-                        ExtractApiKeyHash(e.Payload), "claude"));
+                        ExtractApiKeyHash(e.Payload), "claude", Model: p.Model));
                     break;
                 }
                 case JobEventTypes.VisualFinished:
@@ -153,15 +166,16 @@ internal static class UsageCollector
                     var text = e.GetPayload<TextFinished>();
                     Reviewed(e, text.Review, UsageRole.Text, TextCriticName);
                     foreach (var call in text.Unused ?? [])
-                        Called(e, call.Provider, call.Tokens, call.CostUsd, call.DurationMs, UsageRole.Text, TextCriticName);
+                        Called(e, call.Provider, call.Model, call.Tokens, call.CostUsd, call.DurationMs, UsageRole.Text, TextCriticName);
                     break;
                 }
                 case JobEventTypes.RepairFinished:
                 {
                     var p = e.GetPayload<RepairFinished>();
                     var role = p.Rung == 2 ? UsageRole.Escalation : UsageRole.Worker;
+                    repairs.Remove((e.TaskId, p.Target, p.Rung, p.Attempt, p.Worker), out var model);
                     records.Add(Make(role, p.Worker, p.Tokens, p.CostUsd, p.DurationMs, e.OccurredAt, p.Rung == 2, options,
-                        ExtractApiKeyHash(e.Payload)));
+                        ExtractApiKeyHash(e.Payload)) with { Model = model });
                     break;
                 }
             }
@@ -175,14 +189,19 @@ internal static class UsageCollector
         // Without a review nobody answered, so there is nothing to count.
         void Reviewed(TaskEvent e, CriticReview? r, UsageRole role, string critic)
         {
+            reviews.Remove((e.TaskId, role), out var start);
             if (r is not null)
-                Called(e, r.Provider, r.Tokens, r.CostUsd, r.DurationMs, role, critic);
+            {
+                // A fallback provider may have answered instead of the one that started.
+                var model = string.Equals(start.Provider, r.Provider, StringComparison.OrdinalIgnoreCase) ? start.Model : null;
+                Called(e, r.Provider, model, r.Tokens, r.CostUsd, r.DurationMs, role, critic);
+            }
         }
 
-        void Called(TaskEvent e, string provider, TokenUsage? tokens, decimal? cost, long durationMs, UsageRole role, string critic)
+        void Called(TaskEvent e, string provider, string? model, TokenUsage? tokens, decimal? cost, long durationMs, UsageRole role, string critic)
         {
             var claude = string.Equals(provider, ClaudeWorkerName, StringComparison.OrdinalIgnoreCase);
-            records.Add(Make(role, provider, tokens, cost, durationMs, e.OccurredAt, claude, options) with { Worker = critic });
+            records.Add(Make(role, provider, tokens, cost, durationMs, e.OccurredAt, claude, options) with { Worker = critic, Model = model });
         }
     }
 
@@ -210,7 +229,7 @@ internal static class UsageCollector
         var money = other && IsMoneyWorker(options, u.Provider!);
         var provider = NormalizeProvider(u.Provider is { Length: > 0 } p ? p : "claude");
         return new(UsageRole.Lead, name, money, u.Tokens?.InputTokens ?? 0, u.Tokens?.OutputTokens ?? 0, u.CostUsd ?? 0m, u.DurationMs, at, !other,
-            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null, apiKeyHash, provider);
+            u.Tokens?.CachedInputTokens ?? 0, u.Tokens?.CacheWriteInputTokens ?? 0, u.Tokens is not null, apiKeyHash, provider, Model: u.Model);
     }
 
     private static UsageRecord Make(UsageRole role, string worker, TokenUsage? tokens, decimal? cost, long durationMs, DateTimeOffset at, bool claudeCall, CapatazOptions options, string? apiKeyHash = null) =>
@@ -299,12 +318,11 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
         JobEventTypes.JobFailed,
         JobEventTypes.PlanRequested,
         JobEventTypes.SubtaskScheduled,
-        JobEventTypes.RepairStarted,
         JobEventTypes.JobReviewed,
     ];
 
-    /// <summary>What says the destination of a job.</summary>
-    private static readonly string[] OutcomeTypes =
+    /// <summary>Job history shared by the outcome and activity breakdowns.</summary>
+    private static readonly string[] JobHistoryTypes =
     [
         JobEventTypes.JobCreated,
         JobEventTypes.JobCompleted,
@@ -320,6 +338,12 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
     [
         JobOutcomes.Used, JobOutcomes.Answered, JobOutcomes.Pending, JobOutcomes.Discarded, JobOutcomes.Failed,
         JobOutcomes.Experiment, JobOutcomes.None,
+    ];
+
+    private static readonly string[] ActivityOrder =
+    [
+        JobActivities.Conversation, JobActivities.Question, JobActivities.Planning, JobActivities.Code,
+        JobActivities.Unclassified,
     ];
 
     /// <summary>Sums local <c>CostUsd</c> / <c>EstimatedCostUsd</c> grouped by <c>ApiKeyHash</c>; records without a hash are excluded.</summary>
@@ -384,10 +408,13 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
         DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         var events = await store.ReadByTypesAsync(EventTypesRead, from, to, ct).ConfigureAwait(false);
-        // The worker.started of a finished task may precede the range slightly.
-        var started = await store.ReadByTypesAsync([EventTypes.WorkerStarted], from.AddDays(-2), to, ct).ConfigureAwait(false);
-
-        return (events, UsageCollector.Collect(events, started, options.Value));
+        // A call can start before the range. Only repair starts within it also count as routes.
+        var since = from > DateTimeOffset.MinValue.AddDays(2) ? from.AddDays(-2) : DateTimeOffset.MinValue;
+        var started = await store.ReadByTypesAsync(
+            [EventTypes.WorkerStarted, JobEventTypes.RepairStarted, JobEventTypes.VisualStarted, JobEventTypes.TextStarted],
+            since, to, ct).ConfigureAwait(false);
+        var routes = started.Where(e => e.Type == JobEventTypes.RepairStarted && e.OccurredAt >= from);
+        return (events.Concat(routes).ToArray(), UsageCollector.Collect(events, started, options.Value));
     }
 
     private static (int Approved, int Failed, Dictionary<string, int> CompletedByDay) CountJobs(IReadOnlyList<TaskEvent> events)
@@ -441,6 +468,10 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
             .Select(d => new DayStats(d, Sum(usage.Where(u => DateKey(u.At) == d)), completedByDay.GetValueOrDefault(d)))
             .ToList();
 
+        var swarm = await SwarmAsync(events, from, to, ct).ConfigureAwait(false);
+        var (byOutcome, byActivity) = await BreakdownsAsync(usage, ct).ConfigureAwait(false);
+        var resilience = ResilienceStats.Compute(
+            await store.ReadByTypesAsync(ResilienceStats.Types, from, to, ct).ConfigureAwait(false));
         return new StatsReport(
             from, to, jobs, approved,
             jobs == 0 ? 0 : (double)approved / jobs,
@@ -458,8 +489,10 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
             BuildRouteStats(events),
             BuildReviewStats(events),
             byProvider,
-            await SwarmAsync(events, from, to, ct).ConfigureAwait(false),
-            await ByOutcomeAsync(usage, ct).ConfigureAwait(false));
+            swarm,
+            byOutcome,
+            byActivity,
+            resilience);
     }
 
     private sealed class JobFate
@@ -468,19 +501,19 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
         public bool Merged, Discarded;
         /// <summary>The type of the event that ended the job; null while it has not ended.</summary>
         public string? End;
-        public bool PlanOnly;
+        public bool PlanOnly, PlanApproved;
         public string? ContinuedBy;
         /// <summary>It had nothing to merge.</summary>
         public bool Answers => PlanOnly || Created is { Question: true } or { Chat: true } or { GitSync: not null };
     }
 
-    /// <summary>The spend of the period by what became of its job up to now. Null when nothing was spent.</summary>
-    private async Task<IReadOnlyList<OutcomeStats>?> ByOutcomeAsync(IReadOnlyList<UsageRecord> usage, CancellationToken ct)
+    private async Task<(IReadOnlyList<OutcomeStats>? Outcomes, IReadOnlyList<ActivityStats>? Activities)> BreakdownsAsync(
+        IReadOnlyList<UsageRecord> usage, CancellationToken ct)
     {
         if (usage.Count == 0)
-            return null;
-        // No date range: the merge, or the continuation that took the work, may come after the period.
-        var log = await store.ReadByTypesAsync(OutcomeTypes, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+            return (null, null);
+        // Creation can precede the period, and approval, continuation or merge can follow it.
+        var log = await store.ReadByTypesAsync(JobHistoryTypes, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
 
         var jobs = new Dictionary<string, JobFate>(StringComparer.Ordinal);
         JobFate Of(string id) => jobs.TryGetValue(id, out var fate) ? fate : jobs[id] = new JobFate();
@@ -505,6 +538,7 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
                     job.End = e.Type;
                     break;
                 case JobEventTypes.JobResumed or JobEventTypes.PlanApproved:
+                    if (e.Type == JobEventTypes.PlanApproved) job.PlanApproved = true;
                     job.End = null;
                     break;
                 case JobEventTypes.JobMerged:
@@ -539,11 +573,39 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
             return job.Answers ? JobOutcomes.Answered : JobOutcomes.Pending;
         }
 
-        return usage
+        string Activity(UsageRecord call)
+        {
+            if (call.JobId is not { } id) return JobActivities.Code;
+            var job = Of(id);
+            if (job.Created is not { } created) return JobActivities.Unclassified;
+            if (created.Chat) return JobActivities.Conversation;
+            if (created.Question) return JobActivities.Question;
+            if (call.Role == UsageRole.Lead || (created.PlanOnly && !job.PlanApproved))
+                return JobActivities.Planning;
+            return JobActivities.Code;
+        }
+
+        static int DistinctJobs(IEnumerable<UsageRecord> calls) =>
+            calls.Select(u => u.JobId).OfType<string>().Distinct(StringComparer.Ordinal).Count();
+
+        var outcomes = usage
             .GroupBy(u => u.JobId is { } id ? Outcome(id) : JobOutcomes.None)
             .OrderBy(g => Array.IndexOf(OutcomeOrder, g.Key))
-            .Select(g => new OutcomeStats(g.Key, g.Select(u => u.JobId).OfType<string>().Distinct(StringComparer.Ordinal).Count(), Sum(g)))
+            .Select(g => new OutcomeStats(g.Key, DistinctJobs(g), Sum(g)))
             .ToList();
+        var activities = usage.GroupBy(Activity)
+            .OrderBy(g => Array.IndexOf(ActivityOrder, g.Key))
+            .Select(g =>
+            {
+                var totals = Sum(g);
+                var models = g.GroupBy(u => string.IsNullOrWhiteSpace(u.Model) ? "unknown" : u.Model)
+                    .Select(m => new ModelStats(m.Key, Sum(m)))
+                    .OrderByDescending(m => m.Totals.Calls)
+                    .ThenBy(m => m.Model, StringComparer.Ordinal)
+                    .ToList();
+                return new ActivityStats(g.Key, DistinctJobs(g), totals, (double)totals.DurationMs / totals.Calls, models);
+            }).ToList();
+        return (outcomes, activities);
     }
 
     /// <summary>Only the logs of the jobs that ended in the period and had a plan with more than one subtask are read whole.</summary>

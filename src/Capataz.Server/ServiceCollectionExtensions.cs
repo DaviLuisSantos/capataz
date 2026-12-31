@@ -41,8 +41,12 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
         services.AddSingleton(sp => new RemoteToken(sp.GetRequiredService<DataPaths>().Root));
+        services.AddSingleton(sp => new DataBackup(sp.GetRequiredService<DataPaths>().Root,
+            sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Backup, sp.GetRequiredService<TimeProvider>()));
+        services.AddHostedService<BackupHostedService>();
         services.AddDbContextFactory<CapatazDbContext>((sp, o) =>
-            o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}"));
+            o.UseSqlite($"Data Source={sp.GetRequiredService<DataPaths>().DatabasePath}")
+                .AddInterceptors(new SqlitePragmaInterceptor()));
         services.AddSingleton<ToolCallRecorder>();
         services.AddSingleton<StartupConcurrency>(sp =>
         {
@@ -137,7 +141,38 @@ public static partial class ServiceCollectionExtensions
         paths.DatabasePath + "-wal",
         paths.DatabasePath + "-shm",
         Path.Combine(paths.Root, "health.json"),
+        .. ToolchainDirectories(),
     ];
+
+    /// <summary>
+    /// What an agent looks up in the SDKs and package caches of the machine; only the folders that exist. Never a folder that
+    /// also holds a configuration with tokens (npm's <c>etc/npmrc</c>, pnpm's <c>config/rc</c>): of those, only the packages.
+    /// </summary>
+    public static IEnumerable<string> ToolchainDirectories()
+    {
+        static string? Under(Environment.SpecialFolder folder, params string[] parts) =>
+            Environment.GetFolderPath(folder) is { Length: > 0 } root ? Path.Combine([root, .. parts]) : null;
+
+        // On Linux the executable may sit in /usr/bin: a folder without an sdk is not an installation.
+        var dotnet = new[]
+        {
+            Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+            Path.GetDirectoryName(Capataz.Core.Processes.ExecutableResolver.Resolve("dotnet")),
+            Under(Environment.SpecialFolder.ProgramFiles, "dotnet"),
+        }.Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(Path.Combine(d, "sdk")));
+
+        return dotnet.Concat(
+            [
+                Environment.GetEnvironmentVariable("NUGET_PACKAGES"),
+                Under(Environment.SpecialFolder.UserProfile, ".nuget", "packages"),
+                Under(Environment.SpecialFolder.ApplicationData, "npm", "node_modules"),
+                Under(Environment.SpecialFolder.LocalApplicationData, "pnpm", "store"),
+                Under(Environment.SpecialFolder.LocalApplicationData, "pnpm", "global"),
+            ])
+            .Where(d => !string.IsNullOrWhiteSpace(d) && Path.IsPathFullyQualified(d) && Directory.Exists(d))
+            .Select(d => Path.TrimEndingDirectorySeparator(Path.GetFullPath(d!)))
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    }
 
     /// <summary>The Copilot worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
     public static IEnumerable<IWorker> CopilotWorkers(CopilotOptions o, TimeProvider time, SandboxOptions? sandbox = null) =>
@@ -147,9 +182,11 @@ public static partial class ServiceCollectionExtensions
 
     /// <summary>The OpenCode worker when it is enabled and its executable resolves on PATH; otherwise none.</summary>
     public static IEnumerable<IWorker> OpenCodeWorkers(
-        OpenCodeOptions o, TimeProvider time, DataPaths paths, OpenRouterGateway gateway, IFreeQuotaTracker? freeQuota = null) =>
+        OpenCodeOptions o, TimeProvider time, DataPaths paths, OpenRouterGateway gateway, IFreeQuotaTracker? freeQuota = null,
+        IModelQuarantine? quarantine = null, IModelCatalogDiscovery? catalog = null) =>
         o.Enabled && !string.IsNullOrWhiteSpace(o.Executable) && Capataz.Core.Processes.ExecutableResolver.Resolve(o.Executable) is not null
-            ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase, gateway: gateway, freeQuota: freeQuota)]
+            ? [new OpenCodeWorker(o, time, databasePath: paths.OpenCodeDatabase, gateway: gateway, freeQuota: freeQuota,
+                quarantine: quarantine, catalog: catalog)]
             : [];
 }
 
@@ -157,7 +194,7 @@ internal sealed class InitializerHostedService(CapatazInitializer initializer) :
 {
     public Task StartAsync(CancellationToken cancellationToken) => initializer.InitializeAsync(cancellationToken);
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken) => initializer.CheckpointAsync(cancellationToken);
 }
 
 /// <summary>Deletes at startup the discarded worktrees a previous run left; at shutdown, waits a little for the pending ones.</summary>

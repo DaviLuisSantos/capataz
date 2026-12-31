@@ -224,6 +224,26 @@ public class GeminiFreeGuardrailTests
         Assert.Equal(2, handler.Tried.Count);
     }
 
+    [Fact]
+    public async Task GeminiClient_does_not_retry_same_model_on_503_and_fails_over_immediately()
+    {
+        var handler = new BrokenHydrogen(503);
+        var clock = new ManualTimers();
+        var quota = Build.FreeQuotaTracker(FreeOptions(1), null, clock);
+        var client = Build.GeminiClient(FreeOptions(1), new HttpClient(handler), clock, _ => "test-key", quota);
+
+        var first = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
+        var second = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(4), CancellationToken.None);
+
+        // Once by the first call; the second one finds it cooling down and does not spend its allowance.
+        Assert.Equal("hello", first.Content);
+        Assert.Equal("hello", second.Content);
+        Assert.Single(handler.Tried, u => u.Contains("gemini-4-hydrogen"));
+        var snapshot = quota.GetSnapshot("gemini", "gemini-4-hydrogen");
+        Assert.False(snapshot.DailyExhausted);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(300), snapshot.CooldownUntil);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

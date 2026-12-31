@@ -40,9 +40,13 @@ public static partial class PlanValidator
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DocEditVerb();
 
+    /// <summary>What a subtask must meet when the lead only repeated its description and the job has a command that checks it.</summary>
+    internal const string VerifiableAcceptance = "Compiles and passes the repository verification command without regressions.";
+
+    /// <param name="verified">The job has a build or test command, so an acceptance that repeats the description can be replaced.</param>
     public static PlanValidationResult Validate(
         Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null,
-        KindDefinition? kind = null, bool qualityGates = false)
+        KindDefinition? kind = null, bool qualityGates = false, bool verified = false)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -51,13 +55,19 @@ public static partial class PlanValidator
             return new(false, plan, errors, []);
         }
 
+        if (verified && subtasks.Any(RepeatsDescription))
+        {
+            subtasks = [.. subtasks.Select(s => RepeatsDescription(s) ? s with { Acceptance = VerifiableAcceptance } : s)];
+            plan = plan with { Subtasks = subtasks };
+        }
+
         // A reading step beside real work goes away instead of failing the plan; a plan of reading steps only is still rejected.
         var dropped = subtasks.Where(s => s is not null && IsReadOnlyExplorationSubtask(s)).ToList();
         if (dropped.Count > 0 && dropped.Count < subtasks.Count(s => s is not null))
         {
             subtasks = WithoutReadOnly(subtasks, dropped);
             plan = plan with { Subtasks = subtasks };
-            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates, verified) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -221,8 +231,7 @@ public static partial class PlanValidator
             errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
         if (PlaceholderField(s) is var (field, value))
             errors.Add($"Subtask {label}: {field} is a placeholder ('{value}'); write the real title, description and acceptance of the change.");
-        else if (!string.IsNullOrWhiteSpace(s.Description)
-                 && string.Equals(s.Description.Trim(), s.Acceptance?.Trim(), StringComparison.OrdinalIgnoreCase))
+        else if (RepeatsDescription(s))
             errors.Add($"Subtask {label}: acceptance repeats the description; say how to check that the change works.");
         if (IsReadOnlyExplorationSubtask(s))
         {
@@ -231,6 +240,10 @@ public static partial class PlanValidator
         }
         return errors;
     }
+
+    private static bool RepeatsDescription(Subtask? s) =>
+        !string.IsNullOrWhiteSpace(s?.Description)
+        && string.Equals(s.Description.Trim(), s.Acceptance?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     // Words a model writes in place of content ("invalid", "TODO"): a plan made of them carries no task, and its title
     // would end up as the commit subject.

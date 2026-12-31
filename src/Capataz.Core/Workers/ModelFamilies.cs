@@ -15,6 +15,8 @@ public static class ModelFamilies
         // OpenCode prefixes the ids with "openrouter/"; the specific ones come before the router itself.
         ("nvidia", "nvidia"), ("openrouter/nvidia", "nvidia"),
         ("gemma", "google"), ("google/gemma", "google"), ("openrouter/google/gemma", "google"),
+        // The models of FreeHttp:Models carry the maker of the model after the provider.
+        ("openai/", "openai"), ("openrouter/openai/", "openai"), ("openrouter/qwen/", "qwen"), ("openrouter/deepseek/", "deepseek"),
         ("openrouter", "openrouter"),
     ];
 

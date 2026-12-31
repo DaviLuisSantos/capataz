@@ -121,6 +121,49 @@ public class RepairEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_build_repair_keeps_the_attempt_that_fails_less_and_undoes_the_one_that_fails_more()
+    {
+        static string Errors(int count) => string.Concat(Enumerable.Range(1, count).Select(i => $"A.cs(1,1): error CS000{i}: x{i}\n"));
+        var found = new List<string>();
+        var prompts = new List<string>();
+        var builds = new Queue<string>([Errors(1), Errors(3), Errors(1)]);
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            var file = Path.Combine(worktree, "build.txt");
+            found.Add((await File.ReadAllTextAsync(file, ct)).ReplaceLineEndings("\n"));
+            await File.WriteAllTextAsync(file, builds.Dequeue(), ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 3; o.Rung2Attempts = 0; });
+
+        var outcome = await engine.RepairAsync(Request("job1", "fixer") with
+        {
+            FailureOutputTail = Errors(2).Split('\n'),
+            VerifyCommand = OperatingSystem.IsWindows() ? "type build.txt & exit /b 1" : "cat build.txt; exit 1",
+        }, null, CancellationToken.None);
+
+        // The third attempt starts from the first one's work, not from the second's.
+        Assert.Equal(["broken\n", Errors(1), Errors(1)], found);
+        Assert.Contains("failures went from 2 to 1", prompts[1]);
+        Assert.Contains("undone because it made things worse", prompts[2]);
+        Assert.DoesNotContain("## Dead ends", prompts[0]);
+        Assert.Contains("changed build.txt -> 3 build error(s), first: A.cs: error CS0001: x1", prompts[2]);
+        // The third wrote what was already there: it tried nothing.
+        Assert.Equal(2, outcome.DeadEnds!.Count);
+    }
+
+    [Fact]
+    public void The_dead_ends_keep_the_latest_when_they_do_not_all_fit()
+    {
+        var text = DeadEndLedger.Render([.. Enumerable.Range(1, 20).Select(i =>
+            new DeadEndEntry("w", "f", $"approach {i} {new string('x', 300)}", "", "it broke"))])!;
+
+        Assert.True(text.Length <= 3_000);
+        Assert.Contains("approach 20 ", text);
+        Assert.DoesNotContain("approach 1 ", text);
+    }
+
+    [Fact]
     public async Task The_next_attempt_at_check_findings_reads_the_findings_of_the_last_check_not_its_json()
     {
         var report = "{\n\"findings\": [{\"severity\": \"warning\", \"code\": \"overflow\", \"message\": \"glow\"},\n"
@@ -741,20 +784,23 @@ public class RepairEngineTests : IAsyncLifetime
             await both.Task.WaitAsync(TestTimeouts.Flow, ct);
         }
         var dshCalls = 0;
+        string? dshFound = null, dshPrompt = null, codexFound = null, codexPrompt = null;
         var dsh = new StubWorker("dsh", async (directory, ct) =>
         {
             // Rung 1 fails alone; its race attempt fails too.
             if (Interlocked.Increment(ref dshCalls) > 1)
                 await MeetAsync(ct);
+            dshFound = await File.ReadAllTextAsync(Path.Combine(directory, "build.txt"), ct);
             await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "still broken\n", ct);
             return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, 0.01m);
-        });
+        }, p => dshPrompt = p);
         var codex = new StubWorker("codex", async (directory, ct) =>
         {
             await MeetAsync(ct);
+            codexFound = await File.ReadAllTextAsync(Path.Combine(directory, "build.txt"), ct);
             await File.WriteAllTextAsync(Path.Combine(directory, "build.txt"), "FIXED\n", ct);
             return new WorkerResult(0, null, null, TimedOut: false, Cancelled: false, TimeSpan.Zero, 0.02m);
-        });
+        }, p => codexPrompt = p);
         var engine = RaceEngine([dsh, codex], race: true);
 
         var outcome = await engine.RepairAsync(Request("job-race", "dsh"), null, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
@@ -764,6 +810,11 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Equal(outcome.Commit, await _worktrees.ResolveCommitAsync(_repo.Path, Branch));
         Assert.Contains("FIXED", await _repo.Git.RunCheckedAsync(_repo.Path, ["show", $"{Branch}:build.txt"]));
         Assert.Equal(0.04m, outcome.CostUsd);
+        // One goes on with the work of the ladder; the other starts over, told what failed.
+        Assert.Equal(("still broken", "broken"), (dshFound?.Trim(), codexFound?.Trim()));
+        Assert.Contains("surgical", dshPrompt);
+        Assert.Contains("clean alternative", codexPrompt);
+        Assert.Contains("## Dead ends", codexPrompt);
         var events = await _store.ReadJobAsync("job-race");
         var escalations = events.Where(e => e.Type == JobEventTypes.EscalationStarted).Select(e => e.GetPayload<EscalationStarted>()).ToList();
         Assert.Equal((2, RepairEngine.RaceRung, "dsh+codex"), (escalations[^1].FromRung, escalations[^1].ToRung, escalations[^1].Worker));
@@ -853,7 +904,7 @@ public class RepairEngineTests : IAsyncLifetime
     /// Commits a fake <c>dotnet</c> test runner to the branch. It logs each invocation ("fast" when the command carries
     /// the <c>--filter</c> of a narrowed run, "full" otherwise) and passes or fails the narrowed run as asked.
     /// </summary>
-    private async Task<string> TestRunnerAsync(bool fastPasses)
+    private async Task<string> TestRunnerAsync(bool fastPasses, string fastSays = "narrowed")
     {
         var seed = Path.Combine(_data.Path, "seed-runner");
         await _worktrees.CreateWorktreeOnBranchAsync(_repo.Path, seed, Branch);
@@ -869,6 +920,7 @@ public class RepairEngineTests : IAsyncLifetime
                 "echo %* | findstr /c:\"--filter\" >nul\r\n" +
                 "if errorlevel 1 goto full\r\n" +
                 "echo fast>>\"%LOG%\"\r\n" +
+                $"echo {fastSays}\r\n" +
                 $"exit /b {fastExit}\r\n" +
                 ":full\r\n" +
                 "echo full>>\"%LOG%\"\r\n" +
@@ -881,7 +933,7 @@ public class RepairEngineTests : IAsyncLifetime
                 "#!/bin/sh\n" +
                 "log=\"$2\"\n" +
                 "case \"$*\" in\n" +
-                $"  *--filter*) echo fast >> \"$log\"; exit {fastExit} ;;\n" +
+                $"  *--filter*) echo fast >> \"$log\"; echo '{fastSays}'; exit {fastExit} ;;\n" +
                 "  *) echo full >> \"$log\"; exit 0 ;;\n" +
                 "esac\n";
         }
@@ -914,6 +966,28 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Contains("fast", ran);
         Assert.DoesNotContain("full", ran);
         await AssertNoWorktreesLeftAsync();
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Part_of_the_tests_failing_less_is_not_taken_for_progress()
+    {
+        var runner = await TestRunnerAsync(fastPasses: false, "Failed Suite.Class.ShouldPass Failed:     1, Passed:     0");
+        var prompts = new List<string>();
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(worktree, "build.txt"), $"{prompts.Count}\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        }, prompts.Add);
+        var engine = Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 2; o.Rung2Attempts = 0; });
+
+        await engine.RepairAsync(IntegrationRequest("job-fast-part", runner, Path.Combine(_data.Path, "calls-part.txt")) with
+        {
+            FailureOutputTail = ["Failed Suite.Class.ShouldPass", "Failed:     3, Passed:     9"],
+        }, null, CancellationToken.None);
+
+        Assert.Equal(2, prompts.Count);
+        Assert.DoesNotContain("Verified progress", prompts[1]);
     }
 
     [Fact]

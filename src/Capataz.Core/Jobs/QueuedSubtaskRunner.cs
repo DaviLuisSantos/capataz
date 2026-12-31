@@ -91,7 +91,7 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     /// <summary>
     /// The check of a subtask without a build command of its own (<see cref="CapatazOptions.VerifyOnlyAtEnd"/>): for a
     /// job of a kind other than code, the commands of its <c>subtask</c> stages; without them, the compile check from the
-    /// job's commands. Null for a question and for a subtask that does not compile alone. Whether it runs is up to
+    /// job's commands or, in a code job that gives none, from the files the worker changes. Null for a question and for a subtask that does not compile alone. Whether it runs is up to
     /// <see cref="RepairOptions.WarmCompileCheck"/>, read by the orchestrator.
     /// </summary>
     public async Task<string?> CheckCommandAsync(SubtaskRunRequest request)
@@ -109,7 +109,8 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
                 return string.Join(" && ", stages.Select(s => s.Command));
         }
 
-        return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand);
+        return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand)
+            ?? (JobKinds.Normalize(job.Kind) == JobKinds.Code ? FastCompileCheck.FromChanges : null);
     }
 
     private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)

@@ -474,6 +474,57 @@ export const META: Record<string, PartialMeta> = {
     label: 'Contexto máximo',
     description: 'Tamanho de contexto, em tokens, considerado para os modelos do OpenCode.',
   },
+  // Free models over HTTP
+  'FreeHttp.Enabled': {
+    group: 'Worker HTTP', tier: 'essential', control: 'switch',
+    label: 'Ativar o worker HTTP',
+    description: 'Liga o worker free-http, que chama os modelos gratuitos direto pela API, sem CLI. É uma alternativa ao OpenCode.',
+  },
+  'FreeHttp.Models': {
+    group: 'Worker HTTP', tier: 'essential', control: 'ordered-list',
+    label: 'Modelos em ordem de tentativa',
+    description: 'Cada um como provedor/modelo. O provedor é openrouter ou um dos compatíveis com a OpenAI, ligado e com chave. Do OpenRouter, só modelos gratuitos.',
+  },
+  'FreeHttp.TimeoutSeconds': {
+    group: 'Worker HTTP', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 30, step: 30,
+    label: 'Tempo limite por execução',
+    description: 'Tempo máximo de uma execução do worker HTTP.',
+  },
+  'FreeHttp.MaxTurns': {
+    group: 'Worker HTTP', tier: 'advanced', control: 'number',
+    min: 1, step: 5,
+    label: 'Máximo de respostas por execução',
+    description: 'Quantas respostas uma execução pode pedir aos modelos. No limite, o que já mudou é mantido e vai para a verificação.',
+  },
+  'FreeHttp.FirstTokenTimeoutSeconds': {
+    group: 'Worker HTTP', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 5,
+    label: 'Tempo máximo até o início da resposta',
+    description: 'Se um modelo não começa a responder nesse tempo, o próximo da lista assume; 0 = vale o tempo máximo de silêncio.',
+  },
+  'FreeHttp.InterTokenTimeoutSeconds': {
+    group: 'Worker HTTP', tier: 'advanced', control: 'duration',
+    durationUnit: 's', min: 0, step: 5,
+    label: 'Silêncio máximo no meio da resposta',
+    description: 'Se um modelo para de responder por esse tempo, o próximo da lista assume; 0 = sem limite.',
+  },
+  'FreeHttp.MaxContextTokens': {
+    group: 'Worker HTTP', tier: 'expert', control: 'number',
+    min: 1024, step: 1024, unit: 'tokens',
+    label: 'Contexto máximo',
+    description: 'Tamanho de contexto, em tokens, considerado para os modelos do worker HTTP. Perto dele, os resultados antigos das ferramentas saem da conversa.',
+  },
+  'FreeHttp.HarnessProfile': {
+    group: 'Worker HTTP', tier: 'advanced', control: 'select',
+    label: 'Ajuda nas ferramentas',
+    description: 'compact-anchored: edita por número de linha com conferência e compila depois de cada rodada de edições. frontier: edita por trecho exato e só compila quando o modelo pede.',
+  },
+  'FreeHttp.FrontierFamilies': {
+    group: 'Worker HTTP', tier: 'expert', control: 'ordered-list',
+    label: 'Famílias que usam sempre o frontier',
+    description: 'Famílias de modelo (openai, google, qwen...) que recebem o perfil frontier, seja qual for a opção acima.',
+  },
   // DeepSeek
   'Dsh.Model': {
     group: 'Modelos', tier: 'essential', control: 'text',
@@ -612,4 +663,7 @@ export const META: Record<string, PartialMeta> = {
   },
   'Gemini.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
   'OpenRouter.FirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token', description: 'Quanto tempo uma chamada espera o primeiro pedaço da resposta antes de tentar outra coisa; 0, sem limite próprio.', durationUnit: 's', min: 0, step: 5 },
+  'OpenRouter.SseFirstTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Espera pelo primeiro token na CLI', description: 'Quanto tempo um modelo gratuito usado pelo OpenCode pode levar para começar a responder antes de outro ser tentado; 0, vale o limite abaixo.' },
+  'OpenRouter.SseInterTokenTimeoutSeconds': { group: 'Limites', tier: 'advanced', control: 'duration', label: 'Silêncio no meio da resposta', description: 'Quanto tempo um modelo gratuito usado pelo OpenCode pode parar no meio da resposta antes de ser cortado e outro ser tentado; 0, sem limite.' },
+  'OpenRouter.FallbackModels': { group: 'Modelos', tier: 'advanced', label: 'Modelos para o OpenRouter trocar', description: 'Modelos gratuitos que o próprio OpenRouter usa quando o pedido pelo OpenCode não responde. No máximo dois são enviados.' },
 };

@@ -26,7 +26,7 @@ public sealed class McpNestingTests
         Assert.Equal(
             new[]
             {
-                "capataz_ask_advisor", "capataz_ask_caller", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
+                "capataz_ask_advisor", "capataz_ask_caller", "capataz_check_compile", "capataz_diff_job", "capataz_get_job", "capataz_get_workspace",
                 "capataz_list_jobs", "capataz_list_workspaces", "capataz_recall", "capataz_wait_all", "capataz_wait_job", "capataz_workers",
             },
             names);
@@ -42,7 +42,7 @@ public sealed class McpNestingTests
         using var start = JsonDocument.Parse((await server.HandleLineAsync(
             """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}""", CancellationToken.None))!);
 
-        Assert.Equal(["capataz_ask_advisor", "capataz_ask_caller"], list.RootElement.GetProperty("result").GetProperty("tools")
+        Assert.Equal(["capataz_ask_advisor", "capataz_ask_caller", "capataz_check_compile"], list.RootElement.GetProperty("result").GetProperty("tools")
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).Order());
         Assert.DoesNotContain("capataz_create_job", start.RootElement.GetProperty("result").GetProperty("instructions").GetString());
     }
@@ -91,7 +91,7 @@ public sealed class McpNestingTests
 
         using var doc = JsonDocument.Parse(response!);
         var tools = doc.RootElement.GetProperty("result").GetProperty("tools");
-        Assert.Equal(McpTools.All.Count(tool => McpTools.NameOf(tool) != "capataz_ask_caller"), tools.GetArrayLength());
+        Assert.Equal(McpTools.All.Count(tool => McpTools.NameOf(tool) is not ("capataz_ask_caller" or "capataz_check_compile")), tools.GetArrayLength());
         Assert.DoesNotContain("capataz_ask_caller", tools.EnumerateArray().Select(t => t.GetProperty("name").GetString()));
     }
 

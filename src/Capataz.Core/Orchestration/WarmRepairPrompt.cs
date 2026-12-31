@@ -8,6 +8,10 @@ public static class WarmRepairPrompt
 {
     private const int MaxTailLines = 60;
 
+    /// <summary>What a worker that ended a change task without changing anything is told, in its own session.</summary>
+    public static string NoChanges() =>
+        WorkerPrompts.NoChangeNudge + "\n\n" + WorkerStatus.Instruction + "\n" + WorkerPrompts.EditOnly;
+
     /// <param name="originalPrompt">What the worker was asked to do.</param>
     /// <param name="failureTail">End of the check's output; at most the last 60 lines are sent.</param>
     /// <param name="resumed">The worker continues its conversation, so the request is not repeated.</param>

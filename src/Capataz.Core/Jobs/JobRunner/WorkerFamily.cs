@@ -22,5 +22,6 @@ internal static class WorkerFamily
             : string.Equals(worker, "claude", StringComparison.OrdinalIgnoreCase) ? o.ClaudeWorker.Model
             : string.Equals(worker, AnthropicOptions.ProviderName, StringComparison.OrdinalIgnoreCase) ? o.Anthropic.Model
             : string.Equals(worker, "opencode", StringComparison.OrdinalIgnoreCase) ? o.OpenCode.Models.FirstOrDefault()
+            : string.Equals(worker, FreeHttpWorker.WorkerName, StringComparison.OrdinalIgnoreCase) ? o.FreeHttp.Models.FirstOrDefault()
             : null);
 }

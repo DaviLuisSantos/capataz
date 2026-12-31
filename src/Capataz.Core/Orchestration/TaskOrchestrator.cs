@@ -165,10 +165,12 @@ public sealed class TaskOrchestrator(
     /// <summary>
     /// What a run of the worker left. <paramref name="Terminal"/> ends the task if no other round follows;
     /// <paramref name="Commit"/> is null when the run delivered nothing, else its files are those of every round so far;
-    /// <paramref name="Failure"/> is set when another round could fix what the check showed.
+    /// <paramref name="Failure"/> is set when another round could fix what the check showed;
+    /// <paramref name="GaveUp"/> when the worker ended well without changing anything or saying why.
     /// </summary>
     private sealed record Delivery(
-        Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null);
+        Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null,
+        bool GaveUp = false);
 
     /// <summary>The sessions the rounds of a task kept; the worker forgets them when the task ends.</summary>
     private sealed class TaskSessions(IResumableWorker? worker) : IDisposable
@@ -200,6 +202,17 @@ public sealed class TaskOrchestrator(
         return state.Model is null && state.Effort is null && session is null
             ? null
             : new WorkerSettings(state.Model, state.Effort, session);
+    }
+
+    /// <summary>The compile check of <see cref="WorkerSettings.CompileCheck"/>, as the text the model reads.</summary>
+    private async Task<string> CompileForAsync(TaskState state, string worktreePath, CancellationToken ct)
+    {
+        const int maxChars = 4_000;
+        var check = await SubtaskCompileCheck.CheckAsync(new GitClient(), worktrees, verifier, paths, state, worktreePath, ct).ConfigureAwait(false);
+        if (check.Passed)
+            return check.Tool == FastCompileCheck.None ? "compile: nothing you changed compiles" : "compile: ok";
+        var errors = string.Join('\n', check.Diagnostics);
+        return $"{FreeHttpWorker.CompileFailed}\n{(errors.Length <= maxChars ? errors : errors[^maxChars..])}";
     }
 
     private async Task<Terminal> ExecuteAsync(
@@ -281,6 +294,8 @@ public sealed class TaskOrchestrator(
             ? 0
             : Math.Max(0, repair.WarmAttempts);
 
+        var maxNudges = readOnly ? 0 : Math.Max(0, options?.Value.Trajectory.MaxNoChangeNudges ?? 0);
+
         var settings = SettingsFor(worker, state);
         if (state.KeepSession && worker is IResumableWorker memberWorker)
         {
@@ -304,10 +319,13 @@ public sealed class TaskOrchestrator(
                 McpServers = tools.Mcp.Servers.Count > 0 ? tools.Mcp.Servers : null,
                 McpApproval = approvalRun is null ? null : approvals.EndpointFor(approvalRun, state.JobId!, options.Value.Port),
             };
+        if (worker is FreeHttpWorker && !readOnly)
+            settings = (settings ?? new WorkerSettings()) with { CompileCheck = token => CompileForAsync(state, worktreePath, token) };
         var keepsSession = settings?.KeepSession == true;
         using var sessions = new TaskSessions(worker as IResumableWorker);
-        // Kept for a warm round and, by the workers that need it, to take a correction without starting over.
-        if (worker is IResumableWorker resumable && (warmAttempts > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
+        // Kept for a warm round, to send back a worker that changed nothing and, by the workers that need it, to take a
+        // correction without starting over.
+        if (worker is IResumableWorker resumable && (warmAttempts > 0 || maxNudges > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
         {
             var kept = (settings ?? new WorkerSettings()) with { KeepSession = true };
             keepsSession = resumable.CanResume(kept);
@@ -319,7 +337,7 @@ public sealed class TaskOrchestrator(
         var workerTimeout = timeout;
         // It may ask only when it got the server it asks through, which a run nobody would answer does not get.
         if (options?.Value.WorkerQuestions is { Enabled: true } asking
-            && tools.Mcp.Servers.Any(s => s.Name == McpAccess.CapatazServer))
+            && tools.Mcp.Servers.Any(s => s.Name == McpAccess.CapatazServer && s.Env?.ContainsKey(McpAccess.CannotAskVariable) != true))
             workerTimeout += TimeSpan.FromSeconds(asking.TimeoutSeconds);
 
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
@@ -360,6 +378,38 @@ public sealed class TaskOrchestrator(
         var delivery = await DeliverAsync(
             state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
             cancellationToken).ConfigureAwait(false);
+
+        // A worker that stops without doing the task still has everything it read in its session: it is asked to finish there.
+        var nudges = 0;
+        while (delivery.GaveUp && nudges < maxNudges && keepsSession && WorkerValues.Clean(run.Result.SessionId) is { } idle
+            && workerTimeout - workerClock.Elapsed >= MinRestartLimit)
+        {
+            nudges++;
+            await AppendAsync(taskId, EventTypes.WorkerNudged,
+                new WorkerNudged(NudgeRules.NoChanges, WorkerPrompts.NoChangeNudge, true)).ConfigureAwait(false);
+            WorkerRun next;
+            try
+            {
+                next = await RunRoundAsync(WarmRepairPrompt.NoChanges(), settings! with { ResumeSession = idle }).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Task {TaskId}: could not send back the worker that changed nothing", taskId);
+                break;
+            }
+            if (next.Result.SessionUnusable)
+                break;
+            run = next;
+            delivery = await DeliverAsync(
+                state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (delivery.GaveUp && maxNudges > 0 && nudges == maxNudges)
+        {
+            var last = WorkerStatus.Parse(run.Result.FinalMessage).Message;
+            return Failed($"{WorkerFailures.NoChangesConfirmed}: worker finished without changing any file, also after being sent back {nudges} time(s)"
+                + (string.IsNullOrWhiteSpace(last) ? "." : $": {Summarize(last)}"));
+        }
 
         for (var attempt = 1; delivery.Failure is { } failure && CanRepairWarm(attempt, run); attempt++)
         {
@@ -463,7 +513,8 @@ public sealed class TaskOrchestrator(
                 MaxIdleSeconds = stuckOptions.MaxIdleSeconds + (int)McpApprovalBroker.WaitLimit.TotalSeconds,
             };
         var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
-        var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time);
+        var notices = new System.Collections.Concurrent.ConcurrentQueue<TrajectoryNudge>();
+        var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time, notices.Enqueue);
         using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         ToolCallRun? current = null;
         // Waiting for a tool or for the answer to a question is silence, not a stuck run.
@@ -524,6 +575,10 @@ public sealed class TaskOrchestrator(
                             {
                                 trajectory.FeedLine(line.Text);
                             }
+                            // Only a worker that takes it in its session hears it: a notice never restarts a run.
+                            while (tripped is null && notices.TryDequeue(out var notice))
+                                await AppendAsync(taskId, EventTypes.WorkerNudged, new WorkerNudged(
+                                    notice.Rule, notice.Text, steering?.Nudge(notice.Text) is not null)).ConfigureAwait(false);
                             if ((tripped ?? trajectory.TriggeredReason) is not null)
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                         },
@@ -754,7 +809,8 @@ public sealed class TaskOrchestrator(
             syncedFiles = Union(syncedFiles, sync.SyncedFiles);
         }
         if (commit is null)
-            return new Delivery(NoChangesOutcome(result, report));
+            return new Delivery(NoChangesOutcome(result, report), GaveUp: result is { ExitCode: 0, StepLimitHit: false, Cancelled: false }
+                && (report.NoChange is null || string.IsNullOrWhiteSpace(report.Message)));
         // The files of a warm round join those of the rounds before: the task delivers them all.
         if (previous?.Commit is { } earlier)
             commit = commit with { Files = Union(earlier.Files, commit.Files)! };
@@ -772,8 +828,14 @@ public sealed class TaskOrchestrator(
         var tested = !string.IsNullOrWhiteSpace(state.TestCommand);
         var command = tested ? state.TestCommand! : checkCommand;
         var unverified = new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
+        // What the architecture test of Capataz would only say at the end, known now without compiling.
+        var layers = FastCompileCheck.CheckCoreLayerRules(worktreePath, commit.Files);
+        var layerFailure = layers.Count == 0 ? null : new FailedCheck(FastCompileCheck.LayerRules, layers);
+        var derived = !tested && command == FastCompileCheck.FromChanges;
+        if (derived)
+            command = FastCompileCheck.CommandFor(worktreePath, commit.Files);
         if (command is null)
-            return Ends(unverified);
+            return Ends(unverified, layerFailure);
 
         // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed, nor by
         // touching CI configuration or a lockfile on its own (the lockfiles the dependency sync wrote are exempt).
@@ -824,7 +886,7 @@ public sealed class TaskOrchestrator(
         if (!tested)
         {
             var (check, _) = await VerifyAsync(state, command, commit.Commit, timeout, null, cancellationToken).ConfigureAwait(false);
-            return Ends(unverified, FixableFailure(command, check));
+            return Ends(unverified, (derived && !FastCompileCheck.SaysTheCodeIsWrong(check) ? null : FixableFailure(command, check)) ?? layerFailure);
         }
 
         // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
@@ -847,7 +909,7 @@ public sealed class TaskOrchestrator(
             return Ends(StepLimitFailure(report.Message));
         return Ends(
             new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
-            FixableFailure(ran, verification));
+            FixableFailure(ran, verification) ?? layerFailure);
     }
 
     /// <summary>

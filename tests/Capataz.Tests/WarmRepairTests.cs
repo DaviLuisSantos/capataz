@@ -162,7 +162,7 @@ public class WarmRepairTests
     {
         var worker = new ResumableRoundsWorker(Write("a.txt")) { SteersOnlyKeptSessions = needsIt };
 
-        await RunAsync(worker, testCommand: null);
+        await RunAsync(worker, testCommand: null, configure: o => o.Trajectory.MaxNoChangeNudges = 0);
 
         Assert.Equal(needsIt, Assert.Single(worker.Calls).Settings?.KeepSession ?? false);
     }

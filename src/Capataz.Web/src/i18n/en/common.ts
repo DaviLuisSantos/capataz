@@ -85,6 +85,7 @@ export default {
 
   'common.derive.workerSilent': '{sub} no output from the worker for {time}',
   'common.derive.workerResumed': '{sub} the worker is responding again',
+  'common.derive.workerNudged': '{sub} notice to the worker: {text}',
 
   'common.store.notification.question': 'Capataz · question from a worker',
 

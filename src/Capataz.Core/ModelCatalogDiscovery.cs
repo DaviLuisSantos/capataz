@@ -87,6 +87,9 @@ public interface IModelCatalogDiscovery
 
     /// <summary>The cache state for the provider, including whether it is stale.</summary>
     ModelCatalogCacheStatus GetCacheStatus(string provider) => new(false, false, null);
+
+    /// <summary>The models of the provider when they are cached and fresh; null otherwise. Never calls the provider.</summary>
+    IReadOnlyList<DiscoveredModel>? GetCachedModels(string provider) => null;
 }
 
 /// <summary>

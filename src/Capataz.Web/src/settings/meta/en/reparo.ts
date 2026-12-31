@@ -14,6 +14,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Repair.MaxClaudeCalls': { group: TRIES, label: 'Maximum Claude calls in repair', description: 'Limits how many times Claude can be called to repair a failure.' },
   'Repair.CrossModelRung1': { group: TRIES, label: 'Repair with another model family', description: 'The first repair attempt goes to a worker from a different model family than the one that failed. After "no changes" or a loop, with no other family, it goes to another worker of the same one.' },
   'Repair.RaceAfterRung2': { group: TRIES, label: 'Race if the reinforced repair fails', description: 'If the attempts run out, two workers from different families try in parallel and the work that passes verification is kept.' },
+  'Repair.ShrinkOnFailure': { group: TRIES, label: 'Split the subtask that failed', description: 'If a large subtask fails for good (out of time or steps, or three files or more), a lead splits it into two or three smaller ones.' },
 
   'Repair.Rung1Worker': { group: MODELS, label: 'Fixed worker for cheap repair', description: 'Pins which worker does the first repair stage.' },
   'Repair.CleanCrossFamilyReset': { group: MODELS, label: 'Start over when switching family', description: 'When the next attempt is from another model family, the branch goes back to its starting point before it, unless a check found that the last attempt improved the delivery.' },
@@ -51,6 +52,10 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Trajectory.MaxCallsWithoutFileChange': { group: IDLE, label: 'Actions without changing files', description: 'How many tool calls without changing any file count as lack of progress; 0 turns it off.' },
   'Trajectory.MaxRepeatedCall': { group: IDLE, label: 'Repeats of the same call', description: 'How many times the same call, other than edits, can be made in one run; 0 turns it off.' },
   'Trajectory.MaxRepeatedError': { group: IDLE, label: 'Repeats of the same error', description: 'How many times the same tool error can appear in one run; 0 turns it off.' },
+  'Trajectory.NudgeCallsWithoutFileChange': { group: IDLE, label: 'First notice to the worker', description: 'After how many calls without changing any file the worker is told, in its session, to edit; 0 turns it off.' },
+  'Trajectory.SecondNudgeCallsWithoutFileChange': { group: IDLE, label: 'Second notice to the worker', description: 'After how many calls without changing any file the firmer notice comes; 0 turns it off.' },
+  'Trajectory.MaxEditThrashPerFile': { group: IDLE, label: 'Edits of one file with the same error', description: 'How many edits of a file, with the same error back after each one, make the worker be told to change approach; 0 turns it off.' },
+  'Trajectory.MaxNoChangeNudges': { group: IDLE, label: 'Returns to a worker that changed nothing', description: 'How many times a worker that ended without changing files or saying why goes back to the same session before the task fails; 0 turns it off.' },
 
   'CircuitBreaker.Enabled': { group: PAUSE, label: 'Pause failing workers', description: 'Takes a repeatedly failing worker or provider out of use for a while.' },
   'CircuitBreaker.FailureThreshold': { group: PAUSE, label: 'Consecutive failures to pause', description: 'How many failures in a row make the worker be paused.' },
@@ -66,4 +71,5 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'CircuitBreaker.QuotaKnownResetMaxSeconds': { group: PAUSE, label: 'Maximum pause with a reported reset', description: 'Cap on the quota block when the provider reports the date it resets.' },
   'Repair.WarmAttempts': { group: TRIES, label: 'Repair rounds in the same worktree', description: 'How many times the worker fixes a compile error in the still open worktree, before the repair rungs; 0 = none.' },
   'Repair.WarmCompileCheck': { group: FIX, label: 'Compile for the immediate repair', description: 'Compiles the subtask in its own worktree to decide whether the worker gets another round.' },
+  'Repair.WorkerCompileTool': { group: FIX, label: 'Worker can compile while it edits', description: 'Gives the code worker a tool that compiles what it changed, without running tests. For Claude and the ACP workers.' },
 };

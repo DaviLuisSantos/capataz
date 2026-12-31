@@ -23,6 +23,13 @@ public static class RealPath
         return TryGetFinalPath(full) ?? full;
     }
 
+    /// <summary>The same for an existing file: a package may redirect a file of a folder it does not redirect.</summary>
+    public static string ResolveFile(string path)
+    {
+        var full = Path.GetFullPath(path);
+        return OperatingSystem.IsWindows() && File.Exists(full) ? TryGetFinalPath(full) ?? full : full;
+    }
+
     private static string? TryGetFinalPath(string path)
     {
         using var handle = CreateFileW(

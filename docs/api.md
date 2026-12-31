@@ -13,6 +13,19 @@ checked for its origin, on loopback too, and answered `403` when it comes from a
 
 A reverse proxy in front of Capataz must therefore keep the original `Host`.
 
+### Data backups
+
+Both routes use the same origin and remote access checks as the other admin routes.
+
+- `POST /backup` takes no body. It waits for the backup to finish and returns 200 with
+  `file` (server path), `skipped`, `omittedSecrets` (paths only) and `requiresSecretReentry`.
+  Re-enter omitted settings that are missing on the destination machine. A failed attempt
+  returns 500. Check the last attempt with GET.
+- `GET /backup` returns `backups` (regular ZIPs newest first, with `file` and `dateUtc`)
+  and, when available, `lastAttempt` with `dateUtc`, `file` on success and `error` on failure.
+
+Restore is local and offline. See [the steps](backup.md).
+
 ### Remote access
 
 Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in
@@ -214,6 +227,7 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_reply_question` | `jobId`, `questionId`, `answer` | Answers a worker's question; only for a client outside the worker |
 | `capataz_retry_subtask` | `jobId`, `subtaskId`, `worker?`, `model?`, `effort?`, `fromScratch?` | Runs a running subtask again, with another worker, model or effort; same rules and errors as the retry route above |
 | `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
+| `capataz_check_compile` | `jobId?`, `subtaskId?` | Only inside a worker: compiles the projects of the files changed so far; runs no test (`POST /jobs/{id}/subtasks/{subtaskId}/compile`) |
 | `capataz_open_pr` | `jobId`, `title?`, `body?`, `base?`, `draft?` | Pushes the branch of a finished job and publishes a pull request on GitHub; not available inside a worker |
 | `capataz_local_git` | `repoPath`, `prompt`, `confirmation?` | Commit or push of the user's checkout: the first call only returns the preview and a `confirmation`, the second does it; not available inside a worker |
 | `capataz_pause_job` | `jobId` | Pauses a running job; not available inside a worker |
@@ -329,6 +343,17 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
 - `GET /stats?from=&to=`: `byOutcome` is a list of `{ outcome, jobs, totals }` with the spend of the period by what
   became of its job: `used`, `answered`, `pending`, `discarded`, `failed`, `experiment` or `none`
   ([telemetry.md](telemetry.md)). `null` when nothing was spent.
+  The optional `byActivity` list groups the same calls into `conversation`, `question`, `planning`, `code` and
+  `unclassified`. Each entry has `{ activity, jobs, totals, averageLatencyMs, byModel }`. The `byModel` list contains
+  `{ model, totals }` entries in descending call count order. A missing model is `unknown`. With no calls in the
+  period, `byActivity` is null. Older servers may omit it.
+  The optional `resilience` counts what the guards against stuck runs did: `sentBack` and `noChangesAvoided` (runs that
+  changed nothing and were sent back, and those that then changed something), `loopNudges`, `shrinks` and
+  `shrinksDelivered` (see [jobs.md](jobs.md)) and `streamStalls` (answers of free models cut because they went silent).
+  `null` when there was nothing to count.
+- `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. `quarantined` lists the
+  models that are out now because their provider does not have them (`provider, model, until, reason`), and
+  `searchIndexRebuilds` when the search index of the database was rebuilt at startup in the period.
 
 ## Event model
 
@@ -349,6 +374,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 | `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |
+| `worker.nudged` | `rule, text, delivered`: a worker without progress was told so, or one that changed nothing was sent back (`no_changes`) |
 | `checkout.changed` | `worker, files, total, subtaskId?`: files of your checkout changed while the worker ran; `files` has at most 20 relative paths and `total` counts them all. A warning only ([jobs.md](jobs.md)) |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),

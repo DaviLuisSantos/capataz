@@ -61,6 +61,9 @@ public static class WorkerValues
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
 /// <param name="AllowWebSearch">True to allow built-in WebSearch on read-only runs when the worker options also enable it.</param>
 /// <param name="NoFiles">True for a chat with no folder and no attachments: there is nothing to read, so claude gets no file tools.</param>
+/// <param name="CompileCheck">
+/// Compiles what the run changed so far and says the result, for a worker that runs its tools inside Capataz; null = not offered.
+/// </param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
@@ -71,7 +74,8 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     CommandPolicy? Commands = null,
     string? ReadFolder = null,
     bool AllowWebSearch = false,
-    bool NoFiles = false);
+    bool NoFiles = false,
+    Func<CancellationToken, Task<string>>? CompileCheck = null);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -132,6 +136,12 @@ public static class WorkerFailures
 {
     /// <summary>Warning of a task that succeeded without changing any file.</summary>
     public const string NoChangesWarning = "no files changed";
+
+    /// <summary>
+    /// Prefix of the failure of a change task whose worker changed nothing, not even when sent back in the same session
+    /// (<see cref="TrajectoryOptions.MaxNoChangeNudges"/>): the same worker is not worth another turn.
+    /// </summary>
+    public const string NoChangesConfirmed = "no_changes_confirmed";
 
     /// <summary>Prefix of the failure of a run whose output matched <c>Command:FailOnOutput</c> (a denied permission).</summary>
     public const string Denied = "worker_denied";
@@ -215,7 +225,12 @@ public static class WorkerFailures
 public static class WorkerPrompts
 {
     public const string EditOnly =
-        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project>";
+        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project (the tool capataz_check_compile, when you have it, is allowed)>";
+
+    /// <summary>Sent in the same session to a worker that ended a change task without changing any file or saying why.</summary>
+    public const string NoChangeNudge =
+        "You ended without changing any file in the repository, so the task is not done. Make the concrete change now. "
+        + "If no edit is possible, say exactly what blocks it and end with the line STATUS: no_change - <why>.";
 
     public const string ReadOnly =
         "<instruction: read-only task; do not create or change any file; do not run tests, builds or any command that compiles or executes the project; reply with the answer as your final message>";

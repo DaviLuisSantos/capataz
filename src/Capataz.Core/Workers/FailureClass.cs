@@ -61,6 +61,8 @@ public static partial class FailureClassifier
         "gemini timed out", "gemini failed:", "gemini returned", "gemini api timed out",
         "openrouter timed out", "openrouter failed", "openrouter returned", "openrouter: no model available",
         "lead timed out", "lead failed:",
+        // Everything FreeHttpWorker says of a run is about its models, never about the code.
+        "free-http",
     ];
 
     private static readonly string[] Transient =

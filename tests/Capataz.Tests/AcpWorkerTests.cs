@@ -355,6 +355,25 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    public void ReadableOutside_includes_existing_toolchain_dirs_and_never_allows_writes()
+    {
+        using var dir = new TempDir("capataz-acp-toolchain");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var tools = ServiceCollectionExtensions.ToolchainDirectories().ToList();
+
+        // The tests run with the .NET SDK, so at least that one is there.
+        Assert.Contains(tools, d => Directory.Exists(Path.Combine(d, "sdk")));
+        foreach (var tool in tools)
+        {
+            Assert.Contains(tool, readable);
+            Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest("read", tool), work, readableOutside: readable));
+            foreach (var kind in new[] { "edit", "delete", "execute" })
+                Assert.Equal((false, "r"), AcpWorker.DecidePermission(PermissionRequest(kind, tool), work, readableOutside: readable));
+        }
+    }
+
+    [Fact]
     public void DecidePermission_still_denies_secrets_traversal_writes_and_commands_outside_the_worktree()
     {
         using var dir = new TempDir("capataz-acp-readable");

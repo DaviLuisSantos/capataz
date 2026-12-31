@@ -134,6 +134,7 @@ const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [
   [/^OpenRouter\./i, 'openrouter'],
   [/^Ollama\./i, 'ollama'],
   [/^OpenCode\./i, 'opencode'],
+  [/^FreeHttp\./i, 'openrouter'],
   [/^Copilot\./i, 'copilot'],
   [/^Dsh\./i, 'dsh'],
   [/^OpenAiCompatible\.groq\./i, 'groq'],
@@ -189,6 +190,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'OpenRouter':
     case 'Ollama':
     case 'OpenCode':
+    case 'FreeHttp':
     case 'ClaudeWorker':
     case 'CodexExecutable':
     case 'CodexUseAppServer':
@@ -237,6 +239,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'Notifiers':
     case 'Remote':
     case 'Telemetry':
+    case 'Backup':
     case 'GitHubLoop':
     case 'A2A':
       return { category: 'integracoes', group: root, defaultTier: 'advanced' };

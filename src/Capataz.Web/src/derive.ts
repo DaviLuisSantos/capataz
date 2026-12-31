@@ -377,6 +377,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'worker.silent': return mk(t('session.tag.worker'), 'warn',
       t('common.derive.workerSilent', { sub, time: dur(Date.parse(e.at) - Date.parse(p.since)) }).trim());
     case 'worker.resumed': return mk(t('session.tag.worker'), 'run', t('common.derive.workerResumed', { sub }).trim());
+    case 'worker.nudged': return mk(t('session.tag.worker'), 'warn', t('common.derive.workerNudged', { sub, text: clip(p.text, 120) }).trim());
     case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());
     case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
     case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',

@@ -47,7 +47,7 @@ public class FreeModelPacingTests
     {
         var clock = new ManualTimers();
         var tracker = Build.FreeQuotaTracker(TwoPerMinute, null, clock);
-        using var gateway = new OpenRouterGateway(tracker, clock, "https://upstream.test/api/v1");
+        using var gateway = Build.OpenRouterGateway(tracker, clock);
         var waiting = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lane = new OpenRouterGateway.Lane(gateway, "local", delay =>
         {
@@ -85,7 +85,7 @@ public class FreeModelPacingTests
             });
         }));
         var quota = Build.FreeQuotaTracker(TwoPerMinute, null, clock);
-        using var gateway = new OpenRouterGateway(quota, clock, "https://upstream.test/api/v1", upstream);
+        using var gateway = Build.OpenRouterGateway(quota, clock, upstream);
         var held = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lane = gateway.Open(wait =>
         {

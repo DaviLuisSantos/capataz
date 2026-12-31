@@ -33,9 +33,14 @@ public static class AmendmentTriggers
     public const string MissingTask = "missing_task";
     /// <summary>The subtask failed for good while others wait for it.</summary>
     public const string Failure = "failure";
+    /// <summary>The subtask failed for good and was too large: smaller ones take its place, also when nobody waits for it.</summary>
+    public const string Shrink = "shrink";
 
     /// <summary>The new subtasks were written by a model.</summary>
-    public static bool ByModel(string trigger) => trigger is Partial or MissingTask or Failure;
+    public static bool ByModel(string trigger) => trigger is Partial or MissingTask or Failure or Shrink;
+
+    /// <summary>The new subtasks take the place of the one that caused them.</summary>
+    public static bool Replaces(string? trigger) => trigger is Failure or Shrink;
 }
 
 public static class PlanAmender

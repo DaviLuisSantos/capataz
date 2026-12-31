@@ -124,7 +124,8 @@ public sealed class JobScheduler(
         var contractOwner = contractFiles is null ? null : ContractPlan.Owner(plan, contractFiles);
 
         // The parts of such a delivery are bound to its contract, and an atomic change is one part.
-        if (contractFiles is not null || plan.Atomic || plan.Subtasks.Count < 2 || job.Question || job.Race is > 1)
+        if (contractFiles is not null || plan.Atomic || (plan.Subtasks.Count < 2 && swarm?.Replanner?.ShrinkOnly != true)
+            || job.Question || job.Race is > 1)
             swarm = null;
         var recorded = swarm?.Recorded;
         var facts = new SwarmFacts();
@@ -400,7 +401,8 @@ public sealed class JobScheduler(
                     stops.Replanner.AskBegins();
                     asking[swarm.Write(
                         new AmendmentAsk(decision.Trigger!, decision.Asked, recorded!, board.Describe(), byId[subtaskId],
-                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail, baseOf.GetValueOrDefault(subtaskId)), askingStop.Token)] = (subtaskId, decision, attempt);
+                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail, baseOf.GetValueOrDefault(subtaskId),
+                            DeadEndLedger.Render(outcome.DeadEnds)), askingStop.Token)] = (subtaskId, decision, attempt);
                     return true;
                 case ReplanAction.Block:
                     await BlockAsync(subtaskId, decision.BlockReason!, decision.Asked, outcome.Succeeded).ConfigureAwait(false);
@@ -606,7 +608,7 @@ public sealed class JobScheduler(
                         ContractFiles: contractFiles,
                         ContractOwner: contractOwner == s.Id,
                         Continues: carried.GetValueOrDefault(s.Id),
-                        Swarm: stops.Replanner is not null,
+                        Swarm: stops.Replanner is { ShrinkOnly: false },
                         SwarmNotes: facts.For(s),
                         OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null,
                         Standards: StandardsOf(job),
@@ -1246,7 +1248,7 @@ public sealed class JobScheduler(
             if (!outcome.Succeeded && !ct.IsCancellationRequested && IsOutOfCredit(outcome))
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit, outcome.Reason);
             // It changed nothing because it needs a file it may not edit: a repair would find the same, and the plan can give it.
-            var asksForFile = stops.Replanner?.HasRoom == true && outcome is { Succeeded: false, Handoff.Needs.Count: > 0 }
+            var asksForFile = stops.Replanner is { ShrinkOnly: false, HasRoom: true } && outcome is { Succeeded: false, Handoff.Needs.Count: > 0 }
                 && outcome.Reason?.Contains(NoChangesMarker, StringComparison.Ordinal) == true;
             var (final, repairNote) = outcome.Succeeded || race || job.Question || asksForFile || !IsRepairable(outcome) || ct.IsCancellationRequested
                 ? (outcome, null)
@@ -2050,7 +2052,8 @@ public sealed class JobScheduler(
 
         await Record(review.Provider, blocking.Count, false, fixedUp.Cause ?? fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
         var found = $"review found blocking problems:\n{string.Join('\n', blocking)}";
-        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, fixedUp.Cause ?? NeedsHuman, outcome.Commit),
+        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, fixedUp.Cause ?? NeedsHuman, outcome.Commit,
+                ChangedFiles: outcome.ChangedFiles, DeadEnds: fixedUp.DeadEnds, NeedsUser: fixedUp.Cause is not null),
             fixedUp.Cause ?? fixedUp.Reason, WithNote(found, RepairNote(fixedUp, found)));
     }
 
@@ -2121,7 +2124,8 @@ public sealed class JobScheduler(
         }
         return repaired.Succeeded
             ? (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit), null)
-            : (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit), RepairNote(repaired, reason));
+            : (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit,
+                ChangedFiles: failed.ChangedFiles, DeadEnds: repaired.DeadEnds, NeedsUser: repaired.Cause is not null), RepairNote(repaired, reason));
     }
 
     /// <summary>

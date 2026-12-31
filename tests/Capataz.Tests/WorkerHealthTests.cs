@@ -305,6 +305,24 @@ public class WorkerHealthTests
         Assert.False(tracker.IsAvailable("dsh"));
     }
 
+    [Theory]
+    [InlineData("dsh: insufficient balance")]
+    [InlineData("HTTP 402: insufficient balance")]
+    [InlineData("You have reached your 5-hour third-party usage limit")]
+    [InlineData("Individual quota reached. Resets in 3h20m.")]
+    public void Fatal_balance_failure_persists_open_circuit_across_restart(string reason)
+    {
+        using var dir = new TempDir("capataz-health");
+        var file = Path.Combine(dir.Path, "health.json");
+        var clock = Clock();
+        new WorkerHealthTracker(Settings(), clock, new FileHealthStore(file), new RateLimitTelemetry()).RecordFailure("dsh", reason);
+
+        var restarted = new WorkerHealthTracker(Settings(), clock, new FileHealthStore(file), new RateLimitTelemetry());
+
+        Assert.False(restarted.IsAvailable("dsh"));
+        Assert.False(restarted.TryAcquire("dsh"));
+    }
+
     [Fact]
     public void AuthOpeningsSurviveANewInstanceUntilTheyExpireOrClose()
     {

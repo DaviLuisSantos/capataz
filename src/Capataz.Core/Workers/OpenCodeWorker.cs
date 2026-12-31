@@ -18,7 +18,8 @@ namespace Capataz.Core.Workers;
 /// </summary>
 public sealed partial class OpenCodeWorker(
     OpenCodeOptions options, TimeProvider? time = null, Func<string, string?>? environment = null,
-    string? databasePath = null, OpenRouterGateway? gateway = null, IFreeQuotaTracker? freeQuota = null)
+    string? databasePath = null, OpenRouterGateway? gateway = null, IFreeQuotaTracker? freeQuota = null,
+    IModelQuarantine? quarantine = null, IModelCatalogDiscovery? catalog = null)
     : IWorker, IExecutableWorker, IWorkerDefaults
 {
     public const string WorkerName = "opencode";
@@ -46,6 +47,9 @@ public sealed partial class OpenCodeWorker(
 
     /// <summary>How long a model that just failed is left out of the next runs, while another one is not cooling down.</summary>
     private static readonly TimeSpan ModelCooldown = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long a model its provider does not serve is left out; kept across restarts.</summary>
+    private static readonly TimeSpan MissingModelQuarantine = TimeSpan.FromHours(24);
 
     /// <summary>When each model that failed may be tried again, and whether it is out of its daily allowance until then.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, bool Daily)>
@@ -124,6 +128,32 @@ public sealed partial class OpenCodeWorker(
     private static string? OpenRouterName(string model) =>
         model.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) ? model["openrouter/".Length..] : null;
 
+    /// <summary>The provider of a model and its name there, as the quarantine keeps them.</summary>
+    private static (string Provider, string Model) ProviderOf(string model) =>
+        OpenRouterName(model) is { } name ? ("openrouter", name)
+        : model.IndexOf('/') is > 0 and var slash ? (model[..slash], model[(slash + 1)..])
+        : (WorkerName, model);
+
+    private bool Missing(string model, DateTimeOffset now)
+    {
+        var (provider, name) = ProviderOf(model);
+        return quarantine?.IsQuarantined(provider, name, now) == true;
+    }
+
+    /// <summary>
+    /// The models OpenRouter still lists, when its list is at hand. Its own routers (<c>openrouter/...</c>) are not checked,
+    /// and a list that has none of them says more about the list than about the models.
+    /// </summary>
+    private List<string> Listed(List<string> models)
+    {
+        if (catalog?.GetCachedModels("openrouter") is not { Count: > 0 } known)
+            return models;
+        var names = known.Select(m => m.Model).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var listed = models.Where(m => OpenRouterName(m) is not { } name
+            || name.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) || names.Contains(name)).ToList();
+        return listed.Count > 0 ? listed : models;
+    }
+
     /// <summary>The configuration that sends OpenCode's calls to OpenRouter through <paramref name="baseUrl"/>, over one already given.</summary>
     private static string ConfigWith(string? current, string baseUrl)
     {
@@ -194,6 +224,12 @@ public sealed partial class OpenCodeWorker(
             .ToList();
         if (models.Count == 0)
             return Failed("opencode: no model is configured (OpenCode:Models)");
+        var clockNow = (time ?? TimeProvider.System).GetUtcNow();
+        var served = models.Where(m => !Missing(m, clockNow)).ToList();
+        if (served.Count == 0)
+            return Failed("service unavailable: no opencode model is left: the provider does not serve "
+                + $"{string.Join(", ", models)}. Each is tried again a day after it was not found; choose others in OpenCode:Models");
+        models = Listed(served);
 
         var exe = ExecutableResolver.Resolve(options.Executable)
             ?? throw new InvalidOperationException($"Executable '{options.Executable}' of worker '{WorkerName}' was not found on PATH.");
@@ -416,6 +452,11 @@ public sealed partial class OpenCodeWorker(
                     otherError = lastError;
                     down |= !run.ModelUnavailable;
                 }
+                if (run.ModelMissing)
+                {
+                    var (provider, name) = ProviderOf(current);
+                    quarantine?.Quarantine(provider, name, MissingModelQuarantine, "model_not_found", clock.GetUtcNow());
+                }
                 // The free allowance comes back at 00:00 UTC: until then the model is left out.
                 _coolingUntil[ready[i]] = dailyLimit
                     ? (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
@@ -498,6 +539,9 @@ public sealed partial class OpenCodeWorker(
         public bool Answered { get; private set; }
         public bool HasError { get; private set; }
         public bool ModelUnavailable { get; private set; }
+
+        /// <summary>The provider does not serve the model: it is not a matter of waiting.</summary>
+        public bool ModelMissing { get; private set; }
         public int RateLimitHits { get; private set; }
 
         /// <summary>Model calls that failed for a reason other than a rate limit since the last event of the run.</summary>
@@ -520,6 +564,9 @@ public sealed partial class OpenCodeWorker(
             DailyFreeLimit = true;
             ModelUnavailable = true;
         }
+
+        /// <summary>An account that does not allow the model is told apart: changing a setting there brings it back at once.</summary>
+        private void NoteMissing(string text) => ModelMissing |= NotServed().IsMatch(text) && !AccountPolicy().IsMatch(text);
 
         /// <summary>The provider's answer in a log line (<c>error.error="..."</c>, <c>"responseBody":"..."</c>), without the request body.</summary>
         private static string LogErrorText(string text) =>
@@ -563,7 +610,10 @@ public sealed partial class OpenCodeWorker(
                 var unavailable = Unavailable().IsMatch(text);
                 ModelUnavailable |= unavailable;
                 if (isError || unavailable)
+                {
                     NoteDailyLimit(text);
+                    NoteMissing(text);
+                }
                 return;
             }
 
@@ -656,6 +706,7 @@ public sealed partial class OpenCodeWorker(
                 ModelUnavailable |= Unavailable().IsMatch(message);
                 ServerError |= ServerFailure().IsMatch(message);
                 NoteDailyLimit(message);
+                NoteMissing(message);
                 return;
             }
 
@@ -770,7 +821,15 @@ public sealed partial class OpenCodeWorker(
 
     /// <summary>The model is rate limited or not served (a 404 of the model call: the provider took it down): another one may work.</summary>
     [GeneratedRegex(
-        @"rate[ _-]?limit|too many requests|free-models-per-|free usage limit reached|FreeUsageLimitError|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*(?:429|404)\b|ProviderModelNotFoundError|no endpoints found",
+        @"rate[ _-]?limit|too many requests|free-models-per-|free usage limit reached|FreeUsageLimitError|(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*(?:429|404)\b|ProviderModelNotFoundError|no endpoints found|is not a valid model id",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Unavailable();
+
+    /// <summary>The ways a provider says it has no such model.</summary>
+    [GeneratedRegex(@"(?:status(?:code)?|HTTP(?:/[\d.]+)?|code)[""']?\s*[:=(]?\s*404\b|ProviderModelNotFoundError|no endpoints found|is not a valid model id",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NotServed();
+
+    [GeneratedRegex(@"data policy|privacy|guardrail", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AccountPolicy();
 }

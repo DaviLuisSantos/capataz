@@ -63,6 +63,47 @@ public sealed class BranchTrail(string tip)
     }
 }
 
+/// <summary>An attempt that failed the verification or ran out of time, as the next ones are told of it.</summary>
+/// <param name="ApproachSummary">What it changed and what it said it did.</param>
+/// <param name="FailureHash">Two attempts with the same one failed in the same way (<see cref="Verification.FailureFingerprint"/>); empty when no check ran.</param>
+/// <param name="RootCause">The first failure of the check or, without one, why the attempt ended.</param>
+public sealed record DeadEndEntry(
+    string Worker, string ModelFamily, string ApproachSummary, string FailureHash, string RootCause);
+
+/// <summary>The dead ends of a repair, as text for a prompt.</summary>
+public static class DeadEndLedger
+{
+    private const int MaxChars = 3_000;
+    private const int MaxEntryChars = 700;
+
+    /// <summary>One line each, the latest last; the oldest are left out when they do not fit. Null when there is none.</summary>
+    public static string? Render(IReadOnlyList<DeadEndEntry>? entries)
+    {
+        if (entries is not { Count: > 0 })
+            return null;
+        var lines = new List<string>();
+        var size = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in entries.Reverse())
+        {
+            // The same failure again says more than its text would: the hash itself means nothing to a model.
+            var repeats = e.FailureHash.Length > 0 && entries.TakeWhile(o => !ReferenceEquals(o, e)).Any(o => o.FailureHash == e.FailureHash);
+            var line = $"- {e.Worker} ({e.ModelFamily}): {e.ApproachSummary} -> {(repeats ? "the same failure as before: " : "")}{e.RootCause}"
+                .ReplaceLineEndings(" ");
+            if (line.Length > MaxEntryChars)
+                line = line[..(MaxEntryChars - 3)] + "...";
+            if (!seen.Add(line))
+                continue;
+            if (size + line.Length + 1 > MaxChars)
+                break;
+            size += line.Length + 1;
+            lines.Add(line);
+        }
+        lines.Reverse();
+        return string.Join('\n', lines);
+    }
+}
+
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
 /// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
@@ -72,6 +113,7 @@ public sealed class BranchTrail(string tip)
 /// <paramref name="NoChanges"/>, why the worker said nothing needed changing.
 /// </param>
 /// <param name="NoChanges">It succeeded without a commit: the worker said the subtask needs no change.</param>
+/// <param name="DeadEnds">What a failed repair tried, for whoever goes on with the work; null when nothing was tried.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -86,7 +128,8 @@ public sealed record RepairOutcome(
     bool OriginalsChanged = false,
     string? BestCommit = null,
     string? LastReason = null,
-    bool NoChanges = false);
+    bool NoChanges = false,
+    IReadOnlyList<DeadEndEntry>? DeadEnds = null);
 
 public interface IRepairEngine
 {

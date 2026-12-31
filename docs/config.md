@@ -1,5 +1,14 @@
 # Configuration
 
+## Data backups
+
+`Capataz.Backup.Enabled` defaults to `true`. The server checks the age of the newest regular ZIP
+after one minute and every 15 minutes thereafter. `IntervalHours` defaults to 24 and `Keep` to 7
+(both use a minimum of 1). `Directory` defaults to `<data>/backups`. Relative paths start at
+the data directory. Use an absolute path for another drive. Keep the destination outside the
+four trees being backed up. Restart the server after editing settings. Manual backups still work
+when scheduling is disabled. See [backup and restore](backup.md).
+
 ## Layers
 
 The code is the only default. Each layer overrides the one below it; the effective value of a key comes from the
@@ -138,7 +147,8 @@ A job of any origin (Web UI, CLI, API or MCP) may receive a question, except a d
 set. The answer comes from the question card of the Web UI, from `capataz reply <jobId> "<answer>" [--question <id>]`,
 from `/reply [@id] <answer>` in `capataz chat`, or over MCP (`capataz_reply_question`). `InjectCapatazMcp` only gives the
 server to a code subtask (not a question or a chat) of such a job, with `Enabled` on and a worker that takes stdio MCP
-servers (`claude` and the ACP workers). There it shows two tools, the question to the caller and the advisor. For `claude`, those runs go without
+servers (`claude` and the ACP workers). There it shows the question to the caller, the advisor and `capataz_check_compile`; the last one alone also brings the server to a run nobody would
+answer (`Repair:WorkerCompileTool`). For `claude`, those runs go without
 `--safe-mode`, which would also switch off the servers of `--mcp-config`; with `Lean` they get an empty
 `--setting-sources` instead, so no settings, hooks or plugins of the user or of the repository load.
 
@@ -158,6 +168,21 @@ Any line of the worker counts as output. The time a tool runs, or a question wai
 silence. After 90 seconds the worker is shown as silent (`worker.silent`, then `worker.resumed` when it is back). At
 `MaxIdleSeconds` the subtask commits what was done and another worker goes on from there; when there is no other, the same
 one gets one more try. A worker stopped for a loop goes to the repair instead.
+
+## Runs without progress (`Trajectory`)
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `Capataz:Trajectory:EarlyEscalate` | bool | Stops the run when a limit below is reached; off, the rule is only recorded (default: `true`). |
+| `Capataz:Trajectory:MaxCallsWithoutFileChange` | int | Tool calls without changing a file that stop a change task; 0 = off (default: `60`). |
+| `Capataz:Trajectory:NudgeCallsWithoutFileChange` | int | The same, for a first notice in the worker's session; 0 = off (default: `20`). |
+| `Capataz:Trajectory:SecondNudgeCallsWithoutFileChange` | int | The same, for a firmer notice; 0 = off (default: `45`). |
+| `Capataz:Trajectory:MaxEditThrashPerFile` | int | Edits of one file, with the same tool error back after each, that bring a notice; 0 = off (default: `3`). |
+| `Capataz:Trajectory:MaxNoChangeNudges` | int | Times a worker that ended without changing any file or saying why is sent back in its session before the task fails with `no_changes_confirmed`; 0 = off (default: `2`). |
+| `Capataz:Trajectory:MaxRepeatedCall`, `MaxRepeatedError` | int | Times one call, or one tool error, may repeat in a run; 0 = off (default: `0`). |
+
+A notice (`worker.nudged`) reaches only a worker that takes messages in its running session; for the others it is only
+recorded (`delivered: false`), and the run goes on.
 
 ## Test strength (`TestStrength`)
 
@@ -289,9 +314,13 @@ servers were left out and why.
 | `Capataz:ContextPacket:Enabled` | bool | Puts the contents of the files a subtask touches into its prompt (default: `true`). |
 | `Capataz:ContextPacket:MaxChars` | int | Maximum characters of the whole context packet (default: `32000`). |
 | `Capataz:ContextPacket:MaxFileChars` | int | Maximum characters read from one file of the context packet (default: `12000`). |
-| `Capataz:Repair:WarmAttempts` | int | Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none (default: `1`). |
+| `Capataz:Repair:WarmAttempts` | int | Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none (default: `2`). |
 | `Capataz:Repair:WarmCompileCheck` | bool | Compiles a subtask in its live worktree to decide on a warm repair round (default: `true`). |
+| `Capataz:Repair:WorkerCompileTool` | bool | Gives the worker of a code subtask the tool `capataz_check_compile`, which builds the projects of the files it changed (`dotnet build`, `tsc --noEmit`) elsewhere, without running tests; needs `WorkerQuestions:InjectCapatazMcp` and a worker that takes stdio MCP servers (default: `true`). |
 | `Capataz:OpenRouter:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
+| `Capataz:OpenRouter:SseFirstTokenTimeoutSeconds` | int | Seconds a free model called by a CLI (OpenCode) may take to its first token; keep-alives do not count (default: `30`). |
+| `Capataz:OpenRouter:SseInterTokenTimeoutSeconds` | int | Seconds the same model may stay silent in the middle of its answer before it is cut and another one tried (default: `18`; `0` = no limit). |
+| `Capataz:OpenRouter:FallbackModels` | list | Free models OpenRouter itself may use when the one a CLI asked for does not answer; at most two are sent (default: empty). |
 | `Capataz:Gemini:FirstTokenTimeoutSeconds` | int | Seconds a call waits for the first token before trying something else (default: `15`). |
 | `Capataz:Hedge:Enabled` | bool | Starts a second model call when the first is slow, and keeps the first good answer (default: `true`). A paid provider (`claude`, `codex`, `dsh`, `anthropic`, `gemini` without `FreeTierOnly`, `openrouter` with a model that is not free) never starts beside a free one. |
 | `Capataz:Hedge:AfterSeconds` | int | Seconds without an answer before the second call starts (default: `7`). |
@@ -378,7 +407,7 @@ Parallel work stays inside the per-minute limits:
 
 Providers que falam a API `chat/completions` da OpenAI (Cerebras, Groq e outros) são declarados por nome em
 `Capataz:OpenAiCompatible:<nome>`. Servem às chamadas de texto (roteador, títulos, memória e instruções do workspace),
-não a workers de código, lead ou crítico. `cerebras`, `groq` e `nvidia` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
+não a lead ou crítico; para código, só pelo worker `free-http` ([abaixo](#http-worker-for-free-models-freehttp)). `cerebras`, `groq` e `nvidia` vêm de fábrica, desligados; só falta a chave na variável, que pode ser colada na tela de provedores.
 
 | Campo | Padrão | Significado |
 | --- | --- | --- |
@@ -451,6 +480,71 @@ Exemplo: Cerebras na frente do roteador, com o Gemini de reserva (a variável `C
 ```
 
 A resposta é gratuita para o custo registrado (0). Os mesmos nomes valem em `Memory:Providers`.
+
+### Free-Tier Stacking
+
+Cada provider gratuito tem um limite próprio, então vale somar vários e dar a cada um o trabalho que cabe no seu. Nenhum
+vem ligado; os limites abaixo mudam por conta e modelo, confira os da sua.
+
+| Provider | Uso indicado | Por quê |
+| --- | --- | --- |
+| Groq | Triagem e roteador (`Router:Providers`), títulos | Resposta rápida; o limite diário do preset (100) é pequeno para código |
+| Cerebras | Títulos, roteador e microedições de poucos arquivos pelo `free-http` | Resposta rápida; o contexto de 8192 do preset não comporta tarefa grande |
+| NVIDIA NIM | Reserva de código no `free-http` | Limite diário folgado |
+| Mistral | Reserva de código no `free-http` | Declarado por configuração (exemplo acima). No plano gratuito, os pedidos podem ser usados para treino: não use em repositório privado sem concordar com isso |
+| OpenRouter | Base dos workers de código | 20 pedidos por minuto e 50 por dia nos modelos `:free`; com US$ 10 ou mais em créditos já comprados, 1.000 por dia. Ajuste `OpenRouter:DailyFreeLimit` |
+
+Fontes: [limites do OpenRouter](https://openrouter.ai/docs/api_reference/limits.md) e
+[plano gratuito da Mistral](https://help.mistral.ai/en/articles/455206-how-can-i-try-the-api-for-free-with-the-experiment-plan),
+lidas em 30/12/2026.
+
+Exemplo: Groq na triagem, e código no OpenRouter com a NVIDIA de reserva:
+
+```json
+{
+  "Capataz": {
+    "OpenAiCompatible": { "groq": { "Enabled": true }, "nvidia": { "Enabled": true } },
+    "Router": { "Providers": ["groq", "gemini"] },
+    "FreeHttp": {
+      "Enabled": true,
+      "Models": [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "openrouter/openrouter/free"
+      ]
+    }
+  }
+}
+```
+
+## HTTP worker for free models (`FreeHttp`)
+
+The worker `free-http` calls the free models straight through their `chat/completions` API and runs their tools inside the
+worktree, without a CLI in the middle. It is an alternative to `opencode`, off by default; both can be on. When a model is
+limited (429), silent, failing or gone (404, then left out for 24 hours), the next one goes on with the same conversation.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `false` | Turns the worker on. It is only offered while one of `Models` can be called |
+| `Models` | three of OpenRouter | Tried in order, each as `provider/model`: `openrouter` or a name of `OpenAiCompatible`. The provider must be enabled and have its key. Of OpenRouter, only free models are called |
+| `TimeoutSeconds` | `900` | Limit of a run that asks for none |
+| `MaxTurns` | `50` | Answers a run may ask of the models; at the limit its changes are kept and the verification decides |
+| `FirstTokenTimeoutSeconds` | `30` | Silence before the answer starts that moves to the next model |
+| `InterTokenTimeoutSeconds` | `15` | The same in the middle of the answer |
+| `MaxContextTokens` | `128000` | Close to it, the oldest tool results leave the conversation |
+| `HarnessProfile` | `compact-anchored` | `compact-anchored`: edits by line number with a check of the line (`42:a3`; the number alone is enough until the run changes the file) or by exact text, compiles after each round of edits and does not let the run end on a broken build without a try to fix it. `frontier`: edits by exact text and compiles only when the model asks |
+| `FrontierFamilies` | empty | Model families (`openai`, `google`, `qwen`...) that always get `frontier` |
+
+**With `FreeCalls:Enabled` on (the base configuration), the caps of that section come first.** Each answer of a model is one
+call: on a 50-a-day OpenRouter account with 80% kept in reserve, a job gets at most 10, and a provider without a known daily
+limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask. At the cap the job
+pauses. A 429 does not pause it while another model can answer: this worker moves to the next one and leaves the limited model
+out for the rest of the run. With none left, the job pauses until the first of them can be called again. A change usually needs
+more answers than the cap allows: before you rely on this worker, lower `ReservePercent`, set `DailyRequestLimit`, or turn
+`FreeCalls:Enabled` off, knowing that this lets jobs spend more of your allowance.
+
+Its tools read, search, edit and create files of the worktree and compile what changed. There is no shell and no network, the
+files of git cannot be changed, and it takes no MCP servers.
 
 ## Repository memory (`Memory`)
 

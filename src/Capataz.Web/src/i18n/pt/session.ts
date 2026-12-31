@@ -658,6 +658,7 @@ export default {
   'session.event.amended.partial': '{id} deixou uma parte por fazer: {n} subtarefa(s) a mais',
   'session.event.amended.missing_task': '{id} encontrou trabalho que faltava: {n} subtarefa(s) a mais',
   'session.event.amended.failure': '{id} falhou e foi trocada por {n} subtarefa(s)',
+  'session.event.amended.shrink': '{id} falhou e foi dividida em {n} subtarefa(s) menor(es)',
   'session.event.amended.nothing': '{id} avisou de trabalho pendente, mas não falta nada',
   'session.event.blocked': 'pedido de {id} recusado ({reason}): {asked}',
   'session.event.blocked.repeated': 'já tinha pedido o mesmo',

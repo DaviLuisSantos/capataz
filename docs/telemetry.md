@@ -103,6 +103,23 @@ A job that was neither merged nor discarded takes the outcome of the job that co
 change does not decide the outcome of the change. A merge made by hand, outside Capataz, writes no event, so the job
 stays `pending`.
 
+**Spend by activity.** In `/stats`, `byActivity` counts each call in the selected period once. The activity totals
+sum to `total`. The report uses the full job history, including jobs created before the period and plans approved
+later. The first matching rule applies.
+
+| `activity` | Calls |
+|---|---|
+| `unclassified` | The call has a job ID but the log has no creation event for that job. |
+| `conversation` | All calls in a chat, even when the job is also marked as a question. |
+| `question` | All calls in a question job. |
+| `planning` | Lead calls, including the entry router and amendments, and all calls in a plan-only job whose plan was never approved. |
+| `code` | All remaining calls, including standalone worker tasks, repairs, escalations, advisor calls and reviews. |
+
+`jobs` counts distinct job IDs per activity. A job can contribute to both planning and code. A standalone task
+adds no job. `averageLatencyMs` divides the activity's total duration in milliseconds by its call count.
+`byModel` groups the same totals by recorded model, most calls first, with `unknown` for missing models.
+When there are no calls, `byActivity` is null.
+
 **OpenTelemetry traces (off by default).** Capataz emits spans for each job, each subtask run and each repair attempt
 from the "Capataz" `ActivitySource`, built on the same data the events already carry. Nothing is exported, and no
 exporter is registered, until you set an OTLP endpoint, for example a local Jaeger or Tempo:

@@ -381,7 +381,8 @@ public sealed class GeminiClient(
                 // Refused with the search on, the quota may be the search's: the model may still answer without it.
                 if (!(rateLimited && googleSearch))
                     freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
-                        cooldownSeconds: rateLimited && !daily ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
+                        cooldownSeconds: rateLimited && !daily ? RetrySeconds(resp, body, _time.GetUtcNow())
+                            : (int)resp.StatusCode == 503 ? OverloadedCooldownSeconds : null);
                 var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg) && !SaysAccountMoney(errMsg)
                     ? " (per minute rate limit)"
                     : "";
@@ -506,6 +507,11 @@ public sealed class GeminiClient(
             usageMetadata = usage,
         });
     }
+
+    /// <summary>
+    /// How long a model that answered 503 (high demand) is left alone: Google may count the refused call against the day's allowance.
+    /// </summary>
+    internal const int OverloadedCooldownSeconds = 300;
 
     /// <summary>This model cannot answer now (not served, overloaded, down), while another one of the same key may.</summary>
     internal static bool IsModelUnavailable(int status) => status is 404 or 408 or >= 500;

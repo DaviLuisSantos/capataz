@@ -239,6 +239,23 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    public async Task OpenCodeWorker_skips_quarantined_model_and_quarantines_on_not_found()
+    {
+        using var dir = new TempDir("capataz-opencode-gone");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var file = Path.Combine(dir.Path, "model-quarantine.json");
+        // A new worker each time, as after a restart: only the file remembers.
+        OpenCodeWorker New() => new(new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/missing:free", "openrouter/a/good:free"] },
+            environment: _ => "test-key", quarantine: new FileModelQuarantine(file));
+
+        Assert.Equal(0, (await RunAsync(New(), dir.Path)).ExitCode);
+        Assert.Equal(0, (await RunAsync(New(), dir.Path)).ExitCode);
+
+        Assert.Equal(["openrouter/a/missing:free", "openrouter/a/good:free", "openrouter/a/good:free"], Calls(dir.Path));
+        Assert.True(new FileModelQuarantine(file).IsQuarantined("openrouter", "a/missing:free", DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
     public async Task A_chat_runs_an_agent_that_only_reads()
     {
         using var dir = new TempDir("capataz-opencode-chat");

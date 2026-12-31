@@ -399,6 +399,7 @@ export default {
   'job.teamGraph.addedBy.partial': 'Joined the plan to finish what {id} left.',
   'job.teamGraph.addedBy.missing_task': 'Joined the plan because {id} found missing work.',
   'job.teamGraph.addedBy.failure': 'Joined the plan in place of {id}, which failed.',
+  'job.teamGraph.addedBy.shrink': 'Joined the plan as a smaller part of {id}, which failed.',
   'job.teamGraph.blockedWhy': 'A request of this subtask was refused: {reason}.',
   'job.teamGraph.integratedNote': 'Its work is already together with the others.',
   'job.planReview.title': 'Plan review',

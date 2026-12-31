@@ -156,6 +156,14 @@ if (bindsPort && PortGuard.FirstInUse(endpoints) is { } busy)
     return 1;
 }
 
+if (bindsPort && VirtualizedDataGuard.Redirected(app.Services.GetRequiredService<DataPaths>().DatabasePath) is { } redirected)
+{
+    Console.Error.WriteLine($"Not starting: this process sees a private copy of the database ({redirected}), not the one in the data "
+        + "directory. It was started from inside another app's package: start Capataz from your own terminal.");
+    await app.DisposeAsync();
+    return 1;
+}
+
 // A server that is still starting has not bound the port yet, but it already holds its data directory.
 using var dataLock = bindsPort
     ? await DataDirectoryLock.TryAcquireAsync(app.Services.GetRequiredService<DataPaths>().Root, TimeSpan.FromSeconds(10))
