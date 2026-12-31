@@ -284,6 +284,11 @@ The Windows executables and the installer are meant to be signed this way once t
 project; until then the releases are not signed and Windows SmartScreen may warn about an unknown publisher. See the
 [code signing policy](docs/code-signing.md) and the [privacy policy](docs/privacy.md).
 
+## Further reading
+
+- Article: [two agents on the same code, and when isolating the work in branches pays off](https://portfolio.daviluis.dev/en/articles/dois-agentes-no-mesmo-codigo?utm_source=github)
+- [Case study](https://portfolio.daviluis.dev/en/projects/capataz?utm_source=github)
+
 ## Contributing & Security
 
 - [Contributing guide](CONTRIBUTING.md)
