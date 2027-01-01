@@ -95,6 +95,12 @@ public sealed class OpenRouterGateway(
 
         internal FreeCallContext? Scope { get; }
 
+        /// <summary>What the free calls of the job took from this run, under its control of them.</summary>
+        internal FreeLimits Limits { get; } = new();
+
+        /// <summary>The job used its calls of the account: no other free model of OpenRouter can answer it, but other jobs may still call them.</summary>
+        internal bool Capped { get; set; }
+
         /// <summary>The models the run may use: its requests arrive outside its flow.</summary>
         internal Func<string, bool> MayUse { get; } = DataScope.ModelFilter("opencode");
         public string BaseUrl => $"{_owner._address}{_id}";
@@ -241,9 +247,7 @@ public sealed class OpenRouterGateway(
         var free = OpenRouterLimits.IsFreeModel(model);
         if (free && await TakeSlotAsync(lane, model!).ConfigureAwait(false) is { } refusal)
         {
-            lane.Scope?.LocalRefusal();
-            lane.Scope?.Stop($"OpenRouter gateway quota: {refusal}", quota.GetSnapshot(Provider, model).CooldownUntil);
-            await AbortAsync(context, refusal).ConfigureAwait(false);
+            await RefuseSlotAsync(context, lane, model!, refusal).ConfigureAwait(false);
             return;
         }
 
@@ -254,10 +258,20 @@ public sealed class OpenRouterGateway(
         ForgiveSubProviders(routed.Ignored);
         if (await TakeSlotAsync(lane, model!).ConfigureAwait(false) is { } full)
         {
-            await AbortAsync(context, full).ConfigureAwait(false);
+            await RefuseSlotAsync(context, lane, model!, full).ConfigureAwait(false);
             return;
         }
         await SendAsync(context, lane, path, model, free, routed with { Body = body, Ignored = [], Models = [] }).ConfigureAwait(false);
+    }
+
+    private Task RefuseSlotAsync(HttpListenerContext context, Lane lane, string model, string refusal)
+    {
+        if (lane.Scope is { Enforcing: true } calls)
+        {
+            calls.LocalRefusal();
+            lane.Limits.Add(new FreeLimit($"OpenRouter gateway quota: {refusal}", quota.GetSnapshot(Provider, model).CooldownUntil));
+        }
+        return AbortAsync(context, refusal);
     }
 
     /// <returns>False when nothing was answered because the hosts left out were the only ones of the model.</returns>
@@ -282,6 +296,14 @@ public sealed class OpenRouterGateway(
         {
             response = await FreeCallContext.SendAsync(_http, request, HttpCompletionOption.ResponseHeadersRead,
                 limits?.Token ?? lane.Closed, Provider, model!, quota, free, lane.RecordRequest).ConfigureAwait(false);
+        }
+        catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+        {
+            // Not said as the daily limit of OpenRouter, which would leave its models out for every job.
+            lane.Limits.Add(refused.Limit);
+            lane.Capped = true;
+            await AbortAsync(context, $"the job used up its free calls ({refused.Limit.Detail})").ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex)
         {
@@ -353,11 +375,19 @@ public sealed class OpenRouterGateway(
         if (free)
         {
             var daily = limited && OpenRouterLimits.SaysDailyFreeLimit(said);
-            quota.RecordAttempt(Provider, model, 0, limited, daily,
-                cooldownSeconds: limited && !daily ? OpenRouterClient.RetrySeconds(response, time.GetUtcNow()) : null);
+            var seconds = OpenRouterClient.RetrySeconds(response, time.GetUtcNow());
+            quota.RecordAttempt(Provider, model, 0, limited, daily, cooldownSeconds: limited && !daily ? seconds : null);
             var (message, host) = ErrorOf(said);
             if (limited && !daily)
                 NoteSubProviderFailure(host);
+            if (limited && lane.Scope?.Enforcing == true)
+            {
+                // The CLI would ask again, and each try spends one of the few calls of the job.
+                lane.Limits.AddRateLimit(Provider, model!,
+                    daily ? quota.GetSnapshot(Provider, model).ResetsAt : time.GetUtcNow().AddSeconds(seconds));
+                await AbortAsync(context, $"HTTP 429: {message ?? "rate limited"}").ConfigureAwait(false);
+                return true;
+            }
             if (status == 404)
             {
                 if (routed.Ignored.Count > 0)

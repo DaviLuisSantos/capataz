@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
@@ -70,6 +71,8 @@ internal sealed class LeadCaller(
             || (attempt == 1
                 && ((!string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot)
                     || (inputs.HasLikelyFiles && options.Value.Lead.LexicalSingleShot)));
+        // A lead without free calls left is not a paused job yet: the selector looks for another free one.
+        using var routes = FreeCallScope.Current?.WatchRoutes();
         using var lead = span = CapatazTelemetry.StartAgent(
             "lead", jobId, JobRunner.LeadSubtaskId, active.Name, model ?? active.ConfiguredModel(options.Value));
         try
@@ -98,6 +101,11 @@ internal sealed class LeadCaller(
                     Sessions: inputs.Sessions),
                 ct).ConfigureAwait(false);
             CapatazTelemetry.FinishAgent(span, result.Usage.Tokens, result.Usage.CostUsd, result.Usage.Model, result.Error);
+            if (result.Plan is null && routes?.Refusal is { } limit)
+            {
+                FreeCallScope.Current?.LeadOut(limit);
+                result = result with { ModelOnly = true };
+            }
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

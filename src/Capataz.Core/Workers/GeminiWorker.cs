@@ -175,6 +175,10 @@ public sealed class GeminiWorker(
         string? finalMessage = null;
         // Why a model with quota left the rotation: with the others out for the day, this ended the run, not the account's quota.
         string? down = null;
+        var freeLimits = new FreeLimits();
+        // With no model left because of the job's own limits, another free route takes the work instead of the failure being reported.
+        WorkerResult NoModelLeft(WorkerResult failure) =>
+            freeLimits.Settle() is { } reason ? failure with { ErrorTail = reason, FailureReason = reason } : failure;
 
         try
         {
@@ -242,10 +246,10 @@ public sealed class GeminiWorker(
                     }
                     if (skipped >= modelCandidates.Count && down is not null
                         && blocked?.Contains("daily", StringComparison.OrdinalIgnoreCase) == true)
-                        return Fail(down, Elapsed(started), totalIn, totalOut);
+                        return NoModelLeft(Fail(down, Elapsed(started), totalIn, totalOut));
                     if (skipped >= modelCandidates.Count)
-                        return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
-                            Elapsed(started), totalIn, totalOut);
+                        return NoModelLeft(Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
+                            Elapsed(started), totalIn, totalOut));
                     model = modelCandidates[modelIndex];
                 }
 
@@ -268,6 +272,7 @@ public sealed class GeminiWorker(
                 HttpResponseMessage? answer = null;
                 string body;
                 string? unreachable = null;
+                FreeLimit? capped = null;
                 var why = "";
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -277,15 +282,18 @@ public sealed class GeminiWorker(
                     var firstLimit = stream && canFallBack && firstAnswer < callLimit ? firstAnswer : callLimit;
                     var waited = firstLimit;
                     callCts.CancelAfter(firstLimit);
-                    try
+                    void Sent()
                     {
                         if (lastRequestTurn == turn)
                             retries++;
                         lastRequestTurn = turn;
                         apiRequests++;
+                    }
+                    try
+                    {
                         answer = await FreeCallContext.SendAsync(_http, req,
                             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
-                            callCts.Token, "gemini", model, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
+                            callCts.Token, "gemini", model, freeQuota, o.FreeTierOnly, Sent).ConfigureAwait(false);
                         if (answer.StatusCode == HttpStatusCode.TooManyRequests)
                             rateLimitHits++;
                         waited = callLimit;
@@ -294,9 +302,13 @@ public sealed class GeminiWorker(
                             ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
                             : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
                     }
+                    catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+                    {
+                        body = "";
+                        capped = refused.Limit;
+                    }
                     catch (FreeCallContext.Refused)
                     {
-                        answer?.Dispose();
                         return Fail("Free quota reservation refused before sending", Elapsed(started), totalIn, totalOut);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
@@ -330,14 +342,22 @@ public sealed class GeminiWorker(
                 }
                 using var resp = answer;
 
+                if (capped is not null)
+                {
+                    freeLimits.Add(capped);
+                    if (await TryNextModelAsync($"free calls of the job used up, {capped.Detail}").ConfigureAwait(false))
+                        continue;
+                    return NoModelLeft(Fail($"gemini free quota of the job reached: {capped.Detail}", Elapsed(started), totalIn, totalOut));
+                }
+
                 if (unreachable is not null || resp is null)
                 {
                     errors++;
                     down = unreachable ?? down;
                     if (await TryNextModelAsync(why).ConfigureAwait(false))
                         continue;
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: unreachable, FailureReason: unreachable, ApiCalls: Snapshot());
+                    return NoModelLeft(new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: unreachable, FailureReason: unreachable, ApiCalls: Snapshot()));
                 }
 
                 if (!resp.IsSuccessStatusCode)
@@ -348,15 +368,20 @@ public sealed class GeminiWorker(
                     if (status == 429)
                     {
                         daily = GeminiClient.IsDailyQuotaError(body, body);
+                        var seconds = GeminiClient.RetrySeconds(resp, body, _time.GetUtcNow());
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
-                            cooldownSeconds: daily ? null : GeminiClient.RetrySeconds(resp, body, _time.GetUtcNow()));
+                            cooldownSeconds: daily ? null : seconds);
+                        if (o.FreeTierOnly)
+                            freeLimits.AddRateLimit("gemini", model, daily && freeQuota is not null
+                                ? freeQuota.GetSnapshot("gemini", model).ResetsAt : _time.GetUtcNow().AddSeconds(seconds));
                     }
                     else if (status == 503)
                     {
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: false, dailyExhausted: false,
                             cooldownSeconds: GeminiClient.OverloadedCooldownSeconds);
                     }
-                    var overTheMinute = paced && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
+                    // Each try spends one of the few calls of a job that limits them: there the model is not asked again in this run.
+                    var overTheMinute = paced && FreeCallContext.Current?.Enforcing != true && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
                         && (shortLimits[model] = shortLimits.GetValueOrDefault(model) + 1) < MaxShortLimits;
                     if (status >= 500)
                         down = $"Gemini API HTTP {status} ({resp.StatusCode}): {Truncate(body, 500)}";
@@ -366,8 +391,9 @@ public sealed class GeminiWorker(
                         ? " (per minute rate limit)"
                         : "";
                     var err = $"Gemini API HTTP {status} ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                    var failed = new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
+                    return Rotates(status) ? NoModelLeft(failed) : failed;
                 }
 
                 JsonDocument parsed;
@@ -381,8 +407,8 @@ public sealed class GeminiWorker(
                     if (await TryNextModelAsync("invalid body").ConfigureAwait(false))
                         continue;
                     var err = $"Gemini worker error: {ex.Message}";
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
+                    return NoModelLeft(new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot()));
                 }
                 using var doc = parsed;
                 var root = doc.RootElement;
@@ -408,7 +434,7 @@ public sealed class GeminiWorker(
                     errors++;
                     if (await TryNextModelAsync("no candidates").ConfigureAwait(false))
                         continue;
-                    return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
+                    return NoModelLeft(Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut));
                 }
 
                 var candidate = candidates[0];
@@ -419,7 +445,7 @@ public sealed class GeminiWorker(
                     errors++;
                     if (await TryNextModelAsync("no content parts").ConfigureAwait(false))
                         continue;
-                    return Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut);
+                    return NoModelLeft(Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut));
                 }
 
                 var modelParts = new List<object>();
@@ -523,6 +549,11 @@ public sealed class GeminiWorker(
             // verification decides.
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 StepLimitHit: true, ApiCalls: Snapshot());
+        }
+        catch (FreeCallContext.Refused)
+        {
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: false, Cancelled: true, Elapsed(started),
+                ApiCalls: Snapshot());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

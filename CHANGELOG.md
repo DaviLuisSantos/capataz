@@ -71,6 +71,11 @@ All notable changes to Capataz will be documented in this file.
 
 ### Changed
 
+- At the free-call cap of a job, or on a 429, the work goes to the next free model, then to another free worker with what was
+  already done, and the job pauses only when none is left, saying when the first one is back. Before, the first refusal paused
+  it. It never goes to a paid model for that reason, the plan included.
+- The free-call cap of a job counts per quota day (00:00 Los Angeles for Gemini, 00:00 UTC for the others) instead of for the
+  whole life of the job. Resuming on the same day still gives no calls back.
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
   the light one too when the reserve is OpenRouter with free models only.
 - A free Gemini model that is down no longer closes the whole provider for hours when the other models are out of daily quota.
@@ -85,6 +90,10 @@ All notable changes to Capataz will be documented in this file.
 
 ### Fixed
 
+- A 429 of OpenRouter under the free-call cap is recorded as such: the model, or the account on a daily limit, is left out until it
+  is back. Before, it counted as an ordinary call.
+- The free balance of a worker considers every free model it may use, and covers `free-http`. Before, `opencode` was judged by the
+  first model of its list only.
 - An answer redone in a chat with Claude no longer reads the answer it replaces: the process kept between two messages answers
   both in the same session, which was resumed as if it stopped at the earlier message.
 - A request for an action outside the repository (such as calls to a service) no longer ends with a useless file made only to have

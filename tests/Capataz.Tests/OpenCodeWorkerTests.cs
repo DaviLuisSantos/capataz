@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -13,7 +14,7 @@ public class OpenCodeWorkerTests
     /// Fake <c>opencode run --format json</c>: records each model in calls.txt and answers according to its name:
     /// "limited" gets a 429 of that model on stderr, "daily" the account's free-models-per-day 429, "dailylog119" that
     /// limit in the 1.19 log while OpenCode keeps retrying, "quotes" quotes the limit's name in its request and answer
-    /// and succeeds, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and reports its
+    /// and succeeds, "asks" sends one request to the gateway and fails with its refusal, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and reports its
     /// arguments, stdin and key in the text part.
     /// </summary>
     private const string Script = """
@@ -65,6 +66,15 @@ public class OpenCodeWorkerTests
               ? "Error: Unexpected error, check log file at  for more details Failed to run the query 'PRAGMA journal_mode = WAL'"
               : 'Error: Unexpected error database is locked');
             process.exitCode = 1;
+            return;
+          }
+          if (model.includes('asks')) {
+            const { baseURL } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.openrouter.options;
+            fetch(baseURL + '/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'a/asks:free' }) })
+              .then(async (r) => {
+                console.error('AI_APICallError: ' + (await r.text()) + ' (status ' + r.status + ')');
+                process.exitCode = 1;
+              });
             return;
           }
           if (model.includes('longthinker') && !args.includes('--session')) {
@@ -548,6 +558,38 @@ public class OpenCodeWorkerTests
         Assert.Equal(0, handover.ExitCode);
         Assert.False(handover.TimedOut);
         Assert.True(handoverQuota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
+    }
+
+    [Theory]
+    [InlineData("opencode/good-free", 0)]
+    [InlineData(null, 1)]
+    [Trait("Category", "Slow")]
+    public async Task At_the_cap_of_the_job_on_openrouter_the_run_goes_on_in_another_provider(string? other, int expectedPauses)
+    {
+        using var dir = new TempDir("capataz-opencode-cap");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        // So few calls in the day that the reserve leaves none to this job: nothing is sent.
+        var settings = new CapatazOptions();
+        settings.OpenRouter.DailyFreeLimit = 4;
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(settings));
+        using var gateway = Build.OpenRouterGateway(quota, TimeProvider.System);
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = other is null ? ["openrouter/a/asks:free"] : ["openrouter/a/asks:free", other] },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null, gateway: gateway, freeQuota: quota);
+        var pauses = 0;
+        using var job = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true },
+            TimeProvider.System, _ => pauses++);
+        using var context = job.Enter();
+
+        WorkerResult? result = null;
+        var stopped = await Record.ExceptionAsync(async () => result = await RunAsync(worker, dir.Path));
+
+        Assert.Equal(expectedPauses, pauses);
+        Assert.Equal(other is null ? ["openrouter/a/asks:free"] : ["openrouter/a/asks:free", other], Calls(dir.Path));
+        Assert.Equal(other is null, stopped is OperationCanceledException);
+        Assert.Equal(other is null ? null : 0, result?.ExitCode);
+        // The cap is of this job: the other jobs may still call the model.
+        Assert.False(quota.GetSnapshot("openrouter", "a/asks:free").DailyExhausted);
     }
 
     [Theory]

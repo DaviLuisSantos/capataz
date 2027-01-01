@@ -41,7 +41,8 @@ public sealed class FreeHttpWorker(
     /// <param name="Reason">What went wrong, for the log and the result.</param>
     /// <param name="Drop">The model is not worth another call in this run.</param>
     /// <param name="Provider">Nor is any other of its provider: the key or the account was refused.</param>
-    private sealed record Failure(string Reason, bool Drop = false, bool Provider = false);
+    /// <param name="Unsent">The job's own cap refused the call: nothing was asked of the provider.</param>
+    private sealed record Failure(string Reason, bool Drop = false, bool Provider = false, bool Unsent = false);
 
     private readonly CapatazOptions _all = options;
     private readonly TimeProvider _time = time;
@@ -134,7 +135,7 @@ public sealed class FreeHttpWorker(
         private int _requests, _retries, _rateLimits, _errors, _stalls;
         private long _input, _output;
         private string? _finalMessage, _lastError;
-        private DateTimeOffset? _limitedUntil;
+        private readonly FreeLimits _limits = new();
         private bool _checksAreSlow, _compiles = true, _askedToFix;
 
         public WorkerResult End(int exitCode, string? failure = null) => new(
@@ -272,8 +273,7 @@ public sealed class FreeHttpWorker(
                 {
                     if (soonest is not { } wait || worker._time.GetElapsedTime(_started) + wait >= limit)
                     {
-                        PauseIfLimited();
-                        return (null, null, _lastError is null ? $"free-http: no free model can answer now: {blocked}" : $"{_lastError}; the other models: {blocked}");
+                        return (null, null, _limits.Settle() ?? (_lastError is null ? $"free-http: no free model can answer now: {blocked}" : $"{_lastError}; the other models: {blocked}"));
                     }
                     await NoteAsync($"waiting {Math.Ceiling(wait.TotalSeconds):F0}s for a free model ({blocked})").ConfigureAwait(false);
                     await Task.Delay(wait, worker._time, ct).ConfigureAwait(false);
@@ -290,7 +290,8 @@ public sealed class FreeHttpWorker(
                     return (answer, route, null);
                 }
 
-                _errors++;
+                if (!failure.Unsent)
+                    _errors++;
                 _lastError = $"free-http: {failure.Reason} ({route.Id})";
                 var failures = _failures[route.Id] = _failures.GetValueOrDefault(route.Id) + 1;
                 if (failure.Provider)
@@ -306,27 +307,13 @@ public sealed class FreeHttpWorker(
                 if (_routes[_at] == route)
                     await Task.Delay(RetryPause, worker._time, ct).ConfigureAwait(false);
             }
-            PauseIfLimited();
-            return (null, null, _lastError ?? "free-http: no model left");
-        }
-
-        /// <summary>
-        /// No model can go on and one of them answered 429: under the job's free call control the job waits for it. Without that
-        /// control, the failure goes to the job.
-        /// </summary>
-        private void PauseIfLimited()
-        {
-            if (_limitedUntil is not { } until || FreeCallContext.Current is not { Enforcing: true } calls)
-                return;
-            calls.Stop($"HTTP 429, and no other model of free-http can answer ({_lastError})", until);
-            throw new OperationCanceledException(calls.Token);
+            return (null, null, _limits.Settle() ?? _lastError ?? "free-http: no model left");
         }
 
         /// <summary>A 429 of a model. Under the job's free call control it is not called again in this run.</summary>
-        private bool Limited(DateTimeOffset until)
+        private bool Limited(FreeHttpRoute route, DateTimeOffset until)
         {
-            if (_limitedUntil is null || until < _limitedUntil)
-                _limitedUntil = until;
+            _limits.AddRateLimit(route.Provider, route.Model, until);
             return FreeCallContext.Current?.Enforcing == true;
         }
 
@@ -356,7 +343,7 @@ public sealed class FreeHttpWorker(
                 };
                 request.Headers.Add("Authorization", $"Bearer {route.ApiKey}");
                 using var response = await FreeCallContext.SendAsync(worker._http, request, HttpCompletionOption.ResponseHeadersRead,
-                    limits.Token, route.Provider, route.Model, worker._quota, onSend: () => _requests++, returnRateLimit: true).ConfigureAwait(false);
+                    limits.Token, route.Provider, route.Model, worker._quota, onSend: () => _requests++).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
                     limited = response.StatusCode == HttpStatusCode.TooManyRequests;
@@ -374,17 +361,21 @@ public sealed class FreeHttpWorker(
                     var seconds = OpenRouterClient.RetrySeconds(response, now);
                     Record(daily: daily, cooldown: daily ? null : seconds);
                     var until = daily ? worker._quota.GetSnapshot(route.Provider, route.Model).ResetsAt : now.AddSeconds(seconds);
-                    return (null, failure with { Drop = Limited(until) });
+                    return (null, failure with { Drop = Limited(route, until) });
                 }
 
                 var turn = await ReadAsync(response, limits, ct).ConfigureAwait(false);
                 Record(turn.Answer?.Input ?? 0);
                 return turn;
             }
-            catch (FreeCallContext.Refused)
+            catch (FreeCallContext.Refused refused)
             {
                 recorded = true; // never sent
-                throw;
+                if (refused.Limit is null)
+                    throw;
+                // The cap is of the account, whatever the model.
+                _limits.Add(refused.Limit);
+                return (null, new Failure($"free calls of the job used up, {refused.Limit.Detail}", Provider: true, Unsent: true));
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true
                 && (limits.Expired || ex is SseWatch.Stalled or HttpRequestException or IOException or JsonException))
@@ -394,7 +385,7 @@ public sealed class FreeHttpWorker(
                 return (null, new Failure(ex as SseWatch.Stalled is { } stall ? stall.Message
                     : limits.Expired ? limits.Stall().Message
                     : ex is JsonException ? "unreadable answer" : $"network error: {ex.Message}",
-                    Drop: limited && Limited(worker._time.GetUtcNow().AddMinutes(1))));
+                    Drop: limited && Limited(route, worker._time.GetUtcNow().AddMinutes(1))));
             }
             finally
             {

@@ -152,6 +152,7 @@ public sealed partial class OpenRouterClient(
         TimeSpan? soonest = null;
         var called = false;
         var next = 0;
+        var limits = new FreeLimits();
         Task<Attempt>? pending = null;
         bool TryCallNext(out OpenRouterResponse? end)
         {
@@ -218,7 +219,10 @@ public sealed partial class OpenRouterClient(
             if (!TryCallNext(out var end))
             {
                 if (end is not null)
+                {
+                    limits.Settle();
                     return end;
+                }
                 // Every model is held back for a moment: a long call (a plan) waits, a short one goes to another provider.
                 if (called || soonest is not { } wait || wait > (total - _time.GetElapsedTime(started)) / 2)
                     break;
@@ -233,6 +237,13 @@ public sealed partial class OpenRouterClient(
             try
             {
                 attempt = await pending!.ConfigureAwait(false);
+            }
+            catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+            {
+                // The cap is of the account: the other free models would be refused too.
+                limits.Add(refused.Limit);
+                lastError = $"openrouter free quota of the job reached: {refused.Limit.Detail}";
+                break;
             }
             catch (FreeCallContext.Refused)
             {
@@ -252,9 +263,16 @@ public sealed partial class OpenRouterClient(
                     dailyExhausted: attempt.DailyFreeLimit,
                     cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? attempt.RetrySeconds ?? 60 : null);
 
-            if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate))
-                FreeCallContext.Current?.Stop("OpenRouter stream returned 429",
-                    _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
+            if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate) && FreeCallContext.Current is { Enforcing: true })
+            {
+                limits.AddRateLimit("openrouter", candidate, attempt.DailyFreeLimit && freeQuota is not null
+                    ? freeQuota.GetSnapshot("openrouter", candidate).ResetsAt
+                    : _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
+                // Running out of free calls does not make the job pay for the next one.
+                for (var i = candidates.Count - 1; i >= next; i--)
+                    if (!OpenRouterLimits.IsFreeModel(candidates[i]))
+                        candidates.RemoveAt(i);
+            }
             if (attempt.Error is null)
             {
                 return new OpenRouterResponse(
@@ -275,6 +293,7 @@ public sealed partial class OpenRouterClient(
             lastError = attempt.Error;
         }
 
+        limits.Settle();
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
     }
 
@@ -409,6 +428,10 @@ public sealed partial class OpenRouterClient(
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
                 IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null,
                 SchemaRefused: refused);
+        }
+        catch (FreeCallContext.Refused)
+        {
+            throw;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true)
         {

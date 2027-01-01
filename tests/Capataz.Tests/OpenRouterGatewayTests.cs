@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -140,6 +141,30 @@ public sealed class OpenRouterGatewayTests : IDisposable
         Assert.False(_sent[3].TryGetProperty("provider", out _));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, alone.StatusCode);
         Assert.Contains("no endpoints found", await alone.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_daily_429_under_the_job_control_marks_the_model_and_leaves_the_pause_to_the_worker()
+    {
+        using var dir = new TempDir("gateway-daily");
+        _answer = () => Json(HttpStatusCode.TooManyRequests,
+            """{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}""");
+        var quota = Build.FreeQuotaTracker(Options.Create(new CapatazOptions()), null, _clock);
+        using var gateway = Gateway(quota);
+        using var job = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, _clock, _ => { });
+        using var context = job.Enter();
+        using var lane = gateway.Open(_ => ValueTask.CompletedTask)!;
+
+        using var response = await AskAsync(lane);
+
+        // A status the CLI does not retry.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var snapshot = quota.GetSnapshot("openrouter", Asked);
+        Assert.True(snapshot.DailyExhausted);
+        Assert.Equal(1, snapshot.UsedRequestsToday);
+        Assert.Equal(snapshot.ResetsAt, lane.Limits.Nearest!.RetryAt);
+        Assert.False(lane.Capped);
+        Assert.False(job.Paused);
     }
 
     [Fact]

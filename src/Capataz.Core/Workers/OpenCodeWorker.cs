@@ -318,6 +318,7 @@ public sealed partial class OpenCodeWorker(
         var goOns = 0;
         string? session = null;
         var apiCalls = ApiCallMetrics.Zero;
+        var freeLimits = new FreeLimits();
 
         for (var i = 0; i < ready.Count; i++)
         {
@@ -475,6 +476,24 @@ public sealed partial class OpenCodeWorker(
             var succeeded = !interrupted && run.Stopped && !run.HasError;
             if (succeeded)
                 _coolingUntil.TryRemove(ready[i], out _);
+            if (!succeeded && !interrupted && lane?.Limits.Nearest is { } lost)
+            {
+                freeLimits.Add(lost);
+                var capped = lane.Capped;
+                // Running out of free calls does not make the job pay for the next ones.
+                for (var k = ready.Count - 1; k > i; k--)
+                    if (!OpenRouterLimits.IsFreeModel(ready[k]) || (capped && OpenRouterName(ready[k]) is not null))
+                        ready.RemoveAt(k);
+                if (capped)
+                {
+                    // Only this job is at its cap: the models stay open to the runs of the others.
+                    if (i + 1 < ready.Count)
+                        await onProgress(new OutputLine(OutputStream.StdErr,
+                            $"opencode: the free calls of the job on OpenRouter are used up ({lost.Detail}), trying another model"))
+                            .ConfigureAwait(false);
+                    continue;
+                }
+            }
             if (!succeeded && !interrupted && (run.ModelUnavailable || run.ServerError || dailyLimit || gaveUp))
             {
                 limited |= run.ModelUnavailable;
@@ -535,6 +554,10 @@ public sealed partial class OpenCodeWorker(
                 FailureReason: reason,
                 ApiCalls: apiCalls);
         }
+
+        if (freeLimits.Settle() is { } noRoute)
+            return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
+                EstimatedCostUsd: 0m, ErrorTail: noRoute, FailureReason: noRoute, ApiCalls: apiCalls);
 
         // Skipped models count as out of their allowance only when that is why they are cooling down.
         var spent = usedUp + skippedDaily;

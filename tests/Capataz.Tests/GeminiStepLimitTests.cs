@@ -66,6 +66,42 @@ public sealed class GeminiStepLimitTests
     }
 
     [Fact]
+    public async Task At_the_cap_of_one_model_the_worker_goes_on_in_the_next()
+    {
+        using var dir = new TempDir();
+        var settings = new CapatazOptions
+        {
+            Gemini = new GeminiOptions
+            {
+                Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen", FreeModels = ["gemini-4-hydrogen", "gemini-3.5-flash"],
+            },
+        };
+        // One call left to the job in the first model.
+        settings.Gemini.FreeLimits["gemini-4-hydrogen"] = new() { RequestsPerDay = 5 };
+        settings.Gemini.FreeLimits["gemini-3.5-flash"] = new() { RequestsPerDay = 20 };
+        var quota = Build.FreeQuotaTracker(Options.Create(settings));
+        var pauses = 0;
+        using var scope = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => pauses++);
+        using var context = scope.Enter();
+        var asked = new List<string>();
+        using var http = new HttpClient(new StubHttpMessageHandler((request, _) =>
+        {
+            asked.Add(request.RequestUri!.AbsolutePath.Contains("hydrogen", StringComparison.Ordinal) ? "hydrogen" : "flash");
+            var reply = asked.Count == 1
+                ? """{"candidates":[{"content":{"parts":[{"functionCall":{"name":"write_file","args":{"path":"a.txt","content":"x"}}}]}}]}"""
+                : """{"candidates":[{"content":{"parts":[{"text":"done"}]}}]}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) });
+        }));
+        var worker = new GeminiWorker(Options.Create(settings), http, environment: _ => "key", freeQuota: quota);
+
+        var result = await worker.RunAsync(dir.Path, "Edit", TimeSpan.FromSeconds(30), _ => ValueTask.CompletedTask, scope.Token);
+
+        Assert.Equal("done", result.FinalMessage);
+        Assert.Equal(["hydrogen", "flash"], asked);
+        Assert.Equal(0, pauses);
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task Work_done_before_the_turn_limit_is_committed_and_delivered_with_a_warning()
     {
