@@ -695,12 +695,12 @@ A failed read keeps the previous windows and balance and shows the error.
 
 ## MCP servers (`McpServers`)
 
-A chat, or a question about a folder, may use the servers of this catalog. Before a tool runs, Capataz asks you in the Web UI:
+The servers a job may use: those chosen for the message, else those of its project.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `ReadTools` | empty | Exact names of the tools that only read. They run without asking. Wildcards are ignored. |
-| `Trusted` | `false` | Every tool of the server runs without asking. Only for a server that cannot do harm. |
+| `Trusted` | `false` | In a job that changes files, every tool of the server runs without asking. Only for a server that cannot do harm. It gives nothing to a chat or a question. |
 
 ```json
 "McpServers": {
@@ -709,10 +709,21 @@ A chat, or a question about a folder, may use the servers of this catalog. Befor
 }
 ```
 
-- A request without an answer in 10 minutes is refused. So is an input of more than 20,000 characters.
-- Only the `claude` worker can ask. `agy-*` and the workers of `AcpWorkers` receive trusted servers only; the others receive none.
+**A chat, or a question about a folder, only reads.** It gets the `ReadTools` of each server and nothing else, also when the
+server is `Trusted`, and never asks you for more. In the example, `docs` has no `ReadTools`, so a chat cannot use it.
+
+- Only `claude` and `anthropic` receive servers here, because Capataz can restrict their tools.
+- A server chosen for the message that cannot be used (another worker, no `ReadTools`, or not answering) ends the request with
+  the reason. One that only comes from the project is left out, and the job records `mcp.skipped`.
+- A run that had MCP servers is never repeated by another worker, because it could do the same action twice.
+
+**A video, document or general job** gets the servers listed in its `Kinds:<kind>:McpServers`
+([above](#tools-by-kind-of-delivery-kinds)). A code job gets none of this catalog.
+
+- `claude` and `anthropic` ask you in the Web UI before a tool that is neither in `ReadTools` nor of a `Trusted` server. A
+  request without an answer in 10 minutes is refused. So is an input of more than 20,000 characters.
+- `agy-*` and the workers of `AcpWorkers` cannot ask, so they receive trusted servers only. The others receive none.
   The job records `mcp.skipped` when a server was left out.
-- A run that used MCP servers is never repeated by another worker, because it could do the same action twice.
 - The whole input of each request is kept in the job's history, in the local database.
 
 ## Repository standards, hooks, GitHub loop, browser checks, sandbox and A2A

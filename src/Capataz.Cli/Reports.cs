@@ -244,6 +244,22 @@ public static class Reports
         }
         if (r.Reviews is { } rv)
             w.WriteLine(Texts.T("cli-reports.reports.statsReviews", ("reviewed", rv.Reviewed), ("correct", rv.Correct), ("wrong", rv.Wrong), ("partial", rv.Partial), ("rate", $"{rv.FalseGreenRate * 100:0}")));
+        if (r.Delivery is { } dv)
+        {
+            static string Share(double x) => $"{x * 100:0}%";
+            static string Number(double x) => x.ToString("0.#", CultureInfo.InvariantCulture);
+            w.WriteLine(Texts.T("cli-reports.reports.statsDelivery", ("jobs", dv.Jobs), ("first", dv.FirstTry), ("firstRate", Share((double)dv.FirstTry / dv.Jobs)),
+                ("helped", dv.Helped), ("helpedRate", Share((double)dv.Helped / dv.Jobs)), ("repairs", Number((double)dv.Repairs / dv.Jobs)), ("minutes", Number(dv.MedianMinutes))));
+            if (dv.Checks is { } checks)
+            {
+                w.WriteLine(Texts.T("cli-reports.reports.statsDeliveryChecks", ("right", dv.ReviewedRight), ("wrong", dv.ReviewedWrong)));
+                foreach (var c in checks)
+                {
+                    Func<double, string> show = c.Metric is DeliveryMetrics.FirstTry or DeliveryMetrics.Helped ? Share : Number;
+                    w.WriteLine(Texts.T("cli-reports.reports.statsDeliveryCheck", ("metric", MetricName(c.Metric)), ("right", show(c.Right)), ("wrong", show(c.Wrong))));
+                }
+            }
+        }
         if (r.Swarm is { } s)
         {
             static string Ratio(double? x) => x is { } v ? v.ToString("0.##", CultureInfo.InvariantCulture) + "x" : "-";
@@ -283,6 +299,15 @@ public static class Reports
                 w.WriteLine(Texts.T("cli-reports.reports.dayJobs", ("date", d.Date), ("jobs", $"{d.Jobs,3}"), ("totals", TotalsLine(d.Totals))));
         }
     }
+
+    private static string MetricName(string metric) => metric switch
+    {
+        DeliveryMetrics.FirstTry => Texts.T("cli-reports.reports.metricFirstTry"),
+        DeliveryMetrics.Helped => Texts.T("cli-reports.reports.metricHelped"),
+        DeliveryMetrics.Repairs => Texts.T("cli-reports.reports.metricRepairs"),
+        DeliveryMetrics.Minutes => Texts.T("cli-reports.reports.metricMinutes"),
+        _ => metric,
+    };
 
     private static string ActivityName(string activity) => activity switch
     {

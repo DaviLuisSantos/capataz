@@ -8,7 +8,7 @@ Usage and cost come from the event log. The period defaults to the current month
 
 | Command | Endpoint | What it shows |
 |---|---|---|
-| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes; what splitting jobs gave (see "Split jobs") |
+| `capataz stats [--from D] [--to D]` | `GET /stats?from=&to=` | Requests and approval; totals by role, worker and day; lead and routes; how the changes were delivered ([metrics.md](metrics.md)); what splitting jobs gave (see "Split jobs") |
 | `capataz stats --installation <name\|all>` | `GET /stats?installation=` | The same for another installation, or for all together (see "Several installations") |
 | `capataz stats --advisor [--from D] [--to D]` | `GET /stats/advisor?from=&to=` | Advisor agreement (see "Rule advisor") |
 | `capataz stats --trajectory [--from D] [--to D]` | `GET /stats/trajectory?from=&to=` | Trajectory rule in shadow mode over the history (all of it by default) |

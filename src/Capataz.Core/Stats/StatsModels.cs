@@ -91,7 +91,8 @@ public sealed record StatsReport(
     SwarmStats? Swarm = null,
     IReadOnlyList<OutcomeStats>? ByOutcome = null,
     IReadOnlyList<ActivityStats>? ByActivity = null,
-    ResilienceStats? Resilience = null);
+    ResilienceStats? Resilience = null,
+    DeliveryStats? Delivery = null);
 
 public interface IStatsService
 {

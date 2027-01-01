@@ -33,6 +33,10 @@ All notable changes to Capataz will be documented in this file.
 - Plans: two subtasks that write the same migrations or generated folder, or a package manifest and its lockfile, run one
   after the other even when the lead did not say so.
 
+- Statistics: how many changes came right the first time, how many needed help, repairs per job and median time, compared
+  between the jobs reviewed as correct and as wrong (`delivery` in `/stats`, also in `capataz stats`). What each number
+  means is in `docs/metrics.md`.
+
 ### Changed
 
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
