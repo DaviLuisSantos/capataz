@@ -30,8 +30,8 @@ export async function api(path: string, init?: RequestInit): Promise<Response> {
   throw new ApiError(messageOf(r.status, text), r.status, text);
 }
 
-export async function getJson<T>(path: string): Promise<T> {
-  const text = await (await api(path)).text();
+export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const text = await (await api(path, init)).text();
   const value = JSON.parse(text) as T;
   // The marks of fixOem, as text or as the escapes the server writes.
   return /[├Γ]|\\u251[Cc]|\\u0393/.test(text) ? fixOemDeep(value) : value;
@@ -40,6 +40,9 @@ export async function getJson<T>(path: string): Promise<T> {
 export function sendJson(method: string, path: string, body?: unknown): Promise<Response> {
   return api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 }
+
+/** No answer came back: the request may have reached the server or not (a proxy answers 502 to 504 for it). */
+export const isLostAnswer = (e: unknown) => !(e instanceof ApiError) || (e.status >= 502 && e.status <= 504);
 
 export async function postJson<T>(path: string, body?: unknown): Promise<T> {
   return (await sendJson('POST', path, body)).json() as Promise<T>;

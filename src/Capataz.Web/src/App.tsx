@@ -24,7 +24,7 @@ import { WorkspaceHub } from './WorkspaceHub';
 import {
   BOARD_HASH, PROJECTS_HASH, STATS_HASH, projectsOpen, settingsOpen, activeDiff, boardOpen, focused, layoutMode, maximizedPane, newSession, openJobSession, openSession, paletteOpen,
   SESSION_HASH, panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
-  sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  health, sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
   workspaceHubId, WORKSPACE_HASH_PREFIX,
 } from './store';
 import { Icon, startPointerResize } from './ui';
@@ -283,6 +283,9 @@ export function App() {
         )}
         {/* The app's only main landmark. It repeats the column of .main, so each screen is laid out as a direct child. */}
         <main style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
+        {health.value === 'down' && (
+          <div class="warn-band" role="status"><Icon name="alert" size={14} /> {t('shell.app.disconnected')}</div>
+        )}
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
         <div ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}

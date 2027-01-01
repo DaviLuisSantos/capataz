@@ -143,6 +143,19 @@ public class LiveRendererTests
     }
 
     [Fact]
+    public void After_a_reconnection_only_the_rest_of_the_answer_is_written()
+    {
+        var output = new StringWriter();
+        var renderer = new LiveRenderer(output, live: false);
+
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"one, ","reset":false}"""));
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"one, two, ","reset":true}"""));
+        renderer.Render(Frame(EventTypes.AnswerDelta, """{"text":"three","reset":false}"""));
+
+        Assert.Equal("one, two, three", output.ToString());
+    }
+
+    [Fact]
     public void A_milestone_after_the_answer_starts_on_its_own_line()
     {
         using var doc = JsonDocument.Parse("""{"type":"job.failed","payload":{"reason":"x"}}""");

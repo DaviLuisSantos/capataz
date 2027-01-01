@@ -1,13 +1,12 @@
 // Actions of a message: redo, redo with another worker, compare, keep in the project and edit the question.
 // Every new request branches from the previous turn (or starts a new session on the first one): the original stays.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { postJson } from '../api';
 import { dur, routeFor, unique, usd4, workerShort } from '../fmt';
 import { t, tn } from '../i18n';
 import { suggestTitle } from '../messageDocs';
 import { kindBody } from '../panel/previewState';
 import {
-  announce, canContinue, dialog, ensureJob, ensureProject, folderAccepted, jobData, liveSummary, loadExtra, openSession,
+  announce, canContinue, createRequest, dialog, ensureJob, ensureProject, folderAccepted, jobData, liveSummary, loadExtra, openSession,
   refreshJob, refreshJobs, threadOfJob, workers,
 } from '../store';
 import type { JobBody, JobState, JobSummary } from '../types';
@@ -78,7 +77,7 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
     if (build) body.buildCommand = build;
   }
 
-  const created = await postJson<JobState>('/jobs', body);
+  const created = await createRequest('again:' + sum.id, body);
   await loadExtra(created.id);
   await ensureJob(created.id);
   await refreshJobs();

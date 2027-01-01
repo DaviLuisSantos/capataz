@@ -61,8 +61,8 @@ async function startRunning(s: Store, id: string, extra: any[] = []) {
 }
 
 const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/jobs');
-/** The body of the nth POST /jobs without `origin`, which every request carries and one test checks. */
-const sent = (n: number) => { const { origin: _, ...body } = posts()[n].body; return body; };
+/** The body of the nth POST /jobs without `origin` and the key, which every request carries and other tests check. */
+const sent = (n: number) => { const { origin: _, idempotencyKey: _key, ...body } = posts()[n].body; return body; };
 const queued = (text: string, over: Record<string, unknown> = {}) => ({ text, mode: 'auto' as const, ...over });
 
 beforeEach(() => {
@@ -692,5 +692,46 @@ describe('webSearch', () => {
     s.setPaneOptions('draft:w', { webSearch: true });
     s.setPaneMode('draft:w', 'change');
     expect(s.getPaneOptions('draft:w').webSearch).toBe(false);
+  });
+});
+
+describe('a send whose answer is lost', () => {
+  const offline = () => { throw new TypeError('Failed to fetch'); };
+  const keys = () => posts().map((c) => c.body.idempotencyKey);
+
+  /** The first `lost` requests reach the server, but their answers do not come back. */
+  async function bootLosing(lost: number) {
+    const s = await boot();
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      const answer = fakeFetch(input, init);
+      return init?.method === 'POST' && input === '/jobs' && posts().length <= lost ? answer.then(offline) : answer;
+    });
+    vi.useFakeTimers();
+    return s;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked again with the same key', async () => {
+    const s = await bootLosing(1);
+    const sending = s.sendPrompt('d1', 'hello');
+    await vi.advanceTimersByTimeAsync(10000);
+    await sending;
+    expect(keys()).toHaveLength(2);
+    expect(keys()[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  it('keeps the text and the key for the next try; another message gets another key', async () => {
+    const s = await bootLosing(3);
+    s.setDraftText('d1', 'hello');
+    const failing = expect(s.sendPrompt('d1', 'hello')).rejects.toThrow(/Failed|resposta/);
+    await vi.advanceTimersByTimeAsync(10000);
+    await failing;
+    expect(s.getDraftText('d1')).toBe('hello');
+    await s.sendPrompt('d1', 'hello');
+    await s.sendPrompt('d2', 'hello');
+    expect(keys()).toHaveLength(5);
+    expect(new Set(keys().slice(0, 4)).size).toBe(1);
+    expect(keys()[4]).not.toBe(keys()[0]);
   });
 });

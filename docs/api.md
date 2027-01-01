@@ -129,6 +129,12 @@ Fields of `POST /jobs` for a caller that already read the code (all optional):
 - `swarm`: `off`, `auto` or `on`, how the plan of the lead is split, for this job; omitted, `Capataz:Swarm:Mode`. See
   "Split of the plan" in [jobs.md](jobs.md).
 - `escalateOnFailure`: retry a failed job once with a lead; off by default with `plan`, and over MCP with `skipPlan: true`.
+- `idempotencyKey` (1 to 128 characters): a name for this send. The same request with the same key and `origin.channel`, within 24
+  hours, returns the job that already exists, with `duplicate: true`; another request with it is refused (`400`). The Web UI
+  sends one with every message, so a lost answer does not create a second job.
+
+Resume, execute, merge and discard run one at a time for each job. What happens when a connection drops or two devices use the same
+session is in [remote-sessions.md](remote-sessions.md).
 
 Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays inside the repository. See
 [orchestration.md](orchestration.md#plan-of-the-caller).
@@ -336,6 +342,9 @@ The stream replays the durable events after `Last-Event-ID` (header, or `?lastEv
 live and closes after the terminal event. Durable events carry `id: <seq>`; worker and test output is
 streamed as non-durable `worker.output` / `verify.output` events **without** an id, so a reconnect
 resumes from the last durable event. A `: keep-alive` comment is sent every 15 s.
+
+The answer being written (`answer.delta`, no id either) is the exception: a connection to a job with one in progress starts with an
+`answer.delta` of `reset: true` whose `text` is everything written until then, in place of what the client has.
 
 For DSH runs, each tool call is also streamed as a transient `worker.activity` event (never stored), with `data`
 `{ step, tool, target, scope, description }` (unknown values are `null`), for example

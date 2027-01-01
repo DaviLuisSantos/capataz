@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Capataz.Core.Events;
@@ -34,28 +35,38 @@ public sealed class TaskEventHub
     private readonly Dictionary<string, List<Channel<StreamEvent>>> _jobSubscribers = new();
     private readonly List<Channel<StreamEvent>> _globalSubscribers = [];
 
+    /// <summary>
+    /// The answer being written, by job. Its pieces are not stored, so whoever connects in the middle (another device, a page
+    /// whose connection dropped) would never see the ones that passed.
+    /// </summary>
+    private readonly Dictionary<string, StringBuilder> _answers = new();
+
     public Subscription Subscribe(string taskId) => Add(_taskSubscribers, taskId);
 
-    public Subscription SubscribeJob(string jobId) => Add(_jobSubscribers, jobId);
+    /// <summary>The live events of a job from now on; <see cref="Subscription.AnswerSoFar"/> has what came before of its answer.</summary>
+    public Subscription SubscribeJob(string jobId) => Add(_jobSubscribers, jobId, jobId);
 
     public Subscription SubscribeAll()
     {
         var channel = Channel.CreateUnbounded<StreamEvent>(new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
         lock (_gate)
             _globalSubscribers.Add(channel);
-        return new Subscription(this, null, "", channel);
+        return new Subscription(this, null, "", channel, null);
     }
 
-    private Subscription Add(Dictionary<string, List<Channel<StreamEvent>>> map, string key)
+    private Subscription Add(Dictionary<string, List<Channel<StreamEvent>>> map, string key, string? jobId = null)
     {
         var channel = Channel.CreateUnbounded<StreamEvent>(new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
+        string? answer;
+        // Together, so each piece of the answer is either in the text or in the channel, never in both.
         lock (_gate)
         {
             if (!map.TryGetValue(key, out var list))
                 map[key] = list = [];
             list.Add(channel);
+            answer = jobId is not null && _answers.TryGetValue(jobId, out var text) ? text.ToString() : null;
         }
-        return new Subscription(this, map, key, channel);
+        return new Subscription(this, map, key, channel, answer);
     }
 
     public void Publish(StreamEvent e)
@@ -63,6 +74,7 @@ public sealed class TaskEventHub
         Channel<StreamEvent>[] targets;
         lock (_gate)
         {
+            KeepAnswer(e);
             List<Channel<StreamEvent>> all = [];
             if (_taskSubscribers.TryGetValue(e.TaskId, out var taskList))
                 all.AddRange(taskList);
@@ -74,6 +86,25 @@ public sealed class TaskEventHub
         }
         foreach (var c in targets)
             c.Writer.TryWrite(e);
+    }
+
+    private void KeepAnswer(StreamEvent e)
+    {
+        if (e.JobId is null)
+            return;
+        if (e.Durable)
+        {
+            if (e.TaskId == e.JobId && JobEventTypes.IsTerminal(e.Type))
+                _answers.Remove(e.JobId);
+            return;
+        }
+        if (e.Type != EventTypes.AnswerDelta || e.Data.Deserialize<AnswerDelta>(CapatazJson.Options) is not { } delta)
+            return;
+        if (!_answers.TryGetValue(e.JobId, out var text))
+            _answers[e.JobId] = text = new StringBuilder();
+        if (delta.Reset)
+            text.Clear();
+        text.Append(delta.Text);
     }
 
     private void Unsubscribe(Dictionary<string, List<Channel<StreamEvent>>>? map, string key, Channel<StreamEvent> channel)
@@ -98,8 +129,12 @@ public sealed class TaskEventHub
         TaskEventHub hub,
         Dictionary<string, List<Channel<StreamEvent>>>? map,
         string key,
-        Channel<StreamEvent> channel) : IDisposable
+        Channel<StreamEvent> channel,
+        string? answerSoFar) : IDisposable
     {
+        /// <summary>The answer of the job as written until the subscription; null when none is being written.</summary>
+        public string? AnswerSoFar => answerSoFar;
+
         public ChannelReader<StreamEvent> Reader => channel.Reader;
 
         public void Dispose() => hub.Unsubscribe(map, key, channel);
