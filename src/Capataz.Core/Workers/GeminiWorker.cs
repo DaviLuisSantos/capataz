@@ -182,7 +182,18 @@ public sealed class GeminiWorker(
 
         try
         {
-            var repetitions = new RequestFingerprint(3);
+            // The second time the model is told; the third it is out.
+            RequestFingerprint repeated = new(), repetitions = new(3);
+
+            // The model that takes over from one that loops; null when no other can answer within a minute or so.
+            string? NextAfterLoop()
+            {
+                var at = modelCandidates.IndexOf(model);
+                return modelCandidates.Skip(at + 1).Concat(modelCandidates.Take(at)).FirstOrDefault(m => !paced
+                    || freeQuota!.CanAccept("gemini", m, EstimateTokens(contents)) is var gate
+                        && (gate.Allowed || FreeQuotaPacing.WaitOf(gate, _time) is not null));
+            }
+
             for (var turn = 0; turn < MaxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -504,8 +515,16 @@ public sealed class GeminiWorker(
 
                 var responseParts = new List<object>();
                 var callIndex = 0;
+                var switched = false;
+                void Respond(string name, string result) =>
+                    responseParts.Add(new { functionResponse = new { name, response = new { result } } });
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
+                    if (switched)
+                    {
+                        Respond(fnName, LoopSwitch.NotRun);
+                        continue;
+                    }
                     var callId = $"g{turn}-{callIndex++}";
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
                     var result = chat && fnName is not ("read_file" or "read_files" or "list_files")
@@ -518,28 +537,43 @@ public sealed class GeminiWorker(
                         "edit_files" => result.Contains("\": Edited ", StringComparison.Ordinal),
                         _ => false,
                     };
-                    await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result, changed))).ConfigureAwait(false);
+                    var ended = new OutputLine(OutputStream.StdOut, EndLine(callId, result, changed));
+                    var (told, looped) = (false, false);
                     if (FreeCallContext.Current?.Enforcing != false && !changed)
                     {
-                        if (repetitions.Observe(fnName, result, WorkerActivityParser.Fingerprint(fnArgs) ?? ""))
-                        {
-                            const string reason = "stuck_loop: Gemini repeated identical tool results without progress.";
-                            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                                LoopDetected: true, ApiCalls: Snapshot(), FailureReason: reason);
-                        }
+                        var input = WorkerActivityParser.Fingerprint(fnArgs) ?? "";
+                        told = repeated.Observe(fnName, result, input);
+                        looped = repetitions.Observe(fnName, result, input);
                     }
                     else
                     {
-                        repetitions = new RequestFingerprint(3);
+                        (repeated, repetitions) = (new(), new(3));
                     }
-                    responseParts.Add(new
+                    var next = looped ? NextAfterLoop() : null;
+                    if (next is not null)
+                        await onProgress(LoopSwitch.Line(model)).ConfigureAwait(false);
+                    await onProgress(ended).ConfigureAwait(false);
+                    if (next is not null)
                     {
-                        functionResponse = new
-                        {
-                            name = fnName,
-                            response = new { result }
-                        }
-                    });
+                        await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} kept repeating the same calls, trying {next}"))
+                            .ConfigureAwait(false);
+                        modelCandidates.Remove(model);
+                        modelIndex = modelCandidates.IndexOf(next);
+                        model = next;
+                        (repeated, repetitions, switched) = (new(), new(3), true);
+                        result += "\n" + LoopSwitch.Notice;
+                    }
+                    else if (looped)
+                    {
+                        const string reason = "stuck_loop: Gemini repeated identical tool results without progress.";
+                        return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                            LoopDetected: true, ApiCalls: Snapshot(), FailureReason: reason);
+                    }
+                    else if (told)
+                    {
+                        result += "\n" + LoopSwitch.Warning;
+                    }
+                    Respond(fnName, result);
                 }
 
                 contents.Add(new { role = "user", parts = responseParts });

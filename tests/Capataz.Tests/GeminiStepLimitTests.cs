@@ -37,7 +37,7 @@ public sealed class GeminiStepLimitTests
                 : """{"candidates":[{"content":{"parts":[{"text":"done"}]}}]}""";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) });
         }));
-        var worker = new GeminiWorker(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true } }),
+        var worker = new GeminiWorker(Options.Create(new CapatazOptions { Gemini = new GeminiOptions { Enabled = true, ModelRotation = false } }),
             http, environment: _ => "key");
         var parser = new WorkerActivityParser(completedOnly: true);
         var trajectory = new TrajectoryTracker();

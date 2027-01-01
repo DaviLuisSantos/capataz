@@ -159,7 +159,7 @@ When a running worker is stopped before its time limit. They apply to subtasks a
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `Capataz:StuckDetection:Enabled` | bool | Watches the runs of the workers (default: `true`). Off, none of the keys below apply. |
-| `Capataz:StuckDetection:RepeatToolThreshold` | int | Times in a row the same tool call may be made (default: `4`). |
+| `Capataz:StuckDetection:RepeatToolThreshold` | int | Times in a row the same tool call may be made (default: `3`). |
 | `Capataz:StuckDetection:RepeatOutputThreshold` | int | Times in a row the same line may be printed (default: `3`). |
 | `Capataz:StuckDetection:PingPongWindow` | int | Last tool calls looked at for two that only alternate; 0 = off (default: `6`). |
 | `Capataz:StuckDetection:MaxIdleSeconds` | int | Seconds without any output before the worker is stopped; 0 = never (default: `600`). |
@@ -168,6 +168,11 @@ Any line of the worker counts as output. The time a tool runs, or a question wai
 silence. After 90 seconds the worker is shown as silent (`worker.silent`, then `worker.resumed` when it is back). At
 `MaxIdleSeconds` the subtask commits what was done and another worker goes on from there; when there is no other, the same
 one gets one more try. A worker stopped for a loop goes to the repair instead.
+
+The workers with several models (`gemini`, `opencode` and `free-http`) do not stop at the first loop. In `gemini` and `free-http` the
+model is told at the second identical call with the same result. At the third, or at the third round of a cycle of two to four calls,
+it leaves the run and the next model goes on with what was done, told not to repeat those calls; a loop of a free model never
+moves `opencode` to a paid one. Only when no other model can take over does the run end as `stuck_loop`.
 
 ## Runs without progress (`Trajectory`)
 
