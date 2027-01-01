@@ -103,6 +103,9 @@ const WORDS = new Map<string, string>([
   ['Mínimo', t('common.meta.choice.minimal')],
   ['Muito alto', t('common.meta.choice.xhigh')],
   ['Máximo', t('common.meta.choice.max')],
+  ['Qualquer um', t('common.meta.choice.anyProvider')],
+  ['Só quem não treina', t('common.meta.choice.noTraining')],
+  ['Só local', t('common.meta.choice.localOnly')],
 ]);
 
 const word = (s: string | undefined) => (s === undefined ? undefined : WORDS.get(s) ?? s);
@@ -234,7 +237,8 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
       return { category: 'reparo', group: root, defaultTier: root === 'Trajectory' ? 'expert' : 'advanced' };
     case 'Memory':
     case 'Workspaces':
-      return { category: 'memoria', group: root === 'Memory' ? t('common.meta.group.repoMemory') : t('common.meta.group.workspaces'), defaultTier: 'advanced' };
+    case 'Privacy':
+      return { category: 'memoria', group: root === 'Privacy' ? root : root === 'Memory' ? t('common.meta.group.repoMemory') : t('common.meta.group.workspaces'), defaultTier: 'advanced' };
     case 'McpServers':
     case 'Notifiers':
     case 'Remote':

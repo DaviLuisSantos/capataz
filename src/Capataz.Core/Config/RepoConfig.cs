@@ -21,6 +21,11 @@ public sealed record VisualCheck(string Path = "/", int Width = 1280, int Height
 /// <summary>Composition and tracked JSON input shared by Remotion checks and rendering.</summary>
 public sealed record RemotionSettings(string? Composition = null, string? PropsFile = null, string? PreviewScene = null);
 
+/// <summary>Where the content of the repository may go; it only adds limits to the ones of the configuration.</summary>
+/// <param name="Level">any, no-training or local.</param>
+/// <param name="Providers">The only providers (or provider/model) that may receive it; null = all that the level allows.</param>
+public sealed record RepoPrivacy(string? Level = null, IReadOnlyList<string>? Providers = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -43,7 +48,8 @@ public sealed record RepoConfig(
     string? PreviewUrl = null,
     IReadOnlyList<VisualCheck>? VisualChecks = null,
     TeamOptions? Team = null,
-    RemotionSettings? Remotion = null)
+    RemotionSettings? Remotion = null,
+    RepoPrivacy? Privacy = null)
 {
     public const string FileName = ".capataz.json";
 

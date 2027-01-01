@@ -195,7 +195,7 @@ public class ThreadTitleAndBackgroundTests
             var generator = Build.ThreadTitleGenerator(options, openRouter: null, ollama: null);
             var logger = new Microsoft.Extensions.Logging.Abstractions.NullLogger<ThreadTitleService>();
 
-            var service = new ThreadTitleService(hub, threadStore, generator, options, logger);
+            var service = new ThreadTitleService(hub, threadStore, eventStore, generator, options, logger);
 
             // Simulate a JobCreated event for a root job
             var jobId = Guid.CreateVersion7().ToString("N");

@@ -18,6 +18,52 @@ Apart from the automatic version check described below, which can be turned off,
   error messages, file names and paths, branches, commits and notes are not sent. The names of the subtasks and the
   repository (address of `origin`, or its folder) go as a hash: it does not show the name, but whoever guesses the name can check it.
 
+## Limiting where a repository may go
+
+Each repository has a level, set in `Capataz:Privacy` ([config.md](config.md#code-privacy-privacy)) or in the `privacy`
+section of its `.capataz.json`:
+
+| Level | Who may receive its content |
+|---|---|
+| `any` (default) | every provider you configured |
+| `no-training` | providers whose terms say they do not train on it, those you state in `NoTrainingProviders`, and local models |
+| `local` | models on this machine: Ollama at a loopback address (not its `cloud` models), an OpenAI-compatible endpoint at a loopback address, and those you state in `LocalProviders` |
+
+`.capataz.json` can also hold a list of its own: `"privacy": { "level": "no-training", "providers": ["anthropic", "codex"] }`.
+A provider must be allowed by the configuration and by the file, so the file only tightens. A level written wrong, or a file
+that cannot be read, counts as `local`. A worktree follows its repository.
+
+The level holds for every call Capataz makes with the content of the repository: lead, explorers, workers, repairs,
+escalation, critics, titles, router, summaries, web research and memory. A failover only goes to a provider, or a model, the
+level allows. With none left the job stops with `failureKind: "privacy"` and the reason. The job records each provider
+and model before its content goes (event `data.sent`, field `sentTo`), and the Web UI lists them in the decision of the job.
+
+No lead built into Capataz runs on this machine. In a `local` repository ask for the job without a plan (`skipPlan`) and
+state a worker of yours in `LocalProviders`, such as an ACP agent or OpenCode over a local model; otherwise the job stops.
+
+What Capataz knows of each provider, read on 2027-01-01. Terms change: check the source before relying on it.
+
+| Provider | Policy | Source |
+|---|---|---|
+| `anthropic` (API) | does not train | <https://code.claude.com/docs/en/data-usage> |
+| `claude` (CLI) | setting of the account | <https://code.claude.com/docs/en/data-usage> |
+| `codex` | setting of the account; Business and Enterprise do not train | <https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan> |
+| `gemini` | unpaid use trains, paid use does not; with `Gemini:FreeTierOnly` it counts as training | <https://aistudio.google.com/docs/terms> |
+| `dsh` (DeepSeek) | may train | <https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html> |
+| `openrouter` | setting of the account, and terms of who serves each model | <https://openrouter.ai/docs/guides/privacy/data-collection> |
+| `copilot` | setting of the account; Business does not train | <https://docs.github.com/en/copilot/how-tos/manage-your-account/manage-policies> |
+| `antigravity` and its profiles | setting of the account | <https://antigravity.google/terms> |
+| `ollama` | local; `cloud` models do not train | <https://docs.ollama.com/faq> |
+| `groq`, `cerebras` | not stated (the pages speak only of retention) | <https://console.groq.com/docs/your-data>, <https://www.cerebras.ai/privacy-policy> |
+| any other | not known | |
+
+"Setting of the account" and "not known" are refused by `no-training`. Capataz cannot read those settings: if yours has
+training turned off, add the provider, or `provider/model`, to `NoTrainingProviders`. Your statement wins over the table.
+
+What the level does not cover: calls a CLI makes on its own (a smaller model for titles, for instance, follows the settings
+of that CLI), MCP servers and web searches you turned on, the commands and hooks of the repository, `git push` and pull
+requests, and the notifications and remote access you configured.
+
 ## Repository memory
 
 Stored in the local data folder:

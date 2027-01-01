@@ -136,8 +136,9 @@ public class JobFlowTests : IClassFixture<JobFlowTests.Host>
 
         Assert.Equal(
         [
-            JobEventTypes.JobAccepted, JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.PlanRequested,
-            JobEventTypes.PlanRejected, JobEventTypes.JobFailed,
+            // The second attempt asks for the escalation model, which is told apart.
+            JobEventTypes.JobAccepted, JobEventTypes.JobCreated, JobEventTypes.PlanRequested, JobEventTypes.DataSent,
+            JobEventTypes.PlanRequested, JobEventTypes.DataSent, JobEventTypes.PlanRejected, JobEventTypes.JobFailed,
         ], frames.DurableTypes());
         Assert.Equal(2, Lead.Calls);
         Assert.Null(Lead.Requests[0].PreviousError);

@@ -365,6 +365,8 @@ public sealed class EventRenderer(TextWriter output)
                     : Event(Str(p, "target") == "repair" ? "memoryInjectedRepair" : "memoryInjected", ("n", Count(p, "items")));
             case JobEventTypes.SessionsInjected:
                 return Event("sessionsInjected", ("n", Count(p, "jobIds")));
+            case JobEventTypes.DataSent:
+                return Event("dataSent", ("provider", Str(p, "provider")), ("model", Str(p, "model") is { Length: > 0 } sentModel ? $" ({sentModel})" : ""));
             case JobEventTypes.MemoryFeedback:
                 var votes = Items(p, "votes");
                 var useful = votes.Count(v => Bool(v, "useful"));

@@ -195,7 +195,7 @@ public static partial class ServiceCollectionExtensions
                     .Select(w => new AcpCompletion(w, o.AcpWorkers.TryGetValue(w.Name, out var acp) && acp.Vision)),
                 .. sp.GetServices<ITextCompletion>(),
                 .. compatible,
-            ]);
+            ], o);
         });
     }
 }

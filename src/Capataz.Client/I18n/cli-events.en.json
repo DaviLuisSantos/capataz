@@ -204,6 +204,7 @@
   "cli-events.event.memoryInjectedRepair": "memory: {n} item(s) added to the repair",
   "cli-events.event.memoryHeldOut": "memory left out of this job (comparison group)",
   "cli-events.event.sessionsInjected": "sessions: {n} job(s) of other sessions of the project in the prompt",
+  "cli-events.event.dataSent": "data: content to {provider}{model}",
   "cli-events.event.memoryFeedback": "memory feedback: {useful} useful, {wrong} wrong",
   "cli-events.event.memoryConsolidated": "memory: {added} lesson(s) saved, {rejected} rejected",
 

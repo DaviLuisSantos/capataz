@@ -119,6 +119,9 @@ public sealed class RepairEngine(
     /// </summary>
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
+        // A repair outside the run of a job (a merge, an update of the base) has no scope yet.
+        using var privacy = Privacy.DataScope.Ensure(options.Value, request.RepoPath,
+            sent => AppendAsync(request, JobEventTypes.DataSent, sent));
         var run = new RunState(request.FailureOutputTail);
         var target = TargetOf(request);
         var loop = (await FailureReasonAsync(request, ct).ConfigureAwait(false))
@@ -852,6 +855,9 @@ public sealed class RepairEngine(
         var workerName = route.Worker;
         if (worker is null)
             return AttemptResult.Fail($"worker '{workerName}' is not available");
+        if (await Privacy.DataScope.PassAsync(options.Value, workerName, route.Model ?? (worker as IWorkerDefaults)?.DefaultModel)
+            .ConfigureAwait(false) is { } refusal)
+            return AttemptResult.Fail(refusal);
 
         var taskId = "repair-" + Guid.CreateVersion7().ToString("N");
         var worktree = paths.TaskWorktree(taskId);

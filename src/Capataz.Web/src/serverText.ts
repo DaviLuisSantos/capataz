@@ -76,6 +76,10 @@ const FIXED = new Map<string, ServerText>([
 
 /** Messages with variable parts: the named groups fill the text. The first that matches wins. */
 const PATTERNS: Array<[RegExp, Key, Key?]> = [
+  // PrivacyRules. What comes before says which step was refused.
+  [/privacy: '(?<name>[^']+)' may not receive this repository \(level (?<level>[\w-]+)\)/, 'common.serverText.privacy.level',
+    'common.serverText.privacy.next'],
+  [/privacy: '(?<name>[^']+)' is not in the provider list of this repository/, 'common.serverText.privacy.list', 'common.serverText.privacy.next'],
   // BranchMerger. The final period is optional: "Not merged: ..." is split off with it.
   [/^The repository is on a detached HEAD; check out a branch first\.?$/, 'common.serverText.merge.detached'],
   [/^(?<branch>\S+) was already merged into (?<current>\S+) \((?<commit>\w+)\); nothing was changed\.?$/,

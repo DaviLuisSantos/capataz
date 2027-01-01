@@ -53,6 +53,11 @@ public sealed class AdvisorService(
         if (state.IsTerminal)
             return new AdvisorResult(AdvisorStatus.JobFinished, Detail: $"Job '{jobId}' is finished.");
 
+        using var privacy = Privacy.DataScope.Enter(options.Value, state.RepoPath, sent => store.AppendAsync(
+            jobId, JobEventTypes.DataSent, sent, new EventScope(jobId, subtaskId), CancellationToken.None));
+        if (Privacy.DataScope.Refusal("claude", o.Model) is { } refusal)
+            return new AdvisorResult(AdvisorStatus.Refused, Detail: refusal);
+
         if (budget is not null)
         {
             var check = await budget.CheckClaudeCallAsync(jobId, false, ct).ConfigureAwait(false);
@@ -86,6 +91,9 @@ public sealed class AdvisorService(
             StandardInput = BuildPrompt(state, subtask, question, worktree is not null),
             Environment = ClaudeEnvironment.Overrides(),
         };
+
+        if (await Privacy.DataScope.PassAsync(options.Value, "claude", o.Model).ConfigureAwait(false) is { } kept)
+            return new AdvisorResult(AdvisorStatus.Refused, Detail: kept);
 
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();

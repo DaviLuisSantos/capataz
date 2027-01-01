@@ -4,6 +4,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Git;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
+using Capataz.Core.Privacy;
 using Capataz.Core.Projects;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
@@ -111,6 +112,18 @@ internal sealed class WorkerSelection(
             .Where(q => string.Equals(q.Worker, name, StringComparison.OrdinalIgnoreCase)).MaxBy(q => q.UsedPercent);
     }
 
+    /// <summary>Throws when the privacy level of the repository allows none of the registered workers, with the reason of each.</summary>
+    internal void RequireAllowed()
+    {
+        var known = workers.Names.Where(n => WorkerDefaults.IsAutomatic(n, options.Value) && WorkerDefaults.IsEnabled(n, options.Value)).ToList();
+        var refusals = known.Select(n => DataScope.Refusal(n)).OfType<string>().ToList();
+        if (known.Count > 0 && refusals.Count == known.Count)
+            throw new JobValidationException(new Dictionary<string, string[]>
+            {
+                ["workers"] = ["Nenhum worker pode receber o conteúdo deste repositório. " + string.Join(" ", refusals)],
+            });
+    }
+
     /// <summary>The error of a job that no worker can take for lack of quota: who is out, why and until when.</summary>
     internal async Task<JobValidationException> NoQuotaAsync(
         IReadOnlyList<WorkerExclusion> excluded, RouteSignals read, string repoPath, CancellationToken ct)
@@ -147,6 +160,7 @@ internal sealed class WorkerSelection(
         WorkerExclusions.ContextTooSmall => "contexto pequeno demais para o pedido",
         WorkerExclusions.NoBalance => "conta sem saldo",
         WorkerExclusions.NoExecutable => "executável não encontrado",
+        WorkerExclusions.Privacy => "não pode receber este repositório",
         _ => reason,
     };
 
@@ -265,6 +279,11 @@ internal sealed class WorkerSelection(
             if (string.IsNullOrWhiteSpace(name) || workers.Find(name.Trim()) is not { } worker)
             {
                 error("allowedWorkers", $"Unknown worker '{name}'. Available: {string.Join(", ", workers.Names.Order())}.");
+                break;
+            }
+            if (DataScope.Refusal(worker.Name) is { } refusal)
+            {
+                error("allowedWorkers", refusal);
                 break;
             }
             if (!catalog.Get(worker.Name).Enabled)

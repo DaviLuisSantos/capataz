@@ -6,6 +6,10 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Privacy level per repository: any provider, only those that do not train on your content, a list of your own, or only models on
+  this machine (`Capataz:Privacy`, and `privacy` in `.capataz.json`). It holds for every call, failover and repair included; with
+  no provider allowed the job stops and says why (`failureKind: "privacy"`). The policy of each provider is recorded with its source and
+  date, and an unknown one is not allowed in the restricted levels. The job shows who received its content (`sentTo`, event `data.sent`).
 - Versions of a conversation: redoing an answer or editing a question, also the first one, makes another version of that request,
   and the arrows above it switch between them; the next message goes on from the version on the screen. "Branch from here"
   continues from any earlier message. Nothing is deleted, and branching does not undo changes made to files. New optional

@@ -237,7 +237,7 @@ public sealed class JobScheduler(
         // A question leaves no branch to resume from, no worker has money or budget left, everything builds on the contract, or a
         // wave that must be checked together lost a part of it.
         bool StopsJob(string subtaskId, JobFailure cause, IReadOnlyList<string> blocked) =>
-            job.Question || plan.Atomic || cause.Kind is BudgetExceeded or WorkerFailures.OutOfCredit || subtaskId == contractOwner
+            job.Question || plan.Atomic || cause.Kind is BudgetExceeded or PrivacyRefused or WorkerFailures.OutOfCredit || subtaskId == contractOwner
             || (pendingChecks.Count > 0 && blocked.Append(subtaskId).Any(id => !byId[id].VerifyAlone && pendingChecks.Contains(levels[id])));
 
         async Task SkipAsync(string subtaskId, string reason)
@@ -372,7 +372,7 @@ public sealed class JobScheduler(
             var outcome = attempt.Outcome;
             if (swarm is null || stops.Replanner is null || outcome is null || stopped || cancelled || ct.IsCancellationRequested)
                 return false;
-            if (attempt.Kind is BudgetExceeded or WorkerFailures.OutOfCredit)
+            if (attempt.Kind is BudgetExceeded or PrivacyRefused or WorkerFailures.OutOfCredit)
                 return false;
             // The reason of a subtask nobody could repair is only that.
             var seen = outcome.Succeeded ? outcome : outcome with { Reason = attempt.UnderlyingReason ?? outcome.Reason };
@@ -912,6 +912,12 @@ public sealed class JobScheduler(
     public const string NeedsHuman = "needs_human";
     public const string BudgetExceeded = "budget_exceeded";
 
+    /// <summary>The privacy level of the repository allows nobody who could do the work.</summary>
+    public const string PrivacyRefused = "privacy";
+
+    /// <summary>The kind of failure when the policy does not let a call happen.</summary>
+    internal static string StopKind(string? reason) => Privacy.DataScope.IsRefusal(reason) ? PrivacyRefused : BudgetExceeded;
+
     /// <summary>Failure kind of a job stopped because the merged result of a wave failed its check (see <see cref="CapatazOptions.VerifyEachWave"/>).</summary>
     public const string WaveVerifyFailed = "wave_verify_failed";
 
@@ -1086,7 +1092,7 @@ public sealed class JobScheduler(
             {
                 var reason = choice.StopReason ?? BudgetExceeded;
                 if (race || !IsQuotaStop(reason))
-                    return await NotRunAsync(request, reason, BudgetExceeded).ConfigureAwait(false);
+                    return await NotRunAsync(request, reason, StopKind(reason)).ConfigureAwait(false);
                 var (back, error, _) = await WaitAsync(reason, null).ConfigureAwait(false);
                 if (back is null)
                     return await NotRunAsync(request, NoWorkerWithQuota + error, BudgetExceeded).ConfigureAwait(false);

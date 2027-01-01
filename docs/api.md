@@ -463,3 +463,12 @@ becomes `task.failed` with reason `interrupted`.
 
 `memory.consolidated` and `memory.feedback` are written after the job's terminal event, so a client that stops
 listening at the terminal event does not see them. See [memory.md](memory.md).
+
+### Privacy event
+
+| Event | Payload |
+|---|---|
+| `data.sent` | `provider`, `model?`: a provider is about to receive content of the job, once for each provider and model of a run |
+
+`GET /jobs/{id}` has them all in `sentTo` (`[{ provider, model? }]`), with those of the preparation of the job. A job stopped
+by the privacy level of its repository has `failureKind: "privacy"`. See [privacy.md](privacy.md#limiting-where-a-repository-may-go).

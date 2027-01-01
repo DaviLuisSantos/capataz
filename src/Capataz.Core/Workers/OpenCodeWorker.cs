@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -241,6 +242,7 @@ public sealed partial class OpenCodeWorker(
             .Select(WorkerValues.Clean)
             .OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(DataScope.ModelFilter(WorkerName))
             .ToList();
         if (models.Count == 0)
             return Failed("opencode: no model is configured (OpenCode:Models)");

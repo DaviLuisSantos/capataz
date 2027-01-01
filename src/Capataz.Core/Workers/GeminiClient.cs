@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -172,6 +173,8 @@ public sealed class GeminiClient(
         var hasImages = images is { Count: > 0 };
         var candidates = BuildCandidates(
             effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch || hasImages, failover);
+        var mayUse = DataScope.ModelFilter("gemini");
+        candidates.RemoveAll(m => !mayUse(m));
         IReadOnlyList<InlineImage>? inline = null;
         if (hasImages)
         {

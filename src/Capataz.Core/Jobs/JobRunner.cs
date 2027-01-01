@@ -218,6 +218,8 @@ public sealed class JobRunner
     {
         // The job span; its outcome tags come from the terminal event written by JobEventLog.
         using var span = CapatazTelemetry.StartJob(jobId, job);
+        using var privacy = Privacy.DataScope.Enter(options.Value, job.RepoPath,
+            sent => eventLog.AppendAsync(jobId, JobEventTypes.DataSent, sent));
         using var outputs = job.Question || job.Chat ? null : CommitOutputs(worktrees, kinds, jobId, job.Kind, job.RepoPath);
         using var economy = options.Value.FreeCalls.Active
             ? new FreeCallScope(callPaths.Root, jobId, options.Value.FreeCalls, callTime, reason =>
@@ -394,7 +396,7 @@ public sealed class JobRunner
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
-                if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit or VoiceMissing))
+                if (result.FailureKind is not (JobScheduler.BudgetExceeded or JobScheduler.PrivacyRefused or WorkerFailures.OutOfCredit or VoiceMissing))
                     await ender.EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason), Detail: result.FailureDetail)).ConfigureAwait(false);
             }

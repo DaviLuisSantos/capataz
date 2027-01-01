@@ -19,6 +19,8 @@ describe('serverText', () => {
     expect(serverText('not started: job a1 failed: subtask s2 failed: unknown error; completed: []').text)
       .toBe('Não começou: o job a1, que ele esperava, falhou. A subtarefa s2 falhou: erro desconhecido.');
     expect(serverText('not started: job a1 was discarded').text).toContain('foi descartado');
+    expect(serverText("subtask main failed: privacy: 'codex' may not receive this repository (level local): it is not on this machine.").text)
+      .toBe("O nível de privacidade deste repositório (local) não deixa o conteúdo ir para 'codex'.");
   });
 
   it('names the file another program holds', () => {

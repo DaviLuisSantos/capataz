@@ -1,5 +1,6 @@
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Privacy;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -35,7 +36,7 @@ internal sealed class LeadSelector(
                 EscalatedFromDirect: !string.IsNullOrWhiteSpace(job.PriorFailure), Complexity: job.Decision?.Complexity),
             ct).ConfigureAwait(false);
         // A lead already out of quota does not stop the job for its budget: another one takes the plan, or the job waits.
-        if (!choice.Proceed && !IsOutOfQuota(lead.Name, failedLeads))
+        if (!choice.Proceed && !IsOutOfQuota(lead.Name, failedLeads) && DataScope.Refusal(lead.Name) is null)
             return new LeadChoice(null, null, choice);
 
         var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead!
@@ -51,7 +52,8 @@ internal sealed class LeadSelector(
 
         // A lead that failed on the provider (quota, rate limit, auth, infrastructure), wrote an invalid plan or whose circuit
         // is open does not get the next attempt: the reserve lead takes it, with a model of its own.
-        var providerOut = failedLeads.ContainsKey(active.Name) || health?.IsAvailable(active.Name) == false;
+        var refusal = DataScope.Refusal(active.Name, model);
+        var providerOut = refusal is not null || failedLeads.ContainsKey(active.Name) || health?.IsAvailable(active.Name) == false;
         if (!providerOut && !rejected.Contains(active.Name))
             return new LeadChoice(active, model, choice);
 
@@ -63,6 +65,9 @@ internal sealed class LeadSelector(
             if (next is null && FirstBack(job, failedLeads) is { } back
                 && (back.ComesBack || IsOutOfQuota(active.Name, failedLeads)))
                 return new LeadChoice(null, null, choice, back);
+            // No lead the privacy level allows is left: the plan is not asked to one it refuses.
+            if (next is null && refusal is not null)
+                return new LeadChoice(null, null, choice with { Proceed = false, StopReason = refusal });
         }
         return next is null ? new LeadChoice(active, model, choice) : new LeadChoice(next, null, choice);
     }
@@ -161,7 +166,7 @@ internal sealed class LeadSelector(
             ? resolveLead?.Invoke(name.Trim()) : null;
         var others = every ? (leadNames ?? []).Select(n => resolveLead?.Invoke(n)) : [];
         return new[] { fallbackLead, lead, escalation }.Concat(others).OfType<ILead>()
-            .Where(c => c.IsAvailable
+            .Where(c => c.IsAvailable && DataScope.Refusal(c.Name) is null
                 && (ReferenceEquals(c, lead)
                     || !ReservedWorkers.Blocks(c.Name, options.Value, job.Decision?.Complexity, job.ForceClaude)));
     }

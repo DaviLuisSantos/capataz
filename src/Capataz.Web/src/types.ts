@@ -358,6 +358,12 @@ export interface ScoutFinished {
   reason?: string | null;
 }
 
+/** A provider that received content of the job. */
+export interface DataSent {
+  provider: string;
+  model?: string | null;
+}
+
 export interface JobState extends JobSummary {
   verdicts?: Record<string, { verdict: string; summary: string }>;
   merged?: boolean;
@@ -401,6 +407,8 @@ export interface JobState extends JobSummary {
   contract?: ContractPrepared | null;
   testStrength?: TestStrengthChecked | null;
   routes?: JobRoute[];
+  /** Who received content of the job, in order; jobs of before it was recorded have none. */
+  sentTo?: DataSent[];
   advice?: AdvisorSuggestion | null;
   pendingApprovals?: ApprovalRequested[];
   pendingQuestions?: WorkerQuestionAsked[];

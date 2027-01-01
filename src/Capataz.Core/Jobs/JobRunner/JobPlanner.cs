@@ -179,7 +179,7 @@ internal sealed class JobPlanner(
             if (chosen is not { } active)
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.BudgetExceeded, null, FailureCategoryClassifier.Classify($"plan not requested: {choice.StopReason}"))).ConfigureAwait(false);
+                    new JobFailed($"plan not requested: {choice.StopReason}", [], JobScheduler.StopKind(choice.StopReason), null, FailureCategoryClassifier.Classify($"plan not requested: {choice.StopReason}"))).ConfigureAwait(false);
                 return null;
             }
 

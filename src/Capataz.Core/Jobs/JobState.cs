@@ -244,6 +244,8 @@ public sealed record JobState
     /// <summary>The checkout was behind its upstream when the job was created.</summary>
     public RemoteBehind? Behind { get; init; }
     public IReadOnlyList<JobRoute> Routes { get; init; } = [];
+    /// <summary>The providers that received content of the job, in order, without repeats. Jobs of before it was recorded have none.</summary>
+    public IReadOnlyList<DataSent> SentTo { get; init; } = [];
     public AdvisorSuggestion? Advice { get; init; }
     public bool Review { get; init; }
     /// <summary>The request turned the critic off for this job.</summary>
@@ -340,6 +342,7 @@ public static class JobProjection
         var scoutCost = 0m;
         var reviewCost = 0m;
         var scouts = new List<ScoutFinished>();
+        List<DataSent> sentTo = [.. created.SentTo ?? []];
         var waveReviews = new List<WaveReviewed>();
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
@@ -504,6 +507,13 @@ public static class JobProjection
             if (e.Type == JobEventTypes.ScoutStarted)
                 continue;
 
+            if (e.Type == JobEventTypes.DataSent)
+            {
+                var sent = e.GetPayload<DataSent>();
+                if (!sentTo.Contains(sent))
+                    sentTo.Add(sent);
+                continue;
+            }
             if (e.Type == JobEventTypes.ScoutFinished)
             {
                 var sf = e.GetPayload<ScoutFinished>();
@@ -1022,6 +1032,7 @@ public static class JobProjection
             ExecutesPlan = created.ExecutesPlan,
             Scout = created.Scout,
             Scouts = scouts,
+            SentTo = sentTo,
             WaveReviews = waveReviews,
             AddedDependencies = added,
             PlanAttempts = attempts,
