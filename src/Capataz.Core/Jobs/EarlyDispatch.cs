@@ -60,8 +60,7 @@ public sealed class EarlySubtaskPicker(IReadOnlyCollection<string> allowedWorker
         return ready;
     }
 
-    private static bool SharesFile(Subtask a, Subtask b) =>
-        (a.Files ?? []).Any(fa => (b.Files ?? []).Any(fb => PlanValidator.Overlaps(fa, fb)));
+    private static bool SharesFile(Subtask a, Subtask b) => ExclusiveResources.Shared(a.Files, b.Files) is not null;
 }
 
 /// <summary>A subtask started while the lead was still writing the plan.</summary>
