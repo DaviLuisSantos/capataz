@@ -188,3 +188,10 @@ button.th-head:focus-visible { outline: 2px solid var(--run, var(--run)); outlin
 .idiff-code .ln { width: 44px; flex: none; padding-right: 8px; text-align: right; color: var(--i3); user-select: none; }
 .idiff-more { display: block; width: 100%; padding: 7px 12px; background: none; border: 0; border-top: 1px solid var(--ln); text-align: left; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .idiff-more:hover { color: var(--ink); background: var(--g0); }
+
+/* versions of a request */
+.versions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-bottom: -10px; font-size: calc(var(--k, 1) * 12px); color: var(--i3); font-variant-numeric: tabular-nums; }
+.versions-prev svg { transform: rotate(180deg); }
+.msg:focus { outline: none; }
+.msg:focus-visible { outline: 2px solid var(--run); outline-offset: 6px; border-radius: var(--r-md); }
+::highlight(found) { background-color: var(--run); color: var(--g0); }

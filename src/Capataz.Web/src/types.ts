@@ -125,6 +125,8 @@ export interface JobSummary {
   unverified?: boolean;
   escalatedTo?: string | null;
   continuesFrom?: string | null;
+  /** The first request this one is another version of. */
+  versionOf?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
   chat?: boolean;
@@ -764,6 +766,8 @@ export interface Thread {
   rootId: string;
   jobs: JobSummary[];
   last: JobSummary;
+  /** The request each one continues, for the ones that continue some. */
+  parents?: Record<string, string>;
 }
 
 export interface DiffLine {
@@ -1045,6 +1049,8 @@ export interface JobSummary {
   unverified?: boolean;
   escalatedTo?: string | null;
   continuesFrom?: string | null;
+  /** The first request this one is another version of. */
+  versionOf?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
   chat?: boolean;

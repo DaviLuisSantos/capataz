@@ -18,6 +18,22 @@ export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalated
       escalatedFrom[j.escalatedTo] = j.id;
     }
   });
+  // Another version of a first request has nothing before it, and belongs to the thread of the one it is a version of.
+  const rootOf = (id: string): string => {
+    const seen = new Set<string>();
+    while (!seen.has(id)) {
+      seen.add(id);
+      id = parent[id] ?? (all[id].versionOf && all[all[id].versionOf!] ? all[id].versionOf! : id);
+    }
+    return id;
+  };
+  const versions: Record<string, JobSummary[]> = {};
+  list.forEach((j) => {
+    if (parent[j.id] || !j.versionOf) return;
+    const root = rootOf(j.id);
+    if (root !== j.id) (versions[root] ||= []).push(j);
+  });
+  const placed = new Set(Object.values(versions).flat().map((j) => j.id));
   const children: Record<string, JobSummary[]> = {};
   list.forEach((j) => {
     if (parent[j.id]) (children[parent[j.id]] ||= []).push(j);
@@ -31,21 +47,70 @@ export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalated
   };
   const threads: Thread[] = [];
   list
-    .filter((j) => !parent[j.id])
+    .filter((j) => !parent[j.id] && !placed.has(j.id))
     .forEach((r) => {
       const jobs: JobSummary[] = [];
-      walk(r, jobs, new Set());
+      const seen = new Set<string>();
+      [r, ...(versions[r.id] || []).sort(byDate)].forEach((first) => walk(first, jobs, seen));
       const last = jobs.reduce((a, b) => (Date.parse(b.createdAt) >= Date.parse(a.createdAt) ? b : a));
-      threads.push({ rootId: r.id, jobs, last });
+      const parents: Record<string, string> = {};
+      jobs.forEach((j) => { if (parent[j.id]) parents[j.id] = parent[j.id]; });
+      threads.push({ rootId: r.id, jobs, last, parents });
     });
   threads.sort((a, b) => Date.parse(b.last.createdAt) - Date.parse(a.last.createdAt));
   return { threads, escalatedFrom };
 }
 
+/** Where a session shows its thread: up to a request and on from it, or stopping there (`cut`) to branch from it. */
+export interface ThreadPoint {
+  id: string;
+  cut?: boolean;
+  /** The request the session showed last before the cut. */
+  back?: string;
+}
+
+export interface ThreadView {
+  /** One line of the conversation, from its first request to the last one: each continues the one before. */
+  jobs: JobSummary[];
+  /** The other requests made at the same place, itself included and oldest first; only where there is more than one. */
+  versions: Record<string, string[]>;
+}
+
+/** The line of a thread that passes through `at`; where it says nothing, the one with the newest request. */
+export function threadView(thread: Thread, at?: ThreadPoint | null): ThreadView {
+  const parents = thread.parents;
+  if (!parents) return { jobs: thread.jobs, versions: {} };
+  const byId = new Map(thread.jobs.map((j) => [j.id, j]));
+  const children = new Map<string, JobSummary[]>();
+  thread.jobs.forEach((j) => {
+    const p = parents[j.id] ?? '';
+    children.set(p, [...(children.get(p) ?? []), j]);
+  });
+  const newest = (j: JobSummary): number =>
+    Math.max(Date.parse(j.createdAt), ...(children.get(j.id) ?? []).map(newest));
+
+  const jobs: JobSummary[] = [];
+  const point = at ? byId.get(at.id) : undefined;
+  for (let j = point; j; j = byId.get(parents[j.id] ?? '')) jobs.unshift(j);
+  if (!point || !at!.cut) {
+    for (let next = children.get(jobs.at(-1)?.id ?? ''); next?.length; next = children.get(jobs.at(-1)!.id)) {
+      jobs.push(next.reduce((a, b) => (newest(b) >= newest(a) ? b : a)));
+    }
+  }
+  const versions: Record<string, string[]> = {};
+  jobs.forEach((j) => {
+    const same = children.get(parents[j.id] ?? '')!;
+    if (same.length > 1) {
+      versions[j.id] = [...same].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).map((s) => s.id);
+    }
+  });
+  return { jobs, versions };
+}
+
 export const summaryOf = (j: JobState): JobSummary => ({
   id: j.id, status: j.status, repoPath: j.repoPath, prompt: j.prompt, estimatedCostUsd: j.estimatedCostUsd,
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
-  skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
+  skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom, versionOf: j.versionOf,
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
   discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,

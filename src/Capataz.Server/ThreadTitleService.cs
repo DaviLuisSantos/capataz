@@ -50,8 +50,8 @@ public sealed class ThreadTitleService(
             if (created is null)
                 return;
 
-            // Only process root jobs (not continuations)
-            if (!string.IsNullOrWhiteSpace(created.ContinuesFrom))
+            // Only process root jobs (not continuations, nor another version of a root, which shows under its title)
+            if (!string.IsNullOrWhiteSpace(created.ContinuesFrom) || !string.IsNullOrWhiteSpace(created.VersionOf))
                 return;
 
             // Check if thread already has a title

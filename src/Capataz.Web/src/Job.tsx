@@ -8,7 +8,7 @@ import { t, tn } from './i18n';
 import {
   announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob, releaseJob,
   resumeJob, syncJobBase,
-  sendPrompt, threadOfJob,
+  sendPrompt, shownThread, threadOfJob,
 } from './store';
 import { zen } from './shell';
 import { lastDelivered } from './panel/DiffTab';
@@ -165,7 +165,7 @@ export function JobBlock({
 
   // A file cited in an answer: this delivery, or else the conversation's last one.
   const openRef = async (path: string, line: number) => {
-    const id = j && delivered(j) ? j.id : lastDelivered(threadOfJob.value.get(sum.id) ?? null)?.id;
+    const id = j && delivered(j) ? j.id : lastDelivered(shownThread(k))?.id;
     if (!id) return false;
     const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
     const want = norm(path);
@@ -218,7 +218,7 @@ export function JobBlock({
 
   // Redo, compare, keep and edit; empty while the request runs.
   const actions = (job: JobState, copy?: boolean) => (
-    <MessageActions sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
+    <MessageActions k={k} sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
   );
 
   // One turn for a question or a chat, live or done: the answer streams and stays in the same place.
@@ -322,7 +322,7 @@ export function JobBlock({
 
   return (
     <FileRefContext.Provider value={openRef}>
-    <section class="msg" id={`job-${sum.id}`} aria-label={t('session.job.label', { prompt: clip(sum.prompt, 60) })}>
+    <section class="msg" id={`job-${sum.id}`} tabIndex={-1} aria-label={t('session.job.label', { prompt: clip(sum.prompt, 60) })}>
       {replanned ? (
         <div class="sys-note">{t('session.job.replanned')}</div>
       ) : (

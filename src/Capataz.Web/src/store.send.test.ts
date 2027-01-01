@@ -71,6 +71,30 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+describe('the version shown', () => {
+  it('receives the next message, and a search opens the version of the answer found', async () => {
+    const s = await boot();
+    listing = [done('a1'), done('a2', { continuesFrom: 'a1' }), done('a3', { continuesFrom: 'a1' })];
+    onPost = () => done('a4', { continuesFrom: 'a2' });
+    await s.refreshJobs();
+    expect(s.threadLeaf('a1')?.id).toBe('a3');
+
+    await s.openJobSession('a2', ['termo']);
+    expect(s.threadLeaf('a1')?.id).toBe('a2');
+    expect(s.revealed.value).toEqual({ k: 'a1', id: 'a2', words: ['termo'] });
+
+    listing = [...listing, done('a4', { continuesFrom: 'a2' })];
+    await s.sendPrompt('a1', 'e agora', 'read');
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/jobs')!.body.continuesFrom).toBe('a2');
+    expect(s.shownThread('a1')!.jobs.map((j) => j.id)).toEqual(['a1', 'a2', 'a4']);
+
+    // Branching: the message goes to the request picked, whatever came after it.
+    s.setThreadPoint('a1', { id: 'a1', cut: true });
+    await s.sendPrompt('a1', 'outro rumo', 'read');
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/jobs').at(-1)!.body.continuesFrom).toBe('a1');
+  });
+});
+
 describe('restoreLayout', () => {
   it('keeps the project of the address on screen when there is no session to restore', async () => {
     const s = await boot();

@@ -38,7 +38,11 @@ public sealed record JobSummary(
     bool Paired = false,
     bool Paused = false,
     string? TeamProfile = null,
-    JobWait? WaitsFor = null);
+    JobWait? WaitsFor = null,
+    string? VersionOf = null);
+
+/// <summary>An answer that has every word searched for: its job and the text around the first of them.</summary>
+public sealed record AnswerHit(string JobId, string Snippet, DateTimeOffset At);
 
 /// <summary>Body of <c>POST /jobs/{id}/review</c>: Verdict is correct, wrong or partial (or certo, errado, parcial).</summary>
 public sealed record JobReviewRequest(string? Verdict, string? Note);

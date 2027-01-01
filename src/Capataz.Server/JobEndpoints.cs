@@ -24,6 +24,7 @@ public static partial class JobEndpoints
         MapTeamRuntime(jobs);
         jobs.MapPost("", CreateAsync);
         jobs.MapGet("", ListAsync);
+        jobs.MapGet("/search", (string? q, int? limit, IEventStore store, CancellationToken ct) => AnswerSearch.FindAsync(store, q, limit ?? 20, ct));
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapGet("/{id}/activity", ActivityAsync);

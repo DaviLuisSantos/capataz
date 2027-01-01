@@ -13,7 +13,7 @@ import {
 import { openPanel, panels } from './panel';
 import { artifacts, kindBody, loadArtifacts, type Kind } from './panel/previewState';
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
-import { SYNC_UP_TO_DATE, attentionOf, buildThreads, describeEvent, endsPause, summaryOf } from './derive';
+import { SYNC_UP_TO_DATE, attentionOf, buildThreads, describeEvent, endsPause, summaryOf, threadView, type ThreadPoint } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import { locale, t as tr } from './i18n';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
@@ -369,7 +369,10 @@ async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void>
   const queued = queuedPrompts.value[rootId];
   if (!queued?.length) return;
   const t = threadOfJob.value.get(rootId);
-  const j = t ? liveSummary(t.last) : fallback;
+  // Another version may still be running: a thread runs one request at a time.
+  if (t && !liveSummary(t.last).isTerminal) return;
+  const leaf = threadLeaf(rootId);
+  const j = leaf ? liveSummary(leaf) : fallback;
   if (!j || !j.isTerminal) return;
   if (j.status === 'failed' && j.escalatedTo) return;
   if (!((j.status === 'completed' || j.status === 'planned') && canContinue(j))) {
@@ -489,7 +492,8 @@ export async function loadExtra(id: string): Promise<void> {
     const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
     extra.value = { ...extra.value, [id]: summaryOf(j) };
     patchJob(id, (d) => ({ ...d, j }));
-    if (j.continuesFrom && !threadOfJob.value.has(j.continuesFrom)) await loadExtra(j.continuesFrom);
+    const before = j.continuesFrom ?? j.versionOf;
+    if (before && !threadOfJob.value.has(before)) await loadExtra(before);
   } catch { /* not found */ }
 }
 
@@ -741,7 +745,7 @@ function onArtifact(id: string, ev: JobEvent) {
   const thread = threadOfJob.value.get(id);
   const k = thread?.rootId ?? id;
   if (!first || !panes.value.includes(k) || panels.value[k]) return;
-  const older = thread && thread.jobs.at(-1)?.id !== id;
+  const older = thread && threadLeaf(k)?.id !== id;
   openPanel(k, older ? { tab: 'preview', jobId: id } : { tab: 'preview' });
 }
 
@@ -1241,7 +1245,7 @@ export function sessionFolder(k: string): string | null {
   const d = drafts.value[k];
   if (d) return d.noFolder ? null : d.projectPath ?? null;
   if (k in folderChanges.value) return folderChanges.value[k];
-  return threadOfKey(k)?.last.repoPath || null;
+  return threadLeaf(k)?.repoPath || null;
 }
 
 /** The folder change waits for the next message: undefined when there is none. */
@@ -1255,7 +1259,7 @@ export function setSessionFolder(k: string, path: string | null) {
     drafts.value = { ...drafts.value, [k]: { ...d, projectPath: path, noFolder: path === null } };
     if (path) { activeProject.value = path; ensureProject(path); }
   } else {
-    const current = threadOfKey(k)?.last.repoPath || null;
+    const current = threadLeaf(k)?.repoPath || null;
     const { [k]: _, ...rest } = folderChanges.value;
     const same = path === null ? current === null : !!current && norm(current) === norm(path);
     folderChanges.value = same ? rest : { ...rest, [k]: path };
@@ -1285,8 +1289,9 @@ export function pendingDelivery(t: Thread | null): JobSummary | null {
 
 /** Why the folder of a session cannot change now; null when it can. */
 export function folderLock(k: string): string | null {
-  const t = threadOfKey(k);
-  if (!t || !canContinue(liveSummary(t.last))) return null;
+  const t = shownThread(k);
+  const leaf = t?.jobs.at(-1);
+  if (!leaf || !canContinue(liveSummary(leaf))) return null;
   return pendingDelivery(t) ? FOLDER_LOCKED : null;
 }
 
@@ -1341,12 +1346,24 @@ export function addToGrid(key: string) {
   }
 }
 
-/** Shows the session a job belongs to, reading it first when it is not in the list; false when it no longer exists. */
-export async function openJobSession(id: string): Promise<boolean> {
+/** A request a session was asked to show, and the words searched for in its answer. Each asking is a new object. */
+export const revealed = signal<{ k: string; id: string; words: string[] } | null>(null);
+
+/**
+ * Shows the session a job belongs to, reading it first when it is not in the list; false when it no longer exists.
+ * A job of another version, or found by a search, is brought to the screen; the last one of the conversation opens as usual.
+ * With `address`, the id of a first request is the session's own, whichever version it shows.
+ */
+export async function openJobSession(id: string, words: string[] = [], address = false): Promise<boolean> {
   if (!threadOfJob.value.has(id)) await loadExtra(id);
   const thread = threadOfJob.value.get(id);
-  if (thread) openSession(thread.rootId);
-  return !!thread;
+  if (!thread) return false;
+  const k = thread.rootId;
+  if (address && k === id) { openSession(k); return true; }
+  if (!shownThread(k)?.jobs.some((j) => j.id === id)) setThreadPoint(k, { id });
+  if (words.length || threadLeaf(k)?.id !== id) revealed.value = { k, id, words };
+  openSession(k);
+  return true;
 }
 
 /** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or adds it with `side`). */
@@ -1449,6 +1466,28 @@ export function threadOfKey(key: string): Thread | null {
   return threadOfJob.value.get(key) ?? null;
 }
 
+/** The version of the conversation each session shows; without one, the line with the newest request. */
+export const threadPoints = signal<Record<string, ThreadPoint>>({});
+export function setThreadPoint(k: string, point: ThreadPoint | null) {
+  const { [k]: _, ...rest } = threadPoints.value;
+  threadPoints.value = point ? { ...rest, [k]: point } : rest;
+}
+
+/** What a session shows of its thread, and the versions of each request. */
+export function viewOfKey(k: string) {
+  const t = threadOfKey(k);
+  return t ? threadView(t, threadPoints.value[k]) : null;
+}
+
+/** The thread with only the requests the session shows (null like `threadOfKey`). */
+export function shownThread(k: string): Thread | null {
+  const t = threadOfKey(k);
+  return t && { ...t, jobs: viewOfKey(k)!.jobs };
+}
+
+/** The request the next message of a session continues: the last one it shows. */
+export const threadLeaf = (k: string): JobSummary | null => viewOfKey(k)?.jobs.at(-1) ?? null;
+
 export async function restoreLayout() {
   const saved = readSavedLayout();
   const hash = SESSION_HASH.exec(location.hash);
@@ -1459,10 +1498,14 @@ export async function restoreLayout() {
     const t = threadOfJob.value.get(id);
     if (t && !valid.includes(t.rootId)) valid.push(t.rootId);
   }
+  // The address of a request of another version opens that version.
+  const named = hash ? decodeURIComponent(hash[1]) : '';
+  const namedRoot = threadOfJob.value.get(named)?.rootId;
+  if (namedRoot && namedRoot !== named && !shownThread(namedRoot)!.jobs.some((j) => j.id === named)) setThreadPoint(namedRoot, { id: named });
   tabs.value = valid;
   const visible = (saved.panes ?? []).map((k) => threadOfJob.value.get(k)?.rootId).filter((k): k is string => !!k && valid.includes(k));
   let pane = unique(visible).slice(0, MAX_PANES);
-  const target = hash ? threadOfJob.value.get(decodeURIComponent(hash[1]))?.rootId : null;
+  const target = namedRoot ?? null;
   if (target) pane = unique([target, ...pane]).slice(0, MAX_PANES);
   if (!pane.length && valid.length) pane = [valid[0]];
   if (pane.length) {
@@ -1503,8 +1546,8 @@ export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: Worke
 export const panePrefs = signal<Record<string, PanePref>>({});
 /** An old conversation (its last request a chat) and a draft of a project declared as chat open with the lock on. */
 function defaultPaneMode(k: string): ModeChoice {
-  const t = threadOfKey(k);
-  if (t) return t.last.chat === true ? 'read' : 'auto';
+  const leaf = threadLeaf(k);
+  if (leaf) return leaf.chat === true ? 'read' : 'auto';
   return drafts.value[k]?.defaultMode === 'chat' ? 'read' : 'auto';
 }
 export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? defaultPaneMode(k);
@@ -1749,8 +1792,9 @@ export async function sendPrompt(
   const prompt = withAttachments(text, [...attachments]);
   const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
-  const last = thread ? liveSummary(thread.last) : null;
-  if (last && !last.isTerminal) throw new Error(tr('shell.store.requestRunning'));
+  const leaf = threadLeaf(key);
+  const last = leaf ? liveSummary(leaf) : null;
+  if (last && !last.isTerminal || thread && !liveSummary(thread.last).isTerminal) throw new Error(tr('shell.store.requestRunning'));
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const opts = options ?? getPaneOptions(key);
@@ -1820,6 +1864,8 @@ export async function sendPrompt(
     if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
   const s = await createRequest(key, body);
+  // The line with the newest request is the one just sent to.
+  setThreadPoint(key, null);
   // The folder change went with this message: the thread has it from now on.
   if (key in folderChanges.value) { const { [key]: _, ...rest } = folderChanges.value; folderChanges.value = rest; }
   // Known as running from now on: if it is already over in the next list, that still counts as a transition.

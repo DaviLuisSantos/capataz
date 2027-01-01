@@ -35,7 +35,7 @@ export default {
   'shell.sidebar.byState': 'Por estado',
   'shell.sidebar.byProject': 'Por projeto',
   'shell.sidebar.filter': 'Filtrar projetos e sessões',
-  'shell.sidebar.filterPlaceholder': 'Filtrar projetos e sessões…',
+  'shell.sidebar.filterPlaceholder': 'Filtrar e buscar nas respostas…',
   'shell.sidebar.closeFilter': 'Fechar o filtro',
 
   'shell.projectTree.buildPlaceholder': 'Comando de build (opcional)',
@@ -154,6 +154,11 @@ export default {
   'shell.sessionList.noneFound': 'Nenhuma sessão encontrada.',
   'shell.sessionList.none': 'Nenhuma sessão ainda.',
   'shell.sessionList.archived': 'Arquivadas',
+  'shell.answerHits.title': 'Nas respostas',
+  'shell.answerHits.searching': 'Buscando nas respostas…',
+  'shell.answerHits.failed': 'Não consegui buscar nas respostas.',
+  'shell.answerHits.none': 'Nenhuma resposta com essas palavras.',
+  'shell.answerHits.older': 'Conversa mais antiga',
 
   'shell.tabBar.newIn': 'Nova · {name}',
   'shell.tabBar.loading': 'Carregando…',

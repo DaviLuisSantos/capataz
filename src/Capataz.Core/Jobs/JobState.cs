@@ -159,6 +159,7 @@ public sealed record JobState
     public string? EscalatedFrom { get; init; }
     public string? EscalatedTo { get; init; }
     public string? ContinuesFrom { get; init; }
+    public string? VersionOf { get; init; }
     public Plan? Plan { get; init; }
     public TeamProfile? TeamProfile { get; init; }
     public string? TeamStatus { get; init; }
@@ -300,7 +301,8 @@ public static class JobProjection
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
                 WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
                 Origin: req.Origin, ReviewOff: req.Review == false, Paired: req.Paired,
-                Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind));
+                Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind),
+                VersionOf: req.VersionOf);
         }
 
         var waitsFor = first.Type == JobEventTypes.JobAccepted && events.All(x => x.Type != JobEventTypes.JobReady)
@@ -975,6 +977,7 @@ public static class JobProjection
             EscalatedFrom = created.EscalatedFrom,
             EscalatedTo = escalatedTo,
             ContinuesFrom = created.ContinuesFrom,
+            VersionOf = created.VersionOf,
             Question = created.Question,
             Chat = created.Chat,
             Kind = JobKinds.Normalize(created.Kind),

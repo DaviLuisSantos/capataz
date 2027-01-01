@@ -6,6 +6,12 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Versions of a conversation: redoing an answer or editing a question, also the first one, makes another version of that request,
+  and the arrows above it switch between them; the next message goes on from the version on the screen. "Branch from here"
+  continues from any earlier message. Nothing is deleted, and branching does not undo changes made to files. New optional
+  field `versionOf` in `POST /jobs`.
+- The filter of the session list also searches the text of the answers and opens the conversation at the one found
+  (`GET /jobs/search`).
 - Remote sessions: an answer being written shows from its first word on another device and after a reconnection; a message whose
   answer was lost on the way is asked for again without creating a second job (`idempotencyKey` now works for any channel of
   `POST /jobs`); the page replaces a connection that died without an error, follows a job resumed elsewhere and says when it
@@ -71,6 +77,8 @@ All notable changes to Capataz will be documented in this file.
 
 ### Fixed
 
+- An answer redone in a chat with Claude no longer reads the answer it replaces: the process kept between two messages answers
+  both in the same session, which was resumed as if it stopped at the earlier message.
 - A request for an action outside the repository (such as calls to a service) no longer ends with a useless file made only to have
   a change: the worker says `STATUS: done_outside`, and the job ends without a commit, with its report as the answer and not
   verified (`doneOutside`).

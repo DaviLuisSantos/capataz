@@ -132,6 +132,9 @@ Fields of `POST /jobs` for a caller that already read the code (all optional):
 - `idempotencyKey` (1 to 128 characters): a name for this send. The same request with the same key and `origin.channel`, within 24
   hours, returns the job that already exists, with `duplicate: true`; another request with it is refused (`400`). The Web UI
   sends one with every message, so a lost answer does not create a second job.
+- `versionOf`: the id of the first request of a conversation this one is another version of (redone, or with the question
+  edited). It only puts both in the same conversation; nothing of that job reaches the new one. Not with `continuesFrom`: two
+  jobs that continue the same job are already versions of each other.
 
 Resume, execute, merge and discard run one at a time for each job. What happens when a connection drops or two devices use the same
 session is in [remote-sessions.md](remote-sessions.md).
@@ -141,6 +144,7 @@ Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays
 
 | Method | Path | Result |
 |---|---|---|
+| `GET` | `/jobs/search?q=&limit=` | The answers that have every word of `q` (3 letters or more), whatever the case and the accents: `[{ jobId, snippet, at }]`, newest first, one per job, `limit` up to 50 (20 when omitted) |
 | `GET` | `/jobs/{id}/activity` | The tool calls of the job's workers |
 | `POST` | `/jobs/{id}/subtasks/{subtaskId}/question` | Body `{ question, options? }`; waits and answers `200 { status: "answered" \| "timedOut" \| "noCaller", answer?, detail? }`; `400` empty or over 8000 characters, `404` unknown job or subtask, `409` finished or questions off |
 | `POST` | `/jobs/{id}/questions/{questionId}/reply` | Body `{ answer }`; `200`, `400` empty or over 8000 characters, `409` no longer pending |
