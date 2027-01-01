@@ -15,6 +15,8 @@ public sealed partial class DataBackup
             or "keys" or "keys.json" or "key" or "key.json" or "backups" or ".cache" or ".git-credentials"
             or "api-key" or "api-key.txt" or "private-key" or "private-key.json" or ".npmrc" or ".netrc"
             || lower.StartsWith(".env.", StringComparison.Ordinal)
+            // Only hashes, but an old copy would bring back an access already revoked.
+            || lower.StartsWith("remote-grants.", StringComparison.Ordinal)
             || lower.StartsWith("remote-token.", StringComparison.Ordinal) || lower.StartsWith("fleet-token.", StringComparison.Ordinal)
             || Path.GetExtension(lower) is ".key" or ".pem" or ".pfx" or ".p12" or ".ppk" or ".jks" or ".keystore"
                 or ".kdbx" or ".p8" or ".snk" or ".lock";

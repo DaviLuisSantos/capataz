@@ -104,7 +104,7 @@ public sealed class CliRunner(
             return await NewAsync(parsed, ct).ConfigureAwait(false);
 
         if (parsed.Command == "remote")
-            return RemoteTokenCommand(parsed);
+            return RemoteCommand(parsed);
 
         if (parsed.Command == "desktop")
             return LaunchDesktop(parsed);
@@ -190,11 +190,23 @@ public sealed class CliRunner(
 
     /// <summary>
     /// <c>remote token|fleet-token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
-    /// sense on the server machine; the server picks up a rotation without restarting. <c>remote log</c>: the last sensitive actions.
+    /// sense on the server machine; the server picks up a change without restarting. <c>remote add|list|revoke</c>: the other tokens
+    /// and the browser sessions. <c>remote log</c>: the last sensitive actions.
     /// </summary>
-    private int RemoteTokenCommand(CliArgs parsed)
+    private int RemoteCommand(CliArgs parsed)
     {
-        if (parsed.Positionals is not ["token" or "fleet-token" or "log"] || (parsed.Positionals[0] == "log" && parsed.Has("rotate")))
+        var days = DefaultTokenDays;
+        var known = parsed.Positionals switch
+        {
+            ["token" or "fleet-token"] => parsed.Get("days") is null,
+            ["log" or "list"] or ["revoke", _] => parsed.Get("days") is null && !parsed.Has("rotate"),
+            ["add", var name] => !string.IsNullOrWhiteSpace(name) && !parsed.Has("rotate")
+                && (parsed.Get("days") is not { } text
+                    || (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out days)
+                        && days is >= 1 and <= RemoteGrants.MaxTokenDays)),
+            _ => false,
+        };
+        if (!known)
             return Usage(Texts.T("cli-run.remote.usage"));
         var directory = DataDirectory
                         ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
@@ -202,6 +214,8 @@ public sealed class CliRunner(
         var audit = new AuditLog(directory);
         if (parsed.Positionals[0] == "log")
             return WriteAudit(audit);
+        if (parsed.Positionals[0] is "add" or "list" or "revoke")
+            return RemoteGrantsCommand(parsed.Positionals, days, directory, audit);
         var store = parsed.Positionals[0] == "fleet-token" ? new FleetToken(directory) : new RemoteToken(directory);
         if (!parsed.Has("rotate"))
         {
@@ -209,16 +223,65 @@ public sealed class CliRunner(
             return 0;
         }
         stdout.WriteLine(store.Rotate());
+        RecordRemote(audit, "token.rotate", parsed.Positionals[0], "done");
+        return 0;
+    }
+
+    private int RemoteGrantsCommand(IReadOnlyList<string> args, int days, string directory, AuditLog audit)
+    {
+        var main = new RemoteToken(directory);
+        var grants = new RemoteGrants(directory, main, TimeProvider.System);
         try
         {
-            audit.Append(new AuditEntry(DateTimeOffset.UtcNow, "token.rotate", parsed.Positionals[0], "cli", null, "done"));
+            switch (args[0])
+            {
+                case "add":
+                    var (secret, created) = grants.AddToken(args[1], days);
+                    RecordRemote(audit, "token.create", created.Id, "done");
+                    stdout.WriteLine(secret);
+                    // Apart from the token, so that a script can capture it alone.
+                    stderr.WriteLine(Texts.T("cli-run.remote.added", ("id", created.Id), ("until", Day(created.ExpiresAt))));
+                    return 0;
+                case "revoke":
+                    var revoked = grants.Revoke(args[1]);
+                    RecordRemote(audit, "token.revoke", args[1], revoked is null ? "refused" : "done");
+                    if (revoked is null)
+                        return Usage(Texts.T("cli-run.remote.unknown", ("id", args[1])));
+                    stdout.WriteLine(Texts.T("cli-run.remote.revoked", ("id", revoked.Id)));
+                    return 0;
+                default:
+                    if (main.Current() is { } token)
+                        stdout.WriteLine($"{AuditLog.TokenId(token)}  {Texts.T("cli-run.remote.main")}");
+                    foreach (var g in grants.List())
+                        stdout.WriteLine($"{g.Id}  " + Texts.T(
+                            g.Kind == RemoteGrants.SessionKind ? "cli-run.remote.session" : "cli-run.remote.token",
+                            ("name", g.Name ?? ""), ("parent", g.Parent?[..8] ?? ""), ("address", g.Address ?? "?"),
+                            ("since", Day(g.CreatedAt)), ("until", Day(g.ExpiresAt))));
+                    return 0;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
+            return 1;
+        }
+
+        static string Day(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
+    private void RecordRemote(AuditLog audit, string action, string target, string result)
+    {
+        try
+        {
+            audit.Append(new AuditEntry(DateTimeOffset.UtcNow, action, target, "cli", null, result));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
         }
-        return 0;
     }
+
+    private const int DefaultTokenDays = 90;
 
     private int WriteAudit(AuditLog audit)
     {

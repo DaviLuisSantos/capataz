@@ -40,6 +40,7 @@ export default defineConfig({
       '/usage': 'http://127.0.0.1:5317',
       '/stats': 'http://127.0.0.1:5317',
       '/config': 'http://127.0.0.1:5317',
+      '/remote': 'http://127.0.0.1:5317',
       '/workers': 'http://127.0.0.1:5317',
       '/workspaces': 'http://127.0.0.1:5317',
       '/threads': 'http://127.0.0.1:5317',

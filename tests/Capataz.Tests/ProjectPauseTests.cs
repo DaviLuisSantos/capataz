@@ -164,7 +164,10 @@ public sealed class ProjectPauseTests : IAsyncLifetime
         // Held once, not twice, and let go by the end of the pause.
         await EventAsync(id, JobEventTypes.JobDeferred);
         Assert.Equal(ProjectGate.Resumed, (await EventAsync(id, JobEventTypes.JobReady)).GetPayload<JobReady>().Reason);
-        Assert.Null((await Get<IWorkspaceStore>().GetAsync(project))!.Workspace.Pause);
+        // The job looks at the time and may leave first; the loop takes the pause off the project right after.
+        using var limit = new CancellationTokenSource(TestTimeouts.Flow);
+        while ((await Get<IWorkspaceStore>().GetAsync(project))!.Workspace.Pause is not null)
+            await Task.Delay(10, limit.Token);
     }
 
     [Fact]

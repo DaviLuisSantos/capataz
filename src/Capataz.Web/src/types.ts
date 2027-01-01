@@ -1082,3 +1082,31 @@ export interface ToolCall {
   exitCode?: number | null;
   error?: string | null;
 }
+
+/** A token with a name, or a browser session opened with a token (`parent`, its id). */
+export interface RemoteGrant {
+  id: string;
+  kind: 'token' | 'session';
+  name?: string | null;
+  parent?: string | null;
+  address?: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface RemoteAction {
+  at: string;
+  action: string;
+  target?: string | null;
+  origin: string;
+  token?: string | null;
+  result: string;
+}
+
+/** GET /remote/access */
+export interface RemoteAccessView {
+  enabled: boolean;
+  mainToken?: string | null;
+  grants: RemoteGrant[];
+  actions: RemoteAction[];
+}
