@@ -45,7 +45,7 @@ public sealed class ClaudeRouter(
         // Filtered first, so the schema, the prompt and every fallback see the same candidates.
         var (candidates, fallback) = await CandidatesAsync(request, ct).ConfigureAwait(false);
         if (candidates.Count == 0)
-            return Rules(fallback, "no candidate worker can run", null, request.Prompt, signalled);
+            return Rules(fallback, "no candidate worker can run", null, request, signalled);
         // With the worker chosen by rule, it is the only candidate: the schema, the prompt and every fallback keep it.
         // The selector weighs every eligible worker, even when the rule hands the router model a single one.
         request = request with { Candidates = [.. candidates.Select(c => c.Name)] };
@@ -60,7 +60,7 @@ public sealed class ClaudeRouter(
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return Rules(candidates, $"router failed: {e.Message}", null, request.Prompt, signalled);
+            return Rules(candidates, $"router failed: {e.Message}", null, request, signalled);
         }
 
         // The providers are tried in order, a slow one with the next beside it; the first valid decision wins and every
@@ -137,7 +137,7 @@ public sealed class ClaudeRouter(
         var reason = attempts.Count == 0
             ? "no router provider is configured"
             : string.Join("; ", attempts.Select(Describe));
-        return Rules(candidates, reason, carried, request.Prompt, signalled)
+        return Rules(candidates, reason, carried, request, signalled)
             with { Attempts = attempts.Count == 0 ? null : attempts.ToArray() };
     }
 
@@ -373,10 +373,12 @@ public sealed class ClaudeRouter(
         return new RouteDecision(question, worker.Name, model, effort, plan, reason, Source, Complexity: complexity);
     }
 
+    // A router that failed must not cost a cheap worker the plan it would get from one that answered.
     private RouteDecision Rules(IReadOnlyList<WorkerEntry> candidates, string reason, LeadUsage? usage,
-        string? prompt, RouteSignals? signals)
+        RouteRequest request, RouteSignals? signals)
     {
-        var decision = RuleRouter.Decide(candidates, reason, prompt, signals, options);
+        var decision = RuleRouter.Decide(candidates, reason, request.Prompt, signals, options);
+        decision = WithPlanForCheapWorker(decision, options, catalog.Get(decision.Worker), skipSignals: request.SkipSignals);
         return decision with { Usage = usage, Exit = ExitOf(decision.Question, decision.Plan) };
     }
 

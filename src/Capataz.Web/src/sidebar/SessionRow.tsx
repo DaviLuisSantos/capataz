@@ -7,12 +7,13 @@ import { baseName, whenShort, workerChain, workerShort } from '../fmt';
 import { t as tr } from '../i18n';
 import { REASON_LABEL, SUB_STATE_LABEL } from '../labels';
 import { exportThread } from '../messageDocs';
+import { notify } from '../notice';
 import { ProviderMark } from '../ProviderMark';
 import { sessionReason } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
 import { sideOpen } from '../Sidebar';
 import {
-  MAX_PANES, addToGrid, announce, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
+  MAX_PANES, addToGrid, attentionMap, boardOpen, escalatedFrom, focused, isMerged, jobData, liveSummary,
   newSession, openSession, panes, projectsOpen, settingsOpen, statsOpen, unread,
 } from '../store';
 import type { JobState, JobSummary, SubtaskState, SubtaskStatus, Thread } from '../types';
@@ -161,7 +162,7 @@ export async function exportConversation(t: Thread): Promise<void> {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
-    announce(tr('shell.sessionRow.exportFailed', { error: (e as Error).message }));
+    notify(tr('shell.sessionRow.exportFailed', { error: (e as Error).message }));
   }
 }
 
@@ -252,7 +253,7 @@ function SessionMenu({ anchor, t, onClose }: { anchor: HTMLElement; t: Thread; o
         initialPrompt: seed.summaryCheckpoint || undefined,
       });
       sideOpen.value = false;
-    }
+    } else notify(tr('session.pane.splitFailed'));
   };
 
   const canAdd = !panes.value.includes(t.rootId) && panes.value.length < MAX_PANES;

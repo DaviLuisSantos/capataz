@@ -7,8 +7,8 @@ import {
   addToGrid, appearance, attentionMap, cancelJob, dialog, discardJob, escalatedFrom, focused, isDiscarded, isMerged,
   layoutMode, liveSummary, mergeJob, newSession, notifyEnabled, openBoard, openDiff, openPicker, openProjects, openSession, openSettings, openStats,
   paletteOpen, projectList, resumeJob, setAppearance, setLayoutMode, sidebarCollapsed, threads, threadOfKey, toggleNotify, toggleSidebar,
-  announce,
 } from './store';
+import { notify, notifyError } from './notice';
 import { mergeText } from './derive';
 import { toggleZen, zen } from './shell';
 import { PRESETS } from './theme';
@@ -31,7 +31,7 @@ function openBasic(id: BasicPageId) {
 import type { Tone } from './types';
 import { exportConversation } from './sidebar/SessionRow';
 import { Dot, Icon } from './ui';
-import { workspaces, openWorkspaceHub, splitThread, openCreateWorkspaceModal, threadDisplayTitle } from './workspaces';
+import { workspaces, openWorkspaceHub, patchThreadMeta, splitThread, openCreateWorkspaceModal, threadDisplayTitle, threadMetaMap } from './workspaces';
 
 interface PaletteItem {
   id: string;
@@ -51,6 +51,8 @@ export function CommandPalette() {
 function PaletteModal() {
   const [query, setQuery] = useState('');
   const [idx, setIdx] = useState(0);
+  // Second step of "move session": the list shows only where the session can go.
+  const [moving, setMoving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const close = () => { paletteOpen.value = false; };
@@ -194,14 +196,14 @@ function PaletteModal() {
       actions.unshift({
         id: 'cur:cancel', group: focusedGroup, label: tr('shell.palette.cancelRequest'), tone: 'bad',
         search: tr('shell.palette.cancelWords'),
-        run: () => { close(); cancelJob(curLast.id).catch(() => {}); },
+        run: () => { close(); cancelJob(curLast.id).catch(notifyError); },
       });
     }
     if (curInterrupted) {
       actions.unshift({
         id: 'cur:resume', group: focusedGroup, label: tr('shell.palette.resume'), tone: 'warn',
         search: tr('shell.palette.resumeWords'),
-        run: () => { close(); resumeJob(curLast.id).catch(() => {}); },
+        run: () => { close(); resumeJob(curLast.id).catch(notifyError); },
       });
     }
     if (curDelivered) {
@@ -223,17 +225,13 @@ function PaletteModal() {
             dialog.value = {
               text: tr('shell.palette.mergeConfirm', { branch: curLast.integrationBranch ?? tr('shell.palette.integrationBranch') }),
               okLabel: tr('shell.palette.mergeOk'),
-              onOk: async () => { const res = await mergeJob(id); announce(mergeText(res).text); },
+              onOk: async () => {
+                try { const out = mergeText(await mergeJob(id)); notify(out.text, out.ok ? 'ok' : 'bad'); } catch (e) { notifyError(e); }
+              },
             };
           },
         });
       }
-      // Move session to project
-      actions.unshift({
-        id: 'cur:move', group: focusedGroup, label: tr('shell.palette.move'),
-        search: tr('shell.palette.moveWords'),
-        run: () => { close(); openWorkspaceHub(null); paletteOpen.value = true; },
-      });
       // Split session
       actions.unshift({
         id: 'cur:split', group: focusedGroup, label: tr('shell.palette.split'), tone: 'info',
@@ -247,7 +245,7 @@ function PaletteModal() {
               baseRef: seed.suggestedBaseRef ?? undefined,
               initialPrompt: seed.summaryCheckpoint || undefined,
             });
-          }
+          } else notify(tr('session.pane.splitFailed'));
         },
       });
       actions.unshift({
@@ -259,14 +257,38 @@ function PaletteModal() {
           dialog.value = {
             text: tr('shell.palette.discardConfirm'),
             okLabel: tr('shell.palette.discardOk'), danger: true,
-            onOk: () => discardJob(id).catch(() => {}),
+            onOk: () => discardJob(id).catch(notifyError),
           };
         },
       });
     }
   }
 
+  const moveItems: PaletteItem[] = [];
   if (curThread) {
+    const { rootId } = curThread;
+    const from = threadMetaMap.value[rootId]?.workspaceId;
+    const group = tr('shell.palette.moveGroup', { title: threadDisplayTitle(curThread) });
+    const move = async (patch: { workspaceId: string } | { clearWorkspace: true }, done: string) => {
+      close();
+      if (await patchThreadMeta(rootId, patch)) notify(done, 'ok');
+    };
+    moveItems.push(...workspaces.value
+      .filter(({ workspace }) => !workspace.archivedAt && workspace.id !== from)
+      .map(({ workspace }): PaletteItem => ({
+        id: 'move:' + workspace.id, group, label: workspace.name, meta: workspace.repoPath ?? tr('shell.palette.noRepo'),
+        search: `${workspace.name} ${workspace.repoPath ?? ''}`,
+        run: () => { void move({ workspaceId: workspace.id }, tr('shell.palette.moved', { name: workspace.name })); },
+      })));
+    if (from) moveItems.push({
+      id: 'move:loose', group, label: tr('shell.sessionRow.moveLoose'), search: '',
+      run: () => { void move({ clearWorkspace: true }, tr('shell.palette.movedLoose')); },
+    });
+    if (moveItems.length) actions.unshift({
+      id: 'cur:move', group: focusedGroup, label: tr('shell.palette.move'),
+      search: tr('shell.palette.moveWords'),
+      run: () => { setMoving(true); setQuery(''); setIdx(0); },
+    });
     // Kept next to the other actions of the focused session, ahead of the general ones.
     const at = actions.findIndex((a) => a.group !== focusedGroup);
     actions.splice(at < 0 ? actions.length : at, 0, {
@@ -315,7 +337,7 @@ function PaletteModal() {
   }));
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const all = [...actions, ...sessionItems, ...projectItems];
+  const all = moving ? moveItems : [...actions, ...sessionItems, ...projectItems];
   const items = words.length ? all.filter((it) => words.every((w) => it.search.toLowerCase().includes(w) || it.label.toLowerCase().includes(w))) : all;
   const cur = Math.min(idx, Math.max(0, items.length - 1));
 
@@ -336,7 +358,7 @@ function PaletteModal() {
         <div class="palette-input-row">
           <Icon name="search" size={16} />
           <input ref={input} class="palette-input" value={query} spellcheck={false} autocomplete="off"
-            placeholder={tr('shell.palette.placeholder')} aria-label={tr('shell.palette.inputLabel')}
+            placeholder={tr(moving ? 'shell.palette.movePlaceholder' : 'shell.palette.placeholder')} aria-label={tr(moving ? 'shell.palette.movePlaceholder' : 'shell.palette.inputLabel')}
             role="combobox" aria-expanded="true" aria-controls="palette-list"
             aria-activedescendant={items.length ? `pal-${cur}` : undefined}
             onInput={(e) => { setQuery(e.currentTarget.value); setIdx(0); }} onKeyDown={onKey} />

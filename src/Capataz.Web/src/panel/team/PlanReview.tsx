@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { t, tn } from '../../i18n';
-import { announce, dialog, discardJob, executePlan, planDrafts, planWorkers, setPlanWorker, workers } from '../../store';
+import { notifyError } from '../../notice';
+import { dialog, discardJob, executePlan, planDrafts, planWorkers, setPlanWorker, workers } from '../../store';
 import type { JobState, PlanSubtask } from '../../types';
 import { planEditPayload, removePlanTask } from '../planEditing';
 
@@ -110,7 +111,7 @@ export function PlanActions({ job, k }: { job: JobState; k: string }) {
       planDrafts.value = { ...planDrafts.value, [job.id]: planEditPayload(plan, planWorkers.value[job.id]) };
       await executePlan(job.id, {});
     } catch (err) {
-      announce(err instanceof Error ? err.message : String(err));
+      notifyError(err);
     } finally {
       setBusy(false);
     }
@@ -131,7 +132,7 @@ export function PlanActions({ job, k }: { job: JobState; k: string }) {
           okLabel: t('job.planReview.confirm'),
           danger: true,
           onOk: () => {
-            void discardJob(job.id).catch((err) => announce(err instanceof Error ? err.message : String(err)));
+            void discardJob(job.id).catch(notifyError);
           },
         };
       },

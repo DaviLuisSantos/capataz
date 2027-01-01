@@ -48,7 +48,9 @@ internal static class MotionKind
         Model of a *.motion.json file:
 
         """
-        + MotionTemplates.SceneAssertions;
+        + MotionTemplates.SceneAssertions
+        + "\n"
+        + MotionDirection.LeadRules;
 
     private const string WorkerRules = """
         - Read DESIGN.md and timeline.json before writing anything; if your subtask creates them, write them first.
@@ -75,7 +77,9 @@ internal static class MotionKind
         - A *.motion.json file has exactly this format (the field is "kind", never "type"), with the ids of your scenes; a repair corrects its assertions and never empties the list:
 
         """
-        + MotionTemplates.SceneAssertions;
+        + MotionTemplates.SceneAssertions
+        + "\n"
+        + MotionDirection.WorkerRules;
 
     private const string Rubric = """
         1. hierarchy: in each frame it is clear what to read first, second and third.
@@ -85,5 +89,7 @@ internal static class MotionKind
         5. continuity: neighboring scenes look like parts of the same piece.
         6. content: what the scene shows is what was asked for, and the message is there: in the middle frame of a scene the text, or the words that came in so far, is on screen and opaque, never an empty background or a whole sentence still fading in.
         Overflow, overlap, numeric contrast, minimum size and timing are measured by automated checks: do not judge them.
-        """;
+        """
+        + "\n"
+        + MotionDirection.Rubric;
 }

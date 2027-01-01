@@ -13,7 +13,7 @@ import {
 import { openPanel, panels } from './panel';
 import { artifacts, kindBody, loadArtifacts, type Kind } from './panel/previewState';
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
-import { attentionOf, buildThreads, describeEvent, endsPause, summaryOf } from './derive';
+import { SYNC_UP_TO_DATE, attentionOf, buildThreads, describeEvent, endsPause, summaryOf } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import { locale, t as tr } from './i18n';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
@@ -26,6 +26,7 @@ import {
   workspaceHubId,
   workspaces,
 } from './workspaces';
+import { announce, notify } from './notice';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, UpdateAvailability, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry, JobBody, Plan,
@@ -35,12 +36,7 @@ import type {
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
-export function announce(text: string) {
-  const n = document.getElementById('announce');
-  if (!n) return;
-  n.textContent = '';
-  setTimeout(() => (n.textContent = text), 30);
-}
+export { announce };
 
 // ---------------------------------------------------------------- active view
 export const STATS_HASH = '#/estatisticas';
@@ -52,6 +48,8 @@ export const PROJECTS_HASH = '#/projetos';
 /** The page with every project. */
 export const projectsOpen = signal(location.hash === PROJECTS_HASH);
 export const SETTINGS_HASH = '#/config';
+/** Address of a session, by any of its requests. */
+export const SESSION_HASH = /^#\/(?:fio|job)\/(.+)$/;
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(isSettingsHash(location.hash));
 if (settingsOpen.value) applySettingsHash(location.hash);
@@ -256,7 +254,7 @@ export async function toggleNotify() {
   if (!notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'default') {
     try {
       const res = await Notification.requestPermission();
-      if (res !== 'granted') { announce(tr('shell.store.notifyDenied')); return; }
+      if (res !== 'granted') { notify(tr('shell.store.notifyDenied')); return; }
     } catch { return; }
   }
   notifyEnabled.value = !notifyEnabled.value;
@@ -491,7 +489,7 @@ const TYPES = [
   'subtask.retry.requested', 'worker.silent', 'worker.resumed', 'worker.nudged',
   'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.automerge', 'job.verify.started', 'job.verify.finished',
   'critic.started', 'critic.finished',
-  'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
+  'repair.started', 'repair.waiting', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
@@ -815,7 +813,7 @@ async function saveGroups(next: ProjectGroup[]) {
     groups.value = (await (await sendJson('PUT', '/ui/groups', { groups: next })).json()) as ProjectGroup[];
   } catch (e) {
     groups.value = before;
-    announce(tr('shell.store.groupsSaveFailed'));
+    notify(tr('shell.store.groupsSaveFailed'));
     throw e;
   }
 }
@@ -1405,7 +1403,7 @@ export function threadOfKey(key: string): Thread | null {
 
 export async function restoreLayout() {
   const saved = readSavedLayout();
-  const hash = /^#\/(?:fio|job)\/(.+)$/.exec(location.hash);
+  const hash = SESSION_HASH.exec(location.hash);
   const wanted = unique([...(saved.tabs ?? []), ...(hash ? [decodeURIComponent(hash[1])] : [])]);
   const valid: string[] = [];
   for (const id of wanted) {
@@ -1435,11 +1433,13 @@ export async function restoreLayout() {
       const board = boardOpen.value;
       const settings = settingsOpen.value;
       const projects = projectsOpen.value;
+      const hub = workspaceHubId.value;
       newSession();
       projectsOpen.value = projects;
       statsOpen.value = stats;
       boardOpen.value = board;
       settingsOpen.value = settings;
+      workspaceHubId.value = hub;
     });
   }
 }
@@ -1893,7 +1893,7 @@ export async function discardJob(id: string) {
 }
 
 export async function mergeJob(id: string): Promise<MergeResponse> {
-  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
+  const before = syncMark(id);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/merge', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
@@ -1905,6 +1905,12 @@ export async function mergeJob(id: string): Promise<MergeResponse> {
   // The server started a base sync, as the "update base" button does.
   if (res.status === 'outdated') { await refreshJob(id); void watchSync(id, before); }
   return res;
+}
+
+/** Tells one end of a sync from another: two in a row may end with the same result, so the last event counts too. */
+function syncMark(id: string): string {
+  const j = jobData.value[id]?.j;
+  return JSON.stringify([j?.lastEventId ?? 0, j?.lastSync ?? null]);
 }
 
 const syncWatchers = new Map<string, Promise<void>>();
@@ -1921,7 +1927,7 @@ function watchSync(id: string, before: string): Promise<void> {
       await refreshJob(id);
       const j = jobData.value[id]?.j;
       if (j?.syncing) seenSyncing = true;
-      const changed = JSON.stringify(j?.lastSync ?? null) !== before;
+      const changed = syncMark(id) !== before;
       if (!j || (!j.syncing && (seenSyncing || changed)) || tries >= 240) { resolve(); return; }
       setTimeout(tick, 1500);
     };
@@ -1936,7 +1942,7 @@ function watchSync(id: string, before: string): Promise<void> {
  * `syncing` / `lastSync` until it ends. The screens show `syncing` while it lasts, so nothing waits on this promise.
  */
 export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
-  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
+  const before = syncMark(id);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/sync-base', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
@@ -1951,10 +1957,10 @@ export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
   await watchSync(id, before);
   const sync = jobData.value[id]?.j?.lastSync;
   if (!sync) return { status: 'failed', repaired: false, reason: tr('shell.store.syncNoResult') };
-  return {
-    status: sync.reason && !sync.verified ? 'failed' : 'ok',
-    baseCommit: sync.baseCommit, integrationCommit: sync.integrationCommit, repaired: sync.repaired, reason: sync.reason,
-  };
+  const { baseCommit, integrationCommit, repaired } = sync;
+  // Nothing to bring is recorded as the reason of a sync that verified nothing, but it is not a failure.
+  if (sync.reason === SYNC_UP_TO_DATE) return { status: SYNC_UP_TO_DATE, baseCommit, integrationCommit, repaired };
+  return { status: sync.reason && !sync.verified ? 'failed' : 'ok', baseCommit, integrationCommit, repaired, reason: sync.reason };
 }
 
 export async function fetchDiff(id: string): Promise<string> {

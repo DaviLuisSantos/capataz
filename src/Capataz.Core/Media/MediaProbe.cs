@@ -23,6 +23,9 @@ public sealed partial class MediaProbe(ICommandRunner runner, IOptions<CapatazOp
     private const double SilenceSeconds = 2;
     private const double LoudnessToleranceLu = 3;
 
+    /// <summary>The finding <see cref="LevelAsync"/> settles.</summary>
+    internal const string LoudnessRule = "loudness";
+
     public async Task<IReadOnlyList<CheckFinding>> InspectAsync(string file, MediaExpectation expected, CancellationToken ct)
     {
         var media = options.Value.Media;
@@ -92,6 +95,31 @@ public sealed partial class MediaProbe(ICommandRunner runner, IOptions<CapatazOp
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Writes a copy of the file with the sound at the expected loudness; the picture is not touched. False when there is no sound to
+    /// level or ffmpeg could not do it.
+    /// </summary>
+    public async Task<bool> LevelAsync(string file, string output, CancellationToken ct)
+    {
+        var media = options.Value.Media;
+        var path = Path.GetFullPath(file);
+        var (scan, _) = await TryRunAsync(media.FfmpegPath,
+            ["-hide_banner", "-nostats", "-i", path, "-vn", "-af", "ebur128", "-f", "null", "-"], path, ct).ConfigureAwait(false);
+        // Under the gate of the measurement (-70) there is only silence, and raising it gives noise.
+        if (scan is null || ParseScan(scan.StdErr).IntegratedLufs is not { } lufs || lufs is <= -60 or >= 0)
+            return false;
+
+        string[] codec = Path.GetExtension(output).Equals(".webm", StringComparison.OrdinalIgnoreCase)
+            ? ["-c:a", "libopus", "-b:a", "160k"]
+            : ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
+        // The limiter keeps the peaks under -1 dB; without level=0 it would raise the sound again.
+        var filter = $"volume={Number(media.LoudnessTargetLufs - lufs)}dB,alimiter=limit=0.89:level=0";
+        var (done, _) = await TryRunAsync(media.FfmpegPath,
+            ["-hide_banner", "-nostats", "-v", "error", "-y", "-i", path, "-map", "0", "-c", "copy", "-af", filter, .. codec, output],
+            path, ct).ConfigureAwait(false);
+        return done is not null && File.Exists(output);
     }
 
     /// <summary>Reads what blackdetect, freezedetect, silencedetect and ebur128 logged.</summary>
@@ -180,7 +208,7 @@ public sealed partial class MediaProbe(ICommandRunner runner, IOptions<CapatazOp
                 yield return Warning("silence", $"Silence for {Number(Length(segment))}s in a narrated video.", segment.Start);
 
         if (scan.IntegratedLufs is { } lufs && Math.Abs(lufs - media.LoudnessTargetLufs) > LoudnessToleranceLu)
-            yield return Warning("loudness",
+            yield return Warning(LoudnessRule,
                 $"Integrated loudness is {Number(lufs)} LUFS; {Number(media.LoudnessTargetLufs)} LUFS expected.");
     }
 

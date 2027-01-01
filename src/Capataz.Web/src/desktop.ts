@@ -1,8 +1,9 @@
 // Bridge with the desktop app (WebView2). In a plain browser `window.chrome.webview` does not exist and nothing is installed.
 import { t } from './i18n';
+import { notify } from './notice';
 import { sideOpen } from './Sidebar';
 import {
-  acceptFolder, addFolder, announce, dialog, folderAccepted, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob,
+  acceptFolder, addFolder, dialog, folderAccepted, loadExtra, newSession, openSession, paletteOpen, picker, threadOfJob,
 } from './store';
 import { serverLine } from './serverText';
 
@@ -49,7 +50,7 @@ export function installDesktop(ready: Promise<unknown>): () => void {
       await started;
       if (!threadOfJob.value.has(id)) await loadExtra(id);
       const thread = threadOfJob.value.get(id);
-      if (!thread) { announce(t('shell.shared.requestNotFound')); return; }
+      if (!thread) { notify(t('shell.shared.requestNotFound')); return; }
       uncover();
       openSession(thread.rootId);
     },

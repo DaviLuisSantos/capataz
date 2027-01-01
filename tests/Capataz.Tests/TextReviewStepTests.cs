@@ -123,18 +123,19 @@ public sealed class TextReviewStepTests : IDisposable
         _critic.Cost = 0.5m;
         _critic.Answers.Enqueue([wrong]);
         _critic.Answers.Enqueue([wrong, wrong, wrong]);
+        _critic.Answers.Enqueue([wrong, wrong]);
 
         var state = await RunAsync();
 
         Assert.Equal(("c1", true), (state.IntegrationCommit, state.Unverified));
-        Assert.Equal(("c1", "c2"), Assert.Single(_rolledBack));
-        Assert.Equal((1, 2), (_repairs.Count, _critic.Requests.Count));
+        Assert.Equal([("c1", "c2"), ("c1", "c3")], _rolledBack);
+        Assert.Equal((2, 3), (_repairs.Count, _critic.Requests.Count));
         var finished = (await EventsAsync(JobEventTypes.TextFinished)).Select(e => e.GetPayload<TextFinished>()).ToList();
-        Assert.Equal(["c1", "c2", "c1"], finished.Select(f => f.Commit));
+        Assert.Equal(["c1", "c2", "c1", "c3", "c1"], finished.Select(f => f.Commit));
         Assert.True(finished[^1].Unverified);
         Assert.Single(finished[^1].Review!.Findings);
-        // Two reviews were paid for, not three.
-        Assert.Equal(1m, state.CostByRole.Review);
+        // Three reviews were paid for, not five.
+        Assert.Equal(1.5m, state.CostByRole.Review);
     }
 
     [Theory]

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 namespace Capataz.Core.Jobs;
 
 /// <param name="OnNoReview">Told why there may be no review when the user can fix it (an expired login), for the job's log.</param>
+/// <param name="PassedChecks">The stages of the kind (types, geometry...) this very commit passed.</param>
 public sealed record CriticRequest(
     string RepoPath,
     string Prompt,
@@ -19,7 +20,8 @@ public sealed record CriticRequest(
     string ExecutedWorker,
     string? Branch = null,
     IReadOnlyList<string>? ModifiedTests = null,
-    Action<string>? OnNoReview = null);
+    Action<string>? OnNoReview = null,
+    IReadOnlyList<string>? PassedChecks = null);
 
 public interface IDiffCritic
 {
@@ -102,7 +104,14 @@ public sealed class DiffCritic(
         var prompts = BuildPrompts(request, critic.MaxDiffChars, out var unreviewed);
         var started = _time.GetTimestamp();
         // The first part goes alone, as a probe: when the provider is out, the others would fail the same way.
-        if (await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false) is not { } first)
+        var probe = await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false);
+        var replaced = false;
+        if (probe is null && await ReplacementAsync(request, provider, critic, ct).ConfigureAwait(false) is { } replacement)
+        {
+            (provider, completion, replaced) = (replacement, completions.Find(replacement), true);
+            probe = await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct, replaced).ConfigureAwait(false);
+        }
+        if (probe is not { } first)
             return null;
 
         using var gate = new SemaphoreSlim(PartsAtOnce(request, provider, completion, critic));
@@ -112,7 +121,7 @@ public sealed class DiffCritic(
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                return (Review: await ReviewPartAsync(request, provider, completion, p.Prompt, critic, ct).ConfigureAwait(false), p.Files);
+                return (Review: await ReviewPartAsync(request, provider, completion, p.Prompt, critic, ct, replaced).ConfigureAwait(false), p.Files);
             }
             finally
             {
@@ -126,11 +135,27 @@ public sealed class DiffCritic(
     }
 
     /// <summary>
+    /// The other configured reviewer, for when <paramref name="provider"/> was called and gave no review; null when there is none
+    /// that can run or it was already called beside the first one.
+    /// </summary>
+    private async Task<string?> ReplacementAsync(CriticRequest request, string provider, CriticOptions critic, CancellationToken ct)
+    {
+        var other = new[] { critic.Provider, critic.FallbackProvider }
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim().ToLowerInvariant())
+            .FirstOrDefault(p => p != provider.Trim().ToLowerInvariant());
+        if (other is null || (options.Value.Hedge.Enabled && Reserves(request, provider, critic).Contains(other)))
+            return null;
+        return await CanRunAsync(other, ct).ConfigureAwait(false) ? other : null;
+    }
+
+    /// <summary>
     /// The review of one part of the diff: by the provider or, when it is slow or fails, by a reserve called beside it
     /// (<see cref="HedgeOptions"/>). Null when no call gave a review.
     /// </summary>
     private async Task<CriticReview?> ReviewPartAsync(
-        CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
+        CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct,
+        bool replaced = false)
     {
         // Waited for before the hedge: a queue for the slot says nothing about the speed of the provider.
         var slot = await AcquireSlotAsync(completion, ct).ConfigureAwait(false);
@@ -138,8 +163,10 @@ public sealed class DiffCritic(
         [
             async token =>
             {
+                // The model and the executable of the configuration are of the provider that was replaced.
                 using (slot)
-                    return await CallPartAsync(request, provider, completion, prompt, critic.Model, critic.Executable, token).ConfigureAwait(false);
+                    return await CallPartAsync(request, provider, completion, prompt, replaced ? null : critic.Model,
+                        replaced ? null : critic.Executable, token).ConfigureAwait(false);
             },
         ];
         var hedge = options.Value.Hedge;
@@ -555,6 +582,15 @@ public sealed class DiffCritic(
             foreach (var test in modified)
                 sb.AppendLine($"- {test}");
             sb.AppendLine("Report this as a 'blocking' finding unless the original request justifies changing those tests.");
+            sb.AppendLine();
+        }
+        if (request.PassedChecks is { Count: > 0 } passed)
+        {
+            sb.AppendLine("## Checks this commit passed");
+            sb.AppendLine($"Capataz, not the agent, ran these on this very commit and they passed: {string.Join(", ", passed)}.");
+            sb.AppendLine("What they prove is not a finding: with `types` in the list, for instance, the code compiles, so do not report a missing import, an unused one or a type error. Look for what they do not see.");
+            if (passed.Contains("geometry"))
+                sb.AppendLine("`geometry` measured the rendered frames: size, position, contrast, overlap and clipping of the text are right in this commit, and somebody else judges what the film looks like. A text that \"may\" be cut, leave the safe area or cover another is not a finding, and neither is the taste of a movement. A function of the frame (`interpolate`, `spring`, an easing) is movement that comes from the frame.");
             sb.AppendLine();
         }
         if (total > 1)

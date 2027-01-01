@@ -33,6 +33,24 @@ public class ContractPlanValidationTests
     }
 
     [Fact]
+    public void A_contract_file_repeated_by_a_later_subtask_stays_with_the_first()
+    {
+        var last = S("B", "src/b.tsx", "A") with { Files = ["src/b.tsx", "timeline.json"] };
+        var r = Run(Motion, S("A", "DESIGN.md") with { Files = ["DESIGN.md", "timeline.json"] }, last);
+        Assert.True(r.IsValid);
+        Assert.Equal(["src/b.tsx"], r.Plan!.Subtasks[1].Files);
+    }
+
+    [Fact]
+    public void Scenes_grouped_in_one_subtask_are_sent_back_to_the_lead()
+    {
+        var contract = S("A", "DESIGN.md") with { Files = ["DESIGN.md", "timeline.json"] };
+        var r = Run(Motion, contract, S("B", "x", "A") with { Files = ["src/scenes/Um.tsx", "src/scenes/Dois.tsx"] });
+        Assert.Contains(r.Errors, e => e.Contains("Subtask B writes 2 scenes", StringComparison.Ordinal));
+        Assert.True(Run(Motion, contract, S("B", "src/scenes/Um.tsx", "A"), S("C", "src/scenes/Dois.tsx", "A")).IsValid);
+    }
+
+    [Fact]
     public void Every_scene_depends_on_the_contract_after_validation()
     {
         var r = Run(Motion, S("scene-1", "src/a.tsx"), S("contract", "DESIGN.md"), S("scene-2", "src/b.tsx", "contract"));

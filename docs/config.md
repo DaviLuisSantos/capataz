@@ -231,7 +231,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Checks:RenderTimeoutSeconds` | int | Longest the final render may run (default: `1800`). |
 | `Capataz:Checks:StillScale` | number | Size of the check stills relative to the video (default: `0.5`). |
 | `Capataz:Checks:MaxStills` | int | Most stills rendered for checking (default: `40`). |
-| `Capataz:Checks:ContactSheetFrames` | int | Frames put into the contact sheet (default: `9`). |
+| `Capataz:Checks:ContactSheetFrames` | int | Frames put into each contact sheet: a film gets two of them, the rest one (default: `9`). |
 | `Capataz:Checks:PromoteWarnings` | string[] | Rules of the HyperFrames `geometry` stage whose warnings block (default: `motion_frozen`, `sweep_static`, `canvas_overflow`, `panel_out_of_canvas`; `[]` = none). |
 | `Capataz:Checks:FactualAudit:Enabled` | bool | Looks in a `document` or `general` delivery for facts that no source has and for draft markers (default: `true`). Off, neither is checked: a `TODO` left in the text no longer blocks. Turn it off for made-up content, such as a template or a fictional example. |
 | `Capataz:Checks:FactualAudit:Contacts` | string | What an unknown e-mail, site or phone number does: `blocking` (default), `warning` or `off`. |
@@ -240,7 +240,7 @@ Verification stages of jobs that do not deliver code, and the tools that inspect
 | `Capataz:Media:FfprobePath` | string | The ffprobe program (default: `ffprobe`, looked up on PATH). |
 | `Capataz:Media:MaxFreezeSeconds` | number | Longest frozen picture accepted (default: `3`). |
 | `Capataz:Media:MaxBlackSeconds` | number | Longest black picture accepted (default: `1`). |
-| `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). |
+| `Capataz:Media:LoudnessTargetLufs` | number | Expected loudness of the audio, in LUFS (default: `-16`). A final video more than 3 LU away from it has its sound leveled. |
 
 `FactualAudit` compares, it does not judge: what counts as a source and what it cannot see are in
 [kinds.md](kinds.md#stages-of-each-engine). In the measured jobs its warnings on dates and numbers found no real error
@@ -398,10 +398,16 @@ Parallel work stays inside the per-minute limits:
   A model that did not answer in time is left out of every run for 90 seconds.
 - OpenRouter has one window for the whole account. OpenCode calls it through a local address of Capataz
   (`OpenRouterGateway`, on 127.0.0.1), which counts each request and holds the ones over the limit until there is room.
+- OpenCode cuts every answer, thinking included, at 32 thousand tokens. For its own free models Capataz raises that to 128 thousand (the
+  model's limit still applies), unless `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX` is set. An answer cut anyway goes on in the same session, up to twice.
 - Parallel OpenCode runs start on different models of `OpenCode.Models`, the least busy first. A run alone starts on the
   first of the list. `openrouter/openrouter/free` draws any free model, some too small for code, so it is only used when no
   other of the list can be. The OpenCode Zen models (`opencode/...`) have limits of their own, which Capataz does not know: a
-  refusal there moves the run to another model.
+  refusal there moves the run to another model. When all of them refuse, they are tried again 15 minutes later: that allowance is a window
+  that slides, not a day, and it may stay closed for hours. They do not all close together: list several in `OpenCode.Models`, so that a job
+  goes on with the ones still open. Workers that call one same model by another way (two ACP agents of OpenCode, for instance) should
+  share a `Capataz:Workers:<name>:QuotaSource`, or a job out of quota on one goes to the other and fails there too. Give `opencode` as
+  the source only when `OpenCode.Models` has nothing but that model: otherwise its refusal also stops the models that still answer.
 
 ## Providers OpenAI-compatíveis
 
@@ -577,7 +583,7 @@ the server's environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_A
 `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `CEREBRAS_API_KEY`, `GROQ_API_KEY`,
 `CAPATAZ_TOKEN`, plus the key variables configured for Anthropic, Gemini, OpenRouter, dsh, the `OpenAiCompatible` providers and the
 usage meters. Each built-in worker keeps the key it needs (`codex`: `OPENAI_API_KEY` and `CODEX_API_KEY`; `dsh` and
-`opencode`: their own). The project's variables (`GITHUB_TOKEN`, `DB_PASSWORD`...) stay, and setup, check and git
+`opencode`: their own; `opencode` needs `OPENROUTER_API_KEY` only for `openrouter/...` models). The project's variables (`GITHUB_TOKEN`, `DB_PASSWORD`...) stay, and setup, check and git
 commands are not changed. Every agent process also gets `CAPATAZ_WORKER=1`.
 
 A worker you declare yourself that reads one of these keys from the environment must list it:
@@ -585,6 +591,8 @@ A worker you declare yourself that reads one of these keys from the environment 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `Capataz:Workers:<name>:Command:KeepVariables` | `[]` | Provider keys this CLI may inherit. |
+| `Capataz:AcpWorkers:<name>:Vision` | `false` | The model of this agent takes images, so it can be the visual critic (`VisualCritic:Provider`). |
+| `Capataz:AcpWorkers:<name>:SilenceTimeoutSeconds` | `0` | Seconds this agent may send nothing before it is stopped; one that had not started to work gets one more try. 0 = no limit. |
 | `Capataz:AcpWorkers:<name>:KeepVariables` | `[]` | Provider keys this agent may inherit. A value set in its `Environment` is passed anyway. |
 
 ```json

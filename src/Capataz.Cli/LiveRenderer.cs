@@ -34,7 +34,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.WorkerQuestionAsked, JobEventTypes.WorkerQuestionAnswered, JobEventTypes.TestsUpdated,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
-        JobEventTypes.RepairFinished, JobEventTypes.RepairUndone, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
+        JobEventTypes.RepairFinished, JobEventTypes.RepairWaiting, JobEventTypes.RepairUndone, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
         JobEventTypes.VisualFinished, JobEventTypes.TextFinished, JobEventTypes.ContractPrepared,
         JobEventTypes.FolderAdopted, JobEventTypes.ArtifactsExported,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.ContractGuarded,
@@ -266,6 +266,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 _status = Text("waitingProject");
                 break;
             case JobEventTypes.PlanWaiting:
+            case JobEventTypes.RepairWaiting:
             case JobEventTypes.JobDeferred:
                 _status = Text("waitingQuota");
                 break;

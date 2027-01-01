@@ -40,7 +40,7 @@ public sealed class VisualCritic(
             ReviewSchema,
             TimeSpan.FromSeconds(Math.Max(5, options.Value.VisualCritic.TimeoutSeconds)),
             StablePrefix: true,
-            Images: [.. new[] { request.SheetPath }.Concat(request.References ?? []).Select(p => new CompletionImage(p, MimeOf(p)))]),
+            Images: [.. new[] { request.SheetPath }.Concat(request.MoreSheets ?? []).Concat(request.References ?? []).Select(p => new CompletionImage(p, MimeOf(p)))]),
         (json, provider, result) => CriticAnswer.Parse(json, provider, result, Finding), ct);
 
     private static CriticFinding Finding(JsonElement item, string severity, string message) => new(
@@ -61,15 +61,21 @@ public sealed class VisualCritic(
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are an independent art director reviewing what a delivery looks like.");
-        sb.AppendLine("The first attached image is a contact sheet: stills of the rendered result, read left to right and top to bottom, in the order listed below.");
+        sb.AppendLine(request.MoreSheets is { Count: > 0 } more
+            ? $"The first {more.Count + 1} attached images are contact sheets, one the continuation of the other: stills of the rendered result, read left to right and top to bottom, in the order listed below."
+            : "The first attached image is a contact sheet: stills of the rendered result, read left to right and top to bottom, in the order listed below.");
         if (request.Outlined)
             sb.AppendLine("The light gray line around each still is the edge of the frame. The label above it and the dark space between stills are not part of the film: judge position, margins and balance only by the distances to that line.");
+        if (request.Outlined)
+            sb.AppendLine("The stills are far smaller than the film, and another check measures the size and the contrast of its text: small text here is not a finding. Each still is one instant of a scene that changes: a message or an object the scene is to show may come before or after it, so what is missing from a still is a finding only when nothing in that still tells what the scene is about. A sentence that comes in word by word is partial or faint in the stills taken meanwhile: that is its animation, not a legibility problem, unless the last still of the scene has it that way too.");
         if (request.References is { Count: > 0 } references)
             sb.AppendLine($"The other {references.Count} attached are reference images from the user (a logo, a style): compare the result with them where the request asks for it; they are not frames, and nothing in them is a finding.");
         sb.AppendLine("Give each criterion of the rubric a binary verdict: it passes or it does not. Judge only what the frames show.");
+        if (request.Frames.Any(f => f.IsLeaving))
+            sb.AppendLine("A frame marked \"leaving\" was taken as its scene goes out: the next scene, a mask or a shape of the transition may already cover part of it. That is the cut itself: text it covers or crops is never a reason to reject, and the timing of the cut does not have to change.");
         if (request.Frames.Any(f => f.IsEntrance))
             sb.AppendLine("A frame marked \"entrance\" was taken while its scene is still coming in, not in the middle of it: its text may be missing, incomplete or faint, and that alone is never a reason to reject. Judge the scene by its settled frames, the ones without that mark.");
-        sb.AppendLine("Report each criterion that does not pass as a 'blocking' finding, with the criterion name, and the scene and time in seconds of the frame that is the evidence. Use 'warning' or 'note' for remarks that do not fail a criterion.");
+        sb.AppendLine("Report each criterion that does not pass as a 'blocking' finding, with the criterion name, and the scene and time in seconds of the frame that is the evidence. Use 'warning' or 'note' for remarks that do not fail a criterion. What you would describe as unfinished, empty, default-looking, flat or lost in the frame, in a settled frame, fails its criterion: it is 'blocking', not a warning.");
         sb.AppendLine("Set approved=false only if there is at least one 'blocking' finding.");
         sb.AppendLine();
         sb.AppendLine("## Original request");

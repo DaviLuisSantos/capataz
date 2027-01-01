@@ -1,9 +1,10 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { mergeText, statusOf } from './derive';
+import { mergeText, statusOf, syncText } from './derive';
 import { baseName, clip, dur, norm, usd4, whenShort, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import { ATTENTION_LABEL } from './labels';
+import { notify } from './notice';
 import { SpinIcon } from './Rail';
 import { serverText } from './serverText';
 import {
@@ -53,12 +54,11 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
     dialog.value = {
       text: t('boards.board.mergeQuestion', { branch: last.integrationBranch ?? t('boards.board.integrationBranch'), project: proj }),
       okLabel: t('boards.board.mergeOk'),
-      onOk: async () => {
-        const res = await mergeJob(last.id);
-        const merged = mergeText(res);
+      onOk: () => attempt(async () => {
+        const merged = mergeText(await mergeJob(last.id));
+        if (!merged.ok) throw new Error(merged.text);
         announce(merged.text);
-        setErr(merged.ok ? '' : merged.text);
-      },
+      }),
     };
   };
 
@@ -121,9 +121,9 @@ function BoardCard({ thread, kind }: { thread: Thread; kind: AttentionKind }) {
           <>
             <IconAction label={syncing ? t('boards.board.syncing') : t('boards.board.sync')} disabled={busy || syncing}
               onClick={() => attempt(async () => {
-                const res = await syncJobBase(last.id);
-                if (res.status !== 'ok') throw new Error(res.reason || t('boards.board.syncFailed'));
-                announce(res.reason || t('boards.board.synced'));
+                const synced = syncText(await syncJobBase(last.id));
+                if (!synced.ok) throw new Error(synced.text);
+                notify(synced.text, 'ok');
               })}>
               {syncing ? <SpinIcon size={15} /> : <Icon name="refresh" size={15} />}
             </IconAction>

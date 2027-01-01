@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
-import { mergeText, parseDiff } from './derive';
+import { mergeText, parseDiff, syncText } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import {
@@ -95,9 +95,10 @@ export function JobBlock({
     setSync({ busy: true });
     try {
       const res = await syncJobBase(sum.id);
+      const synced = syncText(res);
       // A good result shows as the job's `lastSync`; only a failure needs a message of its own.
-      setSync(res.status === 'ok' ? null : { res });
-      announce(res.reason || (res.status === 'ok' ? t('session.job.baseUpdated') : t('session.job.baseFailed')));
+      setSync(synced.ok ? null : { res });
+      announce(synced.text);
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
   };
 
@@ -255,7 +256,7 @@ export function JobBlock({
     ) : null;
 
     return (
-      <div class="assistant-turn" role="group"
+      <div class={`assistant-turn${done ? '' : ' answering'}`} role="group"
         aria-label={!done ? t('session.job.answering')
           : job.partial ? (job.noChanges ? t('session.job.nothingDone') : t('session.job.partialDelivery'))
             : job.question ? t('session.job.questionAnswered') : t('session.job.answeredNoFiles')}>

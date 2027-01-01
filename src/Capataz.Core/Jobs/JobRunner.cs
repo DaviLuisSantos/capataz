@@ -195,7 +195,7 @@ public sealed class JobRunner
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 new TestStrengthStep(eventLog, worktrees, verifier, paths, options, logger),
-                verifier, ender, options),
+                checkStep, verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
             new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, options, AttachmentsAsync),

@@ -6,6 +6,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Kinds;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Memory;
 using Capataz.Core.Orchestration;
 using Capataz.Core.Persistence;
@@ -111,11 +112,15 @@ public sealed class RepairEngine(
         return events.LastOrDefault(e => e.Type == EventTypes.TaskFailed && e.SubtaskId == subtask)?.GetPayload<TaskFailed>().Reason;
     }
 
+    /// <summary>
+    /// Climbs the ladder; when its last attempt found the quota of the provider used up, and the provider said when it comes back, waits
+    /// for it as a subtask does (<see cref="AdmissionOptions"/>) and climbs again: what is to be repaired did not get its attempt.
+    /// With an accepted commit to deliver (<see cref="RepairRequest.HoldsAccepted"/>) it waits at most <see cref="HeldWait"/>.
+    /// </summary>
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
-        var o = options.Value;
         var run = new RunState(request.FailureOutputTail);
-        var target = request.SubtaskId is null ? "integration" : $"subtask:{request.SubtaskId}";
+        var target = TargetOf(request);
         var loop = (await FailureReasonAsync(request, ct).ConfigureAwait(false))
             ?.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal) == true;
         if (loop)
@@ -137,6 +142,43 @@ public sealed class RepairEngine(
                         LastReason: "stuck_loop: automatic recovery already attempted; review saved work before retrying");
             }
         }
+        var since = _clock.GetUtcNow();
+        var told = false;
+        while (true)
+        {
+            var outcome = await ClimbAsync(request, run, loop, log, ct).ConfigureAwait(false);
+            var now = _clock.GetUtcNow();
+            if (outcome.Succeeded || run.Damage is not null || run.Halted || !FailureClassifier.ComesBack(run.LastReason)
+                || FailureClassifier.ParseRetryAfter(run.LastReason, now) is not { } back)
+                return outcome;
+
+            var admission = options.Value.Admission;
+            var delay = TimeSpan.FromSeconds(Math.Max(back.TotalSeconds, admission.PollSeconds));
+            if (admission.MaxWaitHours > 0 && now + delay > since + TimeSpan.FromHours(admission.MaxWaitHours)
+                || request.HoldsAccepted && now + delay > since + HeldWait)
+                return outcome;
+            if (!told)
+            {
+                told = true;
+                await AppendAsync(request, JobEventTypes.RepairWaiting,
+                    new RepairWaiting(TargetOf(request), run.LastReason ?? "", now + delay)).ConfigureAwait(false);
+            }
+            log?.LogInformation("Repair in job {JobId} waits {Delay} for the quota: {Reason}", request.JobId, delay, run.LastReason);
+            await Task.Delay(delay, _clock, ct).ConfigureAwait(false);
+            run.Stops.Clear();
+        }
+    }
+
+    /// <summary>How long a repair that is only an improvement keeps a delivery waiting for quota.</summary>
+    private static readonly TimeSpan HeldWait = TimeSpan.FromMinutes(30);
+
+    private static string TargetOf(RepairRequest request) =>
+        request.SubtaskId is null ? "integration" : $"subtask:{request.SubtaskId}";
+
+    private async Task<RepairOutcome> ClimbAsync(RepairRequest request, RunState run, bool loop, ILogger? log, CancellationToken ct)
+    {
+        var o = options.Value;
+        var target = TargetOf(request);
         var trigger = request.Kind switch
         {
             RepairKind.IntegrationConflict => "merge_conflict",
@@ -904,6 +946,7 @@ public sealed class RepairEngine(
             var kind = kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig);
             if (kind.WorkerRules is { Length: > 0 } rules)
                 prompt += $"\n\n## Rules for this kind of job\n{rules.TrimEnd()}\n- {DeclaredGaps.RepairRule}\n";
+            RemotionEngine.GiveLook(prompt, worktree);
             var reports = request.SubtaskId is null && kind.WorkerRules is { Length: > 0 };
             if (reports)
             {
@@ -1198,10 +1241,19 @@ public sealed class RepairEngine(
                 }
             }
 
-            var verification = await verifier.VerifyAsync(
-                request.RepoPath, commit, verifyPath,
-                run.Best?.Check is null ? request.VerifyCommand : VerifierStageRunner.Marked(request.VerifyCommand), verifyTimeout,
-                OnVerifyOutput, ct, overlay).ConfigureAwait(false);
+            var (verifyCommand, stagingDir) = CheckPipeline.Prepare(request.VerifyCommand, request.Frames);
+            VerificationResult verification;
+            try
+            {
+                verification = await verifier.VerifyAsync(
+                    request.RepoPath, commit, verifyPath,
+                    run.Best?.Check is null ? verifyCommand : VerifierStageRunner.Marked(verifyCommand), verifyTimeout,
+                    OnVerifyOutput, ct, overlay).ConfigureAwait(false);
+            }
+            finally
+            {
+                CheckPipeline.DeleteDirectory(stagingDir);
+            }
             if (verification.Cancelled)
                 throw new OperationCanceledException(ct);
             var verified = verification.Passed;

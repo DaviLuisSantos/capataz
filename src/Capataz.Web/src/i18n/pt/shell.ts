@@ -259,6 +259,10 @@ export default {
   'shell.palette.mergeOk': 'Fazer merge',
   'shell.palette.move': 'Mover sessão para projeto…',
   'shell.palette.moveWords': 'mover sessao projeto workspace',
+  'shell.palette.moveGroup': 'Mover “{title}” para',
+  'shell.palette.movePlaceholder': 'Escolha o projeto de destino…',
+  'shell.palette.moved': 'Sessão movida para {name}.',
+  'shell.palette.movedLoose': 'Sessão movida para Sessões soltas.',
   'shell.palette.split': 'Separar sessão (nova sessão com contexto)',
   'shell.palette.splitWords': 'separar bifurcar sessao contexto',
   'shell.palette.discard': 'Descartar branches da sessão focada',
@@ -307,6 +311,8 @@ export default {
   'shell.picker.systemDialog': 'Janela do sistema…',
 
   'shell.dialog.confirm': 'Confirmar',
+  'shell.notice.close': 'Fechar aviso',
+  'shell.notice.sessionNotSaved': 'Não foi possível salvar a mudança na sessão.',
 
   'shell.agentMap.label': 'Agentes do pedido',
   'shell.agentMap.state.waiting': 'esperando',

@@ -47,7 +47,7 @@ export function PauseProjectModal({ id, onClose, onPaused }: {
             <label class="hub-radio"><input type="radio" name="pauseRunning" checked={running === 'pause'} onChange={() => setRunning('pause')} /> {t('boards.hub.pauseRunningPause')}</label>
           </div>
         </div>
-        {problem && <p class="hub-error" role="alert">{problem}</p>}
+        {problem && <p class="msg-res t-bad" role="alert">{problem}</p>}
         <div class="modal-btns">
           <button type="button" class="btn" onClick={onClose}>{t('boards.hub.cancel')}</button>
           <button type="button" class="btn btn-primary" disabled={busy} onClick={save}>{t('boards.hub.pause')}</button>

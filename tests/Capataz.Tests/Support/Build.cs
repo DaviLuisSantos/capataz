@@ -566,7 +566,8 @@ internal static class Build
         IRouteSelector? selector = null,
         IRouteShadowSink? shadowSink = null,
         IWorkerCatalog? catalog = null,
-        WorkerRegistry? workers = null) =>
+        WorkerRegistry? workers = null,
+        TextCompletionRegistry? completions = null) =>
         new(
             options: options,
             logger: logger!,
@@ -578,7 +579,7 @@ internal static class Build
             selector: selector!,
             shadowSink: shadowSink!,
             catalog: catalog!,
-            completions: Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
+            completions: completions ?? Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
 
     public static DshWorker DshWorker(
         DshOptions options,

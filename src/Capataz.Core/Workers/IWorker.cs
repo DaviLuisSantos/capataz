@@ -75,7 +75,11 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     string? ReadFolder = null,
     bool AllowWebSearch = false,
     bool NoFiles = false,
-    Func<CancellationToken, Task<string>>? CompileCheck = null);
+    Func<CancellationToken, Task<string>>? CompileCheck = null,
+    IReadOnlyList<PromptImage>? Images = null);   // só para um worker que aceita imagens no pedido (ACP com Vision)
+
+/// <summary>An image file sent with a prompt; <paramref name="Mime"/> is its content type (image/png).</summary>
+public sealed record PromptImage(string Path, string Mime);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(

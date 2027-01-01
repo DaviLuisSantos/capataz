@@ -18,7 +18,7 @@ public sealed class CheckOptions
     /// <summary>Most stills rendered for checking.</summary>
     public int MaxStills { get; set; } = 40;
 
-    /// <summary>Frames put into the contact sheet.</summary>
+    /// <summary>Frames put into each contact sheet: a film gets two of them, the rest one.</summary>
     public int ContactSheetFrames { get; set; } = 9;
 
     /// <summary>
