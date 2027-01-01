@@ -80,7 +80,10 @@ public static partial class DocumentSections
         return sections;
     }
 
-    /// <summary>The sections that contain any of the terms, best BM25 score first.</summary>
+    /// <summary>
+    /// The sections that contain any of the terms, best BM25 score first. The document title does not count: every section
+    /// sits under it, so a word of the title would match them all. The section right under it has it as its own heading.
+    /// </summary>
     public static IReadOnlyList<DocumentSection> Rank(IReadOnlyList<DocumentSection> sections, IReadOnlyList<string> terms)
     {
         if (sections.Count == 0 || terms.Count == 0)
@@ -88,7 +91,7 @@ public static partial class DocumentSections
 
         var wanted = terms.Select(Fold).Distinct(StringComparer.Ordinal).ToList();
         var words = sections
-            .Select(s => WordRegex().Matches(SearchText.Expand($"{s.DocumentTitle}\n{s.Heading}\n{s.Text}"))
+            .Select(s => WordRegex().Matches(SearchText.Expand($"{s.Heading}\n{s.Text}"))
                 .Select(m => Fold(m.Value))
                 .ToList())
             .ToList();

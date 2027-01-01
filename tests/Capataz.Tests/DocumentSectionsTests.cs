@@ -30,6 +30,14 @@ public class DocumentSectionsTests
     }
 
     [Fact]
+    public void A_word_of_the_document_title_matches_only_the_section_under_it()
+    {
+        const string content = "# Guide\nintro\n## Deploy\nrelease\n## Colors\nblue";
+
+        Assert.Equal("[Guide]\nintro", DocumentSections.Select(content, "guide", repoKey: null, maxChars: 200));
+    }
+
+    [Fact]
     public void Select_finds_an_accented_word_written_without_the_accent()
     {
         const string content = "# Guia\n## Migração\nbanco\n## Cores\nazul";
