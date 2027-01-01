@@ -123,3 +123,92 @@ describe('SSE stream lifecycle on plan execution and replay', () => {
     expect(es.closed).toBe(true);
   });
 });
+
+describe('a connection that drops', () => {
+  const noop = () => undefined;
+  let detail: Record<string, unknown>;
+  let listing: Record<string, unknown>[];
+  let health: () => Response;
+  const on: Record<string, () => void> = {};
+  const running = (over: Record<string, unknown> = {}) => ({
+    id: 'j1', status: 'running', isTerminal: false, prompt: 'test', repoPath: 'C:\\repo', createdAt: '2026-01-01T00:00:00Z',
+    lastEventId: 10, subtasks: [], ...over,
+  });
+  const durable = (id: number) => ({ id, occurredAt: '2026-01-01T00:01:00Z', payload: {} });
+  const last = () => FakeEventSource.instances.at(-1)!;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    FakeEventSource.instances = [];
+    detail = running();
+    listing = [];
+    health = () => new Response('{}', { status: 200 });
+    const listen = (type: string, f: () => void) => { on[type] = f; };
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: noop, removeItem: noop });
+    vi.stubGlobal('document', { hidden: false, getElementById: () => null, documentElement: { dataset: {} }, addEventListener: listen });
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
+    vi.stubGlobal('history', { replaceState: noop, pushState: noop });
+    vi.stubGlobal('window', { addEventListener: listen, setTimeout, clearTimeout, focus: noop });
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input === '/jobs/j1') return new Response(JSON.stringify(detail), { status: 200 });
+      if (input.startsWith('/jobs?')) return new Response(JSON.stringify(listing), { status: 200 });
+      if (input === '/jobs/j1/activity') return new Response('{"items":[]}', { status: 200 });
+      if (input === '/health') return health();
+      return new Response('[]', { status: 200 });
+    }));
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('shows the whole answer after reconnecting, not only what came later', async () => {
+    const store = await import('./store');
+    await store.ensureJob('j1');
+    last().emit('answer.delta', { data: { text: 'One, ' } });
+    last().onerror!(new Event('error'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    // The server starts with what was written until now.
+    last().emit('answer.delta', { data: { text: 'One, two, ', reset: true } });
+    last().emit('answer.delta', { data: { text: 'three' } });
+    expect(store.jobData.value.j1.draft).toBe('One, two, three');
+  });
+
+  it('replaces a connection that died without an error, and repeats no event', async () => {
+    const store = await import('./store');
+    await store.ensureJob('j1');
+    const first = last();
+    first.emit('plan.requested', durable(10));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+
+    // The network changed: the server went on, and nothing arrives here.
+    detail = running({ lastEventId: 12 });
+    await store.refreshJob('j1');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(first.closed).toBe(true);
+    expect(last().url).toBe('/jobs/j1/events?lastEventId=10');
+    [10, 11, 12].forEach((id) => last().emit('plan.requested', durable(id)));
+    expect(store.jobData.value.j1.events.map((e) => e.id)).toEqual([10, 11, 12]);
+
+    await store.refreshJob('j1');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  it('follows again a job that another device resumed', async () => {
+    const store = await import('./store');
+    detail = running({ status: 'cancelled', isTerminal: true });
+    listing = [detail];
+    await store.refreshJobs();
+    store.openSession('j1');
+    await store.ensureJob('j1');
+    expect(FakeEventSource.instances).toHaveLength(0);
+
+    detail = running({ lastEventId: 14 });
+    listing = [detail];
+    await store.refreshJobs();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+});

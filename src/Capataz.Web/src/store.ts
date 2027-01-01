@@ -4,7 +4,7 @@ import type { SettingsCategoryId } from './settings/types';
 import { brandSvg } from './brand';
 import { appearanceVars, iconColors, readAppearance } from './theme';
 import type { Appearance } from './theme';
-import { api, ApiError, getJson, postJson, sendJson } from './api';
+import { api, ApiError, getJson, isLostAnswer, postJson, sendJson } from './api';
 import { tryLocalGit } from './localGit';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
@@ -310,10 +310,18 @@ function noteWaiting(jobId: string, title: string, body: string) {
   }
 }
 
+async function followAgain(id: string) {
+  await refreshJob(id);
+  const thread = threadOfJob.value.get(id);
+  if (thread && panes.value.includes(thread.rootId)) await ensureJob(id);
+}
+
 function noteTransition(j: JobSummary) {
   // The list only says that the job waits; the requests and the questions come with the detail.
   const known = jobData.value[j.id]?.j;
   if (!j.isTerminal && ((j.waitingApproval && !known?.waitingApproval) || (j.waitingInput && !known?.waitingInput))) refreshJob(j.id);
+  // Resumed by another device or by the server: what this page knows is the old end, and it follows nothing.
+  if (!j.isTerminal && known?.isTerminal) void followAgain(j.id);
   const was = prevTerminal.get(j.id);
   // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
   if (was === false && j.isTerminal && !jobData.value[j.id]?.j?.isTerminal) { refreshJob(j.id); return; }
@@ -438,7 +446,9 @@ async function refreshUsage() {
 }
 
 export async function refreshHealth() {
-  try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+  // With a limit: on a dead connection the request would stay pending, and the page would look connected.
+  const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(8000) : undefined;
+  try { health.value = await getJson<HealthInfo>('/health', { signal }); } catch { health.value = 'down'; }
   void refreshUpdateAvailable();
 }
 
@@ -505,7 +515,13 @@ const TYPES = [
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 
-interface Stream { es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean }
+interface Stream {
+  es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean;
+  /** Running while the server has an event that did not arrive here. */
+  lag: number | null;
+  /** The last event a new connection was already opened for. */
+  lagged: number;
+}
 const streams = new Map<string, Stream>();
 
 const newJobData = (): JobData => ({
@@ -623,6 +639,7 @@ export async function refreshJob(id: string) {
     noteTransition(summaryOf(j));
     noteApprovals(j);
     noteQuestions(j);
+    watchLag(id, j.lastEventId);
     if (was && !was.isTerminal && j.isTerminal) {
       refreshJobs();
       refreshHeader();
@@ -663,7 +680,8 @@ function onFrame(id: string, type: string, e: MessageEvent) {
     if (type === 'answer.delta') {
       const delta = f.data as AnswerDelta | undefined;
       if (!delta) return;
-      patchJob(id, (d) => ({ ...d, draft: delta.reset ? '' : d.draft + (delta.text ?? '') }));
+      // A reset brings the whole text until now, as on a connection that came back; empty, the answer starts over.
+      patchJob(id, (d) => ({ ...d, draft: (delta.reset ? '' : d.draft) + (delta.text ?? '') }));
       return;
     }
     if (type === 'tool.call') {
@@ -751,6 +769,35 @@ function connect(id: string, st: Stream) {
   };
 }
 
+/** Changes the connection now, without waiting for the browser to notice that it died. */
+function reconnect(id: string, st: Stream) {
+  st.es?.close();
+  if (st.retry) { clearTimeout(st.retry); st.retry = null; }
+  st.fails = 0;
+  connect(id, st);
+}
+
+/**
+ * A network change (Wi-Fi to mobile) may leave a connection open that receives nothing, with no error. The state read over
+ * HTTP gives it away: five seconds after it shows an event that did not arrive, the stream connects again. Once per event, so a
+ * type the page does not listen to costs one connection and not one every five seconds.
+ */
+function watchLag(id: string, lastEventId: number) {
+  const st = streams.get(id);
+  if (!st || st.ended || st.lag || st.retry || lastEventId <= Math.max(lastSeen(st), st.lagged)) return;
+  st.lag = window.setTimeout(() => {
+    st.lag = null;
+    if (streams.get(id) !== st || st.ended || st.retry || lastSeen(st) >= lastEventId) return;
+    st.lagged = lastEventId;
+    reconnect(id, st);
+  }, 5000);
+}
+
+/** The network came back, or the page did after a while hidden: its connections may be dead. */
+function reconnectAll() {
+  streams.forEach((st, id) => { if (!st.ended) reconnect(id, st); });
+}
+
 function openStream(id: string) {
   if (typeof EventSource === 'undefined') return;
   const existing = streams.get(id);
@@ -759,7 +806,7 @@ function openStream(id: string) {
     closeStream(id);
   }
   // Events already shown are not added again when the stream replays the job's history.
-  const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false };
+  const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false, lag: null, lagged: 0 };
   streams.set(id, st);
   connect(id, st);
 }
@@ -770,6 +817,7 @@ function closeStream(id: string) {
   st.es?.close();
   if (st.timer) clearTimeout(st.timer);
   if (st.retry) clearTimeout(st.retry);
+  if (st.lag) clearTimeout(st.lag);
   streams.delete(id);
   flushFrames(id);
   buffers.delete(id);
@@ -1657,6 +1705,34 @@ export const CMDS = [
 export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
 export const dialog = signal<Dialog | null>(null);
 
+/** Requests whose answer never came, by where they were written: the same one sent again keeps its key. */
+const unanswered = new Map<string, { request: string; idempotencyKey: string }>();
+
+// Not randomUUID: over plain http from another device the browser does not offer it.
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Creates a request once, even when the connection drops before the answer: it is asked again with the same key, and the server
+ * returns the request it already has. `key` says where it was written (a session, a draft).
+ */
+export async function createRequest(key: string, body: JobBody): Promise<JobState> {
+  const request = JSON.stringify(body);
+  const before = unanswered.get(key);
+  const idempotencyKey = before?.request === request ? before.idempotencyKey : newKey();
+  unanswered.set(key, { request, idempotencyKey });
+  for (let tries = 1; ; tries++) {
+    try {
+      const created = await postJson<JobState>('/jobs', { ...body, idempotencyKey });
+      unanswered.delete(key);
+      return created;
+    } catch (e) {
+      if (!isLostAnswer(e)) { unanswered.delete(key); throw e; }
+      if (tries === 3) throw new Error(tr('shell.store.noAnswer'));
+      await new Promise((r) => setTimeout(r, 1000 * tries));
+    }
+  }
+}
+
 export async function sendPrompt(
   key: string,
   text: string,
@@ -1743,7 +1819,7 @@ export async function sendPrompt(
     if (workspaceId && !folder) body.detachRepo = true;
     if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
-  const s = await postJson<JobState>('/jobs', body);
+  const s = await createRequest(key, body);
   // The folder change went with this message: the thread has it from now on.
   if (key in folderChanges.value) { const { [key]: _, ...rest } = folderChanges.value; folderChanges.value = rest; }
   // Known as running from now on: if it is already over in the next list, that still counts as a transition.
@@ -1993,8 +2069,16 @@ export async function start() {
     }));
   }, 5000);
   const resume = () => { if (!document.hidden) { refreshJobs(); refreshHeader(); loadGroups(); } };
+  let hiddenAt = 0;
   window.addEventListener('focus', resume);
-  document.addEventListener('visibilitychange', resume);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 15000) reconnectAll();
+    resume();
+  });
+  // Asked and not assumed: without internet, a server on this machine still answers.
+  window.addEventListener('offline', () => { void refreshHealth(); });
+  window.addEventListener('online', () => { reconnectAll(); resume(); });
   // A message queued before a reload may be due already.
   Object.keys(queuedPrompts.value).forEach((k) => flushQueued(k));
 }

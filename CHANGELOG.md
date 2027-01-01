@@ -6,6 +6,11 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Remote sessions: an answer being written shows from its first word on another device and after a reconnection; a message whose
+  answer was lost on the way is asked for again without creating a second job (`idempotencyKey` now works for any channel of
+  `POST /jobs`); the page replaces a connection that died without an error, follows a job resumed elsewhere and says when it
+  has no connection. Two devices resuming or merging the same job at once no longer end in an error or a double record. What was
+  tried, before and after, is in `docs/remote-sessions.md`.
 - A worker that takes over a subtask gets a record of the attempts before it: why they stopped, the commit, the last result of
   each command they ran and their last message. A correction sent to a running worker now also reaches the ones that take
   the subtask over and its repair; before, it was lost when the worker changed.

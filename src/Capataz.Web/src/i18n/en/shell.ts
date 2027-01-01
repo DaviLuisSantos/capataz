@@ -24,6 +24,7 @@ export default {
   'shell.shared.exportSession': 'Export session (.md)',
 
   'shell.app.resizeSidebar': 'Resize sidebar',
+  'shell.app.disconnected': 'No connection to the server. What you already asked for keeps running there; this page catches up when the connection is back.',
   'shell.app.exitZen': 'Leave conversation only (Ctrl+.)',
   'shell.app.sessions': 'Sessions',
   'shell.app.resizePanes': 'Resize panes',
@@ -406,6 +407,7 @@ export default {
   'shell.store.notification.approval': 'Capataz · approval pending',
   'shell.store.notification.done': 'Capataz · request finished',
   'shell.store.queueReturned': 'The queued messages went back to the draft because the previous request did not finish.',
+  'shell.store.noAnswer': 'The server gave no answer. Your message is still here; sending it again does not create a second request.',
   'shell.store.noEventSource': 'EventSource is not available',
   'shell.store.historyTimeout': 'Timed out reading the history',
   'shell.store.historyFailed': 'Could not read the history',

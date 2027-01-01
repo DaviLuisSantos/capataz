@@ -78,6 +78,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private bool _answerShown;
     private bool _answerOpen;
     private readonly HashSet<string> _questions = new(StringComparer.Ordinal);
+    private readonly System.Text.StringBuilder _answer = new();
 
     /// <summary>True when a status line is being rewritten (a real console).</summary>
     public bool Live => live;
@@ -154,20 +155,31 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         }
     }
 
-    /// <summary>Writes a piece of the answer as running text; a reset starts a new attempt on a fresh line.</summary>
+    /// <summary>
+    /// Writes a piece of the answer as running text; a reset starts a new attempt on a fresh line. One whose text goes on from
+    /// what is already written is the server telling the whole answer to a connection that came back: only the rest is written.
+    /// </summary>
     private void WriteAnswerDelta(JsonElement delta)
     {
+        var text = Str(delta, "text");
         if (delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.True)
         {
-            Erase();
-            EndAnswerLine();
-            if (_answerShown)
-                output.WriteLine(Text("newAttempt"));
-            return;
+            if (text.Length > 0 && text.StartsWith(_answer.ToString(), StringComparison.Ordinal))
+            {
+                text = text[_answer.Length..];
+            }
+            else
+            {
+                Erase();
+                EndAnswerLine();
+                if (_answerShown)
+                    output.WriteLine(Text("newAttempt"));
+                _answer.Clear();
+            }
         }
 
-        var text = Str(delta, "text");
         if (text.Length == 0) return;
+        _answer.Append(text);
         Erase();
         output.Write(text);
         output.Flush();

@@ -98,9 +98,10 @@ public sealed class FolderDeliveryTests : IDisposable
         using var repo = await TempGitRepo.CreateAsync();
         var jobId = await RunJobAsync(repo.Path);
 
-        var merge = await MergeAsync(jobId);
+        // Two devices ask for it at the same time.
+        var merges = await Task.WhenAll(MergeAsync(jobId), MergeAsync(jobId));
 
-        Assert.True(merge.Status == MergeStatuses.Merged, merge.Message);
+        Assert.All(merges, merge => Assert.True(merge.Status == MergeStatuses.Merged, merge.Message));
         var events = await Store.ReadJobAsync(jobId);
         Assert.Single(events, e => e.Type == JobEventTypes.JobMerged);
         Assert.DoesNotContain(events, e => e.Type == JobEventTypes.ArtifactsExported);

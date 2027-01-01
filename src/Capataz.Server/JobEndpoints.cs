@@ -461,7 +461,7 @@ public static partial class JobEndpoints
     /// Durable frames carry the global event id as the SSE id, so Last-Event-ID resumes across all streams.
     /// Ends after the job's terminal event.
     /// </summary>
-    private static async Task StreamEventsAsync(string id, HttpContext context, IEventStore store, TaskEventHub hub, CancellationToken ct)
+    private static async Task StreamEventsAsync(string id, HttpContext context, IEventStore store, TaskEventHub hub, TimeProvider time, CancellationToken ct)
     {
         var lastEventId = ParseLastEventId(context.Request);
 
@@ -492,6 +492,9 @@ public static partial class JobEndpoints
             await WriteAsync(response, StreamEvent.FromDurable(e), id, ct);
             sentId = e.Id;
         }
+        // The pieces of the answer have no id to resume from: the text until now replaces whatever the client has.
+        if (!finished && subscription.AnswerSoFar is { Length: > 0 } answer)
+            await WriteAsync(response, StreamEvent.Transient(id, EventTypes.AnswerDelta, time.GetUtcNow(), new AnswerDelta(answer, Reset: true), id), id, ct);
 
         try
         {

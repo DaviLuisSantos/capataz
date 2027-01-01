@@ -22,6 +22,7 @@ export default {
   'shell.shared.exportSession': 'Exportar sessão (.md)',
 
   'shell.app.resizeSidebar': 'Redimensionar barra lateral',
+  'shell.app.disconnected': 'Sem conexão com o servidor. O que já foi pedido continua rodando lá; a tela se atualiza quando a conexão voltar.',
   'shell.app.exitZen': 'Sair de só a conversa (Ctrl+.)',
   'shell.app.sessions': 'Sessões',
   'shell.app.resizePanes': 'Redimensionar painéis',
@@ -404,6 +405,7 @@ export default {
   'shell.store.notification.approval': 'Capataz · aprovação pendente',
   'shell.store.notification.done': 'Capataz · pedido concluído',
   'shell.store.queueReturned': 'As mensagens na fila voltaram para o rascunho porque o pedido anterior não foi concluído.',
+  'shell.store.noAnswer': 'O servidor não deu resposta. A mensagem continua aqui; enviar de novo não cria um pedido repetido.',
   'shell.store.noEventSource': 'EventSource indisponível',
   'shell.store.historyTimeout': 'Tempo esgotado lendo o histórico',
   'shell.store.historyFailed': 'Não consegui ler o histórico',

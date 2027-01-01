@@ -122,7 +122,7 @@ public sealed record CreateJobRequest(
     string? Approval = null,
     /// <summary>Allows read-only chat or question runs to search the web when the server enables <c>ClaudeWorker:AllowWebSearch</c>.</summary>
     bool? WebSearch = null,
-    /// <summary>Optional stable identifier for retries of the same MCP submission within 24 hours.</summary>
+    /// <summary>Optional stable identifier for retries of the same submission within 24 hours, by the channel that created it.</summary>
     string? IdempotencyKey = null,
     /// <summary>Ids of the jobs this one waits for before it starts.</summary>
     IReadOnlyList<string>? WaitFor = null,

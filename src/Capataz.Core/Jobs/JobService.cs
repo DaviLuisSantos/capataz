@@ -163,8 +163,8 @@ public sealed class JobService
     /// Validates the request (repoPath, baseRef, continuesFrom), writes job.accepted and returns the job while it is
     /// <see cref="JobStatus.Preparing"/>. The preparation (conversation, remote, issues, signals, routing) goes on in the
     /// background and then writes job.created and runs the job; when it fails the job ends with job.failed.
-    /// An AI client that lost the answer sends the same request again: it gets the job it already has, marked
-    /// <see cref="JobState.Duplicate"/>, instead of a second one doing the same work.
+    /// A client that lost the answer sends the same request again, with the same key (an AI client may do without one): it gets
+    /// the job it already has, marked <see cref="JobState.Duplicate"/>, instead of a second one doing the same work.
     /// </summary>
     public async Task<JobState> AcceptAsync(CreateJobRequest request, CancellationToken ct = default)
     {
@@ -185,23 +185,27 @@ public sealed class JobService
             Chat = validated.Chat,
             Origin = validated.Origin,
         };
-        if (validated.Origin?.Channel != JobOrigin.Mcp)
-            return await StartAcceptedAsync(settled, validated, ct).ConfigureAwait(false);
         if (settled.IdempotencyKey is { } token && (string.IsNullOrWhiteSpace(token) || token.Length > 128))
-            throw new ArgumentException("idempotencyKey must have 1 to 128 characters.");
+            throw InvalidKey("idempotencyKey must have 1 to 128 characters.");
+        // Only an AI client repeats a request without saying so: for anyone else, the same text again is a new request.
+        if (validated.Origin?.Channel != JobOrigin.Mcp && settled.IdempotencyKey is null)
+            return await StartAcceptedAsync(settled, validated).ConfigureAwait(false);
 
         // One at a time, so two copies of a request that arrive together do not both miss each other.
-        await _mcpAccept.WaitAsync(ct).ConfigureAwait(false);
+        await _acceptOnce.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             return await FindDuplicateAsync(settled, ct).ConfigureAwait(false)
-                ?? await StartAcceptedAsync(settled, validated, ct).ConfigureAwait(false);
+                ?? await StartAcceptedAsync(settled, validated).ConfigureAwait(false);
         }
         finally
         {
-            _mcpAccept.Release();
+            _acceptOnce.Release();
         }
     }
+
+    private static JobValidationException InvalidKey(string message) =>
+        new(new Dictionary<string, string[]> { ["idempotencyKey"] = [message] });
 
     /// <summary>How far back a job still running is looked for.</summary>
     private static readonly TimeSpan DuplicateLookback = TimeSpan.FromHours(24);
@@ -209,11 +213,12 @@ public sealed class JobService
     /// <summary>A job that already succeeded still answers a repeated request for this long: short jobs end before the retry.</summary>
     private static readonly TimeSpan DuplicateAfterSuccess = TimeSpan.FromMinutes(2);
 
-    private readonly SemaphoreSlim _mcpAccept = new(1, 1);
+    private readonly SemaphoreSlim _acceptOnce = new(1, 1);
 
     /// <summary>
-    /// The newest job of an AI client with exactly this request that is still running or has just succeeded. One that failed,
-    /// was cancelled, merged or discarded is no duplicate: asking again is a new attempt.
+    /// The job the same channel created with the key of this request, however it ended. Without one, for an AI client, the newest
+    /// job with exactly this request that is still running or has just succeeded. One that failed, was cancelled, merged or
+    /// discarded is no duplicate: asking again is a new attempt.
     /// </summary>
     private async Task<JobState?> FindDuplicateAsync(CreateJobRequest request, CancellationToken ct)
     {
@@ -226,16 +231,17 @@ public sealed class JobService
         foreach (var e in events.OrderByDescending(e => e.OccurredAt))
         {
             var earlier = e.GetPayload<JobAccepted>().Request;
-            if (request.IdempotencyKey is { } token && earlier.Origin?.Channel == JobOrigin.Mcp
-                && earlier.IdempotencyKey == token)
+            if (earlier.Origin?.Channel != request.Origin?.Channel)
+                continue;
+            if (request.IdempotencyKey is { } token && earlier.IdempotencyKey == token)
             {
                 if (KeyOf(earlier) != key)
-                    throw new ArgumentException("idempotencyKey already belongs to a different request.");
+                    throw InvalidKey("idempotencyKey already belongs to a different request.");
                 if (await GetAsync(e.TaskId, ct).ConfigureAwait(false) is { } original)
                     return original with { Duplicate = true };
                 throw new InvalidOperationException("The accepted job could not be recovered.");
             }
-            if (earlier.Origin?.Channel != JobOrigin.Mcp || KeyOf(earlier) != key
+            if (request.Origin?.Channel != JobOrigin.Mcp || KeyOf(earlier) != key
                 || await GetAsync(e.TaskId, ct).ConfigureAwait(false) is not { } job)
                 continue;
             var justSucceeded = job is { Status: JobStatus.Completed or JobStatus.Planned, Merged: false, Discarded: false }
@@ -246,11 +252,12 @@ public sealed class JobService
         return null;
     }
 
-    private async Task<JobState> StartAcceptedAsync(CreateJobRequest request, ValidatedRequest validated, CancellationToken ct)
+    private async Task<JobState> StartAcceptedAsync(CreateJobRequest request, ValidatedRequest validated)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
-        var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted, new JobAccepted(request), new EventScope(jobId, null), ct)
-            .ConfigureAwait(false);
+        // Not the caller's token: a connection that drops now must not leave a job recorded that nothing runs.
+        var accepted = await store.AppendAsync(jobId, JobEventTypes.JobAccepted, new JobAccepted(request), new EventScope(jobId, null),
+            CancellationToken.None).ConfigureAwait(false);
         StartPreparing(jobId, request, validated, [accepted]);
         return JobProjection.Fold([accepted], DateTimeOffset.UtcNow);
     }
@@ -570,17 +577,42 @@ public sealed class JobService
     /// Deletes the integration branch and the subtask branches of a finished job and records it (job.discarded). Never
     /// touches the user's branch.
     /// </summary>
-    public Task<JobDiscardResult> DiscardAsync(string jobId, CancellationToken ct = default) => queries.DiscardAsync(jobId, ct);
+    public async Task<JobDiscardResult> DiscardAsync(string jobId, CancellationToken ct = default)
+    {
+        using var command = await CommandAsync(jobId, ct).ConfigureAwait(false);
+        return await queries.DiscardAsync(jobId, ct).ConfigureAwait(false);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _commands = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Waits for the turn of a command that changes a finished job (resume, execute its plan, merge, discard) until the result is
+    /// disposed. Two devices may ask for different ones at once: the second then sees what the first did, and is refused or not.
+    /// </summary>
+    internal async Task<IDisposable> CommandAsync(string jobId, CancellationToken ct)
+    {
+        var turn = _commands.GetOrAdd(jobId, _ => new SemaphoreSlim(1, 1));
+        await turn.WaitAsync(ct).ConfigureAwait(false);
+        return new CommandTurn(turn);
+    }
+
+    private sealed class CommandTurn(SemaphoreSlim turn) : IDisposable
+    {
+        public void Dispose() => turn.Release();
+    }
 
     /// <summary>
     /// Runs again, in the same job, a job that was cancelled or failed: the saved plan is reused (with the workers
     /// swapped when it was approved) and subtasks whose branch still holds their commit are kept. Anything else starts
     /// over; its leftover branches are deleted first. A job the server interrupted while preparing it is prepared again.
     /// </summary>
-    public async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default) =>
-        await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
+    public async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default)
+    {
+        using var command = await CommandAsync(jobId, ct).ConfigureAwait(false);
+        return await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
             ? new JobResumeResult(JobResumeStatus.NotResumable, [], ProjectGate.Refusal)
             : await resumer.ResumeAsync(jobId, ct).ConfigureAwait(false);
+    }
 
     public async Task<bool> ProjectPausedAsync(string jobId, CancellationToken ct = default) =>
         await GetAsync(jobId, ct).ConfigureAwait(false) is { } job && await gate.IsPausedAsync(job.WorkspaceId, ct).ConfigureAwait(false);
@@ -599,10 +631,13 @@ public sealed class JobService
         ExecutePlanAsync(jobId, workers, null, ct);
 
     public async Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers,
-        IReadOnlyDictionary<string, SubtaskOverride>? overrides, CancellationToken ct = default) =>
-        await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
+        IReadOnlyDictionary<string, SubtaskOverride>? overrides, CancellationToken ct = default)
+    {
+        using var command = await CommandAsync(jobId, ct).ConfigureAwait(false);
+        return await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
             ? new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned, ProjectGate.Refusal)
             : await planExecutor.ExecutePlanAsync(jobId, workers, overrides, ct).ConfigureAwait(false);
+    }
 
     public Task<JobEditPlanResult> EditPlanAsync(string jobId, Plan plan, string source = "ui", CancellationToken ct = default) =>
         planExecutor.EditPlanAsync(jobId, plan, source, ct);
