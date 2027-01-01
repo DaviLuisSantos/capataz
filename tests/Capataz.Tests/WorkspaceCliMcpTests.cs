@@ -254,6 +254,28 @@ public class WorkspaceCliMcpTests
     }
 
     [Fact]
+    public async Task Pause_sends_the_reason_the_date_and_what_to_do_with_the_running_jobs()
+    {
+        var (runner, server, stdout, stderr) = Setup();
+        var until = DateTimeOffset.UtcNow.AddDays(3);
+        server.Routes["GET workspaces/ws-1"] = _ => FakeCapatazHandler.Json(Detail(Workspace("ws-1")));
+        server.Routes["POST workspaces/ws-1/pause"] = _ => FakeCapatazHandler.Json(
+            Detail(Workspace("ws-1") with { Pause = new WorkspacePause(DateTimeOffset.UtcNow, "on holiday", until) }));
+
+        var code = await runner.RunAsync(["workspaces", "pause", "ws-1", "--reason", "on holiday", "--until", until.ToString("O"),
+            "--running", "pause"], CancellationToken.None);
+
+        Assert.Equal(0, code);
+        var body = JsonDocument.Parse(server.BodyOf("POST", "workspaces/ws-1/pause")!).RootElement;
+        Assert.Equal(until, body.GetProperty("until").GetDateTimeOffset());
+        Assert.Equal(("on holiday", "pause"), (body.GetProperty("reason").GetString(), body.GetProperty("running").GetString()));
+        Assert.Contains("(on holiday)", stdout.ToString());
+
+        Assert.NotEqual(0, await runner.RunAsync(["workspaces", "pause", "ws-1", "--until", "2020-01-01"], CancellationToken.None));
+        Assert.Contains("--until needs a future date", stderr.ToString());
+    }
+
+    [Fact]
     public void McpServer_exposes_workspace_tools()
     {
         // The MCP server advertises workspace tools alongside the job tools.

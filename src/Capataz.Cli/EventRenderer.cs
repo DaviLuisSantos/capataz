@@ -258,13 +258,14 @@ public sealed class EventRenderer(TextWriter output)
                         ("until", Reports.WaitLabel(Str(accepted, "waitUntil") ?? WaitConditions.Completed)))
                     : Event("jobAccepted");
             case JobEventTypes.JobReady:
-                return Event(Str(p, "reason") == JobChain.Released ? "jobReleased" : "jobReady",
+                return Event(Str(p, "reason") switch { JobChain.Released => "jobReleased", ProjectGate.Resumed => "projectResumed", _ => "jobReady" },
                     ("duration", Duration(Long(p, "waitedSeconds") * 1000)));
             case JobEventTypes.JobDeferred:
                 return Str(p, "reason") switch
                 {
                     "busy" => Event("deferredBusy"),
                     "no_idle_quota" => Event("deferredQuota"),
+                    ProjectGate.Paused => Event("deferredProject"),
                     var other => Event("deferredOther", ("reason", other)),
                 };
             case JobEventTypes.JobAdmitted:

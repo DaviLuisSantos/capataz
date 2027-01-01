@@ -277,6 +277,9 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
         services.AddSingleton<JobChain>();
+        services.AddSingleton<ProjectGate>();
+        services.AddSingleton<ProjectPauses>();
+        services.AddHostedService<ProjectPauseHostedService>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, catalog: sp.GetRequiredService<IWorkerCatalog>(),
             policy: sp.GetRequiredService<IModelPolicy>(), budget: sp.GetRequiredService<IBudgetGuard>(), signals: sp.GetRequiredService<IRouteSignals>(),
@@ -302,6 +305,7 @@ public static partial class ServiceCollectionExtensions
             time: sp.GetRequiredService<TimeProvider>(),
             admission: sp.GetRequiredService<JobAdmission>(),
             chain: sp.GetRequiredService<JobChain>(),
+            gate: sp.GetRequiredService<ProjectGate>(),
             approvedJobs: sp.GetRequiredService<IApprovedJobs>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             threads: sp.GetRequiredService<IThreadMetadataStore>(),

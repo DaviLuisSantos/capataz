@@ -15,6 +15,9 @@ public interface IWorkspaceStore
     /// <summary>Updates an existing workspace. Returns null if not found.</summary>
     Task<WorkspaceDetail?> UpdateAsync(string id, WorkspaceUpsert input, CancellationToken ct = default);
 
+    /// <summary>Pauses a workspace, or takes it back with null. Returns null if not found.</summary>
+    Task<WorkspaceDetail?> SetPauseAsync(string id, WorkspacePause? pause, CancellationToken ct = default);
+
     /// <summary>Deletes a workspace. Returns true if deleted, false if not found.
     /// Context items cascade delete. Thread metadata gets WorkspaceId set to null (SET NULL).</summary>
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);

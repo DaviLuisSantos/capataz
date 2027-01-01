@@ -4,6 +4,7 @@ using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Artifacts;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
 using Capataz.Core.Workspaces;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +32,8 @@ public static class WorkspaceEndpoints
         ws.MapGet("/{id}", GetWorkspaceAsync);
         ws.MapPut("/{id}", UpdateWorkspaceAsync);
         ws.MapDelete("/{id}", DeleteWorkspaceAsync);
+        ws.MapPost("/{id}/pause", PauseWorkspaceAsync);
+        ws.MapPost("/{id}/resume", ResumeWorkspaceAsync);
         ws.MapPost("/{id}/context", AddContextItemAsync);
         ws.MapGet("/{id}/context-budget", GetContextBudgetAsync);
         ws.MapPatch("/{id}/context/{itemId}", UpdateContextItemAsync);
@@ -120,9 +123,30 @@ public static class WorkspaceEndpoints
         }
     }
 
-    private static async Task<IResult> DeleteWorkspaceAsync(IWorkspaceStore store, string id, CancellationToken ct = default)
+    /// <summary>
+    /// Pauses a project: its jobs wait and its automatic tasks call no model. <c>until</c> takes it back by itself; <c>running</c>
+    /// says what becomes of the jobs already running: <c>finish</c> (the default) or <c>pause</c>.
+    /// </summary>
+    private static async Task<IResult> PauseWorkspaceAsync(
+        ProjectPauses pauses, TimeProvider time, string id, PauseWorkspaceRequest? request, CancellationToken ct = default)
+    {
+        if (request?.Until is { } until && until <= time.GetUtcNow())
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["until"] = ["until must be in the future."] });
+        if (request?.Running is not (null or "finish" or "pause"))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["running"] = ["running must be finish or pause."] });
+        return await pauses.PauseAsync(id, request?.Reason, request?.Until, request?.Running == "pause", ct) is { } detail
+            ? Results.Ok(detail) : Results.NotFound();
+    }
+
+    private static async Task<IResult> ResumeWorkspaceAsync(ProjectPauses pauses, string id, CancellationToken ct = default) =>
+        await pauses.ResumeAsync(id, ct) is { } detail ? Results.Ok(detail) : Results.NotFound();
+
+    private static async Task<IResult> DeleteWorkspaceAsync(
+        IWorkspaceStore store, ProjectGate gate, string id, CancellationToken ct = default)
     {
         var deleted = await store.DeleteAsync(id, ct);
+        // Without the project nothing holds its jobs.
+        gate.Changed();
         return deleted ? Results.Ok(new { deleted = true }) : Results.NotFound();
     }
 
@@ -338,8 +362,10 @@ public static class WorkspaceEndpoints
     // ==================== LIVING INSTRUCTIONS ====================
 
     private static async Task<IResult> RefreshInstructionsAsync(
-        WorkspaceInstructionsSynthesizer synthesizer, string id, InstructionsRefreshRequest? request, CancellationToken ct = default)
+        WorkspaceInstructionsSynthesizer synthesizer, ProjectGate gate, string id, InstructionsRefreshRequest? request, CancellationToken ct = default)
     {
+        if (await gate.IsPausedAsync(id, ct))
+            return Results.Problem(statusCode: 409, title: "Project paused.", detail: ProjectGate.Refusal);
         var result = await synthesizer.RefreshAsync(id, request?.ForceApply ?? false, ct);
         return result is not null ? Results.Ok(result) : Results.NotFound();
     }
@@ -550,6 +576,10 @@ public static class WorkspaceEndpoints
 
 /// <summary>Optional body of the instructions refresh endpoint.</summary>
 public sealed record InstructionsRefreshRequest(bool? ForceApply = null);
+
+/// <param name="Until">When the project goes on by itself; without it, a person resumes it.</param>
+/// <param name="Running">What becomes of the jobs already running: finish (the default) or pause.</param>
+public sealed record PauseWorkspaceRequest(string? Reason = null, DateTimeOffset? Until = null, string? Running = null);
 
 /// <summary>Body of the workspace file upload endpoint.</summary>
 public sealed record WorkspaceFileUpload(string FileName, string Content, bool? Pinned = null);

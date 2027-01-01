@@ -307,6 +307,7 @@ internal sealed class JobRunnerHostedService(
     JobRunnerHost host,
     CapatazInitializer initializer,
     JobService jobService,
+    ProjectPauses pauses,
     IOptions<CapatazOptions> options,
     ILogger<JobRunnerHostedService> logger) : IHostedLifecycleService
 {
@@ -337,6 +338,8 @@ internal sealed class JobRunnerHostedService(
                 return;
             try
             {
+                if (await pauses.KeepForLaterAsync(jobId, ct).ConfigureAwait(false))
+                    continue;
                 var resumed = await jobService.ResumeAsync(jobId, ct).ConfigureAwait(false);
                 logger.LogInformation("Auto-resumed interrupted job {JobId}: {Status}", jobId, resumed.Status);
             }

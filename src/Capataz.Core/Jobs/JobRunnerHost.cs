@@ -14,6 +14,11 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
 
     public bool IsRunning(string jobId) => _jobs.ContainsKey(jobId);
 
+    public IReadOnlyList<string> RunningIds => [.. _jobs.Keys];
+
+    /// <summary>Completes when the host no longer runs the job; at once when it does not.</summary>
+    public Task WhenEnded(string jobId) => _jobs.TryGetValue(jobId, out var entry) ? entry.Ended.Task : Task.CompletedTask;
+
     /// <summary>Starts running the job (its job.created event is already written).</summary>
     public void Start(string jobId, JobCreated job, JobResume? resume = null) =>
         Run(jobId, token => runner.RunAsync(jobId, job, token, _shutdown.Token, resume));
@@ -54,6 +59,7 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
             finally
             {
                 _jobs.TryRemove(jobId, out _);
+                entry.Ended.TrySetResult();
                 cts.Dispose();
             }
         });
@@ -94,5 +100,6 @@ public sealed class JobRunnerHost(JobRunner runner, ILogger<JobRunnerHost> logge
     {
         public CancellationTokenSource Cts { get; } = cts;
         public Task? Task { get; set; }
+        public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
 
@@ -260,6 +261,9 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 break;
             case JobEventTypes.JobSyncStarted:
                 _status = Text("syncing");
+                break;
+            case JobEventTypes.JobDeferred when Str(p, "reason") == ProjectGate.Paused:
+                _status = Text("waitingProject");
                 break;
             case JobEventTypes.PlanWaiting:
             case JobEventTypes.JobDeferred:

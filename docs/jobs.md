@@ -316,6 +316,21 @@ nothing of its plan is missing) or `merged`. A job that ends with no branch, suc
 - **Cycles** cannot be written: only a job that already exists can be named, and a wait never changes. A request that could
   never start is refused with `400`. A chat cannot wait.
 
+**Pausing a project.** `POST /workspaces/{id}/pause` (`capataz workspaces pause <id>`, `capataz_pause_workspace` or **Pausar** in the
+project) stops a project from using any model, with an optional `reason` and an optional `until`, when it goes on by itself.
+
+- **New jobs**, questions and chats included, are accepted and wait: `deferred: true` and `deferredReason: project_paused`. Cancel
+  takes one out of the queue.
+- **Running jobs** finish (`running: finish`, the default) or are paused with the project (`running: pause`).
+- **Automatic tasks** skip it: the refresh of its instructions, its repository memories and the pull request loop. Automatic
+  resume leaves its interrupted jobs for when it goes on.
+- **Refused with `409`**: resume, execute plan, sync with the base and the manual refresh of the instructions. Reading, history,
+  diff and merge keep working.
+- **When it goes on** (`POST /workspaces/{id}/resume`, or the date), the queue leaves one job at a time, the oldest first: each
+  starts when the one before it ended, and the usual limits apply. The jobs paused with the project are resumed in the same line.
+- The pause is saved and survives a restart. The other projects, and the jobs of the same folder outside a project, are not
+  affected.
+
 **Automatic resume** also covers a job that an earlier start did not bring back, for up to 24 hours after its
 interruption. A job resumed 3 times in a row without getting anywhere is left for you.
 

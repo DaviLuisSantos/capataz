@@ -120,6 +120,7 @@ O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo
 - `GET /workspaces/{id}` — detalhes do projeto com itens de contexto
 - `PUT /workspaces/{id}` — atualiza nome, descrição, repo, branch base, instruções, `instructionsMode`, `memoryMode`, defaults e `archived`
 - `DELETE /workspaces/{id}` — exclui projeto; sessões vinculadas ficam soltas (`WorkspaceId = null`)
+- `POST /workspaces/{id}/pause` e `POST /workspaces/{id}/resume` — pausa (com `reason`, `until` e `running` opcionais) e reativa o projeto; ver [jobs.md](jobs.md), "Pausing a project"
 - `POST /workspaces/{id}/context` — adiciona item `repo_path`, `note` ou `file`
 - `DELETE /workspaces/{id}/context/{itemId}` — remove item de contexto
 - `POST /workspaces/{id}/files` — anexa um arquivo de texto/markdown como item de contexto `file`
@@ -178,13 +179,14 @@ imediatamente, sem esperar o fim de uma sessão.
 - **Exportar conversa (.md)**: no menu da sessão e na paleta de comandos, com todos os turnos.
 
 **CLI (`capataz` / `capataz mcp`):**
-- `capataz workspaces create|list|get|update|delete|context|instructions`
+- `capataz workspaces create|list|get|update|delete|pause|resume|context|instructions`
 - `capataz workspaces list [--include-archived]`, `capataz workspaces get <id>`
+- `capataz workspaces pause <id> [--reason <motivo>] [--until <data>] [--running finish|pause]`, `capataz workspaces resume <id>`
 - `capataz workspaces context <id> add [--kind repo_path|note|file]`
 - `capataz workspaces instructions <id> refresh [--force-apply]|accept|discard|revert`
 - `capataz --workspace <id> run "<prompt>"` — cria a sessão já vinculada ao projeto
 - Tools MCP: `capataz_create_workspace`, `capataz_list_workspaces`, `capataz_get_workspace`,
-  `capataz_refresh_instructions` (e demais operações de workspace expostas pelo servidor MCP)
+  `capataz_pause_workspace`, `capataz_resume_workspace`, `capataz_refresh_instructions` (e demais operações de workspace expostas pelo servidor MCP)
 
 **Jobs sem plano.** `POST /jobs` aceita `"skipPlan": true`: o lead não é chamado; o job recebe uma subtarefa
 

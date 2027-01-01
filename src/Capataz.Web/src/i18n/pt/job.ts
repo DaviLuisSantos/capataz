@@ -46,6 +46,7 @@ export default {
   'job.decision.sessionNew': 'Sessão: nova',
   'job.final.runningLabel': 'Pedido em andamento',
   'job.final.waitingQuota': 'aguardando cota ociosa',
+  'job.final.waitingProject': 'aguardando: projeto pausado',
   'job.final.waitingJob': 'aguardando outro job',
   'job.final.waitsCompleted': 'Começa quando concluir: {jobs}',
   'job.final.waitsVerified': 'Começa quando concluir com os testes verificados: {jobs}',

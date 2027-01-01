@@ -64,6 +64,8 @@ public sealed class McpNestingTests
     [InlineData("capataz_job_activity")]
     [InlineData("capataz_job_artifacts")]
     [InlineData("capataz_create_workspace")]
+    [InlineData("capataz_pause_workspace")]
+    [InlineData("capataz_resume_workspace")]
     [InlineData("capataz_refresh_instructions")]
     [InlineData("capataz_reply_question")]
     public async Task A_worker_cannot_call_a_tool_that_changes_anything(string tool)

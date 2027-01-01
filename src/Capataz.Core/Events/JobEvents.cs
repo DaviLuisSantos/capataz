@@ -598,10 +598,13 @@ public sealed record JobAutoMerged(string Status, string Branch, string? Commit,
 /// <summary>Written first, before job.created, when the job is accepted and its preparation runs in the background.</summary>
 public sealed record JobAccepted(CreateJobRequest Request);
 
-/// <summary>A job that waited for others may start; Reason is "met" or "released" (a person did not want to wait).</summary>
+/// <summary>
+/// A job that waited may start; Reason is "met" (the jobs it waited for got there), "released" (a person did not want to
+/// wait) or "project_resumed" (its paused project went on).
+/// </summary>
 public sealed record JobReady(string Reason, long WaitedSeconds);
 
-/// <summary>A deferrable job started waiting; Reason is "busy" or "no_idle_quota".</summary>
+/// <summary>A job started waiting; Reason is "busy" or "no_idle_quota" (a deferrable one), or "project_paused".</summary>
 public sealed record JobDeferred(string Reason);
 
 /// <summary>A deferred job was let in; Reason is "idle_quota: worker" or "max_wait".</summary>

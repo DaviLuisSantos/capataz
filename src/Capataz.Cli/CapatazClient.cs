@@ -159,6 +159,13 @@ public sealed partial class CapatazClient : IDisposable
         SendAsync<JsonElement>(HttpMethod.Delete, $"workspaces/{Uri.EscapeDataString(id)}", null, ct)
             .ContinueWith(t => t.Result.TryGetProperty("deleted", out var v) && v.GetBoolean(), TaskContinuationOptions.OnlyOnRanToCompletion);
 
+    /// <param name="running">finish or pause; null leaves it to the server (finish).</param>
+    public Task<WorkspaceDetail?> PauseWorkspaceAsync(string id, string? reason, DateTimeOffset? until, string? running, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/pause", new { reason, until, running }, ct);
+
+    public Task<WorkspaceDetail?> ResumeWorkspaceAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/resume", null, ct);
+
     public Task<WorkspaceContextItem?> AddWorkspaceContextItemAsync(string id, object request, CancellationToken ct) =>
         SendAsync<WorkspaceContextItem?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/context", request, ct);
 

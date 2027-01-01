@@ -10,7 +10,7 @@ import { groupSessions } from './sessionList';
 import { attentionMap, liveSummary, newSession, openPicker, projectList, projectsOpen, threads } from './store';
 import type { Thread, WorkspaceSummary } from './types';
 import { Icon } from './ui';
-import { openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, threadWorkspaceId, workspaces } from './workspaces';
+import { isPaused, openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, threadWorkspaceId, workspaces } from './workspaces';
 
 const DAYS = 14;
 
@@ -27,13 +27,16 @@ function perDay(list: Thread[]): number[] {
   return days;
 }
 
-function Row({ name, path, list, onOpen }: { name: string; path: string | null | undefined; list: Thread[]; onOpen: () => void }) {
+function Row({ name, path, list, paused, onOpen }: {
+  name: string; path: string | null | undefined; list: Thread[]; paused?: boolean; onOpen: () => void;
+}) {
   const groups = groupSessions(list, threadMetaMap.value, attentionMap.value, { live: liveSummary });
   const count = (id: string) => groups.find((g) => g.id === id)?.items.length ?? 0;
   const turn = yourTurn(list, threadMetaMap.value, attentionMap.value).total;
   const running = count('running');
   const rest = count('pinned') + count('recent');
   const state = [
+    paused ? t('boards.projects.paused') : '',
     turn > 0 ? yourTurnText(turn) : '',
     running > 0 ? t('boards.projects.running', { n: running }) : '',
     turn + running === 0 ? (rest > 0 ? tn('boards.projects.idle', rest) : t('boards.projects.noSessions')) : '',
@@ -94,7 +97,7 @@ export function ProjectsPage() {
     openWorkspaceHub(id);
   };
   const row = ({ workspace: w }: WorkspaceSummary) => (
-    <Row key={w.id} name={w.name} path={w.repoPath} list={ofWorkspace(w.id)} onOpen={() => open(w.id)} />
+    <Row key={w.id} name={w.name} path={w.repoPath} list={ofWorkspace(w.id)} paused={isPaused(w)} onOpen={() => open(w.id)} />
   );
   const current = active.filter((w) => !w.workspace.archivedAt);
 

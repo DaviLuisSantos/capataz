@@ -64,7 +64,8 @@ public sealed class SqliteWorkspaceStore(
                 w.JobsSinceInstructionsUpdate,
                 string.IsNullOrWhiteSpace(w.DefaultMode) ? WorkspaceModes.Code : w.DefaultMode,
                 DeserializeMcpServers(w.McpServersJson),
-                DeserializeStarterPrompts(w.StarterPromptsJson)),
+                DeserializeStarterPrompts(w.StarterPromptsJson),
+                PauseOf(w)),
             threadCounts.GetValueOrDefault(w.Id, 0),
             itemCounts.GetValueOrDefault(w.Id, 0)
         )).ToList();
@@ -111,7 +112,8 @@ public sealed class SqliteWorkspaceStore(
                 ws.JobsSinceInstructionsUpdate,
                 string.IsNullOrWhiteSpace(ws.DefaultMode) ? WorkspaceModes.Code : ws.DefaultMode,
                 DeserializeMcpServers(ws.McpServersJson),
-                DeserializeStarterPrompts(ws.StarterPromptsJson)),
+                DeserializeStarterPrompts(ws.StarterPromptsJson),
+                PauseOf(ws)),
             items.Select(i => new WorkspaceContextItem(
                 i.Id,
                 i.WorkspaceId,
@@ -258,6 +260,27 @@ public sealed class SqliteWorkspaceStore(
 
             ws.UpdatedAt = now;
 
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return await GetAsync(id, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static WorkspacePause? PauseOf(WorkspaceRecord w) =>
+        w.PausedAt is { } at ? new WorkspacePause(at, w.PauseReason, w.PausedUntil) : null;
+
+    public async Task<WorkspaceDetail?> SetPauseAsync(string id, WorkspacePause? pause, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+            if (await db.Workspaces.FirstOrDefaultAsync(w => w.Id == id, ct).ConfigureAwait(false) is not { } ws)
+                return null;
+            (ws.PausedAt, ws.PauseReason, ws.PausedUntil) = (pause?.At, pause?.Reason, pause?.Until);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             return await GetAsync(id, ct).ConfigureAwait(false);
         }

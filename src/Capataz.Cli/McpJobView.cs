@@ -53,6 +53,7 @@ public static class McpJobView
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
         Deferred = True(job.Deferred),
+        job.DeferredReason,
         job.WaitsFor,
         ContextCut = True(job.ContextCut),
         VoiceNotMade = True(job.VoiceNotMade),
