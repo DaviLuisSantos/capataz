@@ -43,6 +43,14 @@ binding, which it covers).
 - **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
   `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
   updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Limits.** Only for requests of other machines, per minute: 120 that change something by address and 240 by token, and 20
+  with a wrong or missing token by address. Above that the answer is `429` with `Retry-After`. Reading and the event streams
+  are not counted, so reconnecting several tabs is free, and the right token always passes the third limit.
+- **Rotation closes what is open.** An event stream opened with the old token is cut within 5 seconds.
+- **Record of sensitive actions.** `<data>/audit.jsonl` gets one line, done or refused, for each merge, discard, pull request,
+  local commit or push, deletion, configuration or key change, token rotation, server stop and update: time, action, target,
+  origin (`local`, `cli` or the address), the start of the SHA-256 of the token, and the result. Never the token, a key or the
+  text of a request. Calls over the limit leave one line per minute by address. `capataz remote log` prints the last 50.
 - **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
   Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
 - **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still

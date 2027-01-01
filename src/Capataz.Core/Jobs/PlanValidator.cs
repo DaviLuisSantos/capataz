@@ -130,7 +130,7 @@ public static partial class PlanValidator
             return new(false, plan, errors, []);
         }
 
-        // Add ordering between subtasks that declare the same file and are not already ordered.
+        // Add ordering between subtasks that declare the same file, or write the same resource, and are not already ordered.
         var deps = subtasks.ToDictionary(s => s.Id, s => new HashSet<string>(s.DependsOn, StringComparer.Ordinal));
         var added = new List<AddedDependency>();
         // The contract comes first: every other subtask waits for the one that writes it.
@@ -147,11 +147,10 @@ public static partial class PlanValidator
             {
                 var a = subtasks[i];
                 var b = subtasks[j];
-                var shared = Normalize(a.Files).FirstOrDefault(fa => Normalize(b.Files).Any(fb => Overlaps(fa, fb)));
-                if (shared is null) continue;
+                if (ExclusiveResources.Shared(a.Files, b.Files) is not { } shared) continue;
                 if (Reaches(deps, a.Id, b.Id) || Reaches(deps, b.Id, a.Id)) continue;
                 deps[b.Id].Add(a.Id);
-                added.Add(new AddedDependency(b.Id, a.Id, shared));
+                added.Add(new AddedDependency(b.Id, a.Id, shared.Before, Overlaps(shared.Before, shared.After) ? null : shared.After));
             }
         }
 

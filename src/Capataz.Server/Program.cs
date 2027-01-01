@@ -221,6 +221,7 @@ if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Capata
         app.Logger.LogWarning("Fleet:Receive is on, but Remote:Listen is empty: only installations on this machine can send.");
 }
 
+app.UseAuditTrail();
 app.UseAccessGuard();
 app.UseExceptionHandler();
 app.UseStatusCodePages();

@@ -28,6 +28,11 @@ All notable changes to Capataz will be documented in this file.
 - Passive mode in the Claude Code plugin (0.2.0): when a session's Claude spend or quota runs high, it suggests
   delegating to a worker with headroom. It is on by default; `/capataz:passive off` turns it off.
 
+- Remote mode: limit of changes and of wrong tokens per minute (`429` with `Retry-After`), event streams closed when the
+  token is rotated, and a record of sensitive actions in `<data>/audit.jsonl`, printed by `capataz remote log`.
+- Plans: two subtasks that write the same migrations or generated folder, or a package manifest and its lockfile, run one
+  after the other even when the lead did not say so.
+
 ### Changed
 
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
