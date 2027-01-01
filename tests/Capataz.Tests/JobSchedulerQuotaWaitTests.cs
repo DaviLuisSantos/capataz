@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -92,6 +93,41 @@ public class JobSchedulerQuotaWaitTests
 
         Assert.True(run.Result.Succeeded, run.Result.FailureReason);
         Assert.Equal([0, 60, 180, 380, 580], run.StartedAt.Select(t => (int)t.TotalSeconds));
+    }
+
+    [Fact]
+    public async Task A_worker_out_of_the_free_calls_of_the_job_hands_its_partial_work_to_another_free_one()
+    {
+        using var dir = new TempDir();
+        var clock = new JumpingClock();
+        var pauses = 0;
+        using var calls = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, clock, _ => pauses++);
+        using var context = calls.Enter();
+        var runner = new CappedRunner(clock);
+        var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", "gemini")]);
+
+        var (result, _) = await ScheduleAsync(["gemini", "opencode"], plan, clock, _ => runner,
+            configure: o => (o.OpenCode.Enabled, o.OpenCode.Models) = (true, ["opencode/good-free"]));
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal(["gemini", "opencode"], runner.Requests.Select(r => r.Subtask.Worker));
+        Assert.Equal(0, pauses);
+    }
+
+    /// <summary>Gemini stops at the cap of the job, as a worker with no free model left does.</summary>
+    private sealed class CappedRunner(TimeProvider clock) : ISubtaskRunner
+    {
+        public List<SubtaskRunRequest> Requests { get; } = [];
+
+        public Task<SubtaskOutcome> RunAsync(SubtaskRunRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            if (request.Subtask.Worker != "gemini")
+                return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", true, null, null));
+            var limits = new FreeLimits();
+            limits.Add(new FreeLimit("Gemini 4/4", clock.GetUtcNow().AddHours(3)));
+            return Task.FromResult(new SubtaskOutcome(request.Subtask.Id, "t", false, limits.Settle(), null, PartialCommit: "abc"));
+        }
     }
 
     [Fact]

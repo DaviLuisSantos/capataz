@@ -491,14 +491,14 @@ public sealed class FreeQuotaTracker(
         }
     }
 
-    private static string DayKey(string provider, DateTimeOffset at) =>
+    internal static string DayKey(string provider, DateTimeOffset at) =>
         string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase)
             ? TimeZoneInfo.ConvertTime(at, ResolvePacificTimeZone()).ToString("yyyy-MM-dd")
             : at.UtcDateTime.ToString("yyyy-MM-dd");
 
     private static bool IsOpenCode(ProviderState state) => string.Equals(state.Provider, "opencode", StringComparison.OrdinalIgnoreCase);
 
-    private static DateTimeOffset NextReset(string provider, DateTimeOffset now)
+    internal static DateTimeOffset NextReset(string provider, DateTimeOffset now)
     {
         if (string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase))
         {

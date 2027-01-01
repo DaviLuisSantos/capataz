@@ -13,25 +13,32 @@ namespace Capataz.Tests;
 public class FreeQuotaClientIntegrationTests
 {
     [Fact]
-    public async Task Economy_stops_before_the_second_router_model_on_429()
+    public async Task Economy_pauses_the_job_once_when_every_router_model_answers_429()
     {
         using var dir = new TempDir("economy-router");
         var tracker = Tracker();
         var sent = new List<string>();
-        var client = OpenRouterClient(_ => Json(HttpStatusCode.TooManyRequests,
-            new { error = new { message = "rate limited" } }), tracker, sent);
+        var client = OpenRouterClient(m =>
+        {
+            var limited = Json(HttpStatusCode.TooManyRequests, new { error = new { message = "rate limited" } });
+            limited.Headers.RetryAfter = new(TimeSpan.FromSeconds(m == First ? 3000 : 300));
+            return limited;
+        }, tracker, sent);
+        var pauses = 0;
         using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
-            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => pauses++);
         using var context = session.Enter();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), session.Token));
-        Assert.Equal([First], sent);
-        Assert.Equal(1, tracker.GetSnapshot("openrouter").UsedRequestsToday);
-        Assert.NotNull(session.Previous!.ResumeAt);
+        Assert.Equal([First, Second], sent);
+        Assert.Equal(2, tracker.GetSnapshot("openrouter").UsedRequestsToday);
+        Assert.Equal(1, pauses);
+        // The first model back, not the last one asked nor the slowest.
+        Assert.InRange(session.Previous!.ResumeAt!.Value, DateTimeOffset.UtcNow.AddSeconds(200), DateTimeOffset.UtcNow.AddSeconds(301));
     }
 
     [Fact]
-    public async Task Economy_stops_gemini_before_search_retry_or_failover()
+    public async Task Economy_asks_each_gemini_model_once_before_pausing()
     {
         using var dir = new TempDir("economy-gemini");
         var tracker = Tracker();
@@ -39,16 +46,21 @@ public class FreeQuotaClientIntegrationTests
             new { error = new { message = "rate limited", details = new[] { new { retryDelay = "180s" } } } })));
         var settings = new CapatazOptions
         {
-            Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen" }
+            Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen", FreeModels = ["gemini-4-hydrogen", "gemini-3.5-flash"] }
         };
         var client = Build.GeminiClient(Options.Create(settings), new HttpClient(handler), null, _ => "test-key", tracker);
         using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
             new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
         using var context = session.Enter();
         var now = DateTimeOffset.UtcNow;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), session.Token, googleSearch: true));
+        // The search has a quota of its own: the caller goes on without it.
+        var search = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), session.Token, googleSearch: true);
+        Assert.True(search.RateLimited);
+        Assert.False(session.Paused);
         Assert.Equal(1, handler.Calls);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), session.Token));
+        Assert.Equal(3, handler.Calls);
         Assert.True(session.Previous!.ResumeAt >= now.AddSeconds(180));
         Assert.Equal(1, tracker.GetSnapshot("gemini", "gemini-4-hydrogen").UsedRequestsToday);
     }

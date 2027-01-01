@@ -386,9 +386,9 @@ free pool when subscriptions approach their reserve. Free workers are tracked in
 | `Capataz:Gemini:FreeLimits` | object | Per-model free-tier limits: `RequestsPerMinute`, `TokensPerMinute`, `RequestsPerDay`. |
 | `Capataz:OpenRouter:MaxRequestsPerMinute` | int | Requests per minute to the free models of the account, all of them together (default: `20`, OpenRouter's own limit). |
 | `Capataz:FreeCalls:CollectTelemetry` | bool | On in the base configuration. Keeps recording when enforcement is disabled, to measure a control period. Enforcement always records reservations. |
-| `Capataz:FreeCalls:Enabled` | bool | Enabled in config/base.json. A job is a session. Resuming it keeps its original spending cap. |
+| `Capataz:FreeCalls:Enabled` | bool | Enabled in config/base.json. Each job has a cap per quota day (00:00 Los Angeles for Gemini, 00:00 UTC for the others): resuming it on the same day gives no calls back, and the cap is set again on the next day. At the cap, or on a 429, the work goes to the next free model or free worker, never to a paid one; with none left the job pauses, and the reason says when the first of them is back. It does not resume by itself. |
 | `Capataz:FreeCalls:ReservePercent` | int | Percent to keep, 0–100. Default 80. The initial spendable balance is rounded down per OpenRouter account or Gemini model. |
-| `Capataz:FreeCalls:UnknownLimit` | int | When the daily balance is unknown, at most 3 calls per logical task across free routes by default. |
+| `Capataz:FreeCalls:UnknownLimit` | int | When the daily balance is unknown, at most 3 calls per logical task and quota day across free routes by default. |
 | `Capataz:OpenRouter:DailyFreeLimit` | int | Daily free-request allowance for the OpenRouter account (default 50 RPD, set 1,000 for an eligible funded account). |
 | `Capataz:OpenRouter:SyncKeyEndpoint` | bool | Sync used/remaining quota from the OpenRouter `/key` endpoint. |
 
@@ -544,10 +544,10 @@ limited (429), silent, failing or gone (404, then left out for 24 hours), the ne
 
 **With `FreeCalls:Enabled` on (the base configuration), the caps of that section come first.** Each answer of a model is one
 call: on a 50-a-day OpenRouter account with 80% kept in reserve, a job gets at most 10, and a provider without a known daily
-limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask. At the cap the job
-pauses. A 429 does not pause it while another model can answer: this worker moves to the next one and leaves the limited model
-out for the rest of the run. With none left, the job pauses until the first of them can be called again. A change usually needs
-more answers than the cap allows: before you rely on this worker, lower `ReservePercent`, set `DailyRequestLimit`, or turn
+limit (the `cerebras` preset) gets `FreeCalls:UnknownLimit` (3) per subtask, both per quota day. At the cap, or on a 429, this
+worker moves to the next model: a 429 leaves that model out for the rest of the run, and the cap leaves out every model of the
+provider. With none left, the subtask goes to another free worker with the work done so far, and only without one the job
+pauses. A change usually needs more answers than the cap allows: before you rely on this worker, lower `ReservePercent`, set `DailyRequestLimit`, or turn
 `FreeCalls:Enabled` off, knowing that this lets jobs spend more of your allowance.
 
 Its tools read, search, edit and create files of the worktree and compile what changed. There is no shell and no network, the

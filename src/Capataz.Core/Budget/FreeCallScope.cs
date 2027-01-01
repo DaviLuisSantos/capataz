@@ -20,26 +20,42 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
     private readonly CancellationTokenSource stopped;
     private readonly object gate;
     private int paused;
-    private int blocked;
     internal string? PauseReason { get; private set; }
-    private readonly ConcurrentDictionary<string, FirstSend> pending = new();
-    internal sealed class FirstSend(FreeCallScope scope, Action cancel) : IDisposable
+    private readonly ConcurrentDictionary<string, RouteWatch> watches = new();
+    private readonly FreeLimits leadLimits = new();
+
+    /// <summary>
+    /// Kept by who can give the work of this task to another free route: while it lives, running out of free models ends only
+    /// the run, and <see cref="Refusal"/> says why.
+    /// </summary>
+    internal sealed class RouteWatch(FreeCallScope scope) : IDisposable
     {
-        internal Balance? Refusal { get; private set; }
-        internal void Decline(Balance balance)
-        {
-            Refusal = balance;
-            cancel();
-        }
-        public void Dispose() => scope.owner.pending.TryRemove(new KeyValuePair<string, FirstSend>(scope.TaskId, this));
+        private readonly FreeLimits limits = new();
+        internal FreeLimit? Refusal => limits.Nearest;
+        internal void Decline(FreeLimit limit) => limits.Add(limit);
+        public void Dispose() => scope.owner.watches.TryRemove(new KeyValuePair<string, RouteWatch>(scope.TaskId, this));
     }
 
-    // Only an attempt that has sent nothing can safely be rerouted after losing a slot to a sibling.
-    internal FirstSend? WatchFirstSend(Action cancel)
+    internal RouteWatch? WatchRoutes()
     {
-        var watch = new FirstSend(this, cancel);
-        return Enforcing && owner.pending.TryAdd(TaskId, watch) ? watch : null;
+        var watch = new RouteWatch(this);
+        return Enforcing && owner.watches.TryAdd(TaskId, watch) ? watch : null;
     }
+
+    internal override bool NoRouteLeft(FreeLimit limit)
+    {
+        if (!Paused && owner.watches.TryGetValue(TaskId, out var watch))
+        {
+            watch.Decline(limit);
+            return true;
+        }
+        Stop(limit);
+        return false;
+    }
+
+    /// <summary>Set once a free lead ran out of calls: from then on only another free lead may plan this job.</summary>
+    internal FreeLimit? LeadLimit => owner.leadLimits.Nearest;
+    internal void LeadOut(FreeLimit limit) => owner.leadLimits.Add(limit);
     internal override bool Enforcing => options.Enabled;
     internal string TaskId { get; }
     private readonly FreeCallScope owner;
@@ -147,6 +163,15 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         finally { File.Delete(patch); }
     }
 
+    internal void Stop(FreeLimit limit) => Stop(limit.Detail, limit.RetryAt);
+
+    /// <summary>The work of this task is now in a commit of its branch: the diff of an earlier pause must not be applied over it.</summary>
+    internal void ForgetDiff()
+    {
+        if (Previous is { Diff.Length: > 0 } saved && saved.Step == TaskId)
+            (saved with { Diff = "" }).Save(CheckpointPath);
+    }
+
     internal override void Stop(string reason, DateTimeOffset? resumeAt = null)
     {
         if (!Enforcing || Interlocked.Exchange(ref owner.paused, 1) != 0)
@@ -230,43 +255,93 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
             CREATE INDEX IF NOT EXISTS by_start ON sessions(started);
             CREATE TABLE IF NOT EXISTS calls(
                 id INTEGER PRIMARY KEY, session TEXT, task TEXT, bucket TEXT, model TEXT, provider TEXT,
-                started TEXT, ceiling INTEGER, status INTEGER);
+                started TEXT, ceiling INTEGER, status INTEGER, day TEXT);
             CREATE INDEX IF NOT EXISTS by_session ON calls(session,bucket);
             CREATE INDEX IF NOT EXISTS by_task ON calls(session,task) WHERE ceiling IS NULL;
             """;
         schema.ExecuteNonQuery();
+        // Databases from before the cap was counted per quota day.
+        schema.CommandText = "SELECT count(*) FROM pragma_table_info('calls') WHERE name='day'";
+        if ((long)schema.ExecuteScalar()! == 0)
+        {
+            schema.CommandText = "ALTER TABLE calls ADD COLUMN day TEXT";
+            try { schema.ExecuteNonQuery(); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
+        }
         return connection;
     }
 
-    internal sealed record Balance(bool Allowed, long Used, int? Ceiling, string Detail, DateTimeOffset? RetryAt);
+    internal sealed record Balance(bool Allowed, long Used, int? Ceiling, string Detail, DateTimeOffset? RetryAt)
+    {
+        internal FreeLimit Limit => new(Detail, RetryAt);
+    }
 
-    internal Balance? RouteBalance(CapatazOptions settings, string worker, string? model, IFreeQuotaTracker? tracker = null)
+    /// <summary>
+    /// Whether the worker still has a free model to call in this job: the first that has, or the one that comes back first. Null
+    /// when nothing here limits it. A <paramref name="model"/> is judged alone, as when the person fixed it; null = every model the
+    /// worker may rotate to.
+    /// </summary>
+    internal Balance? RouteBalance(CapatazOptions settings, string worker, string? model, IFreeQuotaTracker? tracker = null,
+        Func<string, string?>? environment = null)
     {
         if (!Enforcing)
             return null;
-        if (worker.Equals("gemini", StringComparison.OrdinalIgnoreCase) && settings.Gemini.FreeTierOnly)
+        Balance? nearest = null;
+        foreach (var (provider, name) in Routes(settings, worker.ToLowerInvariant(), Workers.WorkerValues.Clean(model),
+                     environment ?? Environment.GetEnvironmentVariable))
         {
-            if (string.IsNullOrWhiteSpace(model))
-                model = Workers.GeminiClient.IsAllowedFreeModel(settings.Gemini.Model, settings.Gemini.FreeModels)
+            // OpenCode Zen does not go through the gateway: only its own allowance can hold it.
+            if (provider == "opencode" && tracker?.GetSnapshot(provider, name) is not { DailyExhausted: true })
+                return null;
+            var balance = provider == "opencode"
+                ? new Balance(false, 0, null, $"OpenCode · {name}", tracker!.GetSnapshot(provider, name).ResetsAt)
+                : InspectRoute(provider, name, tracker);
+            if (balance.Allowed)
+                return balance;
+            if (nearest is null || (balance.RetryAt ?? DateTimeOffset.MaxValue) < (nearest.RetryAt ?? DateTimeOffset.MaxValue))
+                nearest = balance;
+        }
+        return nearest;
+    }
+
+    /// <summary>The free models a run of the worker may call, in order. A paid one does not keep a worker in a job limited to free calls.</summary>
+    private static IEnumerable<(string Provider, string Model)> Routes(CapatazOptions settings, string worker, string? model,
+        Func<string, string?> environment)
+    {
+        var mayUse = Privacy.DataScope.ModelFilter(worker);
+        switch (worker)
+        {
+            case "gemini" when settings.Gemini.FreeTierOnly:
+                var main = Workers.GeminiClient.IsAllowedFreeModel(settings.Gemini.Model, settings.Gemini.FreeModels)
                     ? settings.Gemini.Model.Trim()
                     : settings.Gemini.FreeModels.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)
                         && !m.StartsWith("gemma", StringComparison.OrdinalIgnoreCase))?.Trim() ?? "gemini-4-hydrogen";
-            model = model.Trim();
-            return Inspect("gemini", model, tracker?.GetSnapshot("gemini", model));
+                return (model is not null ? [model] : Workers.GeminiWorker.BuildCandidates(main, settings.Gemini))
+                    .Where(mayUse).Select(m => ("gemini", m));
+            case "opencode":
+                return (model is not null ? [model] : settings.OpenCode.Models.Select(m => m.Trim()))
+                    .Where(m => Workers.OpenRouterLimits.IsFreeModel(m) && mayUse(m))
+                    .Select(m => m.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase)
+                        ? ("openrouter", m["openrouter/".Length..]) : ("opencode", m));
+            case "openrouter":
+                return (model is not null ? [model] : settings.OpenRouter.Models.Select(m => m.Trim()))
+                    .Where(m => Workers.OpenRouterLimits.IsFreeModel(m) && mayUse(m)).Select(m => ("openrouter", m));
+            case "free-http":
+                return Workers.FreeHttpWorker.Routes(settings, environment, model).Where(r => mayUse(r.Id))
+                    .Take(model is null ? int.MaxValue : 1).Select(r => (r.Provider, r.Model));
+            default:
+                return [];
         }
-        if (worker.Equals("opencode", StringComparison.OrdinalIgnoreCase))
-        {
-            model ??= settings.OpenCode.Models.FirstOrDefault();
-            if (model?.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) != true)
-                return null;
-            model = model["openrouter/".Length..];
-        }
-        else if (worker.Equals("openrouter", StringComparison.OrdinalIgnoreCase))
-            model ??= settings.OpenRouter.Models.FirstOrDefault();
-        else
-            return null;
-        return model is not null && Workers.OpenRouterLimits.IsFreeModel(model)
-            ? Inspect("openrouter", model, tracker?.GetSnapshot("openrouter")) : null;
+    }
+
+    // The account's counters hold the cap; a model of it may also be out on its own.
+    private Balance InspectRoute(string provider, string model, IFreeQuotaTracker? tracker)
+    {
+        var balance = Inspect(provider, model, tracker?.GetSnapshot(provider, provider == "gemini" ? model : null));
+        return balance.Allowed && provider != "gemini" && tracker?.GetSnapshot(provider, model).CooldownUntil is { } until
+            && until > clock.GetUtcNow()
+            ? balance with { Allowed = false, Detail = $"{balance.Detail} · {until:O}", RetryAt = until }
+            : balance;
     }
 
     // The preview never takes a slot. The send repeats this calculation inside an immediate transaction.
@@ -279,14 +354,19 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
 
     private Balance ReadBalance(SqliteCommand command, string provider, string model, FreeQuotaSnapshot? snapshot)
     {
+        var now = clock.GetUtcNow();
         var bucket = FreeCallIdentity.Key(session, "", provider, model);
         command.Parameters.AddWithValue("$session", session);
         command.Parameters.AddWithValue("$task", TaskId);
         command.Parameters.AddWithValue("$bucket", bucket);
-        command.CommandText = """
+        command.Parameters.AddWithValue("$gemini", FreeQuotaTracker.DayKey("gemini", now));
+        command.Parameters.AddWithValue("$others", FreeQuotaTracker.DayKey("openrouter", now));
+        // The cap is of the quota day of each provider. Calls recorded before the day was kept use the date they were sent.
+        const string sameDay = "coalesce(day, substr(started, 1, 10)) = CASE provider WHEN 'gemini' THEN $gemini ELSE $others END";
+        command.CommandText = $"""
             SELECT min(ceiling), count(*),
-                   (SELECT count(*) FROM calls WHERE session=$session AND task=$task AND ceiling IS NULL)
-            FROM calls WHERE session=$session AND bucket=$bucket
+                   (SELECT count(*) FROM calls WHERE session=$session AND task=$task AND ceiling IS NULL AND {sameDay})
+            FROM calls WHERE session=$session AND bucket=$bucket AND {sameDay}
             """;
         int? ceiling;
         long used;
@@ -307,9 +387,12 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         var exhausted = snapshot is { DailyExhausted: true } ||
             snapshot?.DailyRequestLimit is { } today && snapshot.UsedRequestsToday >= today;
         var retry = exhausted ? snapshot?.ResetsAt :
-            snapshot?.CooldownUntil is { } until && until > clock.GetUtcNow() ? until : (DateTimeOffset?)null;
-        var allowed = !Enforcing || !exhausted && retry is null && count < (ceiling ?? options.UnknownLimit);
-        var name = provider == "gemini" ? "Gemini" : "OpenRouter";
+            snapshot?.CooldownUntil is { } until && until > now ? until : (DateTimeOffset?)null;
+        // At the cap the job may call it again once the quota of the provider renews.
+        if (retry is null && count >= (ceiling ?? options.UnknownLimit))
+            retry = FreeQuotaTracker.NextReset(provider, now);
+        var allowed = !Enforcing || !exhausted && retry is null;
+        var name = provider switch { "gemini" => "Gemini", "openrouter" => "OpenRouter", _ => provider };
         return new(allowed, count, ceiling, $"{name} · {quota} · {day}" +
             (retry is null ? "" : $" · {retry:O}"), retry);
     }
@@ -325,12 +408,14 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         if (!balance.Allowed)
             return 0;
         command.CommandText = """
-            INSERT INTO calls(session,task,bucket,model,provider,started,ceiling)
-            VALUES($session,$task,$bucket,$model,$provider,$started,$ceiling) RETURNING id
+            INSERT INTO calls(session,task,bucket,model,provider,started,ceiling,day)
+            VALUES($session,$task,$bucket,$model,$provider,$started,$ceiling,$day) RETURNING id
             """;
         command.Parameters.AddWithValue("$provider", provider);
         command.Parameters.AddWithValue("$model", model);
-        command.Parameters.AddWithValue("$started", clock.GetUtcNow().ToString("O"));
+        var now = clock.GetUtcNow();
+        command.Parameters.AddWithValue("$started", now.ToString("O"));
+        command.Parameters.AddWithValue("$day", FreeQuotaTracker.DayKey(provider, now));
         command.Parameters.AddWithValue("$ceiling", (object?)balance.Ceiling ?? DBNull.Value);
         var id = (long)command.ExecuteScalar()!;
         transaction.Commit();
@@ -339,28 +424,22 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
 
     protected override async Task<HttpResponseMessage> SendReservedAsync(HttpClient http, HttpRequestMessage request,
         HttpCompletionOption completion, CancellationToken token, string provider, string model, IFreeQuotaTracker? quota,
-        Action? onSend, bool returnRateLimit)
+        Action? onSend)
     {
         long id;
         Balance balance;
-        FirstSend? watch;
         try
         {
             lock (owner.gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (Paused || Volatile.Read(ref owner.blocked) != 0) throw new Refused(Token);
+                if (Paused) throw new Refused(Token);
                 id = Reserve(provider, model, quota?.GetSnapshot(provider, provider == "gemini" ? model : null), out balance);
-                owner.pending.TryRemove(TaskId, out watch);
             }
             if (id == 0)
             {
                 LocalRefusal();
-                if (watch is not null)
-                    watch.Decline(balance);
-                else
-                    Stop(balance.Detail, balance.RetryAt);
-                throw new Refused(Token);
+                throw new Refused(Token, balance.Limit);
             }
         }
         catch
@@ -376,33 +455,6 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
             onSend?.Invoke();
             var response = await http.SendAsync(request, completion, linked.Token).ConfigureAwait(false);
             status = (int)response.StatusCode;
-            if (status == 429 && Enforcing && !returnRateLimit)
-            {
-                // Close admission before reading the error body or saving a potentially large diff.
-                Interlocked.Exchange(ref owner.blocked, 1);
-                try
-                {
-                    var now = clock.GetUtcNow();
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    var body = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
-                    var daily = provider == "gemini" ? Workers.GeminiClient.IsDailyQuotaError(body, body)
-                        : Workers.OpenRouterLimits.SaysDailyFreeLimit(body);
-                    var delay = provider == "gemini"
-                        ? Workers.GeminiClient.RetrySeconds(response, body, now)
-                        : Workers.OpenRouterClient.RetrySeconds(response, now);
-                    if (provider == "gemini")
-                        quota?.RecordAttempt(provider, model, 0, true, daily, cooldownSeconds: daily ? null : delay);
-                    var retryAt = daily ? quota?.GetSnapshot(provider, model).ResetsAt : now.AddSeconds(delay);
-                    Stop($"HTTP 429 ({provider}, {model})", retryAt);
-                }
-                finally
-                {
-                    response.Dispose();
-                    if (!Paused)
-                        Stop($"HTTP 429 ({provider}, {model})", clock.GetUtcNow().AddMinutes(1));
-                }
-                throw new OperationCanceledException(Token);
-            }
             return response;
         }
         finally

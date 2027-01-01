@@ -15,7 +15,11 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
     bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null,
-    bool EscalatedFromDirect = false, string? TraceJobId = null, string? Complexity = null);
+    bool EscalatedFromDirect = false, string? TraceJobId = null, string? Complexity = null)
+{
+    /// <summary>The planned worker just ran out of free models in this job: another free one takes the work, or the job pauses.</summary>
+    internal FreeLimit? OutOfCalls { get; init; }
+}
 
 /// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
@@ -77,13 +81,17 @@ public sealed class ModelPolicy(
             || FreeCallScope.Current is not { Enforcing: true } scope)
             return choice;
         var route = choice.Route;
-        var balance = scope.RouteBalance(Current, route.Worker, route.Model, freeQuota);
-        if (balance is not { Allowed: false })
+        var created = await CreatedAsync(request.JobId).ConfigureAwait(false);
+        var decision = created?.Decision;
+        // A model the person did not fix is only where the worker starts: it may go on in the others.
+        var limits = new FreeLimits();
+        limits.Add(request.OutOfCalls is { } spent && Is(route.Worker, request.PlannedWorker) ? spent
+            : scope.RouteBalance(Current, route.Worker, decision?.ModelPinned == true ? route.Model : null, freeQuota)
+                is { Allowed: false } refused ? refused.Limit : null);
+        if (limits.Nearest is null)
             return choice;
 
         ct.ThrowIfCancellationRequested();
-        var created = await CreatedAsync(request.JobId).ConfigureAwait(false);
-        var decision = created?.Decision;
         var probe = request.PlannedReason is RouteReasons.WorkerFallback or RouteReasons.Spread;
         if (catalog is not null && decision?.ModelPinned != true && created?.Race is not > 1 && !probe)
         {
@@ -98,10 +106,14 @@ public sealed class ModelPolicy(
                 var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, tokens).ConfigureAwait(false);
                 foreach (var entry in eligible.Where(e => !e.Direct && e.Billing == WorkerBilling.Free
                     && (request.Role != CallRole.Repair || e.CheapRepair)
-                    && health?.IsAvailable(e.Name) != false && ContextFit.Fits(e, tokens, Current.ContextRouting)
-                    && scope.RouteBalance(Current, e.Name, null, freeQuota)?.Allowed != false)
+                    && health?.IsAvailable(e.Name) != false && ContextFit.Fits(e, tokens, Current.ContextRouting))
                     .OrderBy(e => e.CostRank).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
                 {
+                    if (scope.RouteBalance(Current, entry.Name, null, freeQuota) is { Allowed: false } outToo)
+                    {
+                        limits.Add(outToo.Limit);
+                        continue;
+                    }
                     if (budget is not null && (await budget.CheckWorkerAsync(entry.Name, [entry.Name],
                         request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false)).Action != BudgetAction.Allow)
                         continue;
@@ -113,10 +125,10 @@ public sealed class ModelPolicy(
         if (!probe)
         {
             ct.ThrowIfCancellationRequested();
-            scope.Stop(balance.Detail, balance.RetryAt);
+            scope.Stop(limits.Nearest);
             scope.Token.ThrowIfCancellationRequested();
         }
-        return Stop(request, balance.Detail);
+        return Stop(request, limits.Nearest.Detail);
     }
 
     /// <summary>

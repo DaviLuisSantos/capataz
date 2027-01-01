@@ -219,6 +219,9 @@ public static partial class FailureClassifier
             var said = ClassOf(reason[lead.Length..], timedOut);
             return said is FailureClass.None or FailureClass.UserCodeFailure ? FailureClass.TransientInfra : said;
         }
+        // The cap of one job, not a fault of the worker: its circuit stays closed for the other jobs.
+        if (Starts(reason, Contracts.FreeLimits.NoRoute))
+            return FailureClass.None;
         if (Starts(reason, WorkerFailures.Stuck) || Starts(reason, WorkerFailures.MaxSteps))
             return FailureClass.StuckOrMaxSteps;
         // A worker that went mute is the provider or the CLI hanging, not a loop of the work.

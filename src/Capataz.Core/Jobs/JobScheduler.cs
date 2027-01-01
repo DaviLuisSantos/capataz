@@ -1187,7 +1187,8 @@ public sealed class JobScheduler(
 
             SubtaskOutcome outcome;
             var retriedSilent = false;
-            var recheckedBalance = false;
+            // The free routes this subtask already used up: the pause, if it comes to that, is until the first one back.
+            var spentRoutes = new FreeLimits();
 
             async Task HandOverAsync(PolicyChoice next)
             {
@@ -1220,25 +1221,29 @@ public sealed class JobScheduler(
             {
                 if (!await HoldAsync().ConfigureAwait(false))
                     return await NotRunAsync(request, "job failed", null).ConfigureAwait(false);
-                (outcome, var retry, var refused) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn,
-                    !recheckedBalance).ConfigureAwait(false);
+                (outcome, var retry, var refused) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn).ConfigureAwait(false);
                 // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
                 leftBranch = !outcome.Succeeded && outcome.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) != true;
                 partial = outcome.PartialCommit ?? partial;
-                if (refused is not null && retry is null && !ct.IsCancellationRequested && !outcome.Succeeded)
+                // The run stopped at the free calls of the job. Work it delivered that did not pass goes to the repair instead.
+                if (refused is not null && retry is null && !ct.IsCancellationRequested && !outcome.Succeeded
+                    && (outcome.Commit is null || outcome.PartialCommit is not null))
                 {
-                    recheckedBalance = true;
+                    spentRoutes.Add(refused);
+                    tried.Add(request.Subtask.Worker);
+                    if (outcome.PartialCommit is not null)
+                        FreeCallScope.Current?.ForgetDiff();
                     var next = await _policy.ChooseAsync(new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id,
                         1, 0, request.Subtask.Worker, request.Model, request.Effort, job.AllowedWorkers,
-                        job.ForceClaude, RouteReasons.Plan, Complexity: job.Decision?.Complexity), ct).ConfigureAwait(false);
+                        job.ForceClaude, RouteReasons.Plan, ExcludedWorkers: [.. tried], Complexity: job.Decision?.Complexity)
+                        { OutOfCalls = spentRoutes.Nearest }, ct).ConfigureAwait(false);
                     if (next.Proceed && catalog?.Get(next.Route.Worker).Billing == WorkerBilling.Free
-                        && !string.Equals(next.Route.Worker, request.Subtask.Worker, StringComparison.OrdinalIgnoreCase))
+                        && !tried.Contains(next.Route.Worker))
                     {
-                        tried.Add(request.Subtask.Worker);
                         await HandOverAsync(next).ConfigureAwait(false);
                         continue;
                     }
-                    FreeCallScope.Current?.Stop(refused.Detail, refused.RetryAt);
+                    FreeCallScope.Current?.Stop(spentRoutes.Nearest!);
                     ct.ThrowIfCancellationRequested();
                     break;
                 }
@@ -1364,7 +1369,8 @@ public sealed class JobScheduler(
             stops.Spread?.Give(request.Subtask.Id);
             if (leftBranch && ct.IsCancellationRequested)
             {
-                if (!stops.Shutdown.IsCancellationRequested)
+                // A pause for quota is not a cancel of the person: the work done until then waits on the branch.
+                if (!stops.Shutdown.IsCancellationRequested && (partial is null || FreeCallScope.Current?.PauseReason is null))
                     await DropBranchAsync(request.RepoPath, request.Branch, request.Subtask.Id).ConfigureAwait(false);
                 else if (partial is not null)
                     await KeepPartialAsync(request, partial).ConfigureAwait(false);
@@ -1376,8 +1382,8 @@ public sealed class JobScheduler(
     /// One attempt, which a person may stop to have the subtask run again: the request comes with the outcome. A contestant
     /// of a race cannot be stopped that way.
     /// </summary>
-    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry, FreeCallScope.Balance? Refused)> RunAttemptAsync(
-        SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn, bool allowRecheck)
+    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry, FreeLimit? Refused)> RunAttemptAsync(
+        SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn)
     {
         if (race)
             return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null, null);
@@ -1388,7 +1394,7 @@ public sealed class JobScheduler(
             try { attempt.Cancel(); } catch (ObjectDisposedException) { }
         }
         SubtaskOutcome outcome;
-        using var watch = allowRecheck ? FreeCallScope.Current?.WatchFirstSend(Stop) : null;
+        using var watch = FreeCallScope.Current?.WatchRoutes();
         using (retries.Track(request.JobId, request.Subtask.Id, Stop))
         {
             try
@@ -2022,7 +2028,8 @@ public sealed class JobScheduler(
     }
 
     internal static bool IsProviderFailure(string reason) =>
-        FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
+        reason.StartsWith(FreeLimits.NoRoute, StringComparison.Ordinal)
+        || FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
             or FailureClass.ProviderAuthOrBilling or FailureClass.TransientInfra;
 
     /// <summary>
