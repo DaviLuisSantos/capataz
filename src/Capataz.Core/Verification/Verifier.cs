@@ -364,6 +364,9 @@ public sealed class Verifier(WorktreeManager worktrees)
                 // Verification never links: the folders of linkDirectories are copied like the others.
                 linkDirectories: repoConfig.LinkDirectories ?? []).ConfigureAwait(false);
             installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
+            // Not a verdict on the code: whoever asked must not accept it as checked, nor send it back to a worker.
+            if (hook.DiskFull)
+                throw new IOException($"worktree setup failed: {hook.Error}");
             if (!hook.Succeeded)
             {
                 Keep($"Worktree setup failed: {hook.Error}");

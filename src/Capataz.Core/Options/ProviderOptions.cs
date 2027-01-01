@@ -10,7 +10,16 @@ public sealed class AcpWorkerOptions
     /// <summary>Provider keys this agent may inherit from the server's environment.</summary>
     public List<string> KeepVariables { get; set; } = [];
     public int? TimeoutSeconds { get; set; }
+
+    /// <summary>
+    /// Seconds the agent may go without sending anything before it is stopped; 0 = no limit. A run that had not started to work gets
+    /// one more try on a new process. A command the agent runs in silence counts, so leave room for the longest one.
+    /// </summary>
+    public int SilenceTimeoutSeconds { get; set; }
     public string? Model { get; set; }
+
+    /// <summary>The model takes images with the prompt, so the agent can be the visual critic.</summary>
+    public bool Vision { get; set; }
 
     /// <summary>Keeps the process alive between runs.</summary>
     public bool Pooled { get; set; } = false;

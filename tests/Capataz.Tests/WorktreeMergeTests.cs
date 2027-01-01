@@ -148,6 +148,38 @@ public class WorktreeMergeTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public async Task A_conflict_keeps_the_version_of_who_was_asked_to_write_the_file()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        using var data = new TempDir("capataz-merge");
+        var wt = new WorktreeManager(repo.Git, Build.Reaper());
+        await BranchWithFileAsync(wt, repo, data, "capataz/x", "kit.txt", "x\n");
+        await BranchWithFileAsync(wt, repo, data, "capataz/y", "kit.txt", "y\n");
+        var integ = Path.Combine(data.Path, "integ");
+        await wt.CreateBranchWorktreeAsync(repo.Path, integ, "capataz/integ", repo.InitialCommit);
+        string[] all = ["capataz/x", "capataz/y", "capataz/integ"];
+        Assert.Equal(["capataz/x", "capataz/y"], await wt.OutermostAsync(repo.Path, all));
+
+        async Task<string?> MergeAsync(string[]? filesOfX, string[]? filesOfY)
+        {
+            await repo.Git.RunCheckedAsync(integ, ["reset", "--quiet", "--hard", repo.InitialCommit]);
+            var merge = await wt.MergeAsync(integ, ["capataz/x", "capataz/y"], filesOf: b => b == "capataz/x" ? filesOfX : filesOfY);
+            return merge.Succeeded ? (await File.ReadAllTextAsync(Path.Combine(integ, "kit.txt"))).Trim() : null;
+        }
+
+        // Neither was asked to write it (both fixed a dependency's file), only the first, only the second, both, and unknown.
+        Assert.Equal("x", await MergeAsync(["x.txt"], ["y.txt"]));
+        Assert.Equal("x", await MergeAsync(["kit.txt"], ["y.txt"]));
+        Assert.Equal("y", await MergeAsync(["x.txt"], ["./kit.txt"]));
+        // What was merged into another branch comes with it, already settled.
+        Assert.Equal(["capataz/integ"], await wt.OutermostAsync(repo.Path, all));
+        Assert.Null(await MergeAsync(["kit.txt"], ["kit.txt"]));
+        Assert.Null(await MergeAsync(["x.txt"], null));
+        await wt.RemoveWorktreeAsync(repo.Path, integ);
+    }
+
+    [Fact]
     public async Task Worktree_can_be_created_on_an_existing_branch()
     {
         using var repo = await TempGitRepo.CreateAsync();

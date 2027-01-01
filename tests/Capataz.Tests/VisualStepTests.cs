@@ -82,7 +82,20 @@ public class VisualStepTests : IDisposable
     }
 
     [Fact]
-    public async Task A_repair_that_leaves_more_to_block_is_undone()
+    public async Task A_second_repair_that_left_less_to_block_gets_a_third()
+    {
+        static CriticFinding In(string scene) => new("blocking", "framing", "empty", 1, scene);
+        var critic = new FakeCritic { Findings = [In("a"), In("b")], BlockingLooks = 3, LaterLooks = look => look == 2 ? [In("a"), In("b")] : [In("a")] };
+        var setup = await SetupAsync(critic);
+
+        var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
+
+        Assert.Equal("c4", result.Commit);
+        Assert.Equal(3, setup.Repairs.Count);
+    }
+
+    [Fact]
+    public async Task A_repair_that_leaves_more_to_block_is_undone_and_tried_once_more()
     {
         var finding = new CriticFinding("blocking", "legibility", "glued words");
         var setup = await SetupAsync(new FakeCritic { Findings = [finding], LaterFindings = [finding, finding, finding] });
@@ -90,12 +103,26 @@ public class VisualStepTests : IDisposable
         var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
 
         Assert.Equal("c1", result.Commit);
-        Assert.Single(setup.Repairs);
-        Assert.Equal(("c1", "c2"), Assert.Single(setup.RolledBack));
+        Assert.Equal([("c1", "c2"), ("c1", "c3")], setup.RolledBack);
+        Assert.Equal(2, setup.Repairs.Count);
+        Assert.DoesNotContain(VisualStep.UndoneNote, setup.Repairs[0].FailureOutputTail);
+        Assert.Contains(VisualStep.UndoneNote, setup.Repairs[1].FailureOutputTail);
         var finished = (await setup.VisualEventsAsync()).Where(e => e.Type == JobEventTypes.VisualFinished)
             .Select(e => e.GetPayload<VisualFinished>()).ToList();
-        Assert.Equal([1, 3, 1], finished.Select(f => f.Review!.Findings.Count));
+        Assert.Equal([1, 3, 1, 3, 1], finished.Select(f => f.Review!.Findings.Count));
         Assert.Equal((true, finished[0].Sheet), (finished[^1].Unverified, finished[^1].Sheet));
+    }
+
+    [Fact]
+    public async Task More_remarks_on_the_same_scene_do_not_undo_a_repair()
+    {
+        var finding = new CriticFinding("blocking", "legibility", "glued words", 1.4, "intro");
+        var setup = await SetupAsync(new FakeCritic { Findings = [finding], LaterFindings = [finding, finding, finding] });
+
+        var result = await setup.Step.RunAsync(setup.Delivery, "branch", setup.Accepted(geometry: true), CancellationToken.None);
+
+        Assert.Equal("c3", result.Commit);
+        Assert.Empty(setup.RolledBack);
     }
 
     [Fact]
@@ -214,6 +241,9 @@ public class VisualStepTests : IDisposable
         /// <summary>What the looks after the first one report; null when it is the same.</summary>
         public IReadOnlyList<CriticFinding>? LaterFindings { get; init; }
 
+        /// <summary>What each look after the first one reports, by its number; null when they are all the same.</summary>
+        public Func<int, IReadOnlyList<CriticFinding>>? LaterLooks { get; init; }
+
         /// <summary>Looks that report <see cref="Findings"/>; the ones after them approve.</summary>
         public int BlockingLooks { get; init; } = int.MaxValue;
 
@@ -231,7 +261,7 @@ public class VisualStepTests : IDisposable
             Request = request;
             OnReview?.Invoke();
             ct.ThrowIfCancellationRequested();
-            var findings = Reviews > BlockingLooks ? [] : Reviews > 1 ? LaterFindings ?? Findings : Findings;
+            var findings = Reviews > BlockingLooks ? [] : Reviews > 1 ? LaterLooks?.Invoke(Reviews) ?? LaterFindings ?? Findings : Findings;
             var approved = findings.All(f => f.Severity != "blocking");
             var review = new CriticReview(approved, "seen", findings, "fake", 1, null, null);
             return Task.FromResult(new CriticVerdict(review, "fake", null, null));

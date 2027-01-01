@@ -28,8 +28,10 @@ internal sealed class CriticStep(
     /// A review already made of the same diff: it is recorded and acted on without asking the critic again.
     /// </param>
     /// <param name="at">The commit to review instead of the branch's tip, for a review that runs while the branch may still move.</param>
+    /// <param name="stages">The stages of the kind that ran on the commit.</param>
     internal async Task<CriticPass?> ReviewAsync(
-        JobDelivery delivery, string branch, CancellationToken ct, CriticReview? priorReview = null, string? at = null)
+        JobDelivery delivery, string branch, CancellationToken ct, CriticReview? priorReview = null, string? at = null,
+        IReadOnlyList<CheckFinished>? stages = null)
     {
         var (jobId, job, defaultWorker) = (delivery.JobId, delivery.Job, delivery.DefaultWorker);
         if (priorReview is not null)
@@ -55,7 +57,8 @@ internal sealed class CriticStep(
             var modifiedTests = await protection.ModifiedTestsAsync(job, revision, ct).ConfigureAwait(false);
             review = await critic.ReviewAsync(
                 new CriticRequest(job.RepoPath, delivery.OriginalPrompt, diff, defaultWorker, branch, modifiedTests,
-                    OnNoReview: why => noReview = why), ct).ConfigureAwait(false);
+                    OnNoReview: why => noReview = why,
+                    PassedChecks: stages is null ? null : [.. stages.Where(s => s.Passed).Select(s => s.Stage)]), ct).ConfigureAwait(false);
             skipped = review is null ? noReview ?? NoReview : null;
             CapatazTelemetry.FinishAgent(span, review?.Tokens, review?.CostUsd, null, skipped);
         }
@@ -86,13 +89,7 @@ internal sealed class CriticStep(
     internal async Task<RepairOutcome?> RepairAsync(
         JobDelivery delivery, string branch, CriticReview review, CancellationToken ct)
     {
-        var blocking = review.Findings
-            .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
-            .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
-            .ToList();
-        if (blocking.Count == 0)
-            blocking.Add(review.Summary);
-
+        var blocking = Blocking(review);
         var job = delivery.Job;
         var repair = await repairs.RepairAsync(
             new RepairRequest(
@@ -100,6 +97,18 @@ internal sealed class CriticStep(
                 job.TestCommand ?? "", [], blocking, [], null, BaseCommit: job.GuardBase),
             ct).ConfigureAwait(false);
         return IntegrationRepair.Succeeded(repair) || repair.OriginalsChanged ? repair : null;
+    }
+
+    /// <summary>What the review blocks, as a repair reads it; its summary when it rejected without a blocking finding.</summary>
+    internal static List<string> Blocking(CriticReview review)
+    {
+        var blocking = review.Findings
+            .Where(f => string.Equals(f.Severity, "blocking", StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"[{f.Severity}] {(string.IsNullOrEmpty(f.File) ? "" : f.File + ": ")}{f.Message}")
+            .ToList();
+        if (blocking.Count == 0)
+            blocking.Add(review.Summary);
+        return blocking;
     }
 }
 

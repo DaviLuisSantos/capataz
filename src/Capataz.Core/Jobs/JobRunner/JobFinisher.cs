@@ -11,7 +11,7 @@ internal sealed class JobFinisher(
     /// <summary>
     /// Merges the completed subtask branches, repairs conflicts, verifies the result with the job's test command (repairing
     /// once), runs the stages of the job's kind (before the review, and the final ones after it), looks at what those
-    /// before the review rendered or reads the text they checked, re-reviews when the final render repaired the commit,
+    /// before the review rendered (and at what a repair of the review left) or reads the text they checked, re-reviews when the final render repaired the commit,
     /// and writes the terminal event. Branches are never deleted.
     /// </summary>
     /// <param name="priorReview">A review the critic already made of the same diff (a race winner's); it is reused.</param>
@@ -52,7 +52,7 @@ internal sealed class JobFinisher(
                 await EndAsync(delivery, seen, shutdown).ConfigureAwait(false);
                 return;
             }
-            reviewed = await reviewer.ReviewAsync(delivery, branch, accepted, priorReview, ct, shutdown, speculative).ConfigureAwait(false);
+            reviewed = await reviewer.ReviewAsync(delivery, branch, accepted, priorReview, ct, shutdown, speculative, seen.Stages).ConfigureAwait(false);
         }
         finally
         {
@@ -62,6 +62,19 @@ internal sealed class JobFinisher(
         }
         if (reviewed is null)
             return;
+
+        // The critic reads code and its repair may move what is on screen: that is looked at too, before the final render.
+        if (reviewed.Rechecked is { } rechecked)
+        {
+            var looked = await visual.RunAsync(delivery, branch, rechecked, ct).ConfigureAwait(false);
+            if (looked.Commit is not { } final)
+            {
+                await EndAsync(delivery, looked, shutdown).ConfigureAwait(false);
+                return;
+            }
+            if (!string.Equals(final, reviewed.Commit, StringComparison.OrdinalIgnoreCase))
+                reviewed = new ReviewedCommit(final, reviewed.Held ?? "the visual review changed what the review had approved");
+        }
 
         var rendered = await finalRender.RunAsync(delivery, branch, reviewed.Commit, ct).ConfigureAwait(false);
         if (rendered.Commit is not { } delivered)

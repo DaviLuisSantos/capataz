@@ -140,6 +140,21 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task What_a_repair_of_the_code_critic_left_is_looked_at_before_it_is_delivered()
+    {
+        _repair.Handler = request => FakeRepairEngine.Success(CommitOn(request, "b.txt"));
+
+        var events = await RunJobAsync("motion", critic: new OnceBlockingCritic());
+
+        Assert.Equal([RepairKind.CriticFeedback], _repair.Calls.Select(c => c.Kind));
+        var delivered = Assert.Single(events, e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>().IntegrationCommit;
+        var looked = events.Where(e => e.Type == JobEventTypes.VisualStarted).Select(e => e.GetPayload<VisualStarted>().Commit).ToList();
+        Assert.Equal(2, looked.Count);
+        Assert.Equal(delivered, looked[1]);
+        Assert.NotEqual(looked[0], looked[1]);
+    }
+
+    [Fact]
     public async Task A_finding_repair_that_edits_an_existing_test_is_tested_as_in_the_base_and_with_its_own_tests()
     {
         await File.WriteAllTextAsync(Path.Combine(_repo.Path, "ExistingTests.cs"), "original\n");
@@ -182,7 +197,8 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     }).GetAwaiter().GetResult();
 
     private async Task<List<TaskEvent>> RunJobAsync(
-        string kind, string? testCommand = null, ProjectStore? projects = null, PassingStages? stages = null, string? baseCommit = null)
+        string kind, string? testCommand = null, ProjectStore? projects = null, PassingStages? stages = null, string? baseCommit = null,
+        IDiffCritic? critic = null)
     {
         var jobId = Guid.CreateVersion7().ToString("N");
         var job = new JobCreated(_repo.Path, "Build the thing", null, null, ["fake"], "HEAD", baseCommit ?? _repo.InitialCommit, false, Kind: kind)
@@ -190,7 +206,7 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
         await _store.AppendAsync(jobId, JobEventTypes.JobCreated, job, new EventScope(jobId, null));
 
         // The programs a motion job needs are not expected on the machine of the tests.
-        var options = Options.Create(new CapatazOptions { ValidateCommands = false });
+        var options = Options.Create(new CapatazOptions { ValidateCommands = false, Critic = { AutoRepairBlocking = critic is not null } });
         stages ??= new PassingStages();
         var runner = Build.JobRunner(
             new FakeLead().Enqueue(new Plan([new Subtask("A", "Title", "Do it", ["a.txt"], [], "done", "fake")])),
@@ -198,7 +214,7 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
             _store, options, NullLogger<JobRunner>.Instance,
             new JobIntegrator(_worktrees, _paths, _store),
             new JobVerifier(new Verifier(_worktrees), _worktrees, _store, options, _paths),
-            _repair, _worktrees, _paths, critic: new SilentCritic(),
+            _repair, _worktrees, _paths, critic: critic ?? new SilentCritic(),
             checks: Build.CheckPipeline(_store, _paths, _worktrees, options, source: stages, runner: stages),
             stageRunner: stages, visualCritic: _visual, sheet: Build.ContactSheet(options, new FakeFfmpeg()),
             merger: projects is null ? null : new BranchMerger(new GitClient()), projects: projects);
@@ -273,6 +289,16 @@ public sealed class JobFinisherVisualTests : IAsyncLifetime
     {
         public Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct) =>
             Task.FromResult<CriticReview?>(null);
+    }
+
+    private sealed class OnceBlockingCritic : IDiffCritic
+    {
+        private int _asked;
+
+        public Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct) =>
+            Task.FromResult<CriticReview?>(_asked++ == 0
+                ? new CriticReview(false, "missing", [new CriticFinding("blocking", "a.txt", "a requirement is missing")], "fake", 1)
+                : new CriticReview(true, "ok", [], "fake", 1));
     }
 
     /// <summary>Creates the subtask's branch from the base commit with one new file.</summary>

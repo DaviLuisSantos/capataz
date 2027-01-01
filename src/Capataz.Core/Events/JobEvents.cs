@@ -49,6 +49,9 @@ public static partial class JobEventTypes
     public const string JobVerifyFinished = "job.verify.finished";
     public const string RepairStarted = "repair.started";
     public const string RepairFinished = "repair.finished";
+
+    /// <summary>A repair waits for quota to come back: see <see cref="Events.RepairWaiting"/>.</summary>
+    public const string RepairWaiting = "repair.waiting";
     /// <summary>Repairs of the integration were taken off its branch: see <see cref="Events.RepairUndone"/>.</summary>
     public const string RepairUndone = "repair.undone";
     public const string EscalationStarted = "escalation.started";
@@ -299,6 +302,12 @@ public sealed record PlanReplan(int Attempt, string Reason);
 /// <param name="Speedup">The work of all the subtasks divided by their longest chain, before the sequence.</param>
 /// <param name="Workers">Most subtasks of the job that run at the same time.</param>
 public sealed record SwarmDecided(string Mode, bool Split, string Reason, double Speedup, int Workers, int Subtasks);
+
+/// <summary>
+/// The repair of <paramref name="Target"/> stopped for lack of quota (<paramref name="Reason"/>, the error of the last attempt) and
+/// tries again at <paramref name="Until"/>, and after that until the quota is back.
+/// </summary>
+public sealed record RepairWaiting(string Target, string Reason, DateTimeOffset? Until);
 
 public sealed record PlanRejected(string Reason, IReadOnlyList<LeadUsage> Attempts);
 

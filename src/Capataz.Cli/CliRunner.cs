@@ -1086,16 +1086,16 @@ public sealed class CliRunner(
         return 0;
     }
 
-    /// <summary><c>capataz new motion|document|general &lt;folder> [--engine &lt;name>] [--install-skills]</c>: needs no server.</summary>
+    /// <summary><c>capataz new motion|document|general &lt;folder> [--engine &lt;name>] [--three] [--install-skills]</c>: needs no server.</summary>
     private async Task<int> NewAsync(CliArgs args, CancellationToken ct)
     {
-        if (args.Positionals is not [var kind, var folder] || !NewProject.Accepts(kind, args.Get("engine")))
+        if (args.Positionals is not [var kind, var folder] || !NewProject.Accepts(kind, args.Get("engine"), args.Has("three")))
             return Usage(Texts.T("cli-run.new.usage"));
 
-        var engine = NewProject.EngineOf(kind, args.Get("engine"));
+        var engine = NewProject.EngineOf(kind, args.Get("engine"), args.Has("three"));
         stdout.WriteLine(Texts.T("cli-run.new.creating", ("kind", engine is null ? kind : $"{kind}, {engine}")));
         var path = Path.GetFullPath(folder, WorkingDirectory);
-        if (await NewProject.Default.CreateAsync(kind, engine, path, ct, installSkills: args.Has("install-skills")).ConfigureAwait(false) is { } problem)
+        if (await NewProject.Default.CreateAsync(kind, engine, path, ct, installSkills: args.Has("install-skills"), three: args.Has("three")).ConfigureAwait(false) is { } problem)
         {
             stderr.WriteLine(problem);
             return 1;

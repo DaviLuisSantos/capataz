@@ -1,8 +1,9 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { canContinue, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
+import { SYNC_UP_TO_DATE, canContinue, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
 import { dur, stepLimited, unique, usd4 } from '../fmt';
 import { t, tn } from '../i18n';
+import { notifyError } from '../notice';
 import { renamedNotice, serverText } from '../serverText';
 import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
@@ -204,7 +205,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
                   onClick={async () => {
                     setAutoMergeBusy(true);
                     try { await setProjectAutoMerge(j.repoPath, true); }
-                    catch (e) { announce((e as Error).message); }
+                    catch (e) { notifyError(e); }
                     finally { setAutoMergeBusy(false); }
                   }}>
                   {autoMergeBusy ? t('job.final.enabling') : t('job.final.enableAutoMerge')}
@@ -224,8 +225,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         </div>
         {sync?.res && <p class="msg-res t-bad" role="alert">{sync.res.reason || sync.res.status}</p>}
         {!sync?.res && !j.syncing && j.lastSync && (
-          <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason ? 't-ok' : 't-warn'}`} role="status">
-            {j.lastSync.reason || (j.lastSync.repaired ? t('job.final.baseRepaired') : t('job.final.baseUpdated'))}
+          <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason || j.lastSync.reason === SYNC_UP_TO_DATE ? 't-ok' : 't-warn'}`} role="status">
+            {j.lastSync.reason === SYNC_UP_TO_DATE ? t('session.derive.syncUpToDate') : j.lastSync.reason || (j.lastSync.repaired ? t('job.final.baseRepaired') : t('job.final.baseUpdated'))}
           </p>
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}

@@ -37,7 +37,8 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         }
 
         var checks = options.Value.Checks;
-        var engine = EngineDetector.Detect(await readFile("package.json", ct), repo) switch
+        var package = await readFile("package.json", ct);
+        var engine = EngineDetector.Detect(package, repo) switch
         {
             HyperFramesEngine.EngineName => new HyperFramesEngine(checks.RenderTimeoutSeconds, checks.PromoteWarnings),
             RemotionEngine.EngineName => (IMotionEngine)new RemotionEngine(checks.RenderTimeoutSeconds),
@@ -86,8 +87,11 @@ public sealed class KindStageSource(IOptions<CapatazOptions> options) : IStageSo
         var count = Math.Round(timeline.DurationSeconds * timeline.Fps, MidpointRounding.AwayFromZero);
         if (!double.IsFinite(count) || count < 1 || count > int.MaxValue)
             return Setup("timeline.json has an invalid frame count");
+        var openGl = engine is RemotionEngine
+            ? RemotionEngine.OpenGlOf(package, await readFile("remotion.config.ts", ct) ?? await readFile("remotion.config.js", ct))
+            : null;
         return engine.Stages(new MotionProject(composition, DefaultEntry, timeline.Width, timeline.Height,
-            timeline.Fps, (int)count, settings?.PropsFile, preview),
+            timeline.Fps, (int)count, settings?.PropsFile, preview, openGl),
             FramePlan.For(timeline, checks.MaxStills), checks.StillScale);
     }
 

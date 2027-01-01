@@ -196,6 +196,10 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.RepairStarted:
                 return Event("repairStarted", ("rung", Int(p, "rung")), ("attempt", Int(p, "attempt")), ("target", Str(p, "target")),
                     ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));
+            case JobEventTypes.RepairWaiting:
+                return Until(p) is { } retry
+                    ? Event("repairWaiting", ("until", retry))
+                    : Event("repairWaitingUnknown");
             case JobEventTypes.RepairFinished:
                 return Event(Bool(p, "succeeded") ? "repairSucceeded" : "repairFailed", ("rung", Int(p, "rung")), ("cost", Cost(p, "costUsd")))
                     + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(Reason(repairWhy))}" : "")

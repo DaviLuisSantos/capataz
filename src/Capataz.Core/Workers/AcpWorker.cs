@@ -122,7 +122,8 @@ public sealed class AcpWorker(
                             await onProgress(new OutputLine(OutputStream.StdErr, warning)).ConfigureAwait(false);
                         session = new AcpSession(
                             connection, realWorkDir, readOnly, onProgress, state, linked.Token, settings?.Steering,
-                            settings?.McpServers, readableOutside);
+                            settings?.McpServers, readableOutside, settings?.Images,
+                            TimeSpan.FromSeconds(Math.Max(0, options.SilenceTimeoutSeconds)));
                         await session.ExecuteAsync(prompt, model, resume).ConfigureAwait(false);
                         break;
                     }
@@ -131,6 +132,25 @@ public sealed class AcpWorker(
                         // The session died with its process: the caller starts over with the whole request.
                         lease!.Invalidate();
                         return Unusable();
+                    }
+                    catch (AcpSilentException e)
+                    {
+                        // Whether it hung or keeps retrying a refused call, waiting for the whole time limit brings nothing.
+                        if (attempt > 0 || resume is not null || state.Started || linked.IsCancellationRequested)
+                        {
+                            state.PromptError ??= e.Message;
+                            break;
+                        }
+                        connection!.Kill();
+                        await connection.FinishAsync().ConfigureAwait(false);
+                        lease?.Invalidate();
+                        if (lease is not null)
+                            await lease.DisposeAsync().ConfigureAwait(false);
+                        else
+                            connection.Dispose();
+                        lease = null;
+                        connection = null;
+                        session = null;
                     }
                     catch (AcpConnectionLostException) when (lease is { Reused: true } && attempt == 0 && !linked.IsCancellationRequested)
                     {
@@ -237,6 +257,9 @@ public sealed class AcpWorker(
             PromptError ?? ReadOnlyEditDenied ?? (PromptAnswered && answered ? null : DeniedReason);
         public TokenUsage? Tokens { get; set; }
 
+        /// <summary>The agent already wrote or did something.</summary>
+        public bool Started => FinalMessage.Length > 0 || EndedCalls.Count > 0;
+
         /// <summary>The agent answered <c>session/prompt</c>, so its process is in a clean state for another session.</summary>
         public bool PromptAnswered { get; set; }
 
@@ -271,7 +294,9 @@ public sealed class AcpWorker(
         CancellationToken ct,
         WorkerSteering? steering = null,
         IReadOnlyList<ResolvedMcpServer>? mcpServers = null,
-        IReadOnlyList<string>? readableOutside = null)
+        IReadOnlyList<string>? readableOutside = null,
+        IReadOnlyList<PromptImage>? images = null,
+        TimeSpan silence = default)
     {
         /// <summary>What <see cref="ReadUntilIdAsync"/> returns when a correction arrived before the awaited answer.</summary>
         private static readonly JsonElement Steered = JsonDocument.Parse("\"steered\"").RootElement.Clone();
@@ -449,12 +474,26 @@ public sealed class AcpWorker(
             await ConverseAsync(sessionId, prompt).ConfigureAwait(false);
         }
 
+        private const int MaxNudges = 2;
+
+        private const string GoOnTurn =
+            "Your last turn reached the output limit while thinking, and no answer came out. Go on from where you were, with little "
+            + "thinking: do not go over it again. If only the answer is missing, write it now, complete and in the format asked for.";
+
+        /// <summary>Whether the prompt ended with thinking alone, as a model does when it spends its whole output limit on it.</summary>
+        private static bool EndedThinking(JsonElement? promptResp) =>
+            promptResp is { ValueKind: JsonValueKind.Object } answer
+            && answer.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object
+            && result.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
+            && ReadUsage(usage) is { OutputTokens: 0, ReasoningOutputTokens: > 0 };
+
         // 3. session/prompt; a correction sent meanwhile cancels it (session/cancel) and is sent as the next prompt
         // in the same session.
         private async Task ConverseAsync(string sessionId, string prompt)
         {
-            var promptId = await SendPromptAsync(sessionId, prompt).ConfigureAwait(false);
+            var promptId = await SendPromptAsync(sessionId, prompt, images).ConfigureAwait(false);
             steering?.Accept(SteerMethods.SessionCancel);
+            var nudges = 0;
             while (true)
             {
                 var promptResp = await ReadUntilIdAsync(promptId, steering).ConfigureAwait(false);
@@ -465,6 +504,13 @@ public sealed class AcpWorker(
                 else
                 {
                     ReadPromptAnswer(promptResp);
+                    // The thinking stays in the session, so going on costs less than the same prompt from the start.
+                    if (EndedThinking(promptResp) && nudges++ < MaxNudges)
+                    {
+                        state.NextPrompt();
+                        promptId = await SendPromptAsync(sessionId, GoOnTurn).ConfigureAwait(false);
+                        continue;
+                    }
                     if (steering is null || promptResp is null || steering.TryFinish())
                         return;
                 }
@@ -476,8 +522,14 @@ public sealed class AcpWorker(
             }
         }
 
-        private async Task<int> SendPromptAsync(string sessionId, string text)
+        private async Task<int> SendPromptAsync(string sessionId, string text, IReadOnlyList<PromptImage>? attached = null)
         {
+            var content = new List<object> { new { type = "text", text } };
+            foreach (var image in attached ?? [])
+            {
+                var data = Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, _ct).ConfigureAwait(false));
+                content.Add(new { type = "image", mimeType = image.Mime, data });
+            }
             var promptId = connection.NextId();
             await connection.SendAsync(new
             {
@@ -487,7 +539,7 @@ public sealed class AcpWorker(
                 @params = new
                 {
                     sessionId,
-                    prompt = new[] { new { type = "text", text } },
+                    prompt = content,
                 },
             }, _ct).ConfigureAwait(false);
             _promptId = promptId;
@@ -575,13 +627,29 @@ public sealed class AcpWorker(
                 Num(u, "thoughtTokens", "reasoningTokens"));
         }
 
+        private async Task<string?> ReadLineAsync(CancellationToken token)
+        {
+            if (silence <= TimeSpan.Zero)
+                return await connection.ReadLineAsync(token).ConfigureAwait(false);
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(token);
+            quiet.CancelAfter(silence);
+            try
+            {
+                return await connection.ReadLineAsync(quiet.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new AcpSilentException($"ACP agent sent nothing for {(int)silence.TotalSeconds} s.");
+            }
+        }
+
         /// <summary>The next line from the agent, or (true, null) when a correction arrived first. A line is never lost.</summary>
         private async Task<(bool Steered, string? Line)> ReadLineOrCorrectionAsync(WorkerSteering corrections)
         {
             if (corrections.Corrections.TryPeek(out _))
                 return (true, null);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-            var read = connection.ReadLineAsync(wait.Token).AsTask();
+            var read = ReadLineAsync(wait.Token);
             var correction = corrections.Corrections.WaitToReadAsync(wait.Token).AsTask();
             var first = await Task.WhenAny(read, correction).ConfigureAwait(false);
             await wait.CancelAsync().ConfigureAwait(false);
@@ -608,7 +676,7 @@ public sealed class AcpWorker(
             {
                 string? line;
                 if (corrections is null)
-                    line = await connection.ReadLineAsync(_ct).ConfigureAwait(false);
+                    line = await ReadLineAsync(_ct).ConfigureAwait(false);
                 else
                 {
                     var (steered, read) = await ReadLineOrCorrectionAsync(corrections).ConfigureAwait(false);

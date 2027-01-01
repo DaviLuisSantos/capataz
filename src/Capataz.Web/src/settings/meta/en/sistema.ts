@@ -83,7 +83,7 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Checks.ContactSheetFrames': {
     group: 'Verification',
     label: 'Contact sheet frames',
-    description: 'How many frames go into the summary image.',
+    description: 'How many frames go into each summary image. A video gets two; the rest, one.',
   },
   'Checks.PromoteWarnings': {
     group: 'Verification',

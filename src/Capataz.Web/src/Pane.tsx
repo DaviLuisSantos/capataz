@@ -29,7 +29,7 @@ import {
   getWorkspaceContextBudget,
 } from './workspaces';
 import { announce } from './store';
-import { mergeText } from './derive';
+import { mergeText, syncText } from './derive';
 import type { ModeChoice, PlanChoice, ProjectInfo, Thread, WorkspaceContextBudget } from './types';
 import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
 import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
@@ -108,7 +108,13 @@ export function Pane({ k }: { k: string }) {
     dialog.value = {
       text: t('session.shared.mergeConfirmOnly', { branch: t('session.shared.integrationBranch') }),
       okLabel: t('session.shared.mergeOk'),
-      onOk: async () => { const res = await mergeJob(id); const out = mergeText(res); announce(out.text); res.status === 'merged' ? setNote(out.text) : setError(out.text); },
+      onOk: async () => {
+        try {
+          const out = mergeText(await mergeJob(id));
+          announce(out.text);
+          out.ok ? setNote(out.text) : setError(out.text);
+        } catch (e) { fail(e); }
+      },
     };
   };
 
@@ -172,10 +178,9 @@ export function Pane({ k }: { k: string }) {
         reset();
         syncJobBase(last.id)
           .then((res) => {
-            const ok = res.status === 'ok' || res.status === 'already_up_to_date';
-            const msg = res.reason || (ok ? t('session.pane.synced') : t('session.pane.syncFailed'));
-            announce(msg);
-            ok ? setNote(msg) : setError(msg);
+            const synced = syncText(res);
+            announce(synced.text);
+            synced.ok ? setNote(synced.text) : setError(synced.text);
           })
           .catch(fail);
         return;

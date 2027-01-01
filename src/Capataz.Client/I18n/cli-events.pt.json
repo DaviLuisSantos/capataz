@@ -96,6 +96,8 @@
   "cli-events.event.integrationTestsPassed": "testes da integração passaram",
   "cli-events.event.integrationTestsFailed": "testes da integração falharam (exit {code})",
   "cli-events.event.warmRepair": "o mesmo worker corrige a mudança na worktree, tentativa {attempt}: {command} falhou",
+  "cli-events.event.repairWaiting": "o reparo espera a cota voltar; nova tentativa em {until}",
+  "cli-events.event.repairWaitingUnknown": "o reparo espera a cota voltar",
   "cli-events.event.repairStarted": "reparo degrau {rung}, tentativa {attempt}, em {target} com {worker} ({trigger})",
   "cli-events.event.repairSucceeded": "reparo degrau {rung} funcionou{cost}",
   "cli-events.event.repairFailed": "reparo degrau {rung} falhou{cost}",

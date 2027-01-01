@@ -317,6 +317,25 @@ export function Composer({
   // The folder without git that still blocks the send; null once accepted, unless the server refuses it.
   const plain = !isChat && info && !info.isRepo && (info.refusal || !folderAccepted(info.path)) ? info : null;
 
+  const modelPicker = onOptions && (
+    <>
+      <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
+        className={options.model?.trim() ? 'on' : undefined}
+        title={isChat ? t('session.composer.chatModelTitle') : t('session.composer.forceModel')}
+        options={modelOptions}
+        onChange={(v) => {
+          if (v === '__custom') { setCustomModel(true); return; }
+          setCustomModel(false);
+          onOptions({ model: v || undefined });
+        }} />
+      {customModel && (
+        <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label={t('session.composer.customModel')}
+          placeholder={t('session.composer.customModelPlaceholder')} spellcheck={false} size={14} value={options.model ?? ''}
+          title={t('session.composer.customModelTitle')} onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+      )}
+    </>
+  );
+
   return (
     <div class="composer-wrap">
       {open && (
@@ -534,22 +553,7 @@ export function Composer({
               ]}
               onChange={(approval) => onOptions({ approval: approval === 'automatic' || approval === 'staged' ? approval : undefined })} />
           )}
-          {isChat && onOptions && (
-            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
-              className={options.model?.trim() ? 'on' : undefined}
-              title={t('session.composer.chatModelTitle')}
-              options={modelOptions}
-              onChange={(v) => {
-                if (v === '__custom') { setCustomModel(true); return; }
-                setCustomModel(false);
-                onOptions({ model: v || undefined });
-              }} />
-          )}
-          {isChat && onOptions && customModel && (
-            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label={t('session.composer.customModel')}
-              placeholder={t('session.composer.customModelPlaceholder')} spellcheck={false} size={14} value={options.model ?? ''}
-              title={t('session.composer.customModelTitle')} onInput={(e) => onOptions({ model: e.currentTarget.value })} />
-          )}
+          {isChat && modelPicker}
           {isChat && onOptions && (
             <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title={t('session.composer.effortTitle')}
@@ -565,7 +569,7 @@ export function Composer({
             </button>
           )}
           {mcpServers.map((name) => (
-            <button type="button" key={name} class={`pill select${required.includes(name) ? ' on' : ''}`}
+            <button type="button" key={name} class={`pill select${required.includes(name) ? ' on' : ''}${canWebSearch ? '' : ' mcp-pill'}`}
               aria-pressed={required.includes(name)}
               title={canWebSearch ? t('session.composer.requireConnector') : t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
               onClick={() => {
@@ -616,24 +620,13 @@ export function Composer({
             <MenuPill label={t('session.composer.repro')} disabled={mode === 'read'}
               className={options.reproTest ? 'on' : undefined}
               title={t('session.composer.reproTitle')}
-              value={String(options.reproTest)}
+              value={String(!!options.reproTest)}
               options={[
                 { value: 'false', label: t('session.composer.reproOff') },
                 { value: 'true', label: t('session.composer.reproOn'), hint: t('session.composer.reproHint') },
               ]}
               onChange={(v) => onOptions({ reproTest: v === 'true' })} />
-            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
-              className={options.model?.trim() ? 'on' : undefined}
-              title={t('session.composer.forceModel')}
-              options={modelOptions}
-              onChange={(v) => {
-                if (v === '__custom') {
-                  // For advanced options, just set empty to indicate custom
-                  onOptions({ model: '' });
-                  return;
-                }
-                onOptions({ model: v || undefined });
-              }} />
+            {modelPicker}
             <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title={t('session.composer.effortTitle')}
               options={EFFORT_OPTIONS} />

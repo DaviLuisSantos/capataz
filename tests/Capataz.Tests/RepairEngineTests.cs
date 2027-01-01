@@ -66,9 +66,11 @@ public class RepairEngineTests : IAsyncLifetime
     private RepairEngine Engine(FakeWorkerOptions rung1, FakeWorkerOptions claude, Action<RepairOptions>? configure = null) =>
         Engine(new FakeWorker(rung1), new FakeWorker(claude), configure);
 
-    private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null, TrajectoryOptions? trajectory = null)
+    private RepairEngine Engine(IWorker rung1, IWorker claude, Action<RepairOptions>? configure = null, TrajectoryOptions? trajectory = null,
+        int pollSeconds = 120)
     {
         var capataz = new CapatazOptions();
+        capataz.Admission.PollSeconds = pollSeconds;
         if (trajectory is not null)
             capataz.Trajectory = trajectory;
         // The default is on; the tests that do not ask for the reset keep the failed attempt in place.
@@ -188,6 +190,58 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.Contains("[off_frame] #title: leaves the canvas", prompts[1]);
         Assert.DoesNotContain("filler", prompts[1]);
         Assert.Equal(["[off_frame] #title: leaves the canvas", "[overflow]: glow"], outcome.LastOutput);
+    }
+
+    [Fact]
+    public async Task The_verification_of_a_repair_has_the_script_and_the_frames_of_the_geometry_stage()
+    {
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(worktree, "build.txt"), "fixed\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        });
+        const string check = "node -e \"const f=require('fs');process.exit(f.existsSync('.capataz/remotion-geometry.mjs')"
+            + "&&f.readFileSync('.capataz/frames.json','utf8').includes('45')?0:1)\"";
+
+        var outcome = await Engine(worker, new FakeWorker(Bad("claude"))).RepairAsync(
+            Request("job1", "fixer") with
+            {
+                Kind = RepairKind.CheckFindings, VerifyCommand = check, Frames = new([new(45, 1.5, "intro", "middle")], 1920, 1080),
+            }, null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+    }
+
+    [Fact]
+    public async Task A_repair_waits_for_the_quota_of_its_only_worker()
+    {
+        var runs = 0;
+        var worker = new StubWorker("fixer", async (worktree, ct) =>
+        {
+            if (++runs == 1)
+                return new WorkerResult(1, null, null, false, false, TimeSpan.Zero, FailureReason: "quota exceeded · retry-after-ms: 50");
+            await File.WriteAllTextAsync(Path.Combine(worktree, "build.txt"), "FIXED\n", ct);
+            return new WorkerResult(0, null, null, false, false, TimeSpan.Zero);
+        });
+
+        var outcome = await Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 1; o.Rung2Attempts = 0; }, pollSeconds: 0)
+            .RepairAsync(Request("job1", "fixer"), null, CancellationToken.None);
+
+        Assert.True(outcome.Succeeded);
+        Assert.Equal(2, runs);
+    }
+
+    [Fact]
+    public async Task A_repair_that_holds_an_accepted_commit_does_not_wait_hours_for_the_quota()
+    {
+        var worker = new StubWorker("fixer", (_, _) => Task.FromResult(
+            new WorkerResult(1, null, null, false, false, TimeSpan.Zero, FailureReason: "quota exceeded · retry-after: 7200")));
+
+        var outcome = await Engine(worker, new FakeWorker(Bad("claude")), o => { o.Rung1Attempts = 1; o.Rung2Attempts = 0; }, pollSeconds: 0)
+            .RepairAsync(Request("job1", "fixer") with { HoldsAccepted = true }, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(outcome.Succeeded);
+        Assert.Contains("quota exceeded", outcome.LastReason);
     }
 
     [Fact]

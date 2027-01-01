@@ -21,7 +21,17 @@ public static class WorktreeSetup
         bool Succeeded,
         long DurationMs,
         string? Error = null,
-        IReadOnlyList<DirectoryCloneStats>? Directories = null);
+        IReadOnlyList<DirectoryCloneStats>? Directories = null,
+        bool DiskFull = false);
+
+    /// <summary>There was no room left on the disk: nothing the worker could fix.</summary>
+    internal static bool IsDiskFull(Exception ex) => ex switch
+    {
+        AggregateException many => many.InnerExceptions.Any(IsDiskFull),
+        // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL and ENOSPC.
+        IOException io => (io.HResult & 0xFFFF) is 112 or 39 || (!OperatingSystem.IsWindows() && io.HResult == 28),
+        _ => ex.InnerException is { } inner && IsDiskFull(inner),
+    };
 
     /// <param name="linkDirectories">Folders whose packages may be linked; null = the repository's <c>.capataz.json</c>.</param>
     /// <param name="link">
@@ -56,7 +66,7 @@ public static class WorktreeSetup
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return new Outcome(copied, command, false, Elapsed(clock, started), ex.Message);
+                return new Outcome(copied, command, false, Elapsed(clock, started), ex.Message, DiskFull: IsDiskFull(ex));
             }
         }
 
@@ -75,7 +85,7 @@ public static class WorktreeSetup
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return new Outcome(copied, command, false, Elapsed(clock, started), ex.Message);
+                return new Outcome(copied, command, false, Elapsed(clock, started), ex.Message, DiskFull: IsDiskFull(ex));
             }
         }
 

@@ -100,6 +100,8 @@ public static partial class PlanValidator
         string? owner = null;
         if (contract is not null && !(kind?.Name == "motion" && IsSceneRevision(plan, contract, fileExists)))
         {
+            plan = WithoutRepeatedContractFiles(plan, contract);
+            subtasks = plan.Subtasks;
             errors.AddRange(ContractErrors(plan, contract));
             if (errors.Count > 0)
                 return new(false, plan, errors, []);
@@ -178,8 +180,51 @@ public static partial class PlanValidator
         return exists(path) && exists("timeline.json") && exists("DESIGN.md");
     }
 
+    /// <summary>
+    /// Takes off a later subtask the contract files the first one already lists: who writes them is not in doubt, and a rejected plan
+    /// costs another call to the lead. A subtask left with no file, or that lists another contract file, stays for the error.
+    /// </summary>
+    private static Plan WithoutRepeatedContractFiles(Plan plan, IReadOnlyList<string> globs)
+    {
+        var owned = plan.Subtasks[0] is { DependsOn.Count: 0 } first
+            ? Normalize([.. first.Files.Where(f => ContractPlan.Matches(f, globs))]).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : [];
+        if (owned.Count == 0)
+            return plan;
+        return plan with
+        {
+            Subtasks = plan.Subtasks.Select((s, i) =>
+                i > 0 && s.Files.Where(f => !Normalize([f]).Any(owned.Contains)).ToList() is { Count: > 0 } left && left.Count < s.Files.Count
+                    ? s with { Files = left }
+                    : s).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// A film whose scenes share a subtask loses what splitting gives: each one drawn, looked at and corrected on its own, and all at
+    /// once. Small leads group them by type, so the rule of the prompt is also checked here.
+    /// </summary>
+    private static IEnumerable<string> GroupedScenes(Plan plan, IReadOnlyList<string> globs)
+    {
+        if (!globs.Contains("timeline.json"))
+            yield break;
+        var files = plan.Subtasks.Select(s => (s.Id, Files: Normalize(s.Files))).ToList();
+        foreach (var (id, own) in files)
+        {
+            var scenes = own.Where(f => SceneFile().IsMatch(f)
+                && !files.Any(o => o.Id != id && o.Files.Contains(f, StringComparer.OrdinalIgnoreCase))).ToList();
+            if (scenes.Count > 1)
+                yield return $"Subtask {id} writes {scenes.Count} scenes ({string.Join(", ", scenes)}): give each scene a subtask of its own, with one file.";
+        }
+    }
+
+    [GeneratedRegex(@"(?:^|/)(?:scenes|compositions)/[^/]+\.(?:tsx|jsx|html)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SceneFile();
+
     private static IEnumerable<string> ContractErrors(Plan plan, IReadOnlyList<string> globs)
     {
+        foreach (var error in GroupedScenes(plan, globs))
+            yield return error;
         if (plan.Atomic)
             yield return "a plan of this kind is never atomic: one contract subtask, then one subtask per scene";
 

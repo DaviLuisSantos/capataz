@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { api, ApiError, getJson, postJson, sendJson } from './api';
 import { t as tr } from './i18n';
+import { notify } from './notice';
 import { statsOpen, boardOpen, settingsOpen } from './store';
 import type {
   Thread,
@@ -395,9 +396,8 @@ export async function patchThreadMeta(rootId: string, patch: ThreadMetadataPatch
       threadMetaMap.value = { ...threadMetaMap.value, [rootId]: updated };
       return updated;
     }
-  } catch {
-    // ignore
-  }
+  } catch { /* said below */ }
+  notify(tr('shell.notice.sessionNotSaved'));
   return null;
 }
 

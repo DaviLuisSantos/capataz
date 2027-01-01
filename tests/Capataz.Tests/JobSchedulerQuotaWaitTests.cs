@@ -52,6 +52,16 @@ public class JobSchedulerQuotaWaitTests
     }
 
     [Fact]
+    public async Task After_the_wait_the_subtask_stays_on_its_worker_and_not_on_another_of_the_same_account()
+    {
+        var run = await RunAsync(["solo", "twin"], failures: 1, configure: o => o.Workers["twin"] = new() { QuotaSource = "solo" });
+
+        Assert.True(run.Result.Succeeded, run.Result.FailureReason);
+        Assert.Equal(["solo", "solo"], run.Requests.Select(r => r.Subtask.Worker));
+        Assert.Equal("solo", Assert.Single(run.Waits).Worker);
+    }
+
+    [Fact]
     public async Task An_open_circuit_with_a_known_return_is_waited_for_before_the_first_run()
     {
         var run = await RunAsync(["solo"], failures: 0, spentBefore: true);

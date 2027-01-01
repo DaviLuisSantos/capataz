@@ -54,6 +54,15 @@ public sealed class VisualCriticTests
     }
 
     [Fact]
+    public void Text_a_transition_covers_as_the_scene_leaves_is_no_reason_to_reject()
+    {
+        var prompt = VisualCritic.BuildPrompt(Request with { Frames = [new FrameSample(48, 4.8, "demo", "cut", -0.2)] });
+
+        Assert.Contains("(leaving, 0.2 s before the cut)", prompt);
+        Assert.Contains("text it covers or crops is never a reason to reject", prompt);
+    }
+
+    [Fact]
     public void An_entrance_frame_alone_is_no_reason_to_reject()
     {
         const string Rule = "never a reason to reject";

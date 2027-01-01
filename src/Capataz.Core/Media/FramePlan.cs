@@ -6,9 +6,15 @@ public static class FramePlan
     private const double StartOffsetSeconds = 0.3;
     private const double CutOffsetSeconds = 0.2;
 
+    // A scene that lasts longer has more than one shot: its middle alone does not show what it does.
+    private const double OneShotSeconds = 4;
+
+    // Most frames a check that only measures draws: in a long film they are farther apart.
+    private const int MaxMeasured = 160;
+
     /// <summary>
-    /// Start, middle and end of each scene, both sides of each cut, and the first and last frame, in time order.
-    /// Above <paramref name="maxStills"/>, cut frames are dropped first, then middle ones.
+    /// Start, middle and end of each scene, two more inside a long one, both sides of each cut, and the first and last frame, in time
+    /// order. Above <paramref name="maxStills"/>, cut frames are dropped first, then the two more, then the middle ones.
     /// </summary>
     public static IReadOnlyList<FrameSample> For(Timeline timeline, int maxStills)
     {
@@ -37,6 +43,11 @@ public static class FramePlan
             Add(Math.Min(ToFrame(scene.Start + StartOffsetSeconds, fps), to), scene, "start");
             Add(Math.Min(ToFrame(scene.Start + scene.Duration / 2, fps), to), scene, "middle");
             Add(to, scene, "end");
+            if (scene.Duration > OneShotSeconds)
+            {
+                Add(ToFrame(scene.Start + scene.Duration / 4, fps), scene, "shot");
+                Add(ToFrame(scene.Start + scene.Duration * 3 / 4, fps), scene, "shot");
+            }
 
             if (i == 0)
                 continue;
@@ -47,6 +58,7 @@ public static class FramePlan
 
         var result = samples.Values.OrderBy(s => s.Frame).ToList();
         Thin(result, maxStills, s => s.Reason == "cut");
+        Thin(result, maxStills, s => s.Reason == "shot");
         Thin(result, maxStills, s => s.Reason == "middle");
         Thin(result, maxStills, s => s.Reason is "start" or "end");
         Thin(result, maxStills, _ => true);
@@ -54,8 +66,28 @@ public static class FramePlan
     }
 
     /// <summary>
+    /// The samples and one more at each half second of the film: a check that only measures also sees what shows between the
+    /// frames worth looking at, where a shot may last one second.
+    /// </summary>
+    public static IReadOnlyList<FrameSample> Denser(IReadOnlyList<FrameSample> samples)
+    {
+        if (samples.LastOrDefault(s => s is { Frame: > 0, Seconds: > 0 }) is not { } last)
+            return samples;
+
+        var fps = last.Frame / last.Seconds;
+        var step = Math.Max(0.5, last.Seconds / Math.Max(1, MaxMeasured - samples.Count));
+        var result = samples.ToDictionary(s => s.Frame);
+        for (var i = 0; i * step < last.Seconds; i++)
+        {
+            var frame = ToFrame(i * step, fps);
+            result.TryAdd(frame, new FrameSample(frame, frame / fps, samples.Last(s => s.Frame <= frame || s == samples[0]).SceneId, "between"));
+        }
+        return result.Values.OrderBy(s => s.Frame).ToList();
+    }
+
+    /// <summary>
     /// At most <paramref name="count"/> samples for a contact sheet: one per scene while they fit (the middle one, else one that is not
-    /// its entrance), then cut frames, in time order.
+    /// its entrance), then the last frame, which stays on the screen, then the others inside a scene, then cut frames, in time order.
     /// </summary>
     public static IReadOnlyList<FrameSample> Sheet(IReadOnlyList<FrameSample> samples, int count)
     {
@@ -68,8 +100,11 @@ public static class FramePlan
             .Select(g => g.FirstOrDefault(s => s.Reason == "middle") ?? Center([.. g.Where(s => !s.IsEntrance)]) ?? Center([.. g])!)
             .ToList(), count)
             .ToList();
-        var cuts = Spread(samples.Where(s => s.Reason == "cut" && !perScene.Contains(s)).ToList(), count - perScene.Count);
-        return perScene.Concat(cuts).OrderBy(s => s.Frame).ToList();
+        if (perScene.Count < count && samples.FirstOrDefault(s => s.Reason == "last") is { } last && !perScene.Contains(last))
+            perScene.Add(last);
+        foreach (var reason in new[] { "shot", "cut" })
+            perScene.AddRange(Spread(samples.Where(s => s.Reason == reason && !perScene.Contains(s)).ToList(), count - perScene.Count).ToList());
+        return perScene.OrderBy(s => s.Frame).ToList();
     }
 
     private static FrameSample? Center(IReadOnlyList<FrameSample> samples) => samples.Count == 0 ? null : samples[samples.Count / 2];

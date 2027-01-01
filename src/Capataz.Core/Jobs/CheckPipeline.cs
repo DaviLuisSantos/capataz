@@ -186,11 +186,21 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
 
     private static (CheckStage Stage, string? StagingDir) PrepareStage(CheckStage stage)
     {
-        if (!stage.Command.Contains(RemotionEngine.GeometryScriptPath, StringComparison.Ordinal))
-            return (stage, null);
+        var (command, stagingDir) = Prepare(stage.Command, stage.Frames);
+        return (stage with { Command = command }, stagingDir);
+    }
+
+    /// <summary>
+    /// The command of a stage with the files it needs put in the worktree first: whoever runs it outside the pipeline, as the
+    /// verification of a repair does, would not find them. The folder goes to <see cref="DeleteDirectory"/> after the run.
+    /// </summary>
+    internal static (string Command, string? StagingDir) Prepare(string command, StageFrames? frames)
+    {
+        if (!command.Contains(RemotionEngine.GeometryScriptPath, StringComparison.Ordinal))
+            return (command, null);
 
         var stagingDir = Path.Combine(Path.GetTempPath(), "capataz-remotion-" + Guid.NewGuid().ToString("N"));
-        MaterializeRemotionGeometry(stagingDir, stage.Frames);
+        MaterializeRemotionGeometry(stagingDir, frames);
 
         var scriptB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.Combine(stagingDir, ".capataz", "remotion-geometry.mjs")));
         var framesB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.Combine(stagingDir, ".capataz", "frames.json")));
@@ -199,10 +209,10 @@ public sealed class CheckPipeline(IKindRegistry kinds, IStageSource source, ISta
             $"f.mkdirSync('.capataz',{{recursive:true}});" +
             $"f.copyFileSync(d('{scriptB64}'),'{RemotionEngine.GeometryScriptPath}');" +
             $"f.copyFileSync(d('{framesB64}'),'{RemotionEngine.GeometryFramesPath}')\"";
-        return (stage with { Command = $"{materialize} && {stage.Command}" }, stagingDir);
+        return ($"{materialize} && {command}", stagingDir);
     }
 
-    private static void DeleteDirectory(string? folder)
+    internal static void DeleteDirectory(string? folder)
     {
         if (folder is null || !Directory.Exists(folder))
             return;

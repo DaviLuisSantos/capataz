@@ -271,6 +271,19 @@ public class WorkerCatalogTests
         Assert.Equal(["gemini", "codex"], result.Eligible.Select(w => w.Name));
     }
 
+    [Fact]
+    public async Task OpenCodeWithAModelOutsideOpenRouterNeedsNoKey()
+    {
+        var catalog = Build.WorkerCatalog(
+            new WorkerRegistry([new Fake("opencode")]),
+            Options.Create(new CapatazOptions { OpenCode = { Enabled = true, Models = ["opencode/big-pickle"] } }),
+            env: _ => null);
+
+        var result = await catalog.EligibleAsync(["opencode"], false, CancellationToken.None);
+
+        Assert.Equal(["opencode"], result.Eligible.Select(w => w.Name));
+    }
+
     private static WorkerCatalog OpenCodeCatalog(bool enabled, string? key) => Build.WorkerCatalog(
         new WorkerRegistry([new Fake("opencode"), new Fake("codex")]),
         Options.Create(new CapatazOptions { OpenCode = { Enabled = enabled } }),

@@ -14,6 +14,7 @@ let calls: Call[];
 let listing: any[];
 let details: Record<string, any>;
 let onPost: (body: any) => any;
+let onSync: () => void;
 let project: Record<string, unknown>;
 let pending: number | 'error';
 let storage: Record<string, string>;
@@ -29,6 +30,7 @@ function fakeFetch(input: string, init?: RequestInit): Promise<Response> {
   }
   if (input === '/ui/local-git' && !body.prompt.startsWith('comit')) return Promise.resolve(json({ matched: false }));
   if (input.startsWith('/jobs?')) return Promise.resolve(json(listing));
+  if (input.endsWith('/sync-base')) { onSync(); return Promise.resolve(json({ status: 'started' }, 202)); }
   const m = /^\/jobs\/([^/?]+)$/.exec(input);
   if (m && details[m[1]]) return Promise.resolve(json(details[m[1]]));
   if (input.startsWith('/ui/project?')) return Promise.resolve(json({ path: 'C:\\repo', isRepo: true, ...project }));
@@ -68,6 +70,36 @@ beforeEach(() => {
   onPost = (b) => job('n' + (posts().length), { prompt: b.prompt, continuesFrom: b.continuesFrom ?? null });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('restoreLayout', () => {
+  it('keeps the project of the address on screen when there is no session to restore', async () => {
+    const s = await boot();
+    s.workspaceHubId.value = 'w1';
+    await s.restoreLayout();
+    expect(s.workspaceHubId.value).toBe('w1');
+  });
+});
+
+describe('syncJobBase', () => {
+  it('reports a base with nothing new as up to date, also twice in a row', async () => {
+    const s = await boot();
+    details['1'] = done('1', { lastEventId: 5 });
+    onSync = () => {
+      const { lastEventId } = details['1'];
+      details['1'] = done('1', { lastEventId: lastEventId + 2, lastSync: { baseRef: 'HEAD', repaired: false, verified: false, reason: 'already_up_to_date' } });
+    };
+    await s.refreshJob('1');
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 2; i++) {
+        const sync = s.syncJobBase('1');
+        await vi.advanceTimersByTimeAsync(700);
+        const res = await Promise.race([sync, 'still waiting']);
+        expect(res).toMatchObject({ status: 'already_up_to_date' });
+      }
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe('newSession', () => {
   it('gives a workspace draft no folder of another project and reads its default mode', async () => {
