@@ -111,6 +111,8 @@ export interface JobSummary {
   createdAt: string;
   isTerminal: boolean;
   deferred?: boolean;
+  /** The jobs it waits for before it starts, and what each must reach; absent once the wait ended. */
+  waitsFor?: { jobs: string[]; until: string } | null;
   /** A run of a comparison (`capataz paired`): true in the job list, which run in the job itself. */
   paired?: boolean | { set: string; task: string; arm: string } | null;
   /** Cancelled by a pause: it goes on with resume. */

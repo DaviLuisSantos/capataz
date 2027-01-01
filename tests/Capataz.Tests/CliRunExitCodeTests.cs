@@ -336,8 +336,25 @@ public class CliRunExitCodeTests : IAsyncLifetime
         Assert.Contains("wip.txt", files);
     }
 
+    [Fact]
+    public async Task Run_after_sends_the_wait_and_does_not_follow_the_job()
+    {
+        var (runner, server, stdout, _) = Setup(JobStatus.Completed);
+
+        Assert.Equal(0, await runner.RunAsync(["run", "x", "--after", "a1,b2", "--until", "merged"], CancellationToken.None));
+
+        using var body = JsonDocument.Parse(server.BodyOf("POST", "jobs")!);
+        Assert.Equal(["a1", "b2"], body.RootElement.GetProperty("waitFor").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal("merged", body.RootElement.GetProperty("waitUntil").GetString());
+        Assert.Contains("capataz release job-1", stdout.ToString());
+        Assert.DoesNotContain(server.Requests, r => r.Path.EndsWith("/events", StringComparison.Ordinal));
+    }
+
     public static TheoryData<string[]> UsageErrors => new()
     {
+        new[] { "run", "x", "--until", "merged" },
+        new[] { "run", "x", "--after", "a1", "--until", "someday" },
+        new[] { "run", "x", "--after", "a1", "--worker", "dsh", "--test", "t" },
         new[] { "run" },
         new[] { "run", "x", "--worker", "dsh" }, // single worker needs a test command
         new[] { "run", "x", "--worker", "dsh", "--test", "t", "--plan-only" },

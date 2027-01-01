@@ -38,6 +38,26 @@ public sealed class JobAdmission(
     /// </summary>
     public int Active(JobRunnerHost jobs) => Math.Max(0, jobs.Running - Waiting);
 
+    /// <summary>
+    /// Counts the job among the waiting ones until disposed: one that waits for other jobs must not keep a deferred job, maybe
+    /// the very one it waits for, from being let in.
+    /// </summary>
+    public IDisposable Hold(string jobId)
+    {
+        lock (_gate)
+            _waiting.Add(jobId);
+        return new Held(this, jobId);
+    }
+
+    private sealed class Held(JobAdmission owner, string jobId) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (owner._gate)
+                owner._waiting.Remove(jobId);
+        }
+    }
+
     /// <param name="allowed">The workers the request names; empty when any may be used.</param>
     /// <param name="busy">Another job is preparing or running.</param>
     public static AdmissionDecision Decide(

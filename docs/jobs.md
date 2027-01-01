@@ -299,6 +299,23 @@ running job to go on later: it writes `job.pause.requested` and cancels. The job
 resume continues it, keeping the subtasks that have their commit (one paused while being prepared is prepared again). A
 paused job is never resumed by itself.
 
+**Waiting for another job.** `waitFor` in `POST /jobs` (and in `capataz_create_job`; `capataz run --after <id[,id]>`) lists the
+jobs that must get there first, and `waitUntil` (`--until`) says where: `completed` (the default), `verified` (its tests ran and
+nothing of its plan is missing) or `merged`. A job that ends with no branch, such as a question, counts as merged.
+
+- **Base.** With `continuesFrom` (`--continue`) naming one of those jobs, the new one starts from its result. Without it, it
+  starts from `baseRef`, read when the wait ends: with `merged`, that is your branch after the merge.
+- **When the other job does not get there** (it failed, was cancelled or discarded, or no longer can meet the condition), this
+  one does not start: it ends `failed` with `failureKind: wait_failed` and the reason. Resume makes it wait again. A paused
+  or interrupted job, and a plan not approved yet, may still go on, so they are waited for. One that was replanned
+  (`escalatedTo`) is followed to the job that replaced it.
+- **While it waits** it uses no worker and no quota, and does not hold back a deferrable job or a restart. The job has
+  `waitsFor: { jobs, until }` and `deferred: true`, and the wait goes on after a restart of the server. Cancel ends it;
+  `POST /jobs/{id}/release` (`capataz release <id>`, `capataz_release_job` or **Começar agora**) starts it at once, unless it
+  continues a job that has no result yet. `job.ready` records the end of the wait.
+- **Cycles** cannot be written: only a job that already exists can be named, and a wait never changes. A request that could
+  never start is refused with `400`. A chat cannot wait.
+
 **Automatic resume** also covers a job that an earlier start did not bring back, for up to 24 hours after its
 interruption. A job resumed 3 times in a row without getting anywhere is left for you.
 

@@ -68,6 +68,8 @@ public static partial class JobEventTypes
     public const string WaveReviewed = "wave.reviewed";
     public const string WaveVerified = "wave.verified";
     public const string JobAccepted = "job.accepted";
+    /// <summary>The wait for other jobs ended: see <see cref="Events.JobReady"/>.</summary>
+    public const string JobReady = "job.ready";
     public const string JobDeferred = "job.deferred";
     public const string JobAdmitted = "job.admitted";
     public const string JobMerged = "job.merged";
@@ -595,6 +597,9 @@ public sealed record JobAutoMerged(string Status, string Branch, string? Commit,
 
 /// <summary>Written first, before job.created, when the job is accepted and its preparation runs in the background.</summary>
 public sealed record JobAccepted(CreateJobRequest Request);
+
+/// <summary>A job that waited for others may start; Reason is "met" or "released" (a person did not want to wait).</summary>
+public sealed record JobReady(string Reason, long WaitedSeconds);
 
 /// <summary>A deferrable job started waiting; Reason is "busy" or "no_idle_quota".</summary>
 public sealed record JobDeferred(string Reason);

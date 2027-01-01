@@ -112,6 +112,11 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
   [/^merge of (?<branch>\S+) conflicted and could not be repaired$/, 'job.failure.mergeConflict'],
   [/^o reparo desfez a mudança do worker em (?<files>.*)$/s, 'job.failure.undone'],
   [/^no lead with quota left: (?<error>.*)$/s, 'job.failure.noQuota'],
+  // JobChain: a job that did not start because of the one it waited for.
+  [/^not started: job (?<id>\S+) was cancelled$/, 'job.failure.waitCancelled'],
+  [/^not started: job (?<id>\S+) was discarded$/, 'job.failure.waitDiscarded'],
+  [/^not started: job (?<id>\S+) completed without verification$/, 'job.failure.waitUnverified'],
+  [/^not started: job (?<id>\S+) delivered only part of its plan$/, 'job.failure.waitPartial'],
   // ConfigSchema.
   [/^Valor inválido; opções: (?<options>.*)\.$/s, 'common.serverText.config.invalidChoice'],
 ];
@@ -188,6 +193,13 @@ export function renamedNotice(raw: string | null | undefined): string {
 /** Known server texts translated; anything else comes back as it was, without `next`. */
 export function serverText(raw: string | null | undefined): ServerText {
   const s = raw || '';
+
+  // JobChain: what follows is the reason of the other job, which may be any of the ones below.
+  const waited = /^not started: job (\S+) failed(?:: (.*))?$/s.exec(s);
+  if (waited) {
+    const reason = waited[2] ? stopped(serverText(waited[2]).text) : '';
+    return { text: t('job.failure.waitFailed', { id: waited[1], reason }).trim() };
+  }
 
   const notice = renamedNotice(s);
   if (notice) {

@@ -15,6 +15,12 @@ describe('serverText', () => {
       .toEqual({ text: 'Merge não feito: A branch main tem alterações não commitadas.', next: commit });
   });
 
+  it('says why a job that waited for another did not start', () => {
+    expect(serverText('not started: job a1 failed: subtask s2 failed: unknown error; completed: []').text)
+      .toBe('Não começou: o job a1, que ele esperava, falhou. A subtarefa s2 falhou: erro desconhecido.');
+    expect(serverText('not started: job a1 was discarded').text).toContain('foi descartado');
+  });
+
   it('names the file another program holds', () => {
     expect(serverText('Merging capataz/job-1/integration cannot replace: out/a.csv, b.md. Another program has it open: close it and merge again. Nothing was changed.').text)
       .toContain('substituir out/a.csv, b.md:');

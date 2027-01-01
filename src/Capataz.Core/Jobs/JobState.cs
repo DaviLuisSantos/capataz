@@ -204,8 +204,10 @@ public sealed record JobState
     public DateTimeOffset UpdatedAt { get; init; }
     public long LastEventId { get; init; }
     public bool IsTerminal { get; init; }
-    /// <summary>A deferrable job still waiting to be let in (see <see cref="JobAdmission"/>).</summary>
+    /// <summary>Not started yet: it waits for idle quota (see <see cref="JobAdmission"/>) or for other jobs (<see cref="WaitsFor"/>).</summary>
     public bool Deferred { get; init; }
+    /// <summary>The jobs it waits for before it starts; null once the wait ended.</summary>
+    public JobWait? WaitsFor { get; init; }
     /// <summary>The comparison this job is a run of; null for ordinary work.</summary>
     public PairedRun? Paired { get; init; }
     public RouteDecision? Decision { get; init; }
@@ -291,6 +293,8 @@ public static class JobProjection
                 Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind));
         }
 
+        var waitsFor = first.Type == JobEventTypes.JobAccepted && events.All(x => x.Type != JobEventTypes.JobReady)
+            ? JobWait.Of(first.GetPayload<JobAccepted>().Request) : null;
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
         var planOnly = created.PlanOnly;
         var behind = created.Behind;
@@ -1037,8 +1041,9 @@ public static class JobProjection
             LastEventId = events.Max(x => x.Id),
             IsTerminal = terminal,
             Deferred = !terminal && createdEvent is null
-                && events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
-                    is { Type: JobEventTypes.JobDeferred },
+                && (waitsFor is not null || events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
+                    is { Type: JobEventTypes.JobDeferred }),
+            WaitsFor = terminal || createdEvent is not null ? null : waitsFor,
             WorkspaceId = created.WorkspaceId,
             Paired = created.Paired,
         };

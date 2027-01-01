@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
 
@@ -111,6 +112,8 @@ public static partial class McpTools
                 ["question"] = Flag("false: the request changes files. true: read-only, it answers and changes nothing."),
                 ["review"] = Flag("Have another model review the diff at the end (default false)."),
                 ["continuesFrom"] = Text("Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited). Also one that failed as needs_human after its work was integrated; any other failed or cancelled job is started over from its base."),
+                ["waitFor"] = TextList("Ids of jobs that must finish first: this one starts by itself afterwards, and not at all if one of them fails or is cancelled or discarded. To build on the result of one, name it in continuesFrom too; otherwise it starts from baseRef as it is then."),
+                ["waitUntil"] = new { type = "string", @enum = WaitConditions.All, description = "What the jobs of waitFor must reach (default completed): verified also needs their tests to have run, merged their branch merged." },
                 ["testsMayChange"] = TextList("Existing test files, relative to the repository, whose assertions the request changes on purpose. Name each file, only when the request requires it: their new version counts, while every other existing test is verified in its original version. A test that is skipped is refused either way. A continuation of a job that failed inherits the list."),
                 ["race"] = Number("Run the request with 2 or 3 workers from different model families and keep the best result."),
                 ["reproTest"] = Flag("Write a failing reproduction test first (true) or never (false); omit to let the router decide."),
@@ -220,6 +223,9 @@ public static partial class McpTools
             Effect.Destructive, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_pause_job",
             "Pause a running job to go on with it later: it ends as cancelled and paused, and capataz_resume_job runs it again keeping the finished subtasks.",
+            Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
+        Tool("capataz_release_job",
+            "Start now a job that waits for others (waitFor), without waiting any longer. Refused while it continues a job that has not finished.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_steer_job",
             "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Claude with a live session, Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",

@@ -337,6 +337,7 @@ public sealed partial class McpServer(
                 ct, "mcp").ConfigureAwait(false)),
             "capataz_local_git" => ToText(await ToolLocalGitAsync(args, ct).ConfigureAwait(false)),
             "capataz_pause_job" => ToText(await client.PauseAsync(RequiredString(args, "jobId"), ct, "mcp").ConfigureAwait(false)),
+            "capataz_release_job" => JobText(await client.ReleaseJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false), args),
             "capataz_wait_job" => await ToolWaitJobAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_wait_all" => await ToolWaitAllAsync(args, notifier, ct).ConfigureAwait(false),
             "capataz_cancel_job" => (await client.CancelJobAsync(RequiredString(args, "jobId"), ct).ConfigureAwait(false)).GetRawText(),
@@ -470,7 +471,9 @@ public sealed partial class McpServer(
             Swarm: OptionalString(args, "swarm"),
             Profile: OptionalString(args, "profile"),
             Approval: OptionalString(args, "approval"),
-            IdempotencyKey: OptionalString(args, "idempotencyKey"));
+            IdempotencyKey: OptionalString(args, "idempotencyKey"),
+            WaitFor: OptionalStringList(args, "waitFor"),
+            WaitUntil: OptionalString(args, "waitUntil"));
         return await client.CreateJobAsync(req, ct).ConfigureAwait(false);
     }
 

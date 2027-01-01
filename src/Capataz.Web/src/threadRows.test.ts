@@ -260,6 +260,14 @@ describe('needsYou', () => {
   });
 });
 
+it('has no plan row for a job that did not start', () => {
+  const { job } = FINALS.failedPlan;
+  const ids = (change: Partial<JobState>) => threadRows({ ...job, ...change }, []).map((r) => r.id);
+  expect(ids({})).toContain('plan');
+  expect(ids({ failureKind: 'wait_failed' })).not.toContain('plan');
+  expect(ids({ status: 'preparing', isTerminal: false, deferred: true })).not.toContain('plan');
+});
+
 it('says a paused job is paused, in the plan row and in its notice', () => {
   const { job, events } = FINALS.cancelled;
   const rows = threadRows({ ...job, plan: null, paused: true }, events);

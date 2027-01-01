@@ -130,6 +130,7 @@ public sealed class CliRunner(
                 "artifacts" => await ArtifactsAsync(parsed, client, ct).ConfigureAwait(false),
                 "cancel" => await CancelAsync(parsed, client, ct).ConfigureAwait(false),
                 "pause" => await PauseAsync(parsed, client, ct).ConfigureAwait(false),
+                "release" => await ReleaseAsync(parsed, client, ct).ConfigureAwait(false),
                 "pr" => await PullRequestAsync(parsed, client, ct).ConfigureAwait(false),
                 "steer" => await SteerAsync(parsed, client, ct).ConfigureAwait(false),
                 "reply" => await ReplyAsync(parsed, client, ct).ConfigureAwait(false),
@@ -326,6 +327,16 @@ public sealed class CliRunner(
             if (args.Get("base") is not null || args.Has("include-uncommitted"))
                 return Usage(Texts.T("cli-run.run.continueBase"));
         }
+        var after = CliArgs.SplitList(args.Get("after"));
+        if (args.Get("after") is not null && after is null)
+            return Usage(Texts.T("cli-run.args.needsValue", ("name", "after")));
+        if (after is null && args.Get("until") is not null)
+            return Usage(Texts.T("cli-run.run.untilNeedsAfter"));
+        if (args.Get("until") is { } rawUntil && (string.IsNullOrWhiteSpace(rawUntil) || WaitConditions.Normalize(rawUntil) is null))
+            return Usage(Texts.T("cli-run.run.untilValue", ("values", string.Join(", ", WaitConditions.All))));
+        if (after is not null && args.Get("worker") is not null)
+            return Usage(Texts.T("cli-run.useEither", ("first", "--after"), ("second", "--worker")));
+        var wait = after is null ? null : new JobWait(after, WaitConditions.Normalize(args.Get("until"))!);
         var question = args.Has("question");
         if (question && args.Has("plan-only"))
             return Usage(Texts.T("cli-run.run.questionPlanOnly"));
@@ -424,7 +435,7 @@ public sealed class CliRunner(
             // The server inherits repo, commands and workers from the job it continues.
             if (!await EnsureServerAsync(client, ct).ConfigureAwait(false))
                 return 2;
-            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout, kind: args.Get("kind"), workspaceId: workspaceId).ConfigureAwait(false);
+            return await RunFullJobAsync(client, prompt, settings, null, question ? true : change ? false : null, args.Has("review"), ct, race, repro, continuesFrom, scout, kind: args.Get("kind"), workspaceId: workspaceId, wait: wait).ConfigureAwait(false);
         }
         if (settings.DetectedKind is not null)
             stdout.WriteLine(Texts.T("cli-run.run.detected", ("kind", settings.DetectedKind), ("build", settings.BuildCommand ?? "-"), ("test", settings.TestCommand ?? "-")));
@@ -481,10 +492,10 @@ public sealed class CliRunner(
 
         return settings.SingleWorker is not null
             ? await RunSingleTaskAsync(client, prompt, settings, baseRef, ct).ConfigureAwait(false)
-            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer"), kind: args.Get("kind"), workspaceId: workspaceId).ConfigureAwait(false);
+            : await RunFullJobAsync(client, prompt, settings, baseRef, question ? true : change ? false : null, args.Has("review"), ct, race, repro, scout: scout, defer: args.Has("defer"), kind: args.Get("kind"), workspaceId: workspaceId, wait: wait).ConfigureAwait(false);
     }
 
-    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null, string? workspaceId = null)
+    private async Task<int> RunFullJobAsync(CapatazClient client, string prompt, RunSettings s, string? baseRef, bool? question, bool review, CancellationToken ct, int? race = null, bool? repro = null, string? continuesFrom = null, bool? scout = null, bool defer = false, string? kind = null, string? workspaceId = null, JobWait? wait = null)
     {
         workspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim();
         // A project whose sessions are chats does not make a chat of a run; a continued job stays what it is.
@@ -505,10 +516,18 @@ public sealed class CliRunner(
                 Question: question, Model: s.Model, Effort: s.Effort, Review: review ? true : null,
                 Race: race, ReproTest: repro, Scout: scout, Deferrable: defer ? true : null, WorkspaceId: workspaceId, Chat: chat,
                 Origin: new JobOrigin("cli", null, null), Kind: kind, AdoptFolder: s.AdoptFolder ? true : null, Profile: s.Profile);
+        if (wait is not null)
+            request = request with { WaitFor = wait.Jobs, WaitUntil = wait.Until };
         var created = await client.CreateJobAsync(request, ct).ConfigureAwait(false);
         stdout.WriteLine(continuesFrom is not null
             ? Texts.T("cli-run.job.continues", ("id", created.Id), ("from", continuesFrom))
             : Texts.T("cli-run.job.created", ("id", created.Id)));
+        if (wait is not null)
+        {
+            // As long as the other jobs take: this one starts by itself, and is followed later.
+            stdout.WriteLine(Texts.T("cli-run.job.waiting", ("jobs", string.Join(", ", wait.Jobs)), ("until", Reports.WaitLabel(wait.Until)), ("id", created.Id)));
+            return 0;
+        }
         if (defer)
         {
             // It may wait for hours: the job is followed later with `capataz job`.
@@ -1206,6 +1225,14 @@ public sealed class CliRunner(
         }
         stderr.WriteLine(Texts.T(result.Status == "notFound" ? "cli-run.pause.notFound" : "cli-run.pause.notRunning", ("id", id)));
         return 1;
+    }
+
+    private async Task<int> ReleaseAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count != 1) return Usage(Texts.T("cli-run.needsJobId", ("command", "release")));
+        var state = await client.ReleaseJobAsync(args.Positionals[0], ct).ConfigureAwait(false);
+        stdout.WriteLine(Texts.T("cli-run.release.released", ("id", state.Id)));
+        return 0;
     }
 
     /// <summary><c>capataz pr &lt;jobId> [--title &lt;t>] [--base &lt;branch>] [--draft]</c>: pushes the job's branch and opens or updates its pull request.</summary>
