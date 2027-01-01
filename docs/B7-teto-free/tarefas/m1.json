@@ -1,0 +1,13 @@
+{
+  "id": "m1",
+  "size": "média",
+  "title": "Etapa só de leitura sai do plano em vez de rejeitá-lo",
+  "repo": "D:/Projetos/capataz",
+  "base": "87bc700be6571241eb2393f82b77323f422895b5",
+  "reference": "9ee465b31f82d41349d3649926225cbbd114b159",
+  "testDirs": [
+    "tests/Capataz.Tests"
+  ],
+  "command": "dotnet test tests/Capataz.Tests --nologo --filter \"FullyQualifiedName~PlanValidatorTests\"",
+  "prompt": "Alguns leads planejam uma subtarefa só para explorar o repositório antes do trabalho de verdade. Hoje `PlanValidator.Validate` rejeita o plano inteiro por causa dela, e o job falha.\n\nQuero que, num plano que também tem trabalho real, as subtarefas só de leitura saiam e o resto siga:\n\n- As demais subtarefas ficam, na mesma ordem.\n- Quem dependia de uma subtarefa retirada passa a depender do que ela dependia, também quando há várias retiradas em sequência, sem dependência repetida. Um ciclo entre retiradas não pode travar a validação.\n- O plano que sobra passa por todas as outras validações, como qualquer plano.\n- `PlanValidationResult` ganha `IReadOnlyList<string> DroppedSubtasks`, com os ids retirados, como o lead os escreveu; vazia quando nada saiu. Quem já constrói esse record continua compilando sem mudança.\n\nUm plano só com subtarefas de leitura continua rejeitado, com o mesmo erro de hoje. A regra que decide o que é \"só de leitura\" não muda. Inclua testes seus."
+}

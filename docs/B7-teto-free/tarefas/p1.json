@@ -1,0 +1,13 @@
+{
+  "id": "p1",
+  "size": "pequena",
+  "title": "Ferramentas do Gemini preservam a codificação do arquivo",
+  "repo": "D:/Projetos/capataz",
+  "base": "069b2f0eb99a472ec78e514c44e3e2f361c4d782",
+  "reference": "b51d17b008a5cc88068e15a3a0b20cb9a4b45212",
+  "testDirs": [
+    "tests/Capataz.Tests"
+  ],
+  "command": "dotnet test tests/Capataz.Tests --nologo --filter \"FullyQualifiedName~GeminiBatchToolsTests\"",
+  "prompt": "As ferramentas `edit_file` e `write_file` do `GeminiWorker` regravam todo arquivo em UTF-8 com BOM. Um arquivo em Windows-1252 perde os acentos, e um UTF-8 sem BOM ganha um.\n\nQuero, nas duas ferramentas:\n\n- Arquivo existente que não é UTF-8: a ferramenta recusa e não muda nenhum byte dele. O resultado devolvido ao modelo começa com `Tool error:` e traz o mesmo aviso que o worker `free-http` já dá nesse caso (`the file is not UTF-8, ...`).\n- Arquivo existente em UTF-8: continua com BOM se tinha, e sem BOM se não tinha.\n- Arquivo novo: UTF-8 sem BOM.\n\n`FreeHttpTools` já lê e grava assim; reaproveite em vez de duplicar. O resto do comportamento das duas ferramentas não muda. Inclua testes seus."
+}
