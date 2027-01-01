@@ -1,18 +1,18 @@
 /* ---- Fase 2 do Chat: turno, composer e boas-vindas do Projeto ---- */
 
 /* Indicador discreto de ferramentas e placeholder de streaming no turno assistente. */
-.assistant-turn[aria-label='Resposta em andamento'] .assistant-head { flex-wrap: wrap; row-gap: 4px; }
-.assistant-turn[aria-label='Resposta em andamento'] .assistant-head .btn { flex: none; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap { gap: 4px; margin-top: -2px; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: var(--r-pill); background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn:hover { color: var(--i2); border-color: var(--fio); text-decoration: none; }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .activity-bar .link-btn[aria-expanded='true'] { color: var(--i2); border-color: var(--fio); background: var(--g0); }
-.assistant-turn[aria-label='Resposta em andamento'] > .activity-wrap .timeline { margin-top: 4px; }
-.assistant-turn[aria-label='Resposta em andamento'] > .card-meta { font-size: calc(var(--k, 1) * 12px); font-style: italic; color: var(--i3); }
+.assistant-turn.answering .assistant-head { flex-wrap: wrap; row-gap: 4px; }
+.assistant-turn.answering .assistant-head .btn { flex: none; }
+.assistant-turn.answering > .activity-wrap { gap: 4px; margin-top: -2px; }
+.assistant-turn.answering > .activity-wrap .activity-bar .link-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; padding: 2px 9px; border: 1px solid var(--ln); border-radius: var(--r-pill); background: var(--g0); color: var(--i3); font-size: calc(var(--k, 1) * 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-turn.answering > .activity-wrap .activity-bar .link-btn:hover { color: var(--i2); border-color: var(--fio); text-decoration: none; }
+.assistant-turn.answering > .activity-wrap .activity-bar .link-btn[aria-expanded='true'] { color: var(--i2); border-color: var(--fio); background: var(--g0); }
+.assistant-turn.answering > .activity-wrap .timeline { margin-top: 4px; }
+.assistant-turn.answering > .card-meta { font-size: calc(var(--k, 1) * 12px); font-style: italic; color: var(--i3); }
 
 /* Chips compactos de MCP no Composer, em qualquer sessão cujo projeto tenha MCPs. */
-.composer-controls button.pill.select[title^='Servidores MCP'] { flex: none; gap: 4px; padding: 2px 9px; font-size: calc(var(--k, 1) * 11px); color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, transparent); background: color-mix(in srgb, var(--run) 8%, transparent); }
-.composer-controls button.pill.select[title^='Servidores MCP']:hover { color: var(--ink); border-color: var(--run); }
+.composer-controls button.pill.select.mcp-pill { flex: none; gap: 4px; padding: 2px 9px; font-size: calc(var(--k, 1) * 11px); color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, transparent); background: color-mix(in srgb, var(--run) 8%, transparent); }
+.composer-controls button.pill.select.mcp-pill:hover { color: var(--ink); border-color: var(--run); }
 
 /* Cartão contextual de boas-vindas do Projeto no Empty do Pane. */
 .empty.project-welcome { max-width: 640px; padding: 26px 26px 28px; border: 1px solid var(--ln); border-radius: var(--r-lg); background: var(--g0); }

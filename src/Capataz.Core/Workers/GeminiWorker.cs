@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -19,11 +20,8 @@ public sealed class GeminiWorker(
     Func<string, string?>? environment = null,
     IFreeQuotaTracker? freeQuota = null) : IWorker, IWorkerDefaults, IChatModelDefault, IResumableWorker
 {
-    // A task forgets its conversations when it ends; the number and the age bound what is left behind.
-    private const int MaxKeptConversations = 16;
-    private static readonly TimeSpan KeptConversationLifetime = TimeSpan.FromMinutes(30);
-    private sealed record Conversation(List<object> Contents, string RootDir, string Model, DateTimeOffset At);
-    private readonly Dictionary<string, Conversation> _kept = new(StringComparer.Ordinal);
+    private sealed record Conversation(List<object> Contents, string Model);
+    private readonly KeptConversations<Conversation> _kept = new(time ?? TimeProvider.System);
 
     private const int MaxTurns = 25;
 
@@ -44,11 +42,7 @@ public sealed class GeminiWorker(
 
     public bool CanResume(WorkerSettings? settings) => settings is { KeepSession: true, ChatMode: false };
 
-    public void ForgetSession(string sessionId)
-    {
-        lock (_kept)
-            _kept.Remove(sessionId);
-    }
+    public void ForgetSession(string sessionId) => _kept.Forget(sessionId);
 
     public string? DefaultModel
     {
@@ -119,7 +113,7 @@ public sealed class GeminiWorker(
         var resume = keep ? WorkerValues.Clean(settings!.ResumeSession) : null;
         var rootDir = Path.GetFullPath(workingDirectory);
         Conversation? earlier = null;
-        if (resume is not null && (earlier = Take(resume, rootDir)) is null)
+        if (resume is not null && (earlier = _kept.Take(resume, rootDir)) is null)
             return new WorkerResult(1, null, null, false, false, Elapsed(started), SessionUnusable: true, ApiCalls: Snapshot());
 
         // A resumed conversation stays on the model that answered it.
@@ -128,7 +122,9 @@ public sealed class GeminiWorker(
         if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(primaryModel, o.FreeModels))
             return Fail($"gemini model '{primaryModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
 
-        var modelCandidates = BuildCandidates(primaryModel, o);
+        var modelCandidates = BuildCandidates(primaryModel, o).Where(DataScope.ModelFilter(Name)).ToList();
+        if (modelCandidates.Count == 0)
+            return Fail(DataScope.Refusal(Name, primaryModel) ?? $"gemini model '{primaryModel}' is not allowed", Elapsed(started));
         var modelIndex = 0;
         var shortLimits = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var paced = o.FreeTierOnly && freeQuota is not null;
@@ -137,7 +133,7 @@ public sealed class GeminiWorker(
         var effectiveLimit = timeLimit > TimeSpan.Zero ? timeLimit : TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         var callLimit = TimeSpan.FromSeconds(Math.Max(1, o.TimeoutSeconds));
         // A chat only reads: it gets the tools that change nothing and is told to answer, not to work on the folder.
-        var chat = settings?.ChatMode == true;
+        var chat = settings?.ChatMode == true || WorkerPrompts.IsReadOnly(prompt);
         var stream = settings?.StreamText == true;
         var commands = settings?.Commands;
         var tools = chat ? ReadOnlyToolDeclarations
@@ -179,10 +175,25 @@ public sealed class GeminiWorker(
         string? finalMessage = null;
         // Why a model with quota left the rotation: with the others out for the day, this ended the run, not the account's quota.
         string? down = null;
+        var freeLimits = new FreeLimits();
+        // With no model left because of the job's own limits, another free route takes the work instead of the failure being reported.
+        WorkerResult NoModelLeft(WorkerResult failure) =>
+            freeLimits.Settle() is { } reason ? failure with { ErrorTail = reason, FailureReason = reason } : failure;
 
         try
         {
-            var repetitions = new RequestFingerprint();
+            // The second time the model is told; the third it is out.
+            RequestFingerprint repeated = new(), repetitions = new(3);
+
+            // The model that takes over from one that loops; null when no other can answer within a minute or so.
+            string? NextAfterLoop()
+            {
+                var at = modelCandidates.IndexOf(model);
+                return modelCandidates.Skip(at + 1).Concat(modelCandidates.Take(at)).FirstOrDefault(m => !paced
+                    || freeQuota!.CanAccept("gemini", m, EstimateTokens(contents)) is var gate
+                        && (gate.Allowed || FreeQuotaPacing.WaitOf(gate, _time) is not null));
+            }
+
             for (var turn = 0; turn < MaxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -246,10 +257,10 @@ public sealed class GeminiWorker(
                     }
                     if (skipped >= modelCandidates.Count && down is not null
                         && blocked?.Contains("daily", StringComparison.OrdinalIgnoreCase) == true)
-                        return Fail(down, Elapsed(started), totalIn, totalOut);
+                        return NoModelLeft(Fail(down, Elapsed(started), totalIn, totalOut));
                     if (skipped >= modelCandidates.Count)
-                        return Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
-                            Elapsed(started), totalIn, totalOut);
+                        return NoModelLeft(Fail($"gemini free quota exhausted across all free models: {blocked ?? "no model left"}",
+                            Elapsed(started), totalIn, totalOut));
                     model = modelCandidates[modelIndex];
                 }
 
@@ -272,6 +283,7 @@ public sealed class GeminiWorker(
                 HttpResponseMessage? answer = null;
                 string body;
                 string? unreachable = null;
+                FreeLimit? capped = null;
                 var why = "";
                 using (var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -281,15 +293,18 @@ public sealed class GeminiWorker(
                     var firstLimit = stream && canFallBack && firstAnswer < callLimit ? firstAnswer : callLimit;
                     var waited = firstLimit;
                     callCts.CancelAfter(firstLimit);
-                    try
+                    void Sent()
                     {
                         if (lastRequestTurn == turn)
                             retries++;
                         lastRequestTurn = turn;
                         apiRequests++;
+                    }
+                    try
+                    {
                         answer = await FreeCallContext.SendAsync(_http, req,
                             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
-                            callCts.Token, "gemini", model, freeQuota, o.FreeTierOnly).ConfigureAwait(false);
+                            callCts.Token, "gemini", model, freeQuota, o.FreeTierOnly, Sent).ConfigureAwait(false);
                         if (answer.StatusCode == HttpStatusCode.TooManyRequests)
                             rateLimitHits++;
                         waited = callLimit;
@@ -297,6 +312,15 @@ public sealed class GeminiWorker(
                         body = stream && answer.IsSuccessStatusCode
                             ? await ReadStreamAsync(answer, onProgress, callCts.Token).ConfigureAwait(false)
                             : await answer.Content.ReadAsStringAsync(callCts.Token).ConfigureAwait(false);
+                    }
+                    catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+                    {
+                        body = "";
+                        capped = refused.Limit;
+                    }
+                    catch (FreeCallContext.Refused)
+                    {
+                        return Fail("Free quota reservation refused before sending", Elapsed(started), totalIn, totalOut);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
                     {
@@ -329,14 +353,22 @@ public sealed class GeminiWorker(
                 }
                 using var resp = answer;
 
+                if (capped is not null)
+                {
+                    freeLimits.Add(capped);
+                    if (await TryNextModelAsync($"free calls of the job used up, {capped.Detail}").ConfigureAwait(false))
+                        continue;
+                    return NoModelLeft(Fail($"gemini free quota of the job reached: {capped.Detail}", Elapsed(started), totalIn, totalOut));
+                }
+
                 if (unreachable is not null || resp is null)
                 {
                     errors++;
                     down = unreachable ?? down;
                     if (await TryNextModelAsync(why).ConfigureAwait(false))
                         continue;
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: unreachable, FailureReason: unreachable, ApiCalls: Snapshot());
+                    return NoModelLeft(new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: unreachable, FailureReason: unreachable, ApiCalls: Snapshot()));
                 }
 
                 if (!resp.IsSuccessStatusCode)
@@ -347,10 +379,20 @@ public sealed class GeminiWorker(
                     if (status == 429)
                     {
                         daily = GeminiClient.IsDailyQuotaError(body, body);
+                        var seconds = GeminiClient.RetrySeconds(resp, body, _time.GetUtcNow());
                         freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: true, dailyExhausted: daily,
-                            cooldownSeconds: daily ? null : GeminiClient.RetrySeconds(resp, body, _time.GetUtcNow()));
+                            cooldownSeconds: daily ? null : seconds);
+                        if (o.FreeTierOnly)
+                            freeLimits.AddRateLimit("gemini", model, daily && freeQuota is not null
+                                ? freeQuota.GetSnapshot("gemini", model).ResetsAt : _time.GetUtcNow().AddSeconds(seconds));
                     }
-                    var overTheMinute = paced && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
+                    else if (status == 503)
+                    {
+                        freeQuota?.RecordAttempt("gemini", model, 0, rateLimited: false, dailyExhausted: false,
+                            cooldownSeconds: GeminiClient.OverloadedCooldownSeconds);
+                    }
+                    // Each try spends one of the few calls of a job that limits them: there the model is not asked again in this run.
+                    var overTheMinute = paced && FreeCallContext.Current?.Enforcing != true && status == 429 && !daily && !GeminiClient.SaysAccountMoney(body)
                         && (shortLimits[model] = shortLimits.GetValueOrDefault(model) + 1) < MaxShortLimits;
                     if (status >= 500)
                         down = $"Gemini API HTTP {status} ({resp.StatusCode}): {Truncate(body, 500)}";
@@ -360,8 +402,9 @@ public sealed class GeminiWorker(
                         ? " (per minute rate limit)"
                         : "";
                     var err = $"Gemini API HTTP {status} ({resp.StatusCode}){hint}: {Truncate(body, 500)}";
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                    var failed = new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
+                    return Rotates(status) ? NoModelLeft(failed) : failed;
                 }
 
                 JsonDocument parsed;
@@ -375,8 +418,8 @@ public sealed class GeminiWorker(
                     if (await TryNextModelAsync("invalid body").ConfigureAwait(false))
                         continue;
                     var err = $"Gemini worker error: {ex.Message}";
-                    return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
+                    return NoModelLeft(new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                        ErrorTail: err, FailureReason: err, ApiCalls: Snapshot()));
                 }
                 using var doc = parsed;
                 var root = doc.RootElement;
@@ -402,7 +445,7 @@ public sealed class GeminiWorker(
                     errors++;
                     if (await TryNextModelAsync("no candidates").ConfigureAwait(false))
                         continue;
-                    return Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut);
+                    return NoModelLeft(Fail("Gemini returned no candidates.", Elapsed(started), totalIn, totalOut));
                 }
 
                 var candidate = candidates[0];
@@ -413,7 +456,7 @@ public sealed class GeminiWorker(
                     errors++;
                     if (await TryNextModelAsync("no content parts").ConfigureAwait(false))
                         continue;
-                    return Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut);
+                    return NoModelLeft(Fail("Gemini candidate had no content parts.", Elapsed(started), totalIn, totalOut));
                 }
 
                 var modelParts = new List<object>();
@@ -462,7 +505,7 @@ public sealed class GeminiWorker(
                         if (modelParts.Count == 0) modelParts.Add(new { text = "Done." });
                         contents.Add(new { role = "model", parts = modelParts });
                         sessionId = resume ?? Guid.NewGuid().ToString("N");
-                        Keep(sessionId, new Conversation(contents, rootDir, model, _time.GetUtcNow()));
+                        _kept.Keep(sessionId, rootDir, new Conversation(contents, model));
                     }
                     return new WorkerResult(0, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                         SessionId: sessionId, ApiCalls: Snapshot());
@@ -472,41 +515,65 @@ public sealed class GeminiWorker(
 
                 var responseParts = new List<object>();
                 var callIndex = 0;
+                var switched = false;
+                void Respond(string name, string result) =>
+                    responseParts.Add(new { functionResponse = new { name, response = new { result } } });
                 foreach (var (fnName, fnArgs) in functionCalls)
                 {
+                    if (switched)
+                    {
+                        Respond(fnName, LoopSwitch.NotRun);
+                        continue;
+                    }
                     var callId = $"g{turn}-{callIndex++}";
                     await onProgress(new OutputLine(OutputStream.StdOut, ProgressLine(fnName, fnArgs, callId))).ConfigureAwait(false);
                     var result = chat && fnName is not ("read_file" or "read_files" or "list_files")
                         ? "error: this conversation is read-only; files cannot be changed and commands cannot be run"
                         : await ExecuteToolAsync(rootDir, fnName, fnArgs, commands, ct).ConfigureAwait(false);
-                    await onProgress(new OutputLine(OutputStream.StdOut, EndLine(callId, result))).ConfigureAwait(false);
-                    // A successful edit changes the workspace even if the tool always replies "ok".
-                    var readOnly = fnName is "read_file" or "read_files" or "list_files";
-                    var failedTool = result.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
-                        || result.StartsWith("Tool error:", StringComparison.OrdinalIgnoreCase)
-                        || result.StartsWith("exit=", StringComparison.Ordinal) && !result.StartsWith("exit=0", StringComparison.Ordinal);
-                    if (FreeCallContext.Current?.Enforcing != false && (readOnly || failedTool))
+                    var changed = fnName switch
                     {
-                        if (repetitions.Observe(fnName, result, fnArgs.ToString()))
-                        {
-                            const string reason = "Gemini repeated a tool call twice without progress.";
-                            FreeCallContext.Current?.Stop(reason);
-                            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
-                                StepLimitHit: true, ApiCalls: Snapshot(), FailureReason: reason);
-                        }
+                        "write_file" => result.StartsWith("Wrote ", StringComparison.Ordinal),
+                        "edit_file" => result.StartsWith("Edited ", StringComparison.Ordinal),
+                        "edit_files" => result.Contains("\": Edited ", StringComparison.Ordinal),
+                        _ => false,
+                    };
+                    var ended = new OutputLine(OutputStream.StdOut, EndLine(callId, result, changed));
+                    var (told, looped) = (false, false);
+                    if (FreeCallContext.Current?.Enforcing != false && !changed)
+                    {
+                        var input = WorkerActivityParser.Fingerprint(fnArgs) ?? "";
+                        told = repeated.Observe(fnName, result, input);
+                        looped = repetitions.Observe(fnName, result, input);
                     }
                     else
                     {
-                        repetitions = new RequestFingerprint();
+                        (repeated, repetitions) = (new(), new(3));
                     }
-                    responseParts.Add(new
+                    var next = looped ? NextAfterLoop() : null;
+                    if (next is not null)
+                        await onProgress(LoopSwitch.Line(model)).ConfigureAwait(false);
+                    await onProgress(ended).ConfigureAwait(false);
+                    if (next is not null)
                     {
-                        functionResponse = new
-                        {
-                            name = fnName,
-                            response = new { result }
-                        }
-                    });
+                        await onProgress(new OutputLine(OutputStream.StdErr, $"gemini: {model} kept repeating the same calls, trying {next}"))
+                            .ConfigureAwait(false);
+                        modelCandidates.Remove(model);
+                        modelIndex = modelCandidates.IndexOf(next);
+                        model = next;
+                        (repeated, repetitions, switched) = (new(), new(3), true);
+                        result += "\n" + LoopSwitch.Notice;
+                    }
+                    else if (looped)
+                    {
+                        const string reason = "stuck_loop: Gemini repeated identical tool results without progress.";
+                        return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
+                            LoopDetected: true, ApiCalls: Snapshot(), FailureReason: reason);
+                    }
+                    else if (told)
+                    {
+                        result += "\n" + LoopSwitch.Warning;
+                    }
+                    Respond(fnName, result);
                 }
 
                 contents.Add(new { role = "user", parts = responseParts });
@@ -516,6 +583,11 @@ public sealed class GeminiWorker(
             // verification decides.
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 StepLimitHit: true, ApiCalls: Snapshot());
+        }
+        catch (FreeCallContext.Refused)
+        {
+            return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, TimedOut: false, Cancelled: true, Elapsed(started),
+                ApiCalls: Snapshot());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -532,31 +604,6 @@ public sealed class GeminiWorker(
             var err = $"Gemini worker error: {ex.Message}";
             return new WorkerResult(1, Tokens(totalIn, totalOut), finalMessage, false, false, Elapsed(started),
                 ErrorTail: err, FailureReason: err, ApiCalls: Snapshot());
-        }
-    }
-
-    /// <summary>Removes and returns the conversation; null when it is unknown, expired or of another folder.</summary>
-    private Conversation? Take(string sessionId, string rootDir)
-    {
-        lock (_kept)
-        {
-            return _kept.Remove(sessionId, out var kept) && kept.RootDir == rootDir
-                && _time.GetUtcNow() - kept.At < KeptConversationLifetime
-                    ? kept
-                    : null;
-        }
-    }
-
-    private void Keep(string sessionId, Conversation conversation)
-    {
-        lock (_kept)
-        {
-            foreach (var (id, old) in _kept.ToList())
-                if (conversation.At - old.At >= KeptConversationLifetime)
-                    _kept.Remove(id);
-            while (_kept.Count >= MaxKeptConversations)
-                _kept.Remove(_kept.MinBy(e => e.Value.At).Key);
-            _kept[sessionId] = conversation;
         }
     }
 
@@ -659,6 +706,7 @@ public sealed class GeminiWorker(
         return JsonSerializer.Serialize(new
         {
             type = "tool_call",
+            awaitResult = callId is not null,
             callId,
             tool,
             input = new
@@ -675,11 +723,11 @@ public sealed class GeminiWorker(
     }
 
     /// <summary>
-    /// The end of one tool call as a synthetic <c>tool_call_update</c> line (not <c>tool_result</c>: that would feed the
-    /// trajectory tracker). The tools answer with plain text, so a failure is read from the text: the
+    /// The end of one tool call as a synthetic <c>tool_call_update</c> line with the observed edit effect.
+    /// The tools answer with plain text, so a failure is read from the text: the
     /// <c>exit=N</c> head of a command, or one of the tool's own error messages.
     /// </summary>
-    public static string EndLine(string callId, string result)
+    public static string EndLine(string callId, string result, bool changed = false)
     {
         int? exitCode = null;
         string? error = null;
@@ -694,6 +742,8 @@ public sealed class GeminiWorker(
             }
         }
         else if (result.StartsWith("Tool error:", StringComparison.Ordinal)
+                 || result.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
+                 || result.StartsWith("old_text not found", StringComparison.Ordinal)
                  || result.StartsWith("Unknown tool", StringComparison.Ordinal)
                  || result.StartsWith("File not found", StringComparison.Ordinal)
                  || result.StartsWith("Failed to start", StringComparison.Ordinal)
@@ -706,6 +756,8 @@ public sealed class GeminiWorker(
         return JsonSerializer.Serialize(new
         {
             type = "tool_call_update",
+            changed,
+            resultDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(result)))[..16],
             callId,
             status = error is null ? "completed" : "failed",
             exitCode,
@@ -779,7 +831,7 @@ public sealed class GeminiWorker(
         return output.ToString();
     }
 
-    private static string ResolveInside(string rootDir, string? relPath)
+    internal static string ResolveInside(string rootDir, string? relPath)
     {
         var candidate = string.IsNullOrWhiteSpace(relPath) ? rootDir : Path.GetFullPath(Path.Combine(rootDir, relPath));
         var normalizedRoot = rootDir.EndsWith(Path.DirectorySeparatorChar) ? rootDir : rootDir + Path.DirectorySeparatorChar;
@@ -821,7 +873,10 @@ public sealed class GeminiWorker(
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
-        File.WriteAllText(path, content, Encoding.UTF8);
+        // Text refuses a file in another encoding, which would lose its accents.
+        if (File.Exists(path) && FreeHttpTools.Text(path) == content)
+            return "No change: file already contains this text.";
+        File.WriteAllText(path, content, FreeHttpTools.EncodingOf(path));
         return $"Wrote {content.Length} chars to {Path.GetRelativePath(rootDir, path)}.";
     }
 
@@ -832,12 +887,13 @@ public sealed class GeminiWorker(
             return $"File not found: {path}";
         var oldText = Str(args, "old_text") ?? "";
         var newText = Str(args, "new_text") ?? "";
-        var text = File.ReadAllText(path);
+        var text = FreeHttpTools.Text(path);
         var idx = text.IndexOf(oldText, StringComparison.Ordinal);
         if (idx < 0)
             return "old_text not found in file.";
         var updated = string.Concat(text.AsSpan(0, idx), newText, text.AsSpan(idx + oldText.Length));
-        File.WriteAllText(path, updated, Encoding.UTF8);
+        if (text == updated) return "No change: identical replacement.";
+        File.WriteAllText(path, updated, FreeHttpTools.EncodingOf(path));
         return $"Edited {Path.GetRelativePath(rootDir, path)}.";
     }
 
@@ -898,6 +954,7 @@ public sealed class GeminiWorker(
         }
 
         WorkerEnvironment.Apply(psi, WorkerEnvironment.Overrides(workingDirectory: rootDir));
+        Processes.FolderEnvironment.Apply(psi);
 
         using var proc = Process.Start(psi);
         if (proc is null)

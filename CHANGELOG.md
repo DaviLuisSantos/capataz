@@ -6,6 +6,31 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Subtasks that run at the same time no longer have to share a port, a database or a cache: `environment` in `.capataz.json` gives each
+  worktree its own values (`{port}`, `{id}`, `{cache}`), and `teardownCommand` cleans up what was made outside it. `exclusiveResources`
+  names what cannot be copied: only one subtask uses it at a time, over every job, and a worker that falls gives it back. With
+  `Capataz:Swarm:OutOfScope` `replan`, a subtask that changes files it had not declared makes the ones that need them wait for it.
+- Privacy level per repository: any provider, only those that do not train on your content, a list of your own, or only models on
+  this machine (`Capataz:Privacy`, and `privacy` in `.capataz.json`). It holds for every call, failover and repair included; with
+  no provider allowed the job stops and says why (`failureKind: "privacy"`). The policy of each provider is recorded with its source and
+  date, and an unknown one is not allowed in the restricted levels. The job shows who received its content (`sentTo`, event `data.sent`).
+- Versions of a conversation: redoing an answer or editing a question, also the first one, makes another version of that request,
+  and the arrows above it switch between them; the next message goes on from the version on the screen. "Branch from here"
+  continues from any earlier message. Nothing is deleted, and branching does not undo changes made to files. New optional
+  field `versionOf` in `POST /jobs`.
+- The filter of the session list also searches the text of the answers and opens the conversation at the one found
+  (`GET /jobs/search`).
+- Remote sessions: an answer being written shows from its first word on another device and after a reconnection; a message whose
+  answer was lost on the way is asked for again without creating a second job (`idempotencyKey` now works for any channel of
+  `POST /jobs`); the page replaces a connection that died without an error, follows a job resumed elsewhere and says when it
+  has no connection. Two devices resuming or merging the same job at once no longer end in an error or a double record. What was
+  tried, before and after, is in `docs/remote-sessions.md`.
+- A worker that takes over a subtask gets a record of the attempts before it: why they stopped, the commit, the last result of
+  each command they ran and their last message. A correction sent to a running worker now also reaches the ones that take
+  the subtask over and its repair; before, it was lost when the worker changed.
+- Remote access: one token per device, with an expiry (`capataz remote add <name> --days 30`); `capataz remote list` and
+  `remote revoke <id>` show and end tokens and browser sessions. The Web UI lists and revokes them too, and shows the record
+  of sensitive actions (Settings > Advanced > Integrations). Each browser now has a session of its own instead of the token.
 - Sessions of the same project see each other: the lead, the workers, questions and chat get a short list of the jobs changing
   the same repository and of the ones that finished recently (`Capataz:Sessions`, on by default). It comes from the job events and
   calls no model. New job event `sessions.injected`.
@@ -28,8 +53,31 @@ All notable changes to Capataz will be documented in this file.
 - Passive mode in the Claude Code plugin (0.2.0): when a session's Claude spend or quota runs high, it suggests
   delegating to a worker with headroom. It is on by default; `/capataz:passive off` turns it off.
 
+- Remote mode: limit of changes and of wrong tokens per minute (`429` with `Retry-After`), event streams closed when the
+  token is rotated, and a record of sensitive actions in `<data>/audit.jsonl`, printed by `capataz remote log`.
+- Plans: two subtasks that write the same migrations or generated folder, or a package manifest and its lockfile, run one
+  after the other even when the lead did not say so.
+
+- Statistics: how many changes came right the first time, how many needed help, repairs per job and median time, compared
+  between the jobs reviewed as correct and as wrong (`delivery` in `/stats`, also in `capataz stats`). What each number
+  means is in `docs/metrics.md`.
+- Chained jobs: a job can wait for others to be completed, verified or merged and then start by itself, from their result or
+  from the current branch (`waitFor` and `waitUntil` in `POST /jobs` and in `capataz_create_job`, `capataz run --after`). It
+  does not start if one of them fails. `POST /jobs/{id}/release`, `capataz release` and a button in the Web UI start it
+  without waiting. New job event `job.ready`.
+- Pause a project, with a reason and an optional date to go on: its new jobs wait, its automatic tasks call no model, and the
+  running ones finish or are paused with it. Taken back, the queue leaves in order, one job at a time. In the Web UI, in
+  `capataz workspaces pause|resume`, in `POST /workspaces/{id}/pause|resume` and in two new MCP tools.
+- `GET /stats/free-calls` says what the free calls were made for: `role` in each task and the total in `byRole` (`plan`, `worker`,
+  `repair`, `review`). Before, everything outside a subtask looked like the lead, the review included.
+
 ### Changed
 
+- At the free-call cap of a job, or on a 429, the work goes to the next free model, then to another free worker with what was
+  already done, and the job pauses only when none is left, saying when the first one is back. Before, the first refusal paused
+  it. It never goes to a paid model for that reason, the plan included.
+- The free-call cap of a job counts per quota day (00:00 Los Angeles for Gemini, 00:00 UTC for the others) instead of for the
+  whole life of the job. Resuming on the same day still gives no calls back.
 - Without quota left on its main model, the free Gemini lead asks the next full Gemini model before the reserve lead, and
   the light one too when the reserve is OpenRouter with free models only.
 - A free Gemini model that is down no longer closes the whole provider for hours when the other models are out of daily quota.
@@ -44,9 +92,22 @@ All notable changes to Capataz will be documented in this file.
 
 ### Fixed
 
+- A 429 of OpenRouter under the free-call cap is recorded as such: the model, or the account on a daily limit, is left out until it
+  is back. Before, it counted as an ordinary call.
+- The free balance of a worker considers every free model it may use, and covers `free-http`. Before, `opencode` was judged by the
+  first model of its list only.
+- An answer redone in a chat with Claude no longer reads the answer it replaces: the process kept between two messages answers
+  both in the same session, which was resumed as if it stopped at the earlier message.
+- A request for an action outside the repository (such as calls to a service) no longer ends with a useless file made only to have
+  a change: the worker says `STATUS: done_outside`, and the job ends without a commit, with its report as the answer and not
+  verified (`doneOutside`).
+- The diff critic no longer picks a CLI whose executable is missing, and a job without a review says why each provider gave none.
+- A job whose worker said why no file needed changing is no longer shown as stopped at the step limit in the Web UI and the desktop.
 - Parallel subtasks on free models no longer pile up on one model or go over the limit per minute: OpenCode runs spread
   over `OpenCode.Models`, their requests to OpenRouter are counted and wait for a slot, and Gemini is limited per model
   instead of over all of them. See "Free-tier routing" in `docs/config.md`.
+- `capataz update --wait` (and `--rollback --wait`) right after another update no longer takes the end of the earlier one for
+  its own and returns before anything was installed.
 - The cost of a Claude run that resumes a session no longer counts again what the session had already cost (while the
   server has not been restarted since).
 

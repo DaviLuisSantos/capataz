@@ -333,6 +333,15 @@ namespace Capataz.Core.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PauseReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PausedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PausedUntil")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PendingInstructions")
                         .HasColumnType("TEXT");
 

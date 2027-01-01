@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using Capataz.Core;
+using Capataz.Core.Completions;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Workers;
@@ -307,6 +308,48 @@ public class DiffCriticTests
 
         Assert.Null(await review.WaitAsync(TestTimeout));
         Assert.Equal(0, ollama.Calls.Count);
+    }
+
+    [Fact]
+    public async Task The_fallback_reviews_when_the_first_critic_is_called_and_gives_no_review()
+    {
+        using var dir = new TempDir("capataz-critic-fallback");
+        var options = new CapatazOptions();
+        (options.Critic.Provider, options.Critic.Model, options.Critic.FallbackProvider) = ("ollama", "small", "claude");
+        var reserve = new FakeCompletion("claude", """{"approved":true,"summary":"ok","findings":[]}""");
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options),
+            completions: new TextCompletionRegistry([new FakeCompletion("ollama"), reserve]));
+
+        var review = await critic.ReviewAsync(new CriticRequest(dir.Path, "Fix it", CodeSection, "opencode"), CancellationToken.None);
+
+        Assert.Equal("claude", review?.Provider);
+        Assert.NotEqual("small", reserve.Request?.Model);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_reserve_without_its_executable_is_not_called_and_the_reason_is_told_when_nobody_reviews(bool primaryRuns)
+    {
+        using var dir = new TempDir("capataz-critic-no-exe");
+        var options = new CapatazOptions();
+        (options.Critic.Provider, options.Critic.FallbackProvider) = ("gemini", "claude");
+        var health = new FakeHealth();
+        var critic = Build.DiffCritic(Microsoft.Extensions.Options.Options.Create(options), health: health,
+            completions: new TextCompletionRegistry(
+            [
+                new FakeCompletion("gemini", """{"approved":true,"summary":"ok","findings":[]}""", available: primaryRuns),
+                new ClaudeCompletion("no-such-claude"),
+            ]));
+        var reasons = new List<string>();
+
+        // The worker is the first critic too, so the reserve is chosen.
+        var review = await critic.ReviewAsync(
+            new CriticRequest(dir.Path, "Fix it", CodeSection, "gemini", OnNoReview: reasons.Add), CancellationToken.None);
+
+        Assert.Equal(primaryRuns ? "gemini" : null, review?.Provider);
+        Assert.Equal(primaryRuns ? [] : ["claude: executable 'no-such-claude' was not found on PATH; gemini: not configured"], reasons);
+        Assert.Empty(health.Failures);
     }
 
     /// <summary>A review whose diff takes four parts: each file fits in one and no two fit together.</summary>

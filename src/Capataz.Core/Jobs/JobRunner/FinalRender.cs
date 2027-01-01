@@ -134,8 +134,12 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
             if (artifacts.PathOf(video.Sha256) is not { } path)
                 continue;
             var found = await probe.InspectAsync(path, expected, ct).ConfigureAwait(false);
-            findings.AddRange(found.Select(f => f with { File = video.Name }));
-            inspected.Add(video.Id);
+            var kept = video;
+            if (found.Any(f => f.Rule == MediaProbe.LoudnessRule) && !found.Any(f => f.Severity == "blocking")
+                && await LevelAsync(jobId, video, path, ct).ConfigureAwait(false) is { } leveled)
+                (kept, found) = (leveled, await probe.InspectAsync(artifacts.PathOf(leveled.Sha256)!, expected, ct).ConfigureAwait(false));
+            findings.AddRange(found.Select(f => f with { File = kept.Name }));
+            inspected.Add(kept.Id);
         }
 
         ct.ThrowIfCancellationRequested();
@@ -144,6 +148,25 @@ public sealed class FinalRender(CheckPipeline pipeline, MediaProbe probe, Artifa
         await store.AppendAsync(jobId, JobEventTypes.CheckFinished, check,
             new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         return check;
+    }
+
+    /// <summary>
+    /// Keeps the video again, as its next version, with the sound at the expected loudness: it takes a gain, not a model. Null when it
+    /// could not be done, and the video stays as it was rendered.
+    /// </summary>
+    private async Task<ArtifactStored?> LevelAsync(string jobId, ArtifactStored video, string path, CancellationToken ct)
+    {
+        var output = Path.Combine(Path.GetTempPath(), $"capataz-level-{Guid.NewGuid():N}{Path.GetExtension(video.Name)}");
+        try
+        {
+            return await probe.LevelAsync(path, output, ct).ConfigureAwait(false)
+                ? await artifacts.StoreAsync(jobId, output, video.Name, video.Role, null, MediaStage, video.Meta, ct).ConfigureAwait(false)
+                : null;
+        }
+        finally
+        {
+            File.Delete(output);
+        }
     }
 
     /// <summary>What the timeline of the commit promises; null when there is no readable one to compare with.</summary>

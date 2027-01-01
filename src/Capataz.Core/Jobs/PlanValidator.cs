@@ -40,9 +40,15 @@ public static partial class PlanValidator
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DocEditVerb();
 
+    /// <summary>What a subtask must meet when the lead only repeated its description and the job has a command that checks it.</summary>
+    internal const string VerifiableAcceptance = "Compiles and passes the repository verification command without regressions.";
+
+    /// <param name="exclusive">What the repository lets only one subtask at a time use (<see cref="ExclusiveResources.Of"/>).</param>
+    /// <param name="verified">The job has a build or test command, so an acceptance that repeats the description can be replaced.</param>
     public static PlanValidationResult Validate(
         Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null,
-        KindDefinition? kind = null, bool qualityGates = false)
+        KindDefinition? kind = null, bool qualityGates = false, bool verified = false,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? exclusive = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -51,13 +57,19 @@ public static partial class PlanValidator
             return new(false, plan, errors, []);
         }
 
+        if (verified && subtasks.Any(RepeatsDescription))
+        {
+            subtasks = [.. subtasks.Select(s => RepeatsDescription(s) ? s with { Acceptance = VerifiableAcceptance } : s)];
+            plan = plan with { Subtasks = subtasks };
+        }
+
         // A reading step beside real work goes away instead of failing the plan; a plan of reading steps only is still rejected.
         var dropped = subtasks.Where(s => s is not null && IsReadOnlyExplorationSubtask(s)).ToList();
         if (dropped.Count > 0 && dropped.Count < subtasks.Count(s => s is not null))
         {
             subtasks = WithoutReadOnly(subtasks, dropped);
             plan = plan with { Subtasks = subtasks };
-            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates, verified, exclusive) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -88,8 +100,10 @@ public static partial class PlanValidator
 
         var contract = kind?.ContractOf(subtasks.Count);
         string? owner = null;
-        if (contract is not null)
+        if (contract is not null && !(kind?.Name == "motion" && IsSceneRevision(plan, contract, fileExists)))
         {
+            plan = WithoutRepeatedContractFiles(plan, contract);
+            subtasks = plan.Subtasks;
             errors.AddRange(ContractErrors(plan, contract));
             if (errors.Count > 0)
                 return new(false, plan, errors, []);
@@ -120,7 +134,7 @@ public static partial class PlanValidator
             return new(false, plan, errors, []);
         }
 
-        // Add ordering between subtasks that declare the same file and are not already ordered.
+        // Add ordering between subtasks that declare the same file, or write the same resource, and are not already ordered.
         var deps = subtasks.ToDictionary(s => s.Id, s => new HashSet<string>(s.DependsOn, StringComparer.Ordinal));
         var added = new List<AddedDependency>();
         // The contract comes first: every other subtask waits for the one that writes it.
@@ -137,11 +151,10 @@ public static partial class PlanValidator
             {
                 var a = subtasks[i];
                 var b = subtasks[j];
-                var shared = Normalize(a.Files).FirstOrDefault(fa => Normalize(b.Files).Any(fb => Overlaps(fa, fb)));
-                if (shared is null) continue;
+                if (ExclusiveResources.Shared(a.Files, b.Files, exclusive) is not { } shared) continue;
                 if (Reaches(deps, a.Id, b.Id) || Reaches(deps, b.Id, a.Id)) continue;
                 deps[b.Id].Add(a.Id);
-                added.Add(new AddedDependency(b.Id, a.Id, shared));
+                added.Add(new AddedDependency(b.Id, a.Id, shared.Before, Overlaps(shared.Before, shared.After) ? null : shared.After));
             }
         }
 
@@ -156,8 +169,63 @@ public static partial class PlanValidator
         return new(true, result, [], added);
     }
 
+    // Only a single, existing scene can reuse the contract. Contract protection still applies in the scheduler.
+    private static bool IsSceneRevision(Plan plan, IReadOnlyList<string> globs, Func<string, bool>? exists)
+    {
+        if (!plan.Atomic || exists is null || plan.Subtasks is not [{ Files: [var file] }]) return false;
+        var path = file.Replace('\\', '/');
+        if (path.Split('/') is not [.., "scenes", var scene] || path.Split('/').Any(p => p is "" or "." or "..")
+            || path.Contains(':') || path.IndexOfAny(['*', '?']) >= 0
+            || Path.GetExtension(scene) is not (".html" or ".tsx" or ".jsx" or ".js" or ".ts")
+            || ContractPlan.Matches(path, globs)) return false;
+        return exists(path) && exists("timeline.json") && exists("DESIGN.md");
+    }
+
+    /// <summary>
+    /// Takes off a later subtask the contract files the first one already lists: who writes them is not in doubt, and a rejected plan
+    /// costs another call to the lead. A subtask left with no file, or that lists another contract file, stays for the error.
+    /// </summary>
+    private static Plan WithoutRepeatedContractFiles(Plan plan, IReadOnlyList<string> globs)
+    {
+        var owned = plan.Subtasks[0] is { DependsOn.Count: 0 } first
+            ? Normalize([.. first.Files.Where(f => ContractPlan.Matches(f, globs))]).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : [];
+        if (owned.Count == 0)
+            return plan;
+        return plan with
+        {
+            Subtasks = plan.Subtasks.Select((s, i) =>
+                i > 0 && s.Files.Where(f => !Normalize([f]).Any(owned.Contains)).ToList() is { Count: > 0 } left && left.Count < s.Files.Count
+                    ? s with { Files = left }
+                    : s).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// A film whose scenes share a subtask loses what splitting gives: each one drawn, looked at and corrected on its own, and all at
+    /// once. Small leads group them by type, so the rule of the prompt is also checked here.
+    /// </summary>
+    private static IEnumerable<string> GroupedScenes(Plan plan, IReadOnlyList<string> globs)
+    {
+        if (!globs.Contains("timeline.json"))
+            yield break;
+        var files = plan.Subtasks.Select(s => (s.Id, Files: Normalize(s.Files))).ToList();
+        foreach (var (id, own) in files)
+        {
+            var scenes = own.Where(f => SceneFile().IsMatch(f)
+                && !files.Any(o => o.Id != id && o.Files.Contains(f, StringComparer.OrdinalIgnoreCase))).ToList();
+            if (scenes.Count > 1)
+                yield return $"Subtask {id} writes {scenes.Count} scenes ({string.Join(", ", scenes)}): give each scene a subtask of its own, with one file.";
+        }
+    }
+
+    [GeneratedRegex(@"(?:^|/)(?:scenes|compositions)/[^/]+\.(?:tsx|jsx|html)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SceneFile();
+
     private static IEnumerable<string> ContractErrors(Plan plan, IReadOnlyList<string> globs)
     {
+        foreach (var error in GroupedScenes(plan, globs))
+            yield return error;
         if (plan.Atomic)
             yield return "a plan of this kind is never atomic: one contract subtask, then one subtask per scene";
 
@@ -209,8 +277,7 @@ public static partial class PlanValidator
             errors.Add($"Subtask {label}: worker '{s.Worker}' is not allowed (allowed: {string.Join(", ", allowedWorkers)}).");
         if (PlaceholderField(s) is var (field, value))
             errors.Add($"Subtask {label}: {field} is a placeholder ('{value}'); write the real title, description and acceptance of the change.");
-        else if (!string.IsNullOrWhiteSpace(s.Description)
-                 && string.Equals(s.Description.Trim(), s.Acceptance?.Trim(), StringComparison.OrdinalIgnoreCase))
+        else if (RepeatsDescription(s))
             errors.Add($"Subtask {label}: acceptance repeats the description; say how to check that the change works.");
         if (IsReadOnlyExplorationSubtask(s))
         {
@@ -219,6 +286,10 @@ public static partial class PlanValidator
         }
         return errors;
     }
+
+    private static bool RepeatsDescription(Subtask? s) =>
+        !string.IsNullOrWhiteSpace(s?.Description)
+        && string.Equals(s.Description.Trim(), s.Acceptance?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     // Words a model writes in place of content ("invalid", "TODO"): a plan made of them carries no task, and its title
     // would end up as the commit subject.

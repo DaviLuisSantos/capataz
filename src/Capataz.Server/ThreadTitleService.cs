@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Events;
+using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
 using Capataz.Core.Workspaces;
 using Microsoft.Extensions.Options;
@@ -14,6 +15,7 @@ namespace Capataz.Server;
 public sealed class ThreadTitleService(
     TaskEventHub hub,
     IThreadMetadataStore threads,
+    IEventStore store,
     ThreadTitleGenerator titleGenerator,
     IOptions<CapatazOptions> options,
     ILogger<ThreadTitleService> logger) : BackgroundService
@@ -50,8 +52,8 @@ public sealed class ThreadTitleService(
             if (created is null)
                 return;
 
-            // Only process root jobs (not continuations)
-            if (!string.IsNullOrWhiteSpace(created.ContinuesFrom))
+            // Only process root jobs (not continuations, nor another version of a root, which shows under its title)
+            if (!string.IsNullOrWhiteSpace(created.ContinuesFrom) || !string.IsNullOrWhiteSpace(created.VersionOf))
                 return;
 
             // Check if thread already has a title
@@ -60,6 +62,8 @@ public sealed class ThreadTitleService(
                 return;
 
             // Generate title from prompt
+            using var privacy = Capataz.Core.Privacy.DataScope.Enter(options.Value, created.RepoPath, sent => store.AppendAsync(
+                e.JobId, JobEventTypes.DataSent, sent, new EventScope(e.JobId, null), CancellationToken.None));
             var title = await titleGenerator.GenerateAsync(created.Prompt, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(title))
                 return;

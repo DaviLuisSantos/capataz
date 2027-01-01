@@ -1,5 +1,5 @@
 import { locale, t } from './i18n';
-import type { ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution } from './types';
+import type { DataSent, ExcludedWorker, JobRoute, JobState, RemoteBehind, RouteDecision, RouteResolution } from './types';
 
 const nf2 = new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf4 = new Intl.NumberFormat(locale(), { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -61,8 +61,8 @@ export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);
 export const providerLabel = (p: string) => WORKERS[p.toLowerCase()] || p;
 
-/** A job warning worth flagging: "no files changed" is a normal outcome, not a partial delivery. */
-export const stepLimited = (warning?: string | null) => !!warning && warning !== 'no files changed';
+/** A job warning worth flagging: a job that changed no file, with or without the reason, is a normal outcome, not a partial delivery. */
+export const stepLimited = (warning?: string | null) => !!warning && !/^(no files changed|done outside the repository)/.test(warning);
 
 /** E.g. "origin/main (1a2b3c4d)". */
 export const upstreamLabel = (b: RemoteBehind) => `${b.upstream} (${b.remoteCommit.slice(0, 8)})`;
@@ -86,6 +86,7 @@ const ROUTE_REASONS: Record<string, string> = {
   quota: t('common.fmt.reason.quota'),
   quota_swap: t('common.fmt.reason.quotaSwap'),
   spread: t('common.fmt.reason.spread'),
+  privacy: t('common.fmt.reason.privacy'),
   repair: t('common.fmt.reason.repair'),
   cross_model_repair: t('common.fmt.reason.crossModelRepair'),
   lead_fallback: t('common.fmt.reason.leadFallback'),
@@ -108,7 +109,11 @@ const EXCLUDED_REASONS: Record<string, string> = {
   budget: t('common.fmt.excluded.budget'),
   no_executable: t('common.fmt.excluded.noExecutable'),
   context_too_small: t('common.fmt.excluded.contextTooSmall'),
+  privacy: t('common.fmt.excluded.privacy'),
 };
+
+/** E.g. "Claude (claude-opus-5-6)". */
+export const sentName = (s: DataSent) => workerShort(s.provider) + (s.model ? ` (${s.model})` : '');
 
 /** Why a worker was left out of an automatic choice. */
 export const excludedReasonLabel = (reason?: string | null) =>

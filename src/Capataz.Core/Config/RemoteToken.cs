@@ -52,6 +52,13 @@ public class RemoteToken(string dataDirectory, string fileName = RemoteToken.Fil
             SHA256.HashData(Encoding.UTF8.GetBytes(current)));
     }
 
+    /// <summary>The current token; null when there is none yet.</summary>
+    public string? Current()
+    {
+        lock (_lock)
+            return Read();
+    }
+
     private string? Read()
     {
         try
@@ -76,28 +83,34 @@ public class RemoteToken(string dataDirectory, string fileName = RemoteToken.Fil
 
     private string WriteNew()
     {
-        var token = Base64Url(RandomNumberGenerator.GetBytes(32));
+        var token = NewSecret();
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var temp = FilePath + ".tmp";
-        if (OperatingSystem.IsWindows())
-        {
-            File.WriteAllText(temp, token);
-        }
-        else
-        {
-            // Created with mode 0600 from the start, so the token is never readable by others, even briefly.
-            using var stream = new FileStream(temp, new FileStreamOptions
-            {
-                Mode = FileMode.Create,
-                Access = FileAccess.Write,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            });
-            stream.Write(Encoding.UTF8.GetBytes(token));
-        }
+        WritePrivate(temp, token);
         File.Move(temp, FilePath, overwrite: true);
         _cached = token;
         _cachedStamp = File.GetLastWriteTimeUtc(FilePath);
         return token;
+    }
+
+    internal static string NewSecret() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Writes a file only the user can read.</summary>
+    internal static void WritePrivate(string path, string text)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(path, text);
+            return;
+        }
+        // Created with mode 0600 from the start, so it is never readable by others, even briefly.
+        using var stream = new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.Create,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        });
+        stream.Write(Encoding.UTF8.GetBytes(text));
     }
 
     private static string Base64Url(byte[] bytes) =>

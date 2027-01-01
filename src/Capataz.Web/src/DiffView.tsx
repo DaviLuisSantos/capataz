@@ -1,13 +1,14 @@
 import { signal } from '@preact/signals';
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { buildSideBySide, mergeText, parseDiff } from './derive';
+import { buildSideBySide, mergeText, parseDiff, syncText } from './derive';
 import {
   appendToDraft, clearNotes, diffNotes, followUpText, noteSpot, sameSpot, setNote, type NoteSpot,
 } from './diffNotes';
 import { clip } from './fmt';
 import { fileExt, highlightLine } from './highlight';
 import { t, tn } from './i18n';
+import { notify, notifyError } from './notice';
 import {
   activeDiff, announce, closeDiff, dialog, diffSidebarWidth, discardJob, fetchDiff, getDraftText, isDiscarded, isMerged,
   jobData, liveSummary, mergeJob, openDiff, openSession, setDiffSidebarWidth, setDraftText, syncJobBase, threadOfJob,
@@ -249,7 +250,9 @@ export function DiffContent({ paneKey, id, file, line, full = false }: {
     dialog.value = {
       text: t('session.shared.mergeConfirm', { branch: liveJob?.integrationBranch ?? t('session.shared.integrationBranch') }),
       okLabel: t('session.shared.mergeOk'),
-      onOk: async () => { const res = await mergeJob(id); announce(mergeText(res).text); },
+      onOk: async () => {
+        try { const out = mergeText(await mergeJob(id)); notify(out.text, out.ok ? 'ok' : 'bad'); } catch (e) { notifyError(e); }
+      },
     };
   };
 
@@ -258,12 +261,13 @@ export function DiffContent({ paneKey, id, file, line, full = false }: {
     setSyncNote('');
     try {
       const res = await syncJobBase(id);
-      const msg = res.reason || res.status;
-      setSyncNote(msg);
-      announce(msg);
+      const synced = syncText(res);
+      setSyncNote(synced.text);
+      notify(synced.text, synced.ok ? 'ok' : 'bad');
       if (res.status === 'ok') revisions.value = { ...revisions.value, [id]: (revisions.value[id] ?? 0) + 1 };
     } catch (e) {
       setSyncNote((e as Error).message);
+      notifyError(e);
     } finally {
       setSyncBusy(false);
     }
@@ -274,7 +278,7 @@ export function DiffContent({ paneKey, id, file, line, full = false }: {
       text: t('session.shared.discardConfirm'),
       okLabel: t('session.shared.delete'),
       danger: true,
-      onOk: () => { discardJob(id).then(() => closeDiff()).catch(() => {}); },
+      onOk: () => { discardJob(id).then(() => closeDiff()).catch(notifyError); },
     };
   };
 

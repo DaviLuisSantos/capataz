@@ -98,9 +98,12 @@ public sealed class ResumeWideTests : IAsyncLifetime
         var cancelled = await _client.WaitForJobTerminalAsync(created.Id);
         Assert.Equal(JobStatus.Cancelled, cancelled.Status);
 
-        var resumed = await Service.ResumeAsync(created.Id);
+        // Two devices ask for it at the same time: one resumes, the other is told the job already runs.
+        var asked = await Task.WhenAll(Service.ResumeAsync(created.Id), Service.ResumeAsync(created.Id));
 
-        Assert.Equal(JobResumeStatus.Resumed, resumed.Status);
+        var resumed = Assert.Single(asked, r => r.Status == JobResumeStatus.Resumed);
+        Assert.Single(asked, r => r.Status is JobResumeStatus.AlreadyRunning or JobResumeStatus.NotResumable);
+        Assert.Single(await EventsAsync(created.Id), e => e.Type == JobEventTypes.JobResumed);
         Assert.Equal(["A"], resumed.Reused);
         var job = await _client.WaitForJobAsync(created.Id, j => j.IsTerminal && j.Status != JobStatus.Cancelled);
         Assert.True(job.Status == JobStatus.Completed, job.Reason);

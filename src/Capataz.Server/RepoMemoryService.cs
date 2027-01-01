@@ -1,5 +1,6 @@
 using Capataz.Core;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
@@ -20,6 +21,7 @@ public sealed class RepoMemoryService(
     IRepoMemoryStore memory,
     IEpisodeStore episodes,
     IEventStore store,
+    ProjectGate gate,
     IOptions<CapatazOptions> options,
     TimeProvider time,
     ILogger<RepoMemoryService> logger) : BackgroundService
@@ -40,9 +42,18 @@ public sealed class RepoMemoryService(
         await Task.Yield(); // the sweep must not hold the startup of the server
         try
         {
+            var reactivations = gate.Reactivations;
             await SweepAsync(stoppingToken).ConfigureAwait(false);
             await foreach (var e in sub.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+            {
+                // What ended in a project while it was paused is consolidated now.
+                if (gate.Reactivations is var now && now != reactivations)
+                {
+                    reactivations = now;
+                    await SweepAsync(stoppingToken).ConfigureAwait(false);
+                }
                 await HandleAsync(e, stoppingToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -136,7 +147,13 @@ public sealed class RepoMemoryService(
     }
 
     private Task ConsolidateAsync(string jobId, CancellationToken ct) =>
-        StepAsync("consolidation", jobId, () => consolidator.ConsolidateAsync(jobId, ct), ct);
+        StepAsync("consolidation", jobId, async () =>
+        {
+            var events = await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false);
+            var workspaceId = events.FirstOrDefault(e => e.Type == JobEventTypes.JobCreated)?.GetPayload<JobCreated>().WorkspaceId;
+            if (!await gate.IsPausedAsync(workspaceId, ct).ConfigureAwait(false))
+                await consolidator.ConsolidateAsync(jobId, ct).ConfigureAwait(false);
+        }, ct);
 
     private Task RecordEpisodeAsync(string jobId, CancellationToken ct) =>
         StepAsync("episode", jobId, async () =>

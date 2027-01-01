@@ -38,5 +38,5 @@ public sealed class FleetService(
         };
     }
 
-    private StatsService Over(IEventReader reader) => new(reader, options);
+    private StatsService Over(IEventReader reader) => new(reader, options) { ReducedLog = true };
 }

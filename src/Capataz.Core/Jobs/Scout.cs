@@ -436,7 +436,9 @@ public sealed class Scout(
             WorkerResult result;
             using (slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false))
             {
-                result = await worker.RunAsync(
+                result = await Privacy.DataScope.PassAsync(options.Value, worker.Name, null).ConfigureAwait(false) is { } refusal
+                    ? new WorkerResult(-1, null, null, false, false, TimeSpan.Zero, FailureReason: refusal)
+                    : await worker.RunAsync(
                     directory, prompt, timeout,
                     line =>
                     {

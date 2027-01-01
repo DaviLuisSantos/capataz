@@ -21,13 +21,13 @@ internal static class MotionKind
         - Then one subtask per scene, each owning exactly one file.
         - No scene defines a color, font, margin or duration outside the contract.
         - The message of a scene is large: a word alone uses "display", a sentence uses "title" (smaller only when it does not fit two lines). "body" and "caption" are for what supports it.
-        - The contract has one motif: a wide, soft glow behind the text, never a line or a shape with an edge. The assembly draws it once, behind every scene, and it moves without a jump from the first to the last frame of the video; the scenes have no background and draw no motif.
+        - Honor the existing visual design. For a new contract choose a motif appropriate to the brief, for example a soft glow behind text, or no motif for a minimal design. If used, the assembly draws it once, behind every scene, and it moves without a jump from the first to the last frame of the video; the scenes have no background and draw no motif.
         - The subtask of a scene gives the lines of its sentence, at most two, of similar length and broken where the sense pauses, never a word alone on the second one ("One lead plans," / "the workers execute"). One key word may use the accent color.
         - Text that comes in piece by piece is complete at least 1.5 s before its scene ends, so it can be read: the scene is long enough for that, and the scene subtask says when the last piece is in.
         - The acceptance of each scene names the assertions of the contract that the scene has to meet.
         - In a Remotion project, the root composition has the id in "composition" of timeline.json, or "Main" when it has none.
         - The assembly (root composition, transitions) is the last subtask and depends on every scene.
-        - Never return an atomic plan.
+        - Only for a local correction to one existing scene, if DESIGN.md, timeline.json and the scene file already exist, return an atomic plan with just that existing scene file (under scenes/). Keep the timeline, contract, durations, other scenes and assembly unchanged. For creation, timing, narration or shared design changes always use the full plan above.
         - The assertions are one file next to the root composition, named after it (index.motion.json for index.html), covering every scene; its selectors start with the scene id (#intro-title) and name elements inside the scene, never the root of the scene. bySec is a time of the video, the start of the scene plus the time inside it. "before" names two elements that come in, never a container that is on screen before its content. keepsMoving appears once, without withinSelector: with a selector it counts the whole film, so a scene that starts later always fails.
         - narration/script.md is what makes Capataz speak the text (tts): put it in "files" of the contract only when the request wants a voice that nobody has yet. Not when the person records the voice, gives an audio file, wants silence or music only, or when narration is just the subject.
         - With that voice, the contract also writes narration/script.md, one sentence per line as "[s1] Text of the sentence." (empty lines and lines starting with # are ignored), and timeline.json is a draft: each scene has "id" and "anchors": ["s1", "s2"], with no "start" or "duration" (they are measured from the voice afterwards). When the request asks for a length, the root also has "requestedDuration" with it in seconds. The scene times are then unknown: do not use appearsBy. The voice is written to narration/voice.wav before the scenes start, and the assembly plays it from the start of the video.
@@ -48,7 +48,9 @@ internal static class MotionKind
         Model of a *.motion.json file:
 
         """
-        + MotionTemplates.SceneAssertions;
+        + MotionTemplates.SceneAssertions
+        + "\n"
+        + MotionDirection.LeadRules;
 
     private const string WorkerRules = """
         - Read DESIGN.md and timeline.json before writing anything; if your subtask creates them, write them first.
@@ -75,7 +77,9 @@ internal static class MotionKind
         - A *.motion.json file has exactly this format (the field is "kind", never "type"), with the ids of your scenes; a repair corrects its assertions and never empties the list:
 
         """
-        + MotionTemplates.SceneAssertions;
+        + MotionTemplates.SceneAssertions
+        + "\n"
+        + MotionDirection.WorkerRules;
 
     private const string Rubric = """
         1. hierarchy: in each frame it is clear what to read first, second and third.
@@ -85,5 +89,7 @@ internal static class MotionKind
         5. continuity: neighboring scenes look like parts of the same piece.
         6. content: what the scene shows is what was asked for, and the message is there: in the middle frame of a scene the text, or the words that came in so far, is on screen and opaque, never an empty background or a whole sentence still fading in.
         Overflow, overlap, numeric contrast, minimum size and timing are measured by automated checks: do not judge them.
-        """;
+        """
+        + "\n"
+        + MotionDirection.Rubric;
 }

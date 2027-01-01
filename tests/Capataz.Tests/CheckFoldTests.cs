@@ -91,6 +91,6 @@ public class CheckFoldTests
         var prompt = RepairPrompt.Build(request, [], [], failureReason: reason);
 
         Assert.Equal(partial, prompt.Contains("Any partial changes it made are already in this"));
-        Assert.Equal(!partial, prompt.Contains("its changes were kept. Take a different approach"));
+        Assert.Equal(!partial, prompt.Contains("Inspect the current diff first. Preserve valid work."));
     }
 }

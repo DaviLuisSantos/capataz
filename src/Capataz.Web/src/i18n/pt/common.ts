@@ -21,6 +21,7 @@ export default {
   'common.fmt.reason.quota': 'cota',
   'common.fmt.reason.quotaSwap': 'troca por cota',
   'common.fmt.reason.spread': 'dividido entre provedores gratuitos',
+  'common.fmt.reason.privacy': 'trocado pela privacidade do repositório',
   'common.fmt.reason.repair': 'reparo',
   'common.fmt.reason.crossModelRepair': 'reparo cross-model',
   'common.fmt.reason.leadFallback': 'fallback do lead',
@@ -35,6 +36,10 @@ export default {
   'common.fmt.excluded.budget': 'orçamento',
   'common.fmt.excluded.noExecutable': 'sem executável',
   'common.fmt.excluded.contextTooSmall': 'contexto pequeno',
+  'common.fmt.excluded.privacy': 'não pode receber este repositório',
+  'common.serverText.privacy.level': "O nível de privacidade deste repositório ({level}) não deixa o conteúdo ir para '{name}'.",
+  'common.serverText.privacy.list': "'{name}' não está na lista de providers deste repositório (.capataz.json).",
+  'common.serverText.privacy.next': 'Escolha um provedor permitido ou mude a privacidade em Configurações.',
   'common.fmt.excluded.used': '{percent}% usado',
   'common.fmt.excluded.resets': 'renova {when}',
 
@@ -83,6 +88,7 @@ export default {
 
   'common.derive.workerSilent': '{sub} executor sem saída há {time}',
   'common.derive.workerResumed': '{sub} o executor voltou a responder',
+  'common.derive.workerNudged': '{sub} aviso ao executor: {text}',
 
   'common.store.notification.question': 'Capataz · pergunta do executor',
 
@@ -224,6 +230,7 @@ export default {
   'common.meta.choice.claudeOnly': 'Somente Claude',
   'common.meta.choice.blocks': 'Reprova',
   'common.meta.choice.warns': 'Só avisa',
+  'common.meta.choice.reorders': 'Reordena',
   'common.meta.choice.disabledMasculine': 'Desligado',
   'common.meta.choice.enabledMasculine': 'Ligado',
   'common.meta.choice.disabledFeminine': 'Desligada',
@@ -248,6 +255,9 @@ export default {
   'common.meta.choice.minimal': 'Mínimo',
   'common.meta.choice.xhigh': 'Muito alto',
   'common.meta.choice.max': 'Máximo',
+  'common.meta.choice.anyProvider': 'Qualquer um',
+  'common.meta.choice.noTraining': 'Só quem não treina',
+  'common.meta.choice.localOnly': 'Só local',
   'common.serverText.usage.hours5': '5 horas',
   'common.serverText.usage.week': 'Semana',
   'common.serverText.usage.today': 'Hoje',

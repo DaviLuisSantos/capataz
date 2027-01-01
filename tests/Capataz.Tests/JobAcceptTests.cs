@@ -130,6 +130,59 @@ public sealed class JobAcceptTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Lost_mcp_response_recovers_the_accepted_job_by_idempotency_key()
+    {
+        var service = Start();
+        var request = Request() with { Origin = new JobOrigin(JobOrigin.Mcp), IdempotencyKey = "pf-motion-1" };
+        var accepted = await service.AcceptAsync(request);
+        _router.Release();
+        await WaitTerminalAsync(service, accepted.Id);
+        var recovered = await service.AcceptAsync(request);
+        Assert.Equal(accepted.Id, recovered.Id);
+        Assert.True(recovered.Duplicate);
+        await Assert.ThrowsAsync<JobValidationException>(() => service.AcceptAsync(request with { Prompt = "another job" }));
+    }
+
+    [Fact]
+    public async Task A_message_the_page_sends_again_with_its_key_makes_one_job()
+    {
+        var service = Start();
+        var request = Request() with { Origin = new JobOrigin("ui"), IdempotencyKey = "page-1" };
+
+        var same = await Task.WhenAll(service.AcceptAsync(request), service.AcceptAsync(request));
+        // The same text sent again on purpose has a key of its own.
+        var again = await service.AcceptAsync(request with { IdempotencyKey = "page-2" });
+
+        Assert.Equal(same[0].Id, same[1].Id);
+        Assert.Single(same, j => j.Duplicate == true);
+        Assert.NotEqual(same[0].Id, again.Id);
+        Assert.Null(again.Duplicate);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Closing_the_page_leaves_the_job_running_and_another_device_gets_every_event_once()
+    {
+        var service = Start();
+        var accepted = await service.AcceptAsync(Request());
+        using (var page = _host!.CreateClient())
+        using (await page.GetAsync($"/jobs/{accepted.Id}/events", HttpCompletionOption.ResponseHeadersRead))
+            await _router.Called.WaitAsync(TestTimeouts.Flow);
+        _router.Release();
+        var job = await WaitTerminalAsync(service, accepted.Id);
+        Assert.True(job.Status == JobStatus.Completed, job.Reason);
+
+        using var other = _host.CreateClient();
+        static List<long> Ids(IEnumerable<SseFrame> frames) => [.. frames.Where(f => f.Id is not null).Select(f => long.Parse(f.Id!))];
+        var all = Ids(await other.ReadJobEventsAsync(accepted.Id));
+        var middle = all[all.Count / 2];
+        var rest = Ids(await other.ReadJobEventsAsync(accepted.Id, middle));
+
+        Assert.Equal(all.Distinct().Order(), all);
+        Assert.Equal(all.Where(id => id > middle), rest);
+    }
+
+    [Fact]
     public async Task A_request_an_ai_client_repeats_returns_the_job_it_already_has()
     {
         var service = Start();

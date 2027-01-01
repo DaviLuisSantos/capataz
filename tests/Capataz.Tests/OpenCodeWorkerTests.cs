@@ -1,18 +1,20 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
+[Collection(FakeCliTimeLimitCollection.Name)]
 public class OpenCodeWorkerTests
 {
     /// <summary>
     /// Fake <c>opencode run --format json</c>: records each model in calls.txt and answers according to its name:
     /// "limited" gets a 429 of that model on stderr, "daily" the account's free-models-per-day 429, "dailylog119" that
     /// limit in the 1.19 log while OpenCode keeps retrying, "quotes" quotes the limit's name in its request and answer
-    /// and succeeds, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and reports its
+    /// and succeeds, "asks" sends one request to the gateway and fails with its refusal, "missing" a ProviderModelNotFoundError, "denied" a 401; any other one succeeds and reports its
     /// arguments, stdin and key in the text part.
     /// </summary>
     private const string Script = """
@@ -64,6 +66,27 @@ public class OpenCodeWorkerTests
               ? "Error: Unexpected error, check log file at  for more details Failed to run the query 'PRAGMA journal_mode = WAL'"
               : 'Error: Unexpected error database is locked');
             process.exitCode = 1;
+            return;
+          }
+          if (model.includes('asks')) {
+            const { baseURL } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.openrouter.options;
+            fetch(baseURL + '/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'a/asks:free' }) })
+              .then(async (r) => {
+                console.error('AI_APICallError: ' + (await r.text()) + ' (status ' + r.status + ')');
+                process.exitCode = 1;
+              });
+            return;
+          }
+          if (model.includes('looper')) {
+            // Reads the same file for ever.
+            const read = () => out('tool_use', { tool: 'read', state: { status: 'completed', input: { filePath: 'a.txt' }, output: 'same' } });
+            for (let i = 0; i < 3; i++) read();
+            setInterval(read, 200);
+            return;
+          }
+          if (model.includes('longthinker') && !args.includes('--session')) {
+            console.log(JSON.stringify({ type: 'step_finish', sessionID: 'ses_9', part: { reason: 'length', cost: 0,
+              tokens: { total: 32100, input: 100, output: 0, reasoning: 32000 } } }));
             return;
           }
           if (model.includes('degraded')) {
@@ -195,6 +218,47 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    public async Task An_answer_cut_at_the_output_limit_goes_on_in_the_same_session()
+    {
+        using var dir = new TempDir("capataz-opencode");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = Worker(exe, "opencode/longthinker-free", "opencode/other-free");
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["opencode/longthinker-free", "opencode/longthinker-free"], Calls(dir.Path));
+        Assert.Contains("\"--session\",\"ses_9\"", result.FinalMessage, StringComparison.Ordinal);
+        Assert.Contains("Go on from where you stopped", result.FinalMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_model_that_loops_gives_its_turn_to_the_next_free_one()
+    {
+        using var dir = new TempDir("capataz-opencode-loop");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+        using var context = job.Enter();
+        var detector = new StuckDetector();
+        var activities = new WorkerActivityParser(completedOnly: true);
+
+        // The paid model in between is not called because of a loop.
+        var result = await Worker(exe, "opencode/looper-free", "opencode/paid", "opencode/good-free").RunAsync(
+            dir.Path, "Fix soma", TimeSpan.FromSeconds(60), line =>
+            {
+                detector.Observe(line);
+                if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                    detector.FeedActivity(activity);
+                return ValueTask.CompletedTask;
+            }, CancellationToken.None, new WorkerSettings("opencode/looper-free"));
+
+        Assert.True(result.ExitCode == 0, result.FailureReason);
+        Assert.Null(detector.TriggeredReason);
+        Assert.Equal(["opencode/looper-free", "opencode/good-free"], Calls(dir.Path));
+        Assert.Contains("kept repeating", result.FinalMessage);
+    }
+
+    [Fact]
     public async Task Runs_at_the_same_time_start_on_different_models()
     {
         using var dir = new TempDir("capataz-opencode");
@@ -235,6 +299,23 @@ public class OpenCodeWorkerTests
         Assert.StartsWith("Fix soma & keep \"quotes\"", input);
         Assert.Contains(WorkerPrompts.EditOnly, input);
         Assert.Equal("test-key", answer.GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public async Task OpenCodeWorker_skips_quarantined_model_and_quarantines_on_not_found()
+    {
+        using var dir = new TempDir("capataz-opencode-gone");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var file = Path.Combine(dir.Path, "model-quarantine.json");
+        // A new worker each time, as after a restart: only the file remembers.
+        OpenCodeWorker New() => new(new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/missing:free", "openrouter/a/good:free"] },
+            environment: _ => "test-key", quarantine: new FileModelQuarantine(file));
+
+        Assert.Equal(0, (await RunAsync(New(), dir.Path)).ExitCode);
+        Assert.Equal(0, (await RunAsync(New(), dir.Path)).ExitCode);
+
+        Assert.Equal(["openrouter/a/missing:free", "openrouter/a/good:free", "openrouter/a/good:free"], Calls(dir.Path));
+        Assert.True(new FileModelQuarantine(file).IsQuarantined("openrouter", "a/missing:free", DateTimeOffset.UtcNow));
     }
 
     [Fact]
@@ -466,6 +547,20 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    public async Task Without_the_api_key_only_the_models_of_openrouter_are_left_out()
+    {
+        using var dir = new TempDir("capataz-opencode-zen");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/good:free", "opencode/good-free"] }, environment: _ => null);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "opencode/good-free" }, Calls(dir.Path));
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task OpenCode_free_usage_limit_reached_marks_daily_exhausted_and_hands_over()
     {
@@ -482,7 +577,7 @@ public class OpenCodeWorkerTests
         Assert.NotEqual(0, result.ExitCode);
         Assert.False(result.TimedOut);
         Assert.True(quota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
-        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.Equal(new ClassifiedFailure(FailureClass.QuotaExhausted, OpenCodeWorker.FreeAllowanceRetry), FailureClassifier.Classify(result.FailureReason));
         Assert.Equal(FailureCategory.Quota, FailureCategoryClassifier.Classify(result.FailureReason));
 
         var handoverQuota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));
@@ -496,6 +591,38 @@ public class OpenCodeWorkerTests
         Assert.Equal(0, handover.ExitCode);
         Assert.False(handover.TimedOut);
         Assert.True(handoverQuota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
+    }
+
+    [Theory]
+    [InlineData("opencode/good-free", 0)]
+    [InlineData(null, 1)]
+    [Trait("Category", "Slow")]
+    public async Task At_the_cap_of_the_job_on_openrouter_the_run_goes_on_in_another_provider(string? other, int expectedPauses)
+    {
+        using var dir = new TempDir("capataz-opencode-cap");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        // So few calls in the day that the reserve leaves none to this job: nothing is sent.
+        var settings = new CapatazOptions();
+        settings.OpenRouter.DailyFreeLimit = 4;
+        var quota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(settings));
+        using var gateway = Build.OpenRouterGateway(quota, TimeProvider.System);
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = other is null ? ["openrouter/a/asks:free"] : ["openrouter/a/asks:free", other] },
+            environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null, gateway: gateway, freeQuota: quota);
+        var pauses = 0;
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true },
+            TimeProvider.System, _ => pauses++);
+        using var context = job.Enter();
+
+        WorkerResult? result = null;
+        var stopped = await Record.ExceptionAsync(async () => result = await RunAsync(worker, dir.Path));
+
+        Assert.Equal(expectedPauses, pauses);
+        Assert.Equal(other is null ? ["openrouter/a/asks:free"] : ["openrouter/a/asks:free", other], Calls(dir.Path));
+        Assert.Equal(other is null, stopped is OperationCanceledException);
+        Assert.Equal(other is null ? null : 0, result?.ExitCode);
+        // The cap is of this job: the other jobs may still call the model.
+        Assert.False(quota.GetSnapshot("openrouter", "a/asks:free").DailyExhausted);
     }
 
     [Theory]

@@ -1,7 +1,7 @@
-import { clip, dur, stepLimited, whenAhead, workerShort } from './fmt';
+import { clip, dur, sentName, stepLimited, whenAhead, workerShort } from './fmt';
 import { t, tn, type Key } from './i18n';
 import { renamedNotice, serverLine, serverText } from './serverText';
-import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+import type { AttentionKind, DataSent, DiffFile, DiffLine, JobBaseSyncResult, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
 export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
@@ -18,6 +18,22 @@ export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalated
       escalatedFrom[j.escalatedTo] = j.id;
     }
   });
+  // Another version of a first request has nothing before it, and belongs to the thread of the one it is a version of.
+  const rootOf = (id: string): string => {
+    const seen = new Set<string>();
+    while (!seen.has(id)) {
+      seen.add(id);
+      id = parent[id] ?? (all[id].versionOf && all[all[id].versionOf!] ? all[id].versionOf! : id);
+    }
+    return id;
+  };
+  const versions: Record<string, JobSummary[]> = {};
+  list.forEach((j) => {
+    if (parent[j.id] || !j.versionOf) return;
+    const root = rootOf(j.id);
+    if (root !== j.id) (versions[root] ||= []).push(j);
+  });
+  const placed = new Set(Object.values(versions).flat().map((j) => j.id));
   const children: Record<string, JobSummary[]> = {};
   list.forEach((j) => {
     if (parent[j.id]) (children[parent[j.id]] ||= []).push(j);
@@ -31,21 +47,70 @@ export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalated
   };
   const threads: Thread[] = [];
   list
-    .filter((j) => !parent[j.id])
+    .filter((j) => !parent[j.id] && !placed.has(j.id))
     .forEach((r) => {
       const jobs: JobSummary[] = [];
-      walk(r, jobs, new Set());
+      const seen = new Set<string>();
+      [r, ...(versions[r.id] || []).sort(byDate)].forEach((first) => walk(first, jobs, seen));
       const last = jobs.reduce((a, b) => (Date.parse(b.createdAt) >= Date.parse(a.createdAt) ? b : a));
-      threads.push({ rootId: r.id, jobs, last });
+      const parents: Record<string, string> = {};
+      jobs.forEach((j) => { if (parent[j.id]) parents[j.id] = parent[j.id]; });
+      threads.push({ rootId: r.id, jobs, last, parents });
     });
   threads.sort((a, b) => Date.parse(b.last.createdAt) - Date.parse(a.last.createdAt));
   return { threads, escalatedFrom };
 }
 
+/** Where a session shows its thread: up to a request and on from it, or stopping there (`cut`) to branch from it. */
+export interface ThreadPoint {
+  id: string;
+  cut?: boolean;
+  /** The request the session showed last before the cut. */
+  back?: string;
+}
+
+export interface ThreadView {
+  /** One line of the conversation, from its first request to the last one: each continues the one before. */
+  jobs: JobSummary[];
+  /** The other requests made at the same place, itself included and oldest first; only where there is more than one. */
+  versions: Record<string, string[]>;
+}
+
+/** The line of a thread that passes through `at`; where it says nothing, the one with the newest request. */
+export function threadView(thread: Thread, at?: ThreadPoint | null): ThreadView {
+  const parents = thread.parents;
+  if (!parents) return { jobs: thread.jobs, versions: {} };
+  const byId = new Map(thread.jobs.map((j) => [j.id, j]));
+  const children = new Map<string, JobSummary[]>();
+  thread.jobs.forEach((j) => {
+    const p = parents[j.id] ?? '';
+    children.set(p, [...(children.get(p) ?? []), j]);
+  });
+  const newest = (j: JobSummary): number =>
+    Math.max(Date.parse(j.createdAt), ...(children.get(j.id) ?? []).map(newest));
+
+  const jobs: JobSummary[] = [];
+  const point = at ? byId.get(at.id) : undefined;
+  for (let j = point; j; j = byId.get(parents[j.id] ?? '')) jobs.unshift(j);
+  if (!point || !at!.cut) {
+    for (let next = children.get(jobs.at(-1)?.id ?? ''); next?.length; next = children.get(jobs.at(-1)!.id)) {
+      jobs.push(next.reduce((a, b) => (newest(b) >= newest(a) ? b : a)));
+    }
+  }
+  const versions: Record<string, string[]> = {};
+  jobs.forEach((j) => {
+    const same = children.get(parents[j.id] ?? '')!;
+    if (same.length > 1) {
+      versions[j.id] = [...same].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).map((s) => s.id);
+    }
+  });
+  return { jobs, versions };
+}
+
 export const summaryOf = (j: JobState): JobSummary => ({
   id: j.id, status: j.status, repoPath: j.repoPath, prompt: j.prompt, estimatedCostUsd: j.estimatedCostUsd,
   durationMs: j.durationMs, createdAt: j.createdAt, isTerminal: j.isTerminal, reason: j.reason, failureKind: j.failureKind,
-  skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom,
+  skipPlan: j.skipPlan, unverified: j.unverified, escalatedTo: j.escalatedTo, continuesFrom: j.continuesFrom, versionOf: j.versionOf,
   integrationBranch: j.integrationBranch, question: j.question, chat: j.chat, workspaceId: j.workspaceId, warning: j.warning,
   decision: j.decision, noChanges: j.noChanges, partial: j.partial, contextCut: j.contextCut, behind: j.behind, merged: j.merged,
   discarded: j.discarded, deferred: j.deferred, waitingApproval: j.waitingApproval,
@@ -58,6 +123,7 @@ export const browserProblems = (j: JobState) => j.checks?.find((c) => c.stage ==
 export function reasonShort(kind?: string | null, reason?: string | null): string {
   if (kind === 'needs_human') return t('session.derive.reasonNeedsHuman');
   if (kind === 'budget_exceeded') return t('session.derive.reasonBudget');
+  if (kind === 'privacy') return t('session.derive.reasonPrivacy');
   if (kind === 'worker_out_of_credit') return t('session.derive.reasonNoBalance');
   return clip(serverText(reason || kind).text, 48);
 }
@@ -91,7 +157,7 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
     case 'completed':
       if (j.partial) return { text: t('session.derive.statusPartial'), tone: 'warn' };
       if (stepLimited(j.warning)) return { text: t('session.derive.statusWarning'), tone: 'warn' };
-      if (j.question || j.noChanges) return { text: t('session.derive.statusAnswered'), tone: 'ok' };
+      if (j.question || (j.noChanges && !doneOutside(j))) return { text: t('session.derive.statusAnswered'), tone: 'ok' };
       return j.unverified ? { text: t('session.derive.statusUnverified'), tone: 'warn' } : { text: t('session.derive.statusApproved'), tone: 'ok' };
     case 'failed':
       if (j.escalatedTo) return { text: t('session.derive.statusReplanned'), tone: 'info' };
@@ -103,6 +169,7 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
     case 'planned':
       return { text: t('session.derive.statusPlanReady'), tone: 'info' };
     case 'preparing':
+      if (j.deferred) return { text: t('session.derive.statusWaiting'), tone: 'muted' };
       return { text: t('session.derive.statusPreparing'), tone: 'run' };
     case 'planning':
       return { text: replanned ? t('session.derive.statusReplanning') : t('session.derive.statusPlanning'), tone: 'run' };
@@ -112,7 +179,11 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
 }
 
 /** Why a completed job counts as not verified: the end of the key of its text. */
-export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected' | 'textMisplaced' | 'textPartial' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+/** The worker says it did what was asked outside the repository: the only job without changes that is unverified. */
+export const doneOutside = (j: { noChanges?: boolean; unverified?: boolean }): boolean => !!j.noChanges && !!j.unverified;
+
+export function unverifiedReason(j: JobState): 'outside' | 'textNotReviewed' | 'textRejected' | 'textMisplaced' | 'textPartial' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+  if (doneOutside(j)) return 'outside';
   if (j.kind === 'general') {
     const review = j.textReview?.review;
     if (!review) return 'textNotReviewed';
@@ -207,6 +278,15 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
     });
   }
   return steps;
+}
+
+/** How the server says that the base had nothing new; not a failure. */
+export const SYNC_UP_TO_DATE = 'already_up_to_date';
+
+export function syncText(res: JobBaseSyncResult): { ok: boolean; text: string } {
+  if (res.status === SYNC_UP_TO_DATE) return { ok: true, text: t('session.derive.syncUpToDate') };
+  const ok = res.status === 'ok';
+  return { ok, text: res.reason || t(ok ? 'session.job.baseUpdated' : 'session.job.baseFailed') };
 }
 
 export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
@@ -366,7 +446,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     }));
     case 'subtask.integrated': return mk(t('session.tag.integration'), 'ok',
       t(p.repaired ? 'session.event.integratedRepaired' : 'session.event.integrated', { id: p.subtaskId }));
-    case 'swarm.notice': return mk(t('session.tag.integration'), p.kind === 'stale_base' ? 'info' : 'warn', t(`session.event.notice.${p.kind}` as Key, {
+    case 'swarm.notice': return mk(t('session.tag.integration'), p.kind === 'stale_base' || p.kind === 'resource_busy' ? 'info' : 'warn', t(`session.event.notice.${p.kind}` as Key, {
       id: p.subtaskId, files: clip((p.files || []).join(', '), 120), with: (p.with || []).join(', '),
     }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));
@@ -377,6 +457,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'worker.silent': return mk(t('session.tag.worker'), 'warn',
       t('common.derive.workerSilent', { sub, time: dur(Date.parse(e.at) - Date.parse(p.since)) }).trim());
     case 'worker.resumed': return mk(t('session.tag.worker'), 'run', t('common.derive.workerResumed', { sub }).trim());
+    case 'worker.nudged': return mk(t('session.tag.worker'), 'warn', t('common.derive.workerNudged', { sub, text: clip(p.text, 120) }).trim());
     case 'subtask.skipped': return mk(t('session.tag.skipped'), 'muted', `${sub}: ${p.reason}`.trim());
     case 'approval.requested': return mk(t('session.tag.approval'), 'warn', t('session.event.approvalRequested', { tool: p.tool, server: p.server }));
     case 'approval.decided': return mk(t('session.tag.approval'), p.allowed ? 'ok' : 'bad',
@@ -391,7 +472,9 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'checkout.changed': return mk(t('session.tag.checkout'), 'warn',
       t('session.event.checkoutChanged', { sub, worker: workerShort(p.worker), files: (p.files || []).join(', ') }).trim());
     case 'mcp.skipped': return mk(t('session.tag.mcp'), 'warn',
-      t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') }));
+      t('session.event.mcpSkipped', { worker: workerShort(p.worker), servers: (p.servers || []).join(', ') })
+        + (p.reason === 'incompatible' || p.reason === 'approval' || p.reason === 'unavailable'
+          ? ' · ' + t(`session.composer.connector.${p.reason as 'incompatible' | 'approval' | 'unavailable'}`) : ''));
     case 'subtask.steered': {
       const how = p.method === 'restart' ? t('session.event.restarted') : p.method === 'turn_interrupt' ? t('session.event.turnInterrupted')
         : p.method === 'session_cancel' ? t('session.event.promptCancelled') : String(p.method || '');
@@ -445,6 +528,9 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'job.remote_behind': return mk(t('session.tag.sync'), 'warn', t('session.shared.behind', { upstream: p.upstream || '' }));
     case 'repair.started': return mk(t('session.tag.repair'), 'warn',
       t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
+    case 'repair.waiting': return mk(t('session.tag.repair'), 'warn', t(p.until ? 'session.event.repairWaitingUntil' : 'session.event.repairWaiting', {
+      when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
+    }));
     case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired')
       : `${t('session.event.notFixed')}${p.reason ? `: ${clip(serverLine(p.reason), 120)}` : ''}${p.said ? ` (${clip(p.said, 160)})` : ''}`);
     case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));
@@ -453,6 +539,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'memory.injected': return mk(t('job.memory.tag'), p.heldOut ? 'muted' : 'info',
       p.heldOut ? t('job.memory.heldOut') : tn(p.target === 'repair' ? 'job.memory.injectedRepair' : 'job.memory.injected', (p.items || []).length));
     case 'sessions.injected': return mk(t('job.sessions.tag'), 'info', tn('job.sessions.injected', (p.jobIds || []).length));
+    case 'data.sent': return mk(t('job.sent.tag'), 'muted', t('job.sent.event', { name: sentName(p as DataSent) }));
     case 'memory.feedback': {
       const votes: { useful: boolean }[] = p.votes || [];
       const useful = votes.filter((v) => v.useful).length;

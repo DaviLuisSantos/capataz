@@ -3,7 +3,10 @@ using Capataz.Core.Media;
 namespace Capataz.Core.Kinds.Engines;
 
 /// <summary>What an engine renders: the composition id, the entry file of the project and the composition's size.</summary>
-public sealed record MotionProject(string Composition, string Entry, int Width = 0, int Height = 0);
+/// <param name="OpenGl">The OpenGL renderer the browser needs (Remotion's <c>--gl</c>); null = the engine's default.</param>
+public sealed record MotionProject(string Composition, string Entry, int Width = 0, int Height = 0,
+    double? Fps = null, int? DurationInFrames = null, string? PropsFile = null, TimelineScene? Preview = null,
+    string? OpenGl = null);
 
 /// <summary>Builds the verification stages of a motion project for one engine.</summary>
 public interface IMotionEngine

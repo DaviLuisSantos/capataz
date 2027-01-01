@@ -37,7 +37,7 @@ public sealed class OpenRouterClientTests
         TimeProvider? time = null,
         int maxPerMinute = 20,
         string? apiKey = "test-key",
-        List<string>? configured = null)
+        List<string>? configured = null, bool stopRepeatedText = false)
     {
         var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
@@ -57,6 +57,7 @@ public sealed class OpenRouterClientTests
             },
         };
 
+        options.StuckDetection.StopRepeatedText = stopRepeatedText;
         return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), time, _ => apiKey);
     }
 
@@ -82,6 +83,32 @@ public sealed class OpenRouterClientTests
         Assert.True(response.Exhausted);
         Assert.Contains("free-models-per-day", response.Error);
         Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(response.Error).Class);
+    }
+
+    [Fact]
+    public async Task A_model_that_refuses_the_schema_is_asked_again_with_it_in_the_prompt()
+    {
+        var bodies = new List<string>();
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            var body = await req.Content!.ReadAsStringAsync(ct);
+            bodies.Add(body);
+            return body.Contains("response_format")
+                ? Json(HttpStatusCode.BadRequest, new { error = new { message = "response_format is not supported by this model", code = 400 } })
+                : Answer("{}");
+        });
+        var options = new CapatazOptions { OpenRouter = new OpenRouterOptions { Enabled = true, Models = [First, Second] } };
+        var client = Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key");
+        const string schema = """{"type":"object","title":"PlanShape"}""";
+
+        var response = await client.ChatAsync("hi", schema, TimeSpan.FromSeconds(30), CancellationToken.None);
+        await client.ChatAsync("again", schema, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal("{}", response.Content);
+        // json_schema, json_object and the prompt alone; the second call already knows.
+        Assert.Equal(4, bodies.Count);
+        Assert.All(bodies, b => Assert.Contains(First, b));
+        Assert.Contains("PlanShape", bodies[2]);
     }
 
     /// <summary>Measured on 15/12/2026: with the daily allowance at 0, some free models and the free router still answered.</summary>
@@ -265,6 +292,18 @@ public sealed class OpenRouterClientTests
 
         Assert.Equal("whole", response.Content);
         Assert.Equal(["half"], pieces);
+    }
+
+    [Fact]
+    public async Task A_repeating_stream_stops_without_sending_another_model_the_question()
+    {
+        var models = new List<string>();
+        var chunk = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = new string('a', 128) } } } });
+        var stream = string.Concat(Enumerable.Repeat($"data: {chunk}\n\n", 20));
+        var client = Client(_ => Sse(new MemoryStream(Encoding.UTF8.GetBytes(stream))), models, stopRepeatedText: true);
+        var response = await Chat(client);
+        Assert.Contains("stuck_loop", response.Error);
+        Assert.Single(models);
     }
 
     [Fact]

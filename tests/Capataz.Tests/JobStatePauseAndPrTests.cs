@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capataz.Cli;
 using Capataz.Core;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
@@ -25,6 +26,22 @@ public class JobStatePauseAndPrTests
 
     private static readonly (string, object) Pause = (JobEventTypes.JobPauseRequested, new JobPauseRequested("cli"));
     private static readonly (string, object) Cancel = (JobEventTypes.JobCancelled, new JobCancelled("stopped", []));
+
+    [Fact]
+    public void Quota_pause_survives_projection_and_is_visible_in_cli_and_mcp()
+    {
+        const string reason = "Gemini · sessão 4/4 · dia 4/250";
+        var terminal = new JobCancelled(reason, ["piloto"], Paused: true);
+        var state = Fold((JobEventTypes.JobCancelled, terminal));
+        Assert.True(state.Paused);
+        Assert.Equal("paused", Reports.StatusLabel(state));
+        Assert.Contains(reason, EventRenderer.Describe(JobEventTypes.JobCancelled,
+            JsonSerializer.SerializeToElement(terminal, CapatazJson.Options)));
+        var view = JsonSerializer.SerializeToElement(McpJobView.Job(state), CapatazJson.Options);
+        Assert.Equal("paused", view.GetProperty("status").GetString());
+        Assert.Equal(reason, view.GetProperty("reason").GetString());
+        Assert.Contains("capataz_resume_job", view.GetProperty("nextStep").GetString());
+    }
 
     [Fact]
     public void A_cancel_after_a_pause_request_is_paused_until_the_job_resumes()

@@ -1,14 +1,13 @@
 // Actions of a message: redo, redo with another worker, compare, keep in the project and edit the question.
-// Every new request branches from the previous turn (or starts a new session on the first one): the original stays.
+// Every new request branches from the previous turn and is another version of this one: the original stays.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { postJson } from '../api';
 import { dur, routeFor, unique, usd4, workerShort } from '../fmt';
 import { t, tn } from '../i18n';
 import { suggestTitle } from '../messageDocs';
 import { kindBody } from '../panel/previewState';
 import {
-  announce, canContinue, dialog, ensureJob, ensureProject, folderAccepted, jobData, liveSummary, loadExtra, openSession,
-  refreshJob, refreshJobs, threadOfJob, workers,
+  announce, canContinue, createRequest, dialog, ensureJob, ensureProject, folderAccepted, jobData, liveSummary, loadExtra, openJobSession, openSession,
+  refreshJob, refreshJobs, setThreadPoint, threadOfJob, viewOfKey, workers,
 } from '../store';
 import type { JobBody, JobState, JobSummary } from '../types';
 import { addWorkspaceContext, threadMetaMap, uploadWorkspaceFile } from '../workspaces';
@@ -36,7 +35,7 @@ function previousTurn(sum: JobSummary): string | null {
   return null;
 }
 
-/** Creates the new request. `branch` says whether it stays in this conversation. */
+/** Creates the new request. `branch` says whether it is a version in this conversation. */
 async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: string) {
   const repo = job.repoPath || '';
   const chat = !!job.chat || !repo;
@@ -66,6 +65,8 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
     if (repo && baseRef && baseRef !== 'HEAD') body.baseRef = baseRef;
     if (workspaceId) body.workspaceId = workspaceId;
     if (workspaceId && !repo) body.detachRepo = true;
+    // The first request has nothing before it: this only says that both are versions of the same one.
+    if (!sum.continuesFrom) body.versionOf = root;
   }
   // A folder without git the user accepted: the original request may have failed before adopting it.
   if (body.repoPath && folderAccepted(repo)) body.adoptFolder = true;
@@ -78,11 +79,11 @@ async function resend(sum: JobSummary, job: JobState, prompt: string, worker?: s
     if (build) body.buildCommand = build;
   }
 
-  const created = await postJson<JobState>('/jobs', body);
+  const created = await createRequest('again:' + sum.id, body);
   await loadExtra(created.id);
   await ensureJob(created.id);
   await refreshJobs();
-  return { id: created.id, branch: !!previous };
+  return { id: created.id, branch: !!previous || !!body.versionOf };
 }
 
 const fileName = (title: string) => `${title.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -140,6 +141,8 @@ function Comparison({ job, otherId, onDiff }: { job: JobState; otherId: string; 
 }
 
 interface ActionsProps {
+  /** The session the request is shown in. */
+  k: string;
   sum: JobSummary;
   job: JobState;
   /** For turns whose answer has no copy button of its own. */
@@ -150,7 +153,7 @@ interface ActionsProps {
 
 type Open = 'redo' | 'compare' | 'save' | 'edit' | null;
 
-export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps) {
+export function MessageActions({ k, sum, job, copy, onDiff, onError }: ActionsProps) {
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState('');
@@ -168,10 +171,17 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
   const answer = job.answer ?? '';
   const workspaceId = (thread ? threadMetaMap.value[thread.rootId]?.workspaceId : null) ?? job.workspaceId ?? null;
   const worker = picked || workers.value[0]?.name || '';
-  // Versions already made of this same question, from the same previous turn.
-  const sibling = sum.continuesFrom
-    ? [...(thread?.jobs ?? [])].reverse().find((s) => s.id !== sum.id && s.continuesFrom === sum.continuesFrom && s.prompt === sum.prompt)
-    : undefined;
+  const view = viewOfKey(k);
+  // The latest of the other versions with this same question.
+  const sibling = [...(view?.versions[sum.id] ?? [])].reverse().filter((id) => id !== sum.id).map(summaryById)
+    .find((s) => s?.prompt === sum.prompt);
+  const leaf = view?.jobs.at(-1)?.id;
+  const canBranch = !!leaf && leaf !== sum.id && canContinue(liveSummary(sum));
+
+  const branch = () => {
+    setThreadPoint(k, { id: sum.id, cut: true, back: leaf });
+    document.getElementById(`ta-${k}`)?.focus();
+  };
 
   const toggle = (next: Open) => { setSaved(''); setOpen(open === next ? null : next); };
 
@@ -179,15 +189,17 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
     const go = async () => {
       setBusy(true);
       try {
+        // Compared side by side, the original stays on the screen; otherwise the new version takes its place.
+        if (kind === 'compare') setThreadPoint(k, { id: sum.id });
         const res = await resend(sum, job, prompt, withWorker);
         if (kind === 'compare') setCompareId(res.id);
         else {
           setOpen(null);
-          if (!res.branch) openSession(res.id);
+          if (res.branch) setThreadPoint(k, { id: res.id });
+          else openSession(res.id);
         }
-        announce(res.branch
-          ? t('job.messageActions.sentHere')
-          : t('job.messageActions.sentNew'));
+        announce(!res.branch ? t('job.messageActions.sentNew')
+          : kind === 'compare' ? t('job.messageActions.sentCompare') : t('job.messageActions.sentHere'));
       } catch (e) {
         onError((e as Error).message);
       } finally {
@@ -240,6 +252,10 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
       )}
       <button type="button" class="act-btn" aria-expanded={open === 'edit'} disabled={blocked} title={title}
         onClick={() => { setText(sum.prompt); toggle('edit'); }}>{t('job.messageActions.editQuestion')}</button>
+      {canBranch && (
+        <button type="button" class="act-btn" disabled={blocked} title={title ?? t('job.messageActions.branchHint')}
+          onClick={branch}>{t('job.messageActions.branch')}</button>
+      )}
 
       {open === 'redo' && (
         <div class="msg-panel">
@@ -261,7 +277,7 @@ export function MessageActions({ sum, job, copy, onDiff, onError }: ActionsProps
               <button type="button" class="btn btn-sm btn-quiet" onClick={() => setCompareId(sibling.id)}>{t('job.messageActions.seeExisting')}</button>
             )}
             {compareId && (
-              <button type="button" class="btn btn-sm btn-quiet" onClick={() => openSession(compareId, true)}>{t('job.messageActions.openNew')}</button>
+              <button type="button" class="btn btn-sm btn-quiet" onClick={() => void openJobSession(compareId)}>{t('job.messageActions.openNew')}</button>
             )}
           </div>
           {compareId && <Comparison job={job} otherId={compareId} onDiff={onDiff} />}

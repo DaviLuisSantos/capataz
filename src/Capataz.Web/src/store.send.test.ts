@@ -14,6 +14,7 @@ let calls: Call[];
 let listing: any[];
 let details: Record<string, any>;
 let onPost: (body: any) => any;
+let onSync: () => void;
 let project: Record<string, unknown>;
 let pending: number | 'error';
 let storage: Record<string, string>;
@@ -29,6 +30,7 @@ function fakeFetch(input: string, init?: RequestInit): Promise<Response> {
   }
   if (input === '/ui/local-git' && !body.prompt.startsWith('comit')) return Promise.resolve(json({ matched: false }));
   if (input.startsWith('/jobs?')) return Promise.resolve(json(listing));
+  if (input.endsWith('/sync-base')) { onSync(); return Promise.resolve(json({ status: 'started' }, 202)); }
   const m = /^\/jobs\/([^/?]+)$/.exec(input);
   if (m && details[m[1]]) return Promise.resolve(json(details[m[1]]));
   if (input.startsWith('/ui/project?')) return Promise.resolve(json({ path: 'C:\\repo', isRepo: true, ...project }));
@@ -59,8 +61,8 @@ async function startRunning(s: Store, id: string, extra: any[] = []) {
 }
 
 const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/jobs');
-/** The body of the nth POST /jobs without `origin`, which every request carries and one test checks. */
-const sent = (n: number) => { const { origin: _, ...body } = posts()[n].body; return body; };
+/** The body of the nth POST /jobs without `origin` and the key, which every request carries and other tests check. */
+const sent = (n: number) => { const { origin: _, idempotencyKey: _key, ...body } = posts()[n].body; return body; };
 const queued = (text: string, over: Record<string, unknown> = {}) => ({ text, mode: 'auto' as const, ...over });
 
 beforeEach(() => {
@@ -68,6 +70,60 @@ beforeEach(() => {
   onPost = (b) => job('n' + (posts().length), { prompt: b.prompt, continuesFrom: b.continuesFrom ?? null });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('the version shown', () => {
+  it('receives the next message, and a search opens the version of the answer found', async () => {
+    const s = await boot();
+    listing = [done('a1'), done('a2', { continuesFrom: 'a1' }), done('a3', { continuesFrom: 'a1' })];
+    onPost = () => done('a4', { continuesFrom: 'a2' });
+    await s.refreshJobs();
+    expect(s.threadLeaf('a1')?.id).toBe('a3');
+
+    await s.openJobSession('a2', ['termo']);
+    expect(s.threadLeaf('a1')?.id).toBe('a2');
+    expect(s.revealed.value).toEqual({ k: 'a1', id: 'a2', words: ['termo'] });
+
+    listing = [...listing, done('a4', { continuesFrom: 'a2' })];
+    await s.sendPrompt('a1', 'e agora', 'read');
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/jobs')!.body.continuesFrom).toBe('a2');
+    expect(s.shownThread('a1')!.jobs.map((j) => j.id)).toEqual(['a1', 'a2', 'a4']);
+
+    // Branching: the message goes to the request picked, whatever came after it.
+    s.setThreadPoint('a1', { id: 'a1', cut: true });
+    await s.sendPrompt('a1', 'outro rumo', 'read');
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/jobs').at(-1)!.body.continuesFrom).toBe('a1');
+  });
+});
+
+describe('restoreLayout', () => {
+  it('keeps the project of the address on screen when there is no session to restore', async () => {
+    const s = await boot();
+    s.workspaceHubId.value = 'w1';
+    await s.restoreLayout();
+    expect(s.workspaceHubId.value).toBe('w1');
+  });
+});
+
+describe('syncJobBase', () => {
+  it('reports a base with nothing new as up to date, also twice in a row', async () => {
+    const s = await boot();
+    details['1'] = done('1', { lastEventId: 5 });
+    onSync = () => {
+      const { lastEventId } = details['1'];
+      details['1'] = done('1', { lastEventId: lastEventId + 2, lastSync: { baseRef: 'HEAD', repaired: false, verified: false, reason: 'already_up_to_date' } });
+    };
+    await s.refreshJob('1');
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 2; i++) {
+        const sync = s.syncJobBase('1');
+        await vi.advanceTimersByTimeAsync(700);
+        const res = await Promise.race([sync, 'still waiting']);
+        expect(res).toMatchObject({ status: 'already_up_to_date' });
+      }
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe('newSession', () => {
   it('gives a workspace draft no folder of another project and reads its default mode', async () => {
@@ -660,5 +716,46 @@ describe('webSearch', () => {
     s.setPaneOptions('draft:w', { webSearch: true });
     s.setPaneMode('draft:w', 'change');
     expect(s.getPaneOptions('draft:w').webSearch).toBe(false);
+  });
+});
+
+describe('a send whose answer is lost', () => {
+  const offline = () => { throw new TypeError('Failed to fetch'); };
+  const keys = () => posts().map((c) => c.body.idempotencyKey);
+
+  /** The first `lost` requests reach the server, but their answers do not come back. */
+  async function bootLosing(lost: number) {
+    const s = await boot();
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      const answer = fakeFetch(input, init);
+      return init?.method === 'POST' && input === '/jobs' && posts().length <= lost ? answer.then(offline) : answer;
+    });
+    vi.useFakeTimers();
+    return s;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked again with the same key', async () => {
+    const s = await bootLosing(1);
+    const sending = s.sendPrompt('d1', 'hello');
+    await vi.advanceTimersByTimeAsync(10000);
+    await sending;
+    expect(keys()).toHaveLength(2);
+    expect(keys()[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  it('keeps the text and the key for the next try; another message gets another key', async () => {
+    const s = await bootLosing(3);
+    s.setDraftText('d1', 'hello');
+    const failing = expect(s.sendPrompt('d1', 'hello')).rejects.toThrow(/Failed|resposta/);
+    await vi.advanceTimersByTimeAsync(10000);
+    await failing;
+    expect(s.getDraftText('d1')).toBe('hello');
+    await s.sendPrompt('d1', 'hello');
+    await s.sendPrompt('d2', 'hello');
+    expect(keys()).toHaveLength(5);
+    expect(new Set(keys().slice(0, 4)).size).toBe(1);
+    expect(keys()[4]).not.toBe(keys()[0]);
   });
 });

@@ -1,0 +1,13 @@
+{
+  "id": "m2",
+  "size": "média",
+  "title": "Certificado do equipamento fixado pelo SHA-256",
+  "repo": "D:/Projetos/ControlId.Net",
+  "base": "970bbff27865a16f9d7b3ad3b6e9986d2141511b",
+  "reference": "36bc8e31f43313fc3976b8b42ef05fedcfa8a3a0",
+  "testDirs": [
+    "tests/ControlId.Net.Tests"
+  ],
+  "command": "dotnet test tests/ControlId.Net.Tests -f net10.0 --nologo --filter \"FullyQualifiedName~CertificatePinningTests|FullyQualifiedName~DependencyInjectionTests|FullyQualifiedName~RepClient\"",
+  "prompt": "O REP iDClass usa HTTPS com certificado autoassinado, e hoje a saída é aceitar qualquer certificado. Quero poder fixar o certificado do equipamento pela impressão digital SHA-256.\n\nAPI pública:\n\n- `string? ServerCertificateSha256` em `ControlIdDeviceOptions` e em `ControlIdRepOptions` (pacote de DI), repassada ao cliente. Com ela, só aquele certificado é aceito, mesmo autoassinado, e `AcceptAnyServerCertificate` é ignorado. Sem ela, tudo fica como hoje. Vale para o `HttpClient` que o cliente cria e para os registrados pelo pacote de DI, de acesso e de REP.\n- O valor aceita maiúsculas ou minúsculas e os separadores `:`, espaço e `-`. Um valor que não seja um SHA-256 em hexadecimal faz a construção do cliente lançar `ArgumentException`.\n- Classe estática `ControlIdCertificates`, no namespace `ControlId`, com `Task<string> GetServerCertificateSha256Async(Uri baseAddress, CancellationToken cancellationToken = default)`: conecta ao equipamento e devolve o SHA-256 do certificado que ele apresenta, sem validá-lo. Endereço que não é HTTPS lança `ArgumentException`; falha de conexão lança `ControlIdException`.\n\nA regra fica numa classe interna estática `ControlId.Internal.CertificatePinning`, no projeto `ControlId.Net`, usada pelos dois projetos:\n\n- `void Configure(HttpClientHandler handler, string? sha256, bool acceptAny)`: define `ServerCertificateCustomValidationCallback`. Sem impressão digital (nula ou em branco) e com `acceptAny` falso, deixa a validação padrão do .NET, com o callback nulo.\n- `string Sha256(X509Certificate2 certificate)`: hexadecimal maiúsculo, sem separadores.\n- `string? Normalize(string? sha256)`: o mesmo formato; nulo para nulo ou em branco; `ArgumentException` se for inválido.\n\nSiga as convenções do repositório para API pública, documentação e changelog. Inclua testes seus."
+}

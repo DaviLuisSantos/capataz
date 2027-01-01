@@ -23,6 +23,7 @@ export default {
   'common.fmt.reason.quota': 'quota',
   'common.fmt.reason.quotaSwap': 'quota swap',
   'common.fmt.reason.spread': 'shared between free providers',
+  'common.fmt.reason.privacy': 'changed by the privacy of the repository',
   'common.fmt.reason.repair': 'repair',
   'common.fmt.reason.crossModelRepair': 'cross-model repair',
   'common.fmt.reason.leadFallback': 'lead fallback',
@@ -37,6 +38,10 @@ export default {
   'common.fmt.excluded.budget': 'budget',
   'common.fmt.excluded.noExecutable': 'no executable',
   'common.fmt.excluded.contextTooSmall': 'context too small',
+  'common.fmt.excluded.privacy': 'may not receive this repository',
+  'common.serverText.privacy.level': "The privacy level of this repository ({level}) does not let its content go to '{name}'.",
+  'common.serverText.privacy.list': "'{name}' is not in the provider list of this repository (.capataz.json).",
+  'common.serverText.privacy.next': 'Choose an allowed provider or change the privacy in Settings.',
   'common.fmt.excluded.used': '{percent}% used',
   'common.fmt.excluded.resets': 'resets {when}',
 
@@ -85,6 +90,7 @@ export default {
 
   'common.derive.workerSilent': '{sub} no output from the worker for {time}',
   'common.derive.workerResumed': '{sub} the worker is responding again',
+  'common.derive.workerNudged': '{sub} notice to the worker: {text}',
 
   'common.store.notification.question': 'Capataz · question from a worker',
 
@@ -226,6 +232,7 @@ export default {
   'common.meta.choice.claudeOnly': 'Claude only',
   'common.meta.choice.blocks': 'Blocks',
   'common.meta.choice.warns': 'Only warns',
+  'common.meta.choice.reorders': 'Reorders',
   'common.meta.choice.disabledMasculine': 'Off',
   'common.meta.choice.enabledMasculine': 'On',
   'common.meta.choice.disabledFeminine': 'Off',
@@ -250,6 +257,9 @@ export default {
   'common.meta.choice.minimal': 'Minimal',
   'common.meta.choice.xhigh': 'Very high',
   'common.meta.choice.max': 'Maximum',
+  'common.meta.choice.anyProvider': 'Any',
+  'common.meta.choice.noTraining': 'Only those that do not train',
+  'common.meta.choice.localOnly': 'Local only',
   'common.serverText.usage.hours5': '5 hours',
   'common.serverText.usage.week': 'Week',
   'common.serverText.usage.today': 'Today',

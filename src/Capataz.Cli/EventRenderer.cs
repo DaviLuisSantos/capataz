@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Workers;
 
@@ -149,6 +150,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("workerSilent");
             case EventTypes.WorkerResumed:
                 return Event("workerResumed");
+            case EventTypes.WorkerNudged:
+                return Event("workerNudged", ("text", Str(p, "text")));
             case JobEventTypes.SubtaskRetryRequested:
                 return Event("retryRequested", ("id", Str(p, "subtaskId")),
                     ("worker", Str(p, "worker") is { Length: > 0 } retryWorker ? Event("retryWorker", ("worker", retryWorker)) : ""),
@@ -194,6 +197,10 @@ public sealed class EventRenderer(TextWriter output)
             case JobEventTypes.RepairStarted:
                 return Event("repairStarted", ("rung", Int(p, "rung")), ("attempt", Int(p, "attempt")), ("target", Str(p, "target")),
                     ("worker", Str(p, "worker")), ("trigger", Str(p, "trigger")));
+            case JobEventTypes.RepairWaiting:
+                return Until(p) is { } retry
+                    ? Event("repairWaiting", ("until", retry))
+                    : Event("repairWaitingUnknown");
             case JobEventTypes.RepairFinished:
                 return Event(Bool(p, "succeeded") ? "repairSucceeded" : "repairFailed", ("rung", Int(p, "rung")), ("cost", Cost(p, "costUsd")))
                     + (!Bool(p, "succeeded") && Str(p, "reason") is { Length: > 0 } repairWhy ? $": {Clip(Reason(repairWhy))}" : "")
@@ -250,12 +257,19 @@ public sealed class EventRenderer(TextWriter output)
                         ? Event("testSurvivors", ("survivors", survivors))
                         : "");
             case JobEventTypes.JobAccepted:
-                return Event("jobAccepted");
+                return p.TryGetProperty("request", out var accepted) && Strings(accepted, "waitFor") is { Count: > 0 } waitsFor
+                    ? Event("jobWaiting", ("jobs", string.Join(", ", waitsFor)),
+                        ("until", Reports.WaitLabel(Str(accepted, "waitUntil") ?? WaitConditions.Completed)))
+                    : Event("jobAccepted");
+            case JobEventTypes.JobReady:
+                return Event(Str(p, "reason") switch { JobChain.Released => "jobReleased", ProjectGate.Resumed => "projectResumed", _ => "jobReady" },
+                    ("duration", Duration(Long(p, "waitedSeconds") * 1000)));
             case JobEventTypes.JobDeferred:
                 return Str(p, "reason") switch
                 {
                     "busy" => Event("deferredBusy"),
                     "no_idle_quota" => Event("deferredQuota"),
+                    ProjectGate.Paused => Event("deferredProject"),
                     var other => Event("deferredOther", ("reason", other)),
                 };
             case JobEventTypes.JobAdmitted:
@@ -351,6 +365,8 @@ public sealed class EventRenderer(TextWriter output)
                     : Event(Str(p, "target") == "repair" ? "memoryInjectedRepair" : "memoryInjected", ("n", Count(p, "items")));
             case JobEventTypes.SessionsInjected:
                 return Event("sessionsInjected", ("n", Count(p, "jobIds")));
+            case JobEventTypes.DataSent:
+                return Event("dataSent", ("provider", Str(p, "provider")), ("model", Str(p, "model") is { Length: > 0 } sentModel ? $" ({sentModel})" : ""));
             case JobEventTypes.MemoryFeedback:
                 var votes = Items(p, "votes");
                 var useful = votes.Count(v => Bool(v, "useful"));
@@ -377,7 +393,8 @@ public sealed class EventRenderer(TextWriter output)
                 return Event("jobFailed", ("reason", Reason(Str(p, "reason"))))
                     + (Str(p, "detail") is { Length: > 0 } detail ? $" - {Reason(detail).ReplaceLineEndings(" ")}" : "");
             case JobEventTypes.JobCancelled:
-                return Event("jobCancelled", ("reason", Str(p, "reason")));
+                return Event(p.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True
+                    ? "jobPaused" : "jobCancelled", ("reason", Str(p, "reason")));
             default:
                 return type;
         }

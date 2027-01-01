@@ -46,7 +46,8 @@ public static class ConfigSchema
     public static readonly IReadOnlyList<string> ProviderListPaths = ["Router.Providers", "Memory.Providers"];
 
     private static readonly string[] SecretSuffixes = ["Token", "Secret", "Password", "Headers", "Environment", "ApiKey", "Env"];
-    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "copilot", "antigravity", "anthropic"];
+    private static readonly string[] BuiltinWorkerChoices = ["claude", "codex", "dsh", "gemini", "opencode", "free-http", "copilot", "antigravity", "anthropic"];
+    private static readonly string[] HarnessProfileChoices = [HarnessProfiles.CompactAnchored, HarnessProfiles.Frontier];
     private static readonly string[] LeadProviderChoices = ["claude", "codex", "dsh", "gemini", "openrouter", "anthropic"];
     private static readonly string[] CriticProviderChoices = ["codex", "claude", "gemini", "ollama", "openrouter", "dsh", "anthropic"];
     // The providers that can be given images; the OpenAI-compatible ones are added by name.
@@ -64,7 +65,6 @@ public static class ConfigSchema
     private static readonly string[] SandboxModeChoices = ["off", "os"];
     private static readonly string[] UpdateChannelChoices = ["stable", "beta"];
     private static readonly string[] McpTypeChoices = ["http", "sse", "stdio"];
-    private static readonly NullabilityInfoContext Nullability = new();
     private const int MaxDepth = 10;
 
     /// <summary>
@@ -388,6 +388,9 @@ public static class ConfigSchema
         private readonly JsonObject _startupLayered =
             ConfigLayers.Merge(ConfigLayers.Merge(startup.Base, startup.Detected), startup.Machine);
 
+        // One per run: it is not safe for two threads, and two requests may read the configuration at once.
+        private readonly NullabilityInfoContext _nullability = new();
+
         public List<ConfigField> Fields { get; } = [];
 
         public void Walk(Type type, object defaults, List<string> path, int depth)
@@ -464,7 +467,7 @@ public static class ConfigSchema
             var path = string.Join('.', segments);
             var full = Full(segments);
             var nullable = Nullable.GetUnderlyingType(property.PropertyType) is not null
-                || Nullability.Create(property).WriteState == NullabilityState.Nullable;
+                || _nullability.Create(property).WriteState == NullabilityState.Nullable;
             // Names that hold credentials, and lists of objects containing URLs/headers (webhooks): the values never leave the server.
             var isObjectList = kind == "list" && TryList(type, out var element) && !IsScalar(element);
             var secret = IsSecret(property.Name)
@@ -603,6 +606,8 @@ public static class ConfigSchema
                 return [.. ProviderChoices];
             if (string.Equals(path, "Router.Advisor", StringComparison.OrdinalIgnoreCase))
                 return [.. AdvisorChoices];
+            if (string.Equals(path, "FreeHttp.HarnessProfile", StringComparison.OrdinalIgnoreCase))
+                return [.. HarnessProfileChoices];
             if (string.Equals(path, "Router.Multidimensional.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. MultidimensionalModeChoices];
             if (string.Equals(path, "Router.Multidimensional.ActiveActions", StringComparison.OrdinalIgnoreCase))
@@ -615,6 +620,10 @@ public static class ConfigSchema
                 return [.. SwarmModes.All];
             if (string.Equals(path, "Swarm.Approval", StringComparison.OrdinalIgnoreCase))
                 return ["automatic", "staged"];
+            if (string.Equals(path, "Swarm.OutOfScope", StringComparison.OrdinalIgnoreCase))
+                return [SwarmOutOfScope.Warn, SwarmOutOfScope.Replan];
+            if (string.Equals(path, "Privacy.Default", StringComparison.OrdinalIgnoreCase))
+                return [Privacy.PrivacyLevels.Any, Privacy.PrivacyLevels.NoTraining, Privacy.PrivacyLevels.Local];
             if (string.Equals(path, "Sandbox.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. SandboxModeChoices];
             if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))

@@ -1,6 +1,8 @@
 using Capataz.Core.Budget;
+using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Persistence;
+using Capataz.Core.Privacy;
 using Capataz.Core.Routing;
 using Capataz.Core.Stats;
 using Capataz.Core.Workers;
@@ -13,7 +15,11 @@ public enum CallRole { Route, Lead, Subtask, Repair }
 public sealed record PolicyRequest(CallRole Role, string JobId, string? SubtaskId, int Attempt, int Rung,
     string PlannedWorker, string? PlannedModel, string? PlannedEffort, IReadOnlyList<string> AllowedWorkers,
     bool ForceClaude, string PlannedReason, IReadOnlyList<string>? ExcludedWorkers = null, RepairKind? Kind = null,
-    bool EscalatedFromDirect = false, string? TraceJobId = null, string? Complexity = null);
+    bool EscalatedFromDirect = false, string? TraceJobId = null, string? Complexity = null)
+{
+    /// <summary>The planned worker just ran out of free models in this job: another free one takes the work, or the job pauses.</summary>
+    internal FreeLimit? OutOfCalls { get; init; }
+}
 
 /// <param name="Value">The expected-value reckoning behind a rung-1 repair choice, when one was made.</param>
 public sealed record PolicyChoice(bool Proceed, RouteResolution Route, string? StopReason = null, RepairValue? Value = null);
@@ -44,7 +50,8 @@ public sealed class ModelPolicy(
     Capataz.Core.Stats.IRepairStats repairStats,
     IWorkerHealth health,
     IRouteSelector selector,
-    IRouteShadowSink shadowSink) : IModelPolicy
+    IRouteShadowSink shadowSink,
+    IFreeQuotaTracker freeQuota) : IModelPolicy
 {
     private const string CodexName = "codex";
     private const string DshName = "dsh";
@@ -64,6 +71,91 @@ public sealed class ModelPolicy(
     private CapatazOptions Current => options?.Value ?? _defaults;
 
     public async Task<PolicyChoice> ChooseAsync(PolicyRequest request, CancellationToken ct)
+    {
+        var choice = await ChooseRouteAsync(request, ct).ConfigureAwait(false);
+        // The lead has its own ways out, in LeadSelector.
+        if (choice.Proceed && request.Role != CallRole.Lead
+            && DataScope.Refusal(choice.Route.Worker, choice.Route.Model) is { } refusal)
+            choice = await ReplaceRefusedAsync(request, choice.Route.Worker, refusal, ct).ConfigureAwait(false);
+        if (!choice.Proceed || request.Role is not (CallRole.Subtask or CallRole.Repair)
+            || FreeCallScope.Current is not { Enforcing: true } scope)
+            return choice;
+        var route = choice.Route;
+        var created = await CreatedAsync(request.JobId).ConfigureAwait(false);
+        var decision = created?.Decision;
+        // A model the person did not fix is only where the worker starts: it may go on in the others.
+        var limits = new FreeLimits();
+        limits.Add(request.OutOfCalls is { } spent && Is(route.Worker, request.PlannedWorker) ? spent
+            : scope.RouteBalance(Current, route.Worker, decision?.ModelPinned == true ? route.Model : null, freeQuota)
+                is { Allowed: false } refused ? refused.Limit : null);
+        if (limits.Nearest is null)
+            return choice;
+
+        ct.ThrowIfCancellationRequested();
+        var probe = request.PlannedReason is RouteReasons.WorkerFallback or RouteReasons.Spread;
+        if (catalog is not null && decision?.ModelPinned != true && created?.Race is not > 1 && !probe)
+        {
+            var automatic = decision?.AutoWorkers == true && created?.Paired is null;
+            var names = automatic ? catalog.All.Select(e => e.Name) : request.AllowedWorkers;
+            var pool = names.Where(n => !Is(n, route.Worker)
+                && request.ExcludedWorkers?.Contains(n, StringComparer.OrdinalIgnoreCase) != true
+                && !ReservedWorkers.Blocks(n, Current, request.Complexity ?? decision?.Complexity, request.ForceClaude)).ToList();
+            if (pool.Count > 0)
+            {
+                var tokens = created?.PromptTokens;
+                var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, tokens).ConfigureAwait(false);
+                foreach (var entry in eligible.Where(e => !e.Direct && e.Billing == WorkerBilling.Free
+                    && (request.Role != CallRole.Repair || e.CheapRepair)
+                    && health?.IsAvailable(e.Name) != false && ContextFit.Fits(e, tokens, Current.ContextRouting))
+                    .OrderBy(e => e.CostRank).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (scope.RouteBalance(Current, entry.Name, null, freeQuota) is { Allowed: false } outToo)
+                    {
+                        limits.Add(outToo.Limit);
+                        continue;
+                    }
+                    if (budget is not null && (await budget.CheckWorkerAsync(entry.Name, [entry.Name],
+                        request.JobId, request.SubtaskId, request.ForceClaude, ct).ConfigureAwait(false)).Action != BudgetAction.Allow)
+                        continue;
+                    return Go(request, entry.Name, null, null, RouteReasons.QuotaSwap);
+                }
+            }
+        }
+        // A speculative fallback probe must not pause the caller while it still has candidates.
+        if (!probe)
+        {
+            ct.ThrowIfCancellationRequested();
+            scope.Stop(limits.Nearest);
+            scope.Token.ThrowIfCancellationRequested();
+        }
+        return Stop(request, limits.Nearest.Detail);
+    }
+
+    /// <summary>
+    /// The cheapest worker of the job that the privacy level of the repository allows, in place of one it refuses; the call does
+    /// not happen when there is none, in a race (each contestant is who it is) or in the escalation.
+    /// </summary>
+    private async Task<PolicyChoice> ReplaceRefusedAsync(PolicyRequest request, string refused, string why, CancellationToken ct)
+    {
+        var created = string.IsNullOrEmpty(request.JobId) ? null : await CreatedAsync(request.JobId).ConfigureAwait(false);
+        if (catalog is null || created?.Race is > 1 || (request.Role == CallRole.Repair && request.Rung >= 2))
+            return Stop(request, why);
+
+        var pool = (created?.Decision?.AutoWorkers == true ? catalog.All.Select(e => e.Name) : request.AllowedWorkers)
+            .Where(n => !Is(n, refused) && request.ExcludedWorkers?.Contains(n, StringComparer.OrdinalIgnoreCase) != true
+                && !ReservedWorkers.Blocks(n, Current, request.Complexity ?? created?.Decision?.Complexity, request.ForceClaude))
+            .ToList();
+        var (eligible, _) = await catalog.EligibleAsync(pool, request.ForceClaude, ct, created?.PromptTokens).ConfigureAwait(false);
+        foreach (var entry in eligible.Where(e => !e.Direct && (request.Role != CallRole.Repair || e.CheapRepair)).OrderBy(e => e.CostRank))
+        {
+            if (budget is null || (await budget.CheckWorkerAsync(entry.Name, [entry.Name], request.JobId, request.SubtaskId,
+                    request.ForceClaude, ct).ConfigureAwait(false)).Action == BudgetAction.Allow)
+                return Go(request, entry.Name, null, null, RouteReasons.Privacy);
+        }
+        return Stop(request, why);
+    }
+
+    private async Task<PolicyChoice> ChooseRouteAsync(PolicyRequest request, CancellationToken ct)
     {
         var choice = await ChooseLegacyAsync(request, ct).ConfigureAwait(false);
         var multi = Current.Router.Multidimensional;

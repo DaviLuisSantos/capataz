@@ -50,10 +50,13 @@ public sealed class RepairOptions
     public int Rung2Attempts { get; set; } = 1;
 
     /// <summary>Extra worker rounds in the live worktree of a subtask that does not compile, before the repair ladder; 0 = none.</summary>
-    public int WarmAttempts { get; set; } = 1;
+    public int WarmAttempts { get; set; } = 2;
 
     /// <summary>Compiles a subtask in its live worktree to decide on a warm repair round.</summary>
     public bool WarmCompileCheck { get; set; } = true;
+
+    /// <summary>Gives the worker of a code subtask a tool that compiles what it changed, while it still edits.</summary>
+    public bool WorkerCompileTool { get; set; } = true;
 
     public int MaxClaudeCalls { get; set; } = 2;
     public string? Rung1Worker { get; set; }
@@ -102,6 +105,14 @@ public sealed class RepairOptions
     /// on it, in parallel, and keep the one whose work passes the verification (the smaller diff when both do).
     /// </summary>
     public bool RaceAfterRung2 { get; set; }
+
+    /// <summary>
+    /// When a subtask of a code job fails for good and it ran out of time or steps, or has three files or more, ask a lead to
+    /// split it into two or three smaller ones that take its place, also without <see cref="SwarmOptions.Mode"/>. Counts in
+    /// <see cref="SwarmOptions.MaxAmendments"/>.
+    /// </summary>
+    public bool ShrinkOnFailure { get; set; } = true;
+
     public int JobVerifyTimeoutSeconds { get; set; } = 900;
 
     /// <summary>

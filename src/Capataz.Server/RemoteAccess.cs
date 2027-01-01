@@ -2,20 +2,22 @@ using System.Globalization;
 using System.Net;
 using Capataz.Core;
 using Capataz.Core.Config;
+using Capataz.Core.Persistence;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Server;
 
 /// <summary>
 /// Who may talk to the server. Loopback connections addressed to a loopback name need nothing. Everything else is
-/// refused unless remote mode is on (<c>Capataz:Remote:Listen</c>) and the request carries the access token, as
-/// <c>Authorization: Bearer</c> or as the cookie the Web UI gets from <c>/?token=...</c>.
+/// refused unless remote mode is on (<c>Capataz:Remote:Listen</c>) and the request carries a valid access of
+/// <see cref="RemoteGrants"/>: a token as <c>Authorization: Bearer</c>, or the session cookie the Web UI gets from
+/// <c>/?token=...</c>.
 /// </summary>
 public static class RemoteAccess
 {
     public const string CookieName = "capataz_token";
     public const string QueryName = "token";
-    private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(30);
+    private static readonly TimeSpan RevocationCheck = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Anti DNS-rebinding: a rebound hostname resolves to 127.0.0.1 but keeps its own Host header, so a loopback
@@ -28,7 +30,9 @@ public static class RemoteAccess
         var remote = options.Remote;
         var a2a = options.A2A;
         var fleet = options.Fleet;
-        var token = app.ApplicationServices.GetRequiredService<RemoteToken>();
+        var grants = app.ApplicationServices.GetRequiredService<RemoteGrants>();
+        var limiter = app.ApplicationServices.GetRequiredService<RemoteLimiter>();
+        var time = app.ApplicationServices.GetRequiredService<TimeProvider>();
         return app.Use(async (context, next) =>
         {
             // Before the loopback shortcut: a page in the user's browser reaches loopback too.
@@ -65,33 +69,74 @@ public static class RemoteAccess
             // Usage data of another installation: the endpoint checks its own token.
             if (fleet.Receive && FleetEndpoints.IsIngest(context.Request))
             {
-                await next(context);
+                if (limiter.Take($"fleet {address}", RemoteLimiter.WritesPerAddress) is { } later)
+                    await TooManyAsync(context, later);
+                else
+                    await next(context);
                 return;
             }
 
-            // The Web UI takes the token once in the address, trades it for a cookie and drops it from the URL.
+            // The Web UI takes the token once in the address, trades it for a session of its own and drops it from the URL.
             if (HttpMethods.IsGet(context.Request.Method) && context.Request.Query.TryGetValue(QueryName, out var fromQuery))
             {
-                if (token.Matches(fromQuery.ToString()))
+                var given = fromQuery.ToString();
+                if (!grants.Accepts(given))
+                    await RefuseOrSlowDownAsync(context);
+                // It writes to the disk, so it counts as a change.
+                else if (limiter.Take($"write {address}", RemoteLimiter.WritesPerAddress) is { } later)
+                    await TooManyAsync(context, later);
+                else if (grants.OpenSession(given, address?.ToString(), context.Request.Cookies[CookieName]) is { } session)
                 {
-                    SetCookie(context, fromQuery.ToString());
+                    SetCookie(context, session.Secret, session.Grant.ExpiresAt - time.GetUtcNow());
                     RedirectWithoutToken(context);
                 }
                 else
-                {
-                    await RefuseAsync(context, fromLoopback);
-                }
+                    await RefuseOrSlowDownAsync(context);
                 return;
             }
 
-            if (token.Matches(Presented(context.Request)))
+            if (Presented(context.Request) is { } presented && grants.Accepts(presented))
             {
+                AuditTrail.AcceptedWith(context, presented);
+                if (IsWrite(context.Request)
+                    && (limiter.Take($"write {address}", RemoteLimiter.WritesPerAddress)
+                        ?? limiter.Take($"token {AuditLog.TokenId(presented)}", RemoteLimiter.WritesPerToken)) is { } wait)
+                {
+                    await TooManyAsync(context, wait);
+                    return;
+                }
+                using var watch = AbortWhenRevoked(context, grants, presented, time);
                 await next(context);
                 return;
             }
 
-            await RefuseAsync(context, fromLoopback);
+            await RefuseOrSlowDownAsync(context);
+
+            // The right token always passes, whatever the failures: a tab left with an old cookie must not lock its owner out.
+            Task RefuseOrSlowDownAsync(HttpContext refused) =>
+                !fromLoopback && limiter.Take($"refused {address}", RemoteLimiter.FailuresPerMinute) is { } wait
+                    ? TooManyAsync(refused, wait)
+                    : RefuseAsync(refused, fromLoopback);
         });
+    }
+
+    /// <summary>Closes a connection that outlives its access, revoked or expired: an event stream is checked only when it opens.</summary>
+    public static IDisposable AbortWhenRevoked(HttpContext context, RemoteGrants grants, string presented, TimeProvider time) =>
+        time.CreateTimer(_ =>
+        {
+            if (!grants.Accepts(presented))
+                context.Abort();
+        }, null, RevocationCheck, RevocationCheck);
+
+    private static bool IsWrite(HttpRequest request) =>
+        !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsOptions(request.Method);
+
+    private static Task TooManyAsync(HttpContext context, TimeSpan wait)
+    {
+        context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        return Results.Problem(
+            statusCode: StatusCodes.Status429TooManyRequests, title: "Too many requests.",
+            detail: "Too many requests from another machine. Wait the seconds in Retry-After and try again.").ExecuteAsync(context);
     }
 
     private static bool IsAgentCard(HttpRequest request) =>
@@ -112,14 +157,14 @@ public static class RemoteAccess
         return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : null;
     }
 
-    private static void SetCookie(HttpContext context, string value) =>
+    private static void SetCookie(HttpContext context, string value, TimeSpan lifetime) =>
         context.Response.Cookies.Append(CookieName, value, new CookieOptions
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Strict,
             Secure = context.Request.IsHttps,
             Path = "/",
-            MaxAge = CookieLifetime,
+            MaxAge = lifetime,
             IsEssential = true,
         });
 

@@ -186,6 +186,10 @@ public static class DetectedLayer
             DropProvider("openrouter", "Memory", "Providers");
             // Also disable any openrouter providers in the new unified Providers catalog
             DisableProviderInCatalog("openrouter", @base, machine, detected);
+            // The HTTP worker goes with it when it has no model of another provider.
+            var models = (Find(baseAndMachine, [CapatazOptions.Section, "FreeHttp", "Models"]) as JsonArray)?.Select(m => m?.ToString()) ?? new FreeHttpOptions().Models;
+            if (models.All(m => m?.StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase) != false))
+                Set(false, "FreeHttp", "Enabled");
         }
 
         if (caps.AgyPath is not null)

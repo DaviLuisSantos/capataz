@@ -48,8 +48,8 @@ public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = nul
 public sealed record SubtaskOverride(string? Worker = null, string? Model = null, string? Effort = null,
     string? RolePrompt = null, IReadOnlyList<string>? DependsOn = null);
 
-/// <summary>A dependency added because two subtasks declare the same file, or files that always change together.</summary>
-/// <param name="Coupled">The file of <paramref name="Subtask"/> that changes with <paramref name="File"/>; null when it is the same one.</param>
+/// <summary>A dependency added because two subtasks declare the same file, files of one resource (migrations, a lockfile) or files that always change together.</summary>
+/// <param name="Coupled">The file of <paramref name="Subtask"/> that goes with <paramref name="File"/>; null when it is the same one.</param>
 public sealed record AddedDependency(string Subtask, string DependsOn, string File, string? Coupled = null);
 
 /// <summary>Marks a job as one run of a paired set: the task it is and the arm it runs in.</summary>
@@ -121,4 +121,15 @@ public sealed record CreateJobRequest(
     string? Profile = null,
     string? Approval = null,
     /// <summary>Allows read-only chat or question runs to search the web when the server enables <c>ClaudeWorker:AllowWebSearch</c>.</summary>
-    bool? WebSearch = null);
+    bool? WebSearch = null,
+    /// <summary>Optional stable identifier for retries of the same submission within 24 hours, by the channel that created it.</summary>
+    string? IdempotencyKey = null,
+    /// <summary>Ids of the jobs this one waits for before it starts.</summary>
+    IReadOnlyList<string>? WaitFor = null,
+    /// <summary>What each of them must reach: completed (the default), verified or merged.</summary>
+    string? WaitUntil = null,
+    /// <summary>
+    /// The first request of a conversation this one is another version of (redone, or with the question edited). It only
+    /// puts both in the same conversation: nothing of that job reaches this one.
+    /// </summary>
+    string? VersionOf = null);

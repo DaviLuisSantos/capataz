@@ -35,7 +35,7 @@ internal sealed class JobResumer(
     /// plan is reused (with the workers swapped when it was approved) and subtasks whose branch still holds their commit
     /// are kept. One whose branch holds the partial work of a worker that failed continues from there. Anything else starts
     /// over; its leftover branches are deleted first. A job the server interrupted, or a person paused, while preparing it is
-    /// prepared again.
+    /// prepared again, and so is one that did not start because a job it waited for failed: it waits again.
     /// </summary>
     internal async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default)
     {
@@ -58,7 +58,8 @@ internal sealed class JobResumer(
                 "Only a job that was cancelled, that failed without going over its budget or being replanned, or that delivered "
                     + "only part of its plan and was not merged nor discarded, can be resumed.");
         if (JobQueries.CreatedEvent(events) is not { } createdEvent)
-            return state.Paused || state.Reason is JobService.PreparingInterruptedReason or CapatazInitializer.InterruptedReason
+            return state.Paused || state.FailureKind == JobChain.WaitFailed
+                || state.Reason is JobService.PreparingInterruptedReason or CapatazInitializer.InterruptedReason
                 ? await prepareAgain(jobId, events, ct).ConfigureAwait(false)
                 : new JobResumeResult(JobResumeStatus.NotResumable, [],
                 "The job ended while it was being prepared; create it again.");

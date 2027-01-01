@@ -51,7 +51,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IModelPolicy>(sp => new ModelPolicy(
             store: sp.GetRequiredService<IEventStore>(), options: sp.GetRequiredService<IOptions<CapatazOptions>>(), budget: sp.GetRequiredService<IBudgetGuard>(),
             catalog: sp.GetRequiredService<IWorkerCatalog>(), repairStats: sp.GetRequiredService<Capataz.Core.Stats.IRepairStats>(), health: sp.GetRequiredService<IWorkerHealth>(),
-            selector: sp.GetRequiredService<Capataz.Core.Routing.IRouteSelector>(), shadowSink: sp.GetRequiredService<Capataz.Core.Routing.IRouteShadowSink>()));
+            selector: sp.GetRequiredService<Capataz.Core.Routing.IRouteSelector>(), shadowSink: sp.GetRequiredService<Capataz.Core.Routing.IRouteShadowSink>(),
+            freeQuota: sp.GetRequiredService<Capataz.Core.Contracts.IFreeQuotaTracker>()));
         services.AddSingleton<TaskQueue>();
         services.AddSingleton(sp => new DependencySync(
             sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DependencySync, sp.GetRequiredService<WorktreeManager>()));
@@ -62,6 +63,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<SubtaskSteerer>();
         services.AddSingleton<McpApprovalBroker>();
         services.AddSingleton<WorkerQuestionBroker>();
+        services.AddSingleton<SubtaskCompileCheck>();
         // The same executable that runs serve also runs mcp: only the last argument changes.
         services.AddSingleton(_ => Client.ServerBootstrap.ServeCommand(
             Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location) is { } serve
@@ -122,6 +124,7 @@ public static partial class ServiceCollectionExtensions
             sp.GetRequiredService<ArtifactCollector>()));
         services.AddSingleton<WaveVerifier>();
         services.AddSingleton<ContractPreparer>();
+        services.AddSingleton<ResourceReservations>();
         services.AddSingleton<JobScheduler>(sp => new JobScheduler(
             runner: sp.GetRequiredService<ISubtaskRunner>(),
             store: sp.GetRequiredService<IEventStore>(),
@@ -149,6 +152,7 @@ public static partial class ServiceCollectionExtensions
             members: sp.GetRequiredService<MemberPool>(),
             mailbox: sp.GetRequiredService<TeamMailbox>(),
             gates: sp.GetRequiredService<QualityGateEngine>(),
+            resources: sp.GetRequiredService<ResourceReservations>(),
             logger: sp.GetRequiredService<ILogger<JobScheduler>>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));
@@ -171,7 +175,6 @@ public static partial class ServiceCollectionExtensions
             slots: sp.GetRequiredService<ProcessSlots>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             recorder: sp.GetRequiredService<ToolCallRecorder>(),
-            approvals: sp.GetRequiredService<McpApprovalBroker>(),
             recall: sp.GetRequiredService<MemoryRecall>(),
             jobMcp: sp.GetRequiredService<JobMcp>()));
         services.AddSingleton<GitSyncer>();
@@ -275,6 +278,10 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
+        services.AddSingleton<JobChain>();
+        services.AddSingleton<ProjectGate>();
+        services.AddSingleton<ProjectPauses>();
+        services.AddHostedService<ProjectPauseHostedService>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, catalog: sp.GetRequiredService<IWorkerCatalog>(),
             policy: sp.GetRequiredService<IModelPolicy>(), budget: sp.GetRequiredService<IBudgetGuard>(), signals: sp.GetRequiredService<IRouteSignals>(),
@@ -299,6 +306,8 @@ public static partial class ServiceCollectionExtensions
             bandit: sp.GetRequiredService<BanditAdvisor>(),
             time: sp.GetRequiredService<TimeProvider>(),
             admission: sp.GetRequiredService<JobAdmission>(),
+            chain: sp.GetRequiredService<JobChain>(),
+            gate: sp.GetRequiredService<ProjectGate>(),
             approvedJobs: sp.GetRequiredService<IApprovedJobs>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             threads: sp.GetRequiredService<IThreadMetadataStore>(),

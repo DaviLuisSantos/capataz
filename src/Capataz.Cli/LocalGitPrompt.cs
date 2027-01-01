@@ -31,9 +31,15 @@ public static class LocalGitPrompt
         }
 
         var commits = preview.Files.Length > 0;
-        stdout.WriteLine(Text(!commits ? "push" : preview.Staged ? "commitStaged" : "commitAll", ("branch", preview.Branch), ("path", request.RepoPath)));
+        stdout.WriteLine(Text(!commits ? "push" : preview.Staged ? "commitStaged" : preview.Chosen ? "commitFiles" : "commitAll", ("branch", preview.Branch), ("path", request.RepoPath)));
         foreach (var file in preview.Files)
             stdout.WriteLine($"  {file}");
+        if (preview.Message is not null)
+        {
+            stdout.WriteLine(Text(preview.Suggested ? "suggested" : "message"));
+            foreach (var line in preview.Message.ReplaceLineEndings("\n").Split('\n'))
+                stdout.WriteLine($"  {line}".TrimEnd());
+        }
         if (preview.Remote is not null)
         {
             stdout.WriteLine(Text("sends", ("remote", preview.Remote)));

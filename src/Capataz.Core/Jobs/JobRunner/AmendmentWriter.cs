@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <summary>What a split job has besides its plan: the merges while it runs and the changes to the plan, asking a lead for the subtasks no rule can write.</summary>
+/// <summary>What a job has besides its plan: the merges while it runs and the changes to the plan, asking a lead for the subtasks no rule can write.</summary>
 internal sealed class AmendmentWriter(
     IEventStore store, LeadSelector selector, LeadPreparation preparation, LeadWorkerList workerList,
     LeadCheckouts checkouts, LeadCaller caller, SwarmPlanner swarm, WorktreeManager worktrees, JobVerifier verifier,
@@ -22,7 +22,11 @@ internal sealed class AmendmentWriter(
     internal async Task<SwarmRun?> ForAsync(string jobId, JobCreated job, Plan plan)
     {
         var o = options.Value.Swarm;
-        if (swarm.ModeOf(job) == SwarmModes.Off || plan.Atomic || plan.Subtasks.Count < 2)
+        var split = swarm.ModeOf(job) != SwarmModes.Off && plan.Subtasks.Count >= 2;
+        // The members of a team are not replaced by subtasks without an owner.
+        var shrink = options.Value.Repair.ShrinkOnFailure && o.MaxAmendments > 0 && !plan.Atomic && job.Team is null
+            && !job.Question && !job.Chat && job.Race is not > 1 && JobKinds.Normalize(job.Kind) == JobKinds.Code;
+        if (plan.Atomic || (!split && !shrink))
             return null;
         var protect = ProtectedFiles.For(options.Value.ProtectedFiles, job.Prompt);
         var earlier = await store.ReadJobAsync(jobId, 0, CancellationToken.None).ConfigureAwait(false);
@@ -30,7 +34,10 @@ internal sealed class AmendmentWriter(
         var turn = new SemaphoreSlim(1, 1);
         return new SwarmRun(
             plan,
-            o.MaxAmendments <= 0 ? null : new Replanner(o.MaxAmendments, o.MaxAddedSubtasks, path => protect?.Ci == true && TestGuard.IsCiFile(path), earlier),
+            o.MaxAmendments <= 0 ? null : new Replanner(o.MaxAmendments, o.MaxAddedSubtasks, path => protect?.Ci == true && TestGuard.IsCiFile(path), earlier,
+                shrink, shrinkOnly: !split,
+                reorders: string.Equals(o.OutOfScope, SwarmOutOfScope.Replan, StringComparison.OrdinalIgnoreCase),
+                exclusive: ExclusiveResources.Of(job.RepoPath)),
             async (ask, ct) =>
             {
                 await turn.WaitAsync(ct).ConfigureAwait(false);
@@ -49,9 +56,9 @@ internal sealed class AmendmentWriter(
                 }
             },
             job.AllowedWorkers,
-            new MergeLane(jobId, job, store, repairs, worktrees, paths, Check(jobId, job), logger),
-            (subtaskId, text, ct) => steerer.TellAsync(jobId, subtaskId, text, ct),
-            ShareWorkers: job.Caller?.Plan is null && earlier.All(e => e.Type != JobEventTypes.PlanApproved));
+            split ? new MergeLane(jobId, job, store, repairs, worktrees, paths, Check(jobId, job), logger) : null,
+            split ? (subtaskId, text, ct) => steerer.TellAsync(jobId, subtaskId, text, ct) : null,
+            ShareWorkers: split && job.Caller?.Plan is null && earlier.All(e => e.Type != JobEventTypes.PlanApproved));
     }
 
     private Func<string, CancellationToken, Task<VerificationResult>>? Check(string jobId, JobCreated job) =>

@@ -55,17 +55,32 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Publicar
-        run: dotnet publish src/Capataz.Server -c Release -r linux-x64 -o out --nologo
+        run: dotnet publish src/Capataz.Server -c Release -r linux-x64 -p:CapatazPackage=true -o out --nologo
+
+      # Os mesmos arquivos do tar.gz da release (scripts/Pack-Capataz.ps1), instalados como um usuário faria.
+      - name: Instalar o pacote
+        run: |
+          cp LICENSE scripts/install.sh out/
+          tar --mode=755 -C out -czf capataz-ci-linux-x64.tar.gz capataz install.sh LICENSE
+          sh scripts/install.sh --tarball capataz-ci-linux-x64.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Servidor sobe e responde
         run: |
-          ./out/capataz version
-          ./out/capataz serve > server.log 2>&1 &
+          capataz version
+          capataz serve > server.log 2>&1 &
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:5317/health > health.json && break; sleep 1; done
           cat health.json || { cat server.log; exit 1; }
           curl -sf http://127.0.0.1:5317/ | grep -q '<title>Capataz</title>'
-          ./out/capataz list
-          ./out/capataz stop
+          capataz list
+          capataz stop
+
+      # A pasta sai em segundo plano, depois que o comando termina.
+      - name: Desinstalar
+        run: |
+          capataz uninstall --yes
+          for i in $(seq 1 30); do [ -e ~/.local/opt/capataz ] || exit 0; sleep 1; done
+          echo "::error::uninstall deixou ~/.local/opt/capataz"; exit 1
 
   web:
     runs-on: ubuntu-latest

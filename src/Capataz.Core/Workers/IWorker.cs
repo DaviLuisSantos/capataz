@@ -61,6 +61,9 @@ public static class WorkerValues
 /// <param name="McpApproval">Where the run asks the user about an MCP tool; null = what is not pre-approved is refused.</param>
 /// <param name="AllowWebSearch">True to allow built-in WebSearch on read-only runs when the worker options also enable it.</param>
 /// <param name="NoFiles">True for a chat with no folder and no attachments: there is nothing to read, so claude gets no file tools.</param>
+/// <param name="CompileCheck">
+/// Compiles what the run changed so far and says the result, for a worker that runs its tools inside Capataz; null = not offered.
+/// </param>
 public sealed record WorkerSettings(string? Model = null, string? Effort = null, string? Session = null,
     WorkerSteering? Steering = null, IReadOnlyList<ResolvedMcpServer>? McpServers = null, bool ChatMode = false,
     McpApprovalEndpoint? McpApproval = null,
@@ -71,7 +74,12 @@ public sealed record WorkerSettings(string? Model = null, string? Effort = null,
     CommandPolicy? Commands = null,
     string? ReadFolder = null,
     bool AllowWebSearch = false,
-    bool NoFiles = false);
+    bool NoFiles = false,
+    Func<CancellationToken, Task<string>>? CompileCheck = null,
+    IReadOnlyList<PromptImage>? Images = null);   // só para um worker que aceita imagens no pedido (ACP com Vision)
+
+/// <summary>An image file sent with a prompt; <paramref name="Mime"/> is its content type (image/png).</summary>
+public sealed record PromptImage(string Path, string Mime);
 
 /// <summary>An MCP server already resolved (name + connection facts) for a single run.</summary>
 public sealed record ResolvedMcpServer(
@@ -106,7 +114,8 @@ public sealed record WorkerResult(
     string? SessionId = null,        // id da sessão desta execução
     bool SessionCompacted = false,   // o CLI compactou a sessão durante a execução
     bool SessionUnusable = false,    // a retomada falhou antes de o agente começar (sessão inexistente ou de outra conta)
-    ApiCallMetrics? ApiCalls = null);
+    ApiCallMetrics? ApiCalls = null,
+    bool LoopDetected = false);
 
 /// <summary>Worker que guarda a sessão de uma execução e sabe retomá-la.</summary>
 public interface ISessionWorker { bool ResumesSessions { get; } }
@@ -131,6 +140,15 @@ public static class WorkerFailures
 {
     /// <summary>Warning of a task that succeeded without changing any file.</summary>
     public const string NoChangesWarning = "no files changed";
+
+    /// <summary>The warning of a task whose worker did what was asked outside the repository: only the worker says it was done.</summary>
+    public const string DoneOutsideWarning = "done outside the repository, not verified";
+
+    /// <summary>
+    /// Prefix of the failure of a change task whose worker changed nothing, not even when sent back in the same session
+    /// (<see cref="TrajectoryOptions.MaxNoChangeNudges"/>): the same worker is not worth another turn.
+    /// </summary>
+    public const string NoChangesConfirmed = "no_changes_confirmed";
 
     /// <summary>Prefix of the failure of a run whose output matched <c>Command:FailOnOutput</c> (a denied permission).</summary>
     public const string Denied = "worker_denied";
@@ -214,7 +232,14 @@ public static class WorkerFailures
 public static class WorkerPrompts
 {
     public const string EditOnly =
-        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project>";
+        "<instruction: only edit files; do not run tests, builds or any command that compiles or executes the project (the tool capataz_check_compile, when you have it, is allowed)>";
+
+    /// <summary>Sent in the same session to a worker that ended a change task without changing any file or saying why.</summary>
+    public const string NoChangeNudge =
+        "You ended without changing any file in the repository. If the task asks for a change there, it is not done: make the concrete change now. "
+        + "If it asked for an action outside the repository and you did it, do not do it again and create no file about it: "
+        + "say what you did now and, apart from it, what was already done before, and end with the line STATUS: done_outside - <what you did>. "
+        + "If no edit is possible, say exactly what blocks it and end with the line STATUS: no_change - <why>.";
 
     public const string ReadOnly =
         "<instruction: read-only task; do not create or change any file; do not run tests, builds or any command that compiles or executes the project; reply with the answer as your final message>";

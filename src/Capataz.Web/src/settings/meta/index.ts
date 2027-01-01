@@ -84,6 +84,7 @@ const WORDS = new Map<string, string>([
   ['Somente Claude', t('common.meta.choice.claudeOnly')],
   ['Reprova', t('common.meta.choice.blocks')],
   ['Só avisa', t('common.meta.choice.warns')],
+  ['Reordena', t('common.meta.choice.reorders')],
   ['Desligado', t('common.meta.choice.disabledMasculine')],
   ['Ligado', t('common.meta.choice.enabledMasculine')],
   ['Desligada', t('common.meta.choice.disabledFeminine')],
@@ -103,6 +104,9 @@ const WORDS = new Map<string, string>([
   ['Mínimo', t('common.meta.choice.minimal')],
   ['Muito alto', t('common.meta.choice.xhigh')],
   ['Máximo', t('common.meta.choice.max')],
+  ['Qualquer um', t('common.meta.choice.anyProvider')],
+  ['Só quem não treina', t('common.meta.choice.noTraining')],
+  ['Só local', t('common.meta.choice.localOnly')],
 ]);
 
 const word = (s: string | undefined) => (s === undefined ? undefined : WORDS.get(s) ?? s);
@@ -134,6 +138,7 @@ const PROVIDER_PREFIXES: Array<[RegExp, ProviderId]> = [
   [/^OpenRouter\./i, 'openrouter'],
   [/^Ollama\./i, 'ollama'],
   [/^OpenCode\./i, 'opencode'],
+  [/^FreeHttp\./i, 'openrouter'],
   [/^Copilot\./i, 'copilot'],
   [/^Dsh\./i, 'dsh'],
   [/^OpenAiCompatible\.groq\./i, 'groq'],
@@ -189,6 +194,7 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
     case 'OpenRouter':
     case 'Ollama':
     case 'OpenCode':
+    case 'FreeHttp':
     case 'ClaudeWorker':
     case 'CodexExecutable':
     case 'CodexUseAppServer':
@@ -232,11 +238,13 @@ function inferCategoryAndGroup(path: string): { category: SettingsCategoryId; gr
       return { category: 'reparo', group: root, defaultTier: root === 'Trajectory' ? 'expert' : 'advanced' };
     case 'Memory':
     case 'Workspaces':
-      return { category: 'memoria', group: root === 'Memory' ? t('common.meta.group.repoMemory') : t('common.meta.group.workspaces'), defaultTier: 'advanced' };
+    case 'Privacy':
+      return { category: 'memoria', group: root === 'Privacy' ? root : root === 'Memory' ? t('common.meta.group.repoMemory') : t('common.meta.group.workspaces'), defaultTier: 'advanced' };
     case 'McpServers':
     case 'Notifiers':
     case 'Remote':
     case 'Telemetry':
+    case 'Backup':
     case 'GitHubLoop':
     case 'A2A':
       return { category: 'integracoes', group: root, defaultTier: 'advanced' };

@@ -45,6 +45,31 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Write lessons with OpenRouter (legacy)',
     description: 'Old option that uses an OpenRouter model to write the lessons; prefer the provider list.',
   },
+  'Privacy.Default': {
+    group: 'Code privacy',
+    label: 'Where the code may go',
+    description: 'Applies to the repositories not listed below. With no provider allowed, the job stops and explains.',
+  },
+  'Privacy.LocalOnlyRepos': {
+    group: 'Code privacy',
+    label: 'Repositories that never leave this machine',
+    description: 'Path, a folder that contains them, or folder name. Only local models receive the content.',
+  },
+  'Privacy.NoTrainingRepos': {
+    group: 'Code privacy',
+    label: 'Repositories only for providers that do not train',
+    description: 'Path, a folder that contains them, or folder name. A provider whose policy is unknown does not receive the content.',
+  },
+  'Privacy.NoTrainingProviders': {
+    group: 'Code privacy',
+    label: 'Providers you state do not train',
+    description: 'Provider name, or provider/model. Use it when your account has training turned off.',
+  },
+  'Privacy.LocalProviders': {
+    group: 'Code privacy',
+    label: 'Providers you state are local',
+    description: 'Name of the provider, or provider/model, that runs only on this machine, such as an ACP agent over a local model.',
+  },
   'Workspaces.AutoTitleEnabled': {
     group: 'Projects',
     label: 'Title jobs automatically',

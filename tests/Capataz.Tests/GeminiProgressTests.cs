@@ -118,6 +118,12 @@ public class GeminiProgressTests
         Assert.Equal(new WorkerReport("The answer.", null, why), report);
     }
 
+    [Theory]
+    [InlineData("Added one; two were there.\n\nSTATUS: done_outside - added one movie", "Added one; two were there.")]
+    [InlineData("**STATUS: done outside - added one movie**", "added one movie")] // the line alone is the whole report
+    public void A_done_outside_line_says_what_was_done(string text, string message) =>
+        Assert.Equal(new WorkerReport(message, null, "added one movie", DoneOutside: true), WorkerStatus.Parse(text));
+
     [Fact]
     public async Task A_streamed_answer_reports_each_piece_of_text_and_comes_back_as_one_body()
     {

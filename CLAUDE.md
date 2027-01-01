@@ -12,7 +12,8 @@ leia a seção "Estado atual", siga os próximos passos dela e atualize-a ao ter
 
 - `src/Capataz.Core`: lógica. Pastas por área: `Jobs` (orquestração; `Jobs/JobService/` e `Jobs/JobRunner/` guardam as partes
   dos dois serviços grandes), `Workers`, `Completions` (chamada de texto por provider), `Options` (opções por área, namespace
-  `Capataz.Core`), `Config`, `Events`, `Budget`, `Contracts`, `Kinds` (o que cada tipo de entrega pede),
+  `Capataz.Core`), `Config`, `Events`, `Budget`, `Contracts`, `Privacy` (para quais
+  providers o conteúdo de um repositório pode ir), `Kinds` (o que cada tipo de entrega pede),
   `Artifacts` (arquivos que os jobs entregam), `Fleet` (dados de uso de várias instalações em uma
   central), `Media` (linha do tempo, plano de frames e inspeção de vídeo).
 - `src/Capataz.Server`: host e registro no container (`ServiceCollectionExtensions*.cs`, `LeadRegistry.cs`).
@@ -71,6 +72,8 @@ ficam em `KindStageSource`, e o motor em `Kinds/Engines/`. Passo a passo, també
 - Testes com data/hora: use UTC fixo (`UsageEnv.Utc(...)`), nunca o fuso da máquina.
 - Serviço registrado no container é parâmetro obrigatório de construtor (`ConstructorDependencyTests`); os testes constroem
   por `tests/Capataz.Tests/Support/Build.cs`. Detalhes em `docs/architecture.md`.
+- Chamada nova a um provider, fora do `TextCompletionRegistry`: passe por `DataScope.PassAsync` antes, ou o conteúdo de um repositório
+  limitado sai sem controle. Detalhes em `docs/architecture.md`.
 - Chaves de configuração, nomes em eventos e tipos gravados no log não se renomeiam.
 
 # Testes

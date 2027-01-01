@@ -160,6 +160,26 @@ public sealed class LeadExplorerTests
     }
 
     [Fact]
+    public async Task Exploration_only_plan_falls_back_to_lexical_prefetch_when_the_explorer_fails()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "LoginForm.cs"), "class LoginForm { bool checksToken; }");
+        await repo.Git.RunAsync(repo.Path, ["add", "-A"]);
+        await repo.Git.RunAsync(repo.Path, ["commit", "-m", "form"]);
+        await using var h = await CoreHarness.CreateAsync();
+        h.Options.Lead.ReusePlans = false;
+        var lead = new ExploringLead(1);
+        var head = (await repo.Git.RunAsync(repo.Path, ["rev-parse", "HEAD"])).StdOut.Trim();
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { PlanOnly = true, BaseCommit = head });
+
+        await Runner(h, lead, new FakeExplorer(null)).RunAsync(jobId, job, CancellationToken.None, CancellationToken.None);
+
+        Assert.Contains("- LoginForm.cs", lead.Requests[1].Explorer);
+        Assert.Contains("checksToken", lead.Requests[1].Explorer);
+        Assert.Equal(JobStatus.Planned, JobProjection.Fold(await h.Store.ReadJobAsync(jobId), DateTimeOffset.UtcNow).Status);
+    }
+
+    [Fact]
     public void Several_handoffs_become_one_with_known_files_and_the_most_named_first()
     {
         static ExplorerHandoff H(string[] files, string[] tests) => new(files, [], tests, [], "");

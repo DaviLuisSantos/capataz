@@ -49,6 +49,9 @@ public static partial class JobEventTypes
     public const string JobVerifyFinished = "job.verify.finished";
     public const string RepairStarted = "repair.started";
     public const string RepairFinished = "repair.finished";
+
+    /// <summary>A repair waits for quota to come back: see <see cref="Events.RepairWaiting"/>.</summary>
+    public const string RepairWaiting = "repair.waiting";
     /// <summary>Repairs of the integration were taken off its branch: see <see cref="Events.RepairUndone"/>.</summary>
     public const string RepairUndone = "repair.undone";
     public const string EscalationStarted = "escalation.started";
@@ -68,6 +71,8 @@ public static partial class JobEventTypes
     public const string WaveReviewed = "wave.reviewed";
     public const string WaveVerified = "wave.verified";
     public const string JobAccepted = "job.accepted";
+    /// <summary>The wait for other jobs ended: see <see cref="Events.JobReady"/>.</summary>
+    public const string JobReady = "job.ready";
     public const string JobDeferred = "job.deferred";
     public const string JobAdmitted = "job.admitted";
     public const string JobMerged = "job.merged";
@@ -114,6 +119,9 @@ public static partial class JobEventTypes
     public const string MemoryConsolidated = "memory.consolidated";
     /// <summary>The job was told about the other sessions of its project: see <see cref="Events.SessionsInjected"/>.</summary>
     public const string SessionsInjected = "sessions.injected";
+
+    /// <summary>A provider is about to receive content of the job, the first time for each provider and model of a run.</summary>
+    public const string DataSent = "data.sent";
 
     /// <summary>A file of the job was kept in the artifact store: see <see cref="Events.ArtifactStored"/>.</summary>
     public const string ArtifactStored = "artifact.stored";
@@ -209,7 +217,11 @@ public sealed record JobCreated(
     string? Profile = null,
     string? Approval = null,
     TeamProfile? Team = null,
-    bool WebSearch = false)
+    bool WebSearch = false,
+    /// <inheritdoc cref="CreateJobRequest.VersionOf"/>
+    string? VersionOf = null,
+    /// <summary>The providers that received content while the job was prepared (the router); null = none.</summary>
+    IReadOnlyList<DataSent>? SentTo = null)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -300,6 +312,12 @@ public sealed record PlanReplan(int Attempt, string Reason);
 /// <param name="Workers">Most subtasks of the job that run at the same time.</param>
 public sealed record SwarmDecided(string Mode, bool Split, string Reason, double Speedup, int Workers, int Subtasks);
 
+/// <summary>
+/// The repair of <paramref name="Target"/> stopped for lack of quota (<paramref name="Reason"/>, the error of the last attempt) and
+/// tries again at <paramref name="Until"/>, and after that until the quota is back.
+/// </summary>
+public sealed record RepairWaiting(string Target, string Reason, DateTimeOffset? Until);
+
 public sealed record PlanRejected(string Reason, IReadOnlyList<LeadUsage> Attempts);
 
 /// <summary>
@@ -372,6 +390,8 @@ public static class SwarmNotices
     public const string BuildBroken = "build_broken";
     /// <summary>A running worker was told that files it uses changed.</summary>
     public const string StaleBase = "stale_base";
+    /// <summary>It waits for what only one subtask at a time may use: <c>Files</c> has the names the repository gave to it.</summary>
+    public const string ResourceBusy = "resource_busy";
 }
 
 /// <summary>
@@ -405,7 +425,7 @@ public sealed record JobFailed(
     FailureCategory Category = FailureCategory.Other,
     string? Detail = null);
 
-public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks);
+public sealed record JobCancelled(string Reason, IReadOnlyList<string> CompletedSubtasks, bool Paused = false);
 
 public sealed record JobEscalated(string NewJobId, string Reason);
 
@@ -596,7 +616,13 @@ public sealed record JobAutoMerged(string Status, string Branch, string? Commit,
 /// <summary>Written first, before job.created, when the job is accepted and its preparation runs in the background.</summary>
 public sealed record JobAccepted(CreateJobRequest Request);
 
-/// <summary>A deferrable job started waiting; Reason is "busy" or "no_idle_quota".</summary>
+/// <summary>
+/// A job that waited may start; Reason is "met" (the jobs it waited for got there), "released" (a person did not want to
+/// wait) or "project_resumed" (its paused project went on).
+/// </summary>
+public sealed record JobReady(string Reason, long WaitedSeconds);
+
+/// <summary>A job started waiting; Reason is "busy" or "no_idle_quota" (a deferrable one), or "project_paused".</summary>
 public sealed record JobDeferred(string Reason);
 
 /// <summary>A deferred job was let in; Reason is "idle_quota: worker" or "max_wait".</summary>

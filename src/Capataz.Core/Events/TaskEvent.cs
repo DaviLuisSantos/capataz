@@ -54,6 +54,8 @@ public static class EventTypes
     public const string CheckoutChanged = "checkout.changed";
     /// <summary>A worker gets another round in its live worktree because the result does not compile: see <see cref="Events.WarmRepairStarted"/>.</summary>
     public const string WarmRepairStarted = "task.warm_repair";
+    /// <summary>A worker that was not progressing was told so: see <see cref="Events.WorkerNudged"/>.</summary>
+    public const string WorkerNudged = "worker.nudged";
     /// <summary>A subscription usage reading, in the stream "quota" (not a task).</summary>
     public const string QuotaRead = "quota.read";
     /// <summary>A free-tier API attempt recorded in the stream "free-quota".</summary>
@@ -146,6 +148,10 @@ public sealed record WorkerSilent(DateTimeOffset Since);
 
 public sealed record WorkerResumed();
 
+/// <param name="Rule">One of <see cref="Capataz.Core.Workers.NudgeRules"/>.</param>
+/// <param name="Delivered">False when the worker takes no message in its session: the notice was only recorded.</param>
+public sealed record WorkerNudged(string Rule, string Text, bool Delivered);
+
 /// <summary>Files: paths relative to the repository, at most 20; Total: how many changed.</summary>
 public sealed record CheckoutChanged(string Worker, IReadOnlyList<string> Files, int Total, string? SubtaskId = null);
 
@@ -175,7 +181,9 @@ public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<
 
 public sealed record ContractGuarded(IReadOnlyList<string> Restored);
 
-public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
+/// <param name="DoneOutside">With <paramref name="NoChanges"/>: the worker says it did what was asked outside the repository.</param>
+public sealed record TaskCompleted(
+    bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null, bool DoneOutside = false);
 
 public sealed record TaskFailed(string Reason, FailureCategory Category = FailureCategory.Other);
 

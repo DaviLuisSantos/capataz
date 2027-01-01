@@ -24,6 +24,7 @@ public sealed class JobMerger(
     /// <param name="source">Who asked for the merge: "ui", "cli", "mcp" or "auto".</param>
     public async Task<MergeResponse> MergeAsync(string jobId, CancellationToken ct, string source = "ui")
     {
+        using var command = await jobs.CommandAsync(jobId, ct).ConfigureAwait(false);
         var state = await jobs.GetAsync(jobId, ct).ConfigureAwait(false);
         if (state is null)
             return new MergeResponse(MergeStatuses.NotFound, null, null, $"No job with id '{jobId}'.");
@@ -51,7 +52,8 @@ public sealed class JobMerger(
             return Verifying(branch);
         if (result.Status != MergeStatuses.Merged)
             return result;
-        if (store is not null)
+        // Asked twice (two devices), it was merged once: one record, and the postMerge hook runs once.
+        if (!await IsRecordedAsync(jobId, result.Commit, ct).ConfigureAwait(false))
             await store.AppendAsync(jobId, JobEventTypes.JobMerged, new JobMerged(result.Commit, source, keepIgnored ? result.Message : null),
                 new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
         try
@@ -65,6 +67,10 @@ public sealed class JobMerger(
         }
         return result;
     }
+
+    private async Task<bool> IsRecordedAsync(string jobId, string? commit, CancellationToken ct) =>
+        commit is not null && (await store.ReadJobAsync(jobId, 0, ct).ConfigureAwait(false))
+            .LastOrDefault(e => e.TaskId == jobId && e.Type == JobEventTypes.JobMerged)?.GetPayload<JobMerged>().Commit == commit;
 
     private static MergeResponse Verifying(string branch) => new(MergeStatuses.Outdated, branch, null,
         "The repository has commits this job was not verified with. It is being verified with them now: merge again when that ends. Nothing was changed.");

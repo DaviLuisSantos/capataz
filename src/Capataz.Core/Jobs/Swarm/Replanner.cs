@@ -35,9 +35,15 @@ public sealed class Replanner
     /// <summary>The most subtasks a lead writes in one change.</summary>
     public const int MaxWritten = 3;
 
+    /// <summary>A subtask with this many files is split when it fails.</summary>
+    private const int LargeFiles = 3;
+
     private readonly int _maxAmendments;
     private readonly int _maxAdded;
     private readonly Func<string, bool> _isProtected;
+    private readonly bool _shrink;
+    private readonly bool _reorders;
+    private readonly IReadOnlyDictionary<string, IReadOnlyList<string>>? _exclusive;
     private readonly HashSet<string> _usedIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _writtenByModel = new(StringComparer.Ordinal);
     private readonly HashSet<(string Subtask, string File)> _granted = [];
@@ -48,8 +54,17 @@ public sealed class Replanner
 
     /// <param name="isProtected">Whether the workers may not change a path in this job.</param>
     /// <param name="earlier">The events of the job, whose changes count when it was resumed.</param>
-    public Replanner(int maxAmendments, int maxAdded, Func<string, bool>? isProtected = null, IEnumerable<TaskEvent>? earlier = null)
+    /// <param name="shrink">A subtask too large for its worker is split when it fails.</param>
+    /// <param name="shrinkOnly">Nothing else changes the plan: the job was not split by the swarm.</param>
+    /// <param name="reorders">A change outside the files of a subtask may change the order of the plan (<see cref="Reorder"/>).</param>
+    /// <param name="exclusive">What the repository lets only one subtask at a time use (<see cref="ExclusiveResources.Of"/>).</param>
+    public Replanner(int maxAmendments, int maxAdded, Func<string, bool>? isProtected = null, IEnumerable<TaskEvent>? earlier = null,
+        bool shrink = false, bool shrinkOnly = false, bool reorders = false, IReadOnlyDictionary<string, IReadOnlyList<string>>? exclusive = null)
     {
+        _reorders = reorders && !shrinkOnly;
+        _exclusive = exclusive;
+        _shrink = shrink || shrinkOnly;
+        ShrinkOnly = shrinkOnly;
         _maxAmendments = maxAmendments;
         _maxAdded = maxAdded;
         _isProtected = isProtected ?? (_ => false);
@@ -65,12 +80,15 @@ public sealed class Replanner
     /// <summary>The job may still change its plan. Read also by the runs of the subtasks.</summary>
     public bool HasRoom => Volatile.Read(ref _number) + Volatile.Read(ref _asked) < _maxAmendments;
 
+    /// <summary>What the workers ask for changes nothing: only the failure of a large subtask does.</summary>
+    public bool ShrinkOnly { get; }
+
     /// <summary>What the end of a subtask, still marked as running in <paramref name="board"/>, asks of the plan.</summary>
     public ReplanDecision Decide(Plan plan, SwarmBoard board, string subtaskId, SubtaskOutcome outcome)
     {
         var subtask = plan.Subtasks.First(s => s.Id == subtaskId);
         // Without a list of files the worker may edit any: there is nothing to give it.
-        var needs = subtask.Files.Count == 0 ? [] : (outcome.Handoff?.Needs ?? [])
+        var needs = ShrinkOnly || subtask.Files.Count == 0 ? [] : (outcome.Handoff?.Needs ?? [])
             .Where(n => ContextPacket.IsSafe(n.Subject) && outcome.ChangedFiles?.Any(f => PlanValidator.Overlaps(f, n.Subject)) != true)
             .ToList();
         var repeated = needs.Where(n => _granted.Contains((subtaskId, Key(n.Subject)))).ToList();
@@ -87,7 +105,15 @@ public sealed class Replanner
         if (_writtenByModel.Contains(subtaskId))
             return ReplanDecision.Nothing;
         string trigger, asked;
-        if (!outcome.Succeeded)
+        if (!outcome.Succeeded && outcome.Reason is { } reason && ShouldShrink(subtask, outcome, reason))
+        {
+            (trigger, asked) = (AmendmentTriggers.Shrink, reason);
+        }
+        else if (ShrinkOnly)
+        {
+            return ReplanDecision.Nothing;
+        }
+        else if (!outcome.Succeeded)
         {
             // Nobody waits for it, or the provider refused the call: other subtasks would not change that.
             if (board.DependentsOf(subtaskId).Count == 0 || outcome.Reason is null || IsOfProvider(outcome.Reason))
@@ -109,6 +135,35 @@ public sealed class Replanner
         return HasRoom && _added < _maxAdded && plan.Subtasks.Count < PlanSchema.MaxSubtasks
             ? new ReplanDecision(ReplanAction.Ask, trigger, asked)
             : Blocked(BlockReasons.Limit, trigger, asked);
+    }
+
+    /// <summary>
+    /// The change after <paramref name="subtaskId"/> wrote files it had not declared: whoever did not start yet and has one of them, or
+    /// writes the same resource, waits for its work instead of starting without it. Null when nobody does, or the plan may not change.
+    /// </summary>
+    public PlanAmendment? Reorder(Plan plan, SwarmBoard board, string subtaskId, IReadOnlyList<string> outside)
+    {
+        if (!_reorders || !HasRoom || outside.Count == 0)
+            return null;
+        var after = board.DependentsOf(subtaskId);
+        var waiting = plan.Subtasks
+            .Where(s => s.Id != subtaskId && board.IsPending(s.Id) && !after.Contains(s.Id)
+                && ExclusiveResources.Shared(outside, s.Files, _exclusive) is not null)
+            .Select(s => s with { DependsOn = [.. s.DependsOn, subtaskId] })
+            .ToList();
+        return waiting.Count == 0 ? null : Validate(plan, board, new PlanAmendment(
+            _number + 1, AmendmentTriggers.OutsideScope, [], waiting, [], string.Join(", ", outside), Subtask: subtaskId), []).Amendment;
+    }
+
+    /// <summary>It ran out of time or steps, or has many files: smaller parts may pass where it did not.</summary>
+    private bool ShouldShrink(Subtask subtask, SubtaskOutcome outcome, string reason)
+    {
+        if (!_shrink || outcome.NeedsUser)
+            return false;
+        // A timeout reads as a failure of the provider, which it is for whoever picks another worker.
+        var ranOut = reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal)
+            || reason.StartsWith("worker timed out", StringComparison.OrdinalIgnoreCase);
+        return ranOut || (!IsOfProvider(reason) && (subtask.Files.Count >= LargeFiles || outcome.ChangedFiles?.Count >= LargeFiles));
     }
 
     /// <summary>Files outside the list of the subtask. Null when only a lead can solve it.</summary>
@@ -175,7 +230,15 @@ public sealed class Replanner
             return (null, "two subtasks with the same id");
 
         var subtask = plan.Subtasks.First(s => s.Id == subtaskId);
-        var failed = decision.Trigger == AmendmentTriggers.Failure;
+        var failed = AmendmentTriggers.Replaces(decision.Trigger);
+        if (decision.Trigger == AmendmentTriggers.Shrink)
+        {
+            if (written.Count < 2)
+                return (null, "the subtask was not split: 2 subtasks at least");
+            // One after the other, unless the lead said what each one needs.
+            if (written.All(s => s.DependsOn.All(d => written.All(w => w.Id != d))))
+                written = [.. written.Select((s, i) => i == 0 ? s : s with { DependsOn = [.. s.DependsOn, written[i - 1].Id] })];
+        }
         // What already waits for the subtask cannot come before the new ones.
         var after = board.DependentsOf(subtaskId);
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -243,7 +306,7 @@ public sealed class Replanner
             ? next with { Subtasks = [.. next.Subtasks.Where(s => !board.Lost(s.Id))] } : plan;
         if (live.Subtasks.Count > PlanSchema.MaxSubtasks)
             return (null, $"the plan would have more than {PlanSchema.MaxSubtasks} subtasks");
-        var result = PlanValidator.Validate(live, [.. plan.Subtasks.Select(s => s.Worker), .. workers]);
+        var result = PlanValidator.Validate(live, [.. plan.Subtasks.Select(s => s.Worker), .. workers], exclusive: _exclusive);
         if (!result.IsValid || result.Plan is not { } valid)
             return (null, string.Join("; ", result.Errors));
 

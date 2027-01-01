@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { t } from '../i18n';
-import { decisionLine, dur, excludedLine, modelEffortLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, usd4, workerChain, workerShort } from '../fmt';
+import { decisionLine, dur, excludedLine, modelEffortLabel, routeReasonLabel, routeSourceLabel, routeTargetLabel, sentName, usd4, workerChain, workerShort } from '../fmt';
 import type { JobState, PlanChoice } from '../types';
 
 type Retry = (prompt: string, plan?: PlanChoice) => void;
@@ -15,7 +15,7 @@ export function DecisionSection({ j, onRetryWithPlan }: { j: JobState; onRetryWi
     : workers.map(workerShort).join(' → ');
   const srcLabel = j.decision ? routeSourceLabel(j.decision.source) : t('job.decision.pipeline');
   const swapRoutes = (j.routes ?? []).filter((r) =>
-    r.route.diverged || ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model'].includes(r.route.reason));
+    r.route.diverged || ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model', 'privacy'].includes(r.route.reason));
 
   return (
     <div class="decision-wrap">
@@ -74,7 +74,7 @@ export function DecisionDetail({ j, onRetryWithPlan }: { j: JobState; onRetryWit
               const changed = workerChanged || modelChanged;
               const plannedBits = modelEffortLabel(r.plannedModel, r.plannedEffort);
               const modelBits = modelEffortLabel(r.model, r.effort);
-              const isFallback = ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model'].includes(r.reason);
+              const isFallback = ['worker_fallback', 'budget_swap', 'cross_model_repair', 'lead_fallback', 'escalation_model', 'privacy'].includes(r.reason);
               return (
                 <li key={`${item.target}-${idx}`} class="decision-step">
                   <span class="decision-step-target mono">{routeTargetLabel(item.target)}</span>
@@ -95,6 +95,12 @@ export function DecisionDetail({ j, onRetryWithPlan }: { j: JobState; onRetryWit
               );
             })}
           </ul>
+        </div>
+      )}
+      {j.sentTo && j.sentTo.length > 0 && (
+        <div class="decision-block">
+          <div class="decision-lbl">{t('job.sent.title')}</div>
+          <div class="decision-meta mono">{j.sentTo.map(sentName).join(' · ')}</div>
         </div>
       )}
       {j.advice && (

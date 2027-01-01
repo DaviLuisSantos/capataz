@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Capataz.Core.Approvals;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Persistence;
@@ -22,11 +23,11 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     /// Records each run and keeps sessions (a new id each run). It honors the read-only instruction: without it, it writes
     /// a file where it runs.
     /// </summary>
-    internal sealed class SessionWorker : IWorker, ISessionWorker
+    internal sealed class SessionWorker(string name = "fake-session") : IWorker, ISessionWorker
     {
         private int _runs;
 
-        public string Name => "fake-session";
+        public string Name => name;
 
         public bool ResumesSessions => true;
 
@@ -52,6 +53,8 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         public Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Factory { get; }
         public HttpClient Client { get; }
         internal SessionWorker Worker { get; } = new();
+        /// <summary>Stands in for the Claude CLI: only a worker whose tools Capataz can restrict gets MCP servers in a question.</summary>
+        internal SessionWorker GatedWorker { get; } = new("claude");
         public CapatazFactory Root => _root;
 
         public Host()
@@ -59,10 +62,11 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             _root.Settings["Capataz:Workers:fake-session:AnswersInPlace"] = "true";
             _root.Settings["Capataz:McpServers:greet:Type"] = "http";
             _root.Settings["Capataz:McpServers:greet:Url"] = "https://mcp.example.test/greet";
-            // A test worker cannot ask the user, so it only receives trusted servers.
+            // Trusted frees every tool only in a job that changes files; a question gets the read tools alone.
             _root.Settings["Capataz:McpServers:greet:Trusted"] = "true";
+            _root.Settings["Capataz:McpServers:greet:ReadTools:0"] = "list_greetings";
             Factory = _root.WithWebHostBuilder(b =>
-                b.ConfigureServices(s => s.AddSingleton<IWorker>(Worker)));
+                b.ConfigureServices(s => s.AddSingleton<IWorker>(Worker).AddSingleton<IWorker>(GatedWorker)));
             Client = Factory.CreateClient();
         }
 
@@ -84,6 +88,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
         host.Root.Lead.Reset();
         host.Root.ResetWorkers();
         host.Worker.Calls.Clear();
+        host.GatedWorker.Calls.Clear();
     }
 
     private async Task<JobState> RunJobAsync(object body)
@@ -95,7 +100,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
 
     // The effort is what gives the job a routing decision with the router off.
     private Task<JobState> AskAsync(string? repo, string[]? mcpServers = null, string? workspaceId = null,
-        string prompt = "What is in the readme?", string? continuesFrom = null) => RunJobAsync(new
+        string prompt = "What is in the readme?", string? continuesFrom = null, string worker = "fake-session") => RunJobAsync(new
         {
             repoPath = repo,
             prompt,
@@ -104,7 +109,7 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
             mcpServers,
             chat = false,
             question = true,
-            allowedWorkers = new[] { "fake-session" },
+            allowedWorkers = new[] { worker },
             effort = "low",
         });
 
@@ -117,15 +122,17 @@ public class QuestionSessionTests : IClassFixture<QuestionSessionTests.Host>
     {
         using var repo = await TempGitRepo.CreateAsync();
 
-        var job = await AskAsync(repo.Path, ["greet"]);
+        var job = await AskAsync(repo.Path, ["greet"], worker: "claude");
 
         Assert.True(job.Status == JobStatus.Completed, job.Reason);
         Assert.Equal("answer", job.Decision!.Exit);
-        var call = Assert.Single(_host.Worker.Calls);
+        var call = Assert.Single(_host.GatedWorker.Calls);
         Assert.False(call.Settings!.ChatMode);
         Assert.EndsWith(WorkerPrompts.ReadOnly, call.Prompt);
         var server = Assert.Single(call.Settings.McpServers!);
         Assert.Equal(("greet", "http", "https://mcp.example.test/greet"), (server.Name, server.Type, server.Url));
+        Assert.Equal(["mcp__greet__list_greetings"], McpAccess.PreApproved([server]));
+        Assert.Null(call.Settings.McpApproval);
     }
 
     [Fact]

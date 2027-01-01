@@ -139,6 +139,41 @@ public sealed class GeminiBatchToolsTests
         Assert.Equal("original", File.ReadAllText(path));
     }
 
+    [Theory]
+    [InlineData("edit_file")]
+    [InlineData("write_file")]
+    public async Task A_file_in_another_encoding_is_refused_and_not_damaged(string tool)
+    {
+        using var dir = new TempDir("gemini-ansi");
+        var path = Path.Combine(dir.Path, "a.pas");
+        byte[] ansi = [.. "// Op"u8, 0xE7, 0xE3, .. "o x = 1"u8];
+        File.WriteAllBytes(path, ansi);
+        var handler = new Handler(tool, new { path = "a.pas", old_text = "x = 1", new_text = "x = 2", content = "x = 2" });
+
+        await Run(dir.Path, handler);
+
+        Assert.Equal(ansi, File.ReadAllBytes(path));
+        Assert.StartsWith("Tool error:", handler.Result);
+        Assert.Contains("not UTF-8", handler.Result);
+    }
+
+    [Theory]
+    [InlineData("edit_file", false)]
+    [InlineData("edit_file", true)]
+    [InlineData("write_file", false)]
+    [InlineData("write_file", true)]
+    public async Task A_file_keeps_the_byte_order_mark_it_had(string tool, bool marked)
+    {
+        using var dir = new TempDir("gemini-bom");
+        var path = Path.Combine(dir.Path, "a");
+        byte[] mark = marked ? [0xEF, 0xBB, 0xBF] : [];
+        File.WriteAllBytes(path, [.. mark, .. "one"u8]);
+
+        await Run(dir.Path, new Handler(tool, new { path = "a", old_text = "one", new_text = "two", content = "two" }));
+
+        Assert.Equal([.. mark, .. "two"u8], File.ReadAllBytes(path));
+    }
+
     [Fact]
     public async Task Combined_read_output_is_bounded()
     {

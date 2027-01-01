@@ -14,6 +14,11 @@ public static class ProcessInterrupt
     private const int Sigint = 2;
     private const uint CtrlCEvent = 0;
     private const uint AttachParentProcess = unchecked((uint)-1);
+    private const uint HandleFlagProtectFromClose = 2;
+    private static readonly IntPtr InvalidHandle = new(-1);
+
+    /// <summary>Standard input, output and error.</summary>
+    private static readonly int[] StdHandles = [-10, -11, -12];
 
     /// <summary>How long our own process keeps swallowing Ctrl+C after it generated one (the event reaches us late under load).</summary>
     private const long SwallowMilliseconds = 5000;
@@ -65,6 +70,7 @@ public static class ProcessInterrupt
             var hadConsole = HasConsole();
             var ignoring = false;
             var sent = false;
+            var std = HoldStdHandles();
             try
             {
                 FreeConsole();
@@ -97,6 +103,8 @@ public static class ProcessInterrupt
                     FreeConsole();
                     if (hadConsole)
                         AttachConsole(AttachParentProcess);
+                    for (var i = 0; i < std.Length; i++)
+                        SetStdHandle(StdHandles[i], std[i]);
                     if (ignoring)
                         SetConsoleCtrlHandler(null, false);
                 }
@@ -106,6 +114,20 @@ public static class ProcessInterrupt
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// FreeConsole closes the console handles of this process, but Console.Out keeps writing to the number it read at first,
+    /// and Windows gives that number to the next file opened: the console log of a server went into its own database.
+    /// A handle protected from closing keeps its number for as long as the process lives.
+    /// </summary>
+    private static IntPtr[] HoldStdHandles()
+    {
+        var handles = Array.ConvertAll(StdHandles, GetStdHandle);
+        foreach (var handle in handles)
+            if (handle != IntPtr.Zero && handle != InvalidHandle)
+                SetHandleInformation(handle, HandleFlagProtectFromClose, HandleFlagProtectFromClose);
+        return handles;
     }
 
     private static bool HasConsole()
@@ -244,6 +266,17 @@ public static class ProcessInterrupt
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, uint dwProcessGroupId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetStdHandle(int nStdHandle, IntPtr hHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetConsoleWindow();

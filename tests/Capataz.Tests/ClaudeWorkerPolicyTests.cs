@@ -93,6 +93,8 @@ public class ClaudeWorkerPolicyTests
             bandit: null!,
             time: TimeProvider.System,
             admission: null!,
+            chain: null!,
+            gate: null!,
             approvedJobs: null!,
             workspaces: null!,
             threads: null!,

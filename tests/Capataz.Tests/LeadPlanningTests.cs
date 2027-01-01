@@ -147,6 +147,44 @@ public class LeadPlanningTests
     }
 
     [Fact]
+    public void LeadPlanParser_repairs_fences_trailing_commas_and_scalar_arrays()
+    {
+        const string written = """
+            Here is the plan:
+            ```json
+            {
+              "summary": "see https://example.com/a,}", // the reason
+              "subtasks": [
+                { "id": "a", "title": "Edit a", "description": "d1", "files": "src/A.cs", "dependsOn": "", "contextFiles": "src/B.cs",
+                  "acceptance": "ok", "worker": "dsh", },
+              ],
+            }
+            ```
+            """;
+
+        var result = LeadPlanParser.FromJson(Capataz.Core.Completions.JsonText.Extract(written), new LeadUsage(null, null, 0, null, false));
+
+        Assert.Null(result.Error);
+        Assert.Equal("see https://example.com/a,}", result.Plan!.Summary);
+        var subtask = Assert.Single(result.Plan.Subtasks);
+        Assert.Equal(["src/A.cs"], subtask.Files);
+        Assert.Empty(subtask.DependsOn);
+        Assert.Equal(["src/B.cs"], subtask.ContextFiles);
+        Assert.NotNull(LeadPlanParser.FromJson("{ \"subtasks\": [", new LeadUsage(null, null, 0, null, false)).Error);
+    }
+
+    [Fact]
+    public void PlanValidator_synthesizes_acceptance_when_verification_command_exists()
+    {
+        var plan = new Plan([new Subtask("a", "Edit a", "Do the thing", ["a.cs"], [], "do the thing ", "dsh")]);
+
+        Assert.False(PlanValidator.Validate(plan, ["dsh"]).IsValid);
+        var checkedPlan = PlanValidator.Validate(plan, ["dsh"], verified: true);
+        Assert.True(checkedPlan.IsValid, string.Join("; ", checkedPlan.Errors));
+        Assert.Equal(PlanValidator.VerifiableAcceptance, checkedPlan.Plan!.Subtasks[0].Acceptance);
+    }
+
+    [Fact]
     public void The_parser_accepts_a_plan_larger_than_the_schema_caps()
     {
         var subtasks = Enumerable.Range(1, PlanSchema.MaxSubtasks + 5).Select(i => new

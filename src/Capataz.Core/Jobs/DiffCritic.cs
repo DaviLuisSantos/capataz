@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Budget;
@@ -11,7 +12,8 @@ using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
 
-/// <param name="OnNoReview">Told why there may be no review when the user can fix it (an expired login), for the job's log.</param>
+/// <param name="OnNoReview">Told why there is no review, once, with the reason of each provider, for the job's log.</param>
+/// <param name="PassedChecks">The stages of the kind (types, geometry...) this very commit passed.</param>
 public sealed record CriticRequest(
     string RepoPath,
     string Prompt,
@@ -19,7 +21,8 @@ public sealed record CriticRequest(
     string ExecutedWorker,
     string? Branch = null,
     IReadOnlyList<string>? ModifiedTests = null,
-    Action<string>? OnNoReview = null);
+    Action<string>? OnNoReview = null,
+    IReadOnlyList<string>? PassedChecks = null);
 
 public interface IDiffCritic
 {
@@ -75,6 +78,7 @@ public sealed class DiffCritic(
 
     public async Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var o = options.Value;
         var critic = o.Critic;
         var provider = ChooseProvider(request.ExecutedWorker, critic, w => FamilyOf(w, o));
@@ -85,25 +89,29 @@ public sealed class DiffCritic(
 
         provider = await ApplyRouteSelectorAsync(request, o, provider, ct).ConfigureAwait(false);
 
-        // A provider with an open circuit or without budget would only fail: the other one reviews.
-        var available = await FirstAvailableAsync(provider, critic, ct).ConfigureAwait(false);
+        // Each provider that gives no review says why; the request is only told when nobody reviewed.
+        var reasons = new ConcurrentQueue<string>();
+        var tell = request.OnNoReview;
+        request = request with { OnNoReview = reasons.Enqueue };
+
+        // A provider without its executable, with an open circuit or without budget would only fail: the other one reviews.
+        var available = await FirstAvailableAsync(provider, critic, reasons.Enqueue, ct).ConfigureAwait(false);
         if (available is null)
-        {
-            logger?.LogInformation("DiffCritic skipped: no provider is available (circuit open or out of budget).");
-            if (new[] { provider, critic.Provider, critic.FallbackProvider }.Contains("claude", StringComparer.OrdinalIgnoreCase)
-                && health is not null && !health.IsAvailable("claude")
-                && WorkerFailures.SaysLoginExpired(health.GetStatus("claude").LastFailureReason))
-                request.OnNoReview?.Invoke(WorkerFailures.ClaudeLoginExpired);
-            return null;
-        }
+            return NoReview();
         provider = available;
 
         var completion = completions.Find(provider);
         var prompts = BuildPrompts(request, critic.MaxDiffChars, out var unreviewed);
         var started = _time.GetTimestamp();
         // The first part goes alone, as a probe: when the provider is out, the others would fail the same way.
-        if (await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false) is not { } first)
-            return null;
+        var probe = await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false);
+        if (probe is null && await ReplacementAsync(request, provider, critic, ct).ConfigureAwait(false) is { } replacement)
+        {
+            (provider, completion) = (replacement, completions.Find(replacement));
+            probe = await ReviewPartAsync(request, provider, completion, prompts[0].Prompt, critic, ct).ConfigureAwait(false);
+        }
+        if (probe is not { } first)
+            return NoReview();
 
         using var gate = new SemaphoreSlim(PartsAtOnce(request, provider, completion, critic));
         // WhenAll keeps the order of the parts, whatever the order in which they are answered.
@@ -123,6 +131,31 @@ public sealed class DiffCritic(
         List<CriticReview> parts = [first, .. later.Select(l => l.Review).OfType<CriticReview>()];
         unreviewed = [.. unreviewed, .. later.Where(l => l.Review is null).SelectMany(l => l.Files)];
         return Merge(parts, unreviewed, provider, (long)_time.GetElapsedTime(started).TotalMilliseconds);
+
+        CriticReview? NoReview()
+        {
+            // The expired login goes alone: it is what the user can fix, and the interfaces know that text.
+            var why = reasons.Contains(WorkerFailures.ClaudeLoginExpired) ? WorkerFailures.ClaudeLoginExpired : string.Join("; ", reasons.Distinct());
+            logger?.LogInformation("DiffCritic gave no review: {Reason}.", why);
+            if (why.Length > 0)
+                tell?.Invoke(why);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The other configured reviewer, for when <paramref name="provider"/> was called and gave no review; null when there is none
+    /// that can run or it was already called beside the first one.
+    /// </summary>
+    private async Task<string?> ReplacementAsync(CriticRequest request, string provider, CriticOptions critic, CancellationToken ct)
+    {
+        var other = new[] { critic.Provider, critic.FallbackProvider }
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim().ToLowerInvariant())
+            .FirstOrDefault(p => p != provider.Trim().ToLowerInvariant());
+        if (other is null || (options.Value.Hedge.Enabled && Reserves(request, provider, critic).Contains(other)))
+            return null;
+        return await CanRunAsync(other, request.OnNoReview, ct).ConfigureAwait(false) ? other : null;
     }
 
     /// <summary>
@@ -139,7 +172,7 @@ public sealed class DiffCritic(
             async token =>
             {
                 using (slot)
-                    return await CallPartAsync(request, provider, completion, prompt, critic.Model, critic.Executable, token).ConfigureAwait(false);
+                    return await CallPartAsync(request, provider, completion, prompt, critic, token).ConfigureAwait(false);
             },
         ];
         var hedge = options.Value.Hedge;
@@ -147,14 +180,11 @@ public sealed class DiffCritic(
         {
             attempts.AddRange(Reserves(request, provider, critic).Select(reserve => (Func<CancellationToken, Task<CriticReview?>>)(async token =>
             {
-                if (!await CanRunAsync(reserve, token).ConfigureAwait(false))
+                if (!await CanRunAsync(reserve, request.OnNoReview, token).ConfigureAwait(false))
                     return null;
                 var reserveCompletion = completions.Find(reserve);
                 using var lease = await AcquireSlotAsync(reserveCompletion, token).ConfigureAwait(false);
-                // The model and the executable of the configuration belong to the configured provider.
-                var configured = string.Equals(reserve, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
-                return await CallPartAsync(request, reserve, reserveCompletion, prompt,
-                    configured ? critic.Model : null, configured ? critic.Executable : null, token).ConfigureAwait(false);
+                return await CallPartAsync(request, reserve, reserveCompletion, prompt, critic, token).ConfigureAwait(false);
             })));
         }
         return await Hedge.RunAsync(attempts, Hedge.DelayOf(hedge), review => review is not null, _time, ct).ConfigureAwait(false);
@@ -195,22 +225,25 @@ public sealed class DiffCritic(
 
     /// <summary>One call to one provider with one part of the diff; null when it did not run, failed or answered nonsense.</summary>
     private async Task<CriticReview?> CallPartAsync(
-        CriticRequest request, string provider, ITextCompletion? completion, string prompt, string? model, string? executable,
-        CancellationToken ct)
+        CriticRequest request, string provider, ITextCompletion? completion, string prompt, CriticOptions critic, CancellationToken ct)
     {
+        // The model and the executable of the configuration belong to the configured provider.
+        var configured = IsConfigured(provider, critic);
         var started = _time.GetTimestamp();
         try
         {
             var result = completion is null
                 ? null
                 : await completion.CompleteAsync(
-                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, model, executable, request.Diff.Length), ct)
+                    CompletionRequest(provider, request.RepoPath, prompt, ReviewSchema, configured ? critic.Model : null,
+                        configured ? critic.Executable : null, request.Diff.Length), ct)
                     .ConfigureAwait(false);
             // A cancelled CLI comes back as a failed call, which is not a failure of the provider.
             ct.ThrowIfCancellationRequested();
             if (result is null || result.NotRun)
             {
                 logger?.LogInformation("DiffCritic skipped: provider '{Provider}' did not run ({Reason}).", provider, result?.Error ?? "not registered");
+                request.OnNoReview?.Invoke($"{provider}: {result?.Error ?? "not registered"}");
                 return null;
             }
 
@@ -220,13 +253,14 @@ public sealed class DiffCritic(
                 // Provider ran without a usable answer (non-zero exit, timeout or empty output).
                 var signedOut = result.Error == WorkerFailures.ClaudeLoginExpired;
                 SafeHealth(h => h.RecordFailure(provider, signedOut ? $"critic: {result.Error}" : "critic: no response from provider"));
-                if (signedOut)
-                    request.OnNoReview?.Invoke(WorkerFailures.ClaudeLoginExpired);
+                request.OnNoReview?.Invoke(signedOut ? WorkerFailures.ClaudeLoginExpired : $"{provider}: {result.Error ?? "no response from provider"}");
                 return null;
             }
             // A valid response from the provider; a bad parse below is not the provider's fault.
             SafeHealth(h => h.RecordSuccess(provider));
             var review = ParseReview(result.Raw, provider, elapsed);
+            if (review is null)
+                request.OnNoReview?.Invoke($"{provider}: the answer is not a review");
             return review is not null && (result.Usage is not null || result.CostUsd is not null)
                 ? review with { Tokens = result.Usage, CostUsd = result.CostUsd }
                 : review;
@@ -236,6 +270,7 @@ public sealed class DiffCritic(
             logger?.LogWarning(ex, "DiffCritic ({Provider}) failed; continuing without review findings.", provider);
             var failedProvider = provider;
             SafeHealth(h => h.RecordFailure(failedProvider, $"critic: {ex.Message}"));
+            request.OnNoReview?.Invoke($"{provider}: {ex.Message}");
             return null;
         }
     }
@@ -358,17 +393,17 @@ public sealed class DiffCritic(
     }
 
     /// <summary>
-    /// The chosen provider when it can run; otherwise the other configured one that can. Null when none can: the
-    /// circuit of the provider is open (<see cref="IWorkerHealth"/>) or its budget is spent.
+    /// The chosen provider when it can run; otherwise the other configured one that can. Null when none can, with
+    /// <paramref name="refused"/> told why of each.
     /// </summary>
-    private async Task<string?> FirstAvailableAsync(string chosen, CriticOptions critic, CancellationToken ct)
+    private async Task<string?> FirstAvailableAsync(string chosen, CriticOptions critic, Action<string> refused, CancellationToken ct)
     {
         var executedAside = new[] { chosen, critic.Provider, critic.FallbackProvider }
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim().ToLowerInvariant())
             .Distinct();
         foreach (var candidate in executedAside)
-            if (await CanRunAsync(candidate, ct).ConfigureAwait(false))
+            if (await CanRunAsync(candidate, refused, ct).ConfigureAwait(false))
                 return candidate;
         return null;
     }
@@ -382,20 +417,36 @@ public sealed class DiffCritic(
                     ? ModelFamilies.FromModel(o.OpenRouter.Models.FirstOrDefault()) ?? "openrouter"
                     : ModelFamilies.Of(WorkerDefaults.Resolve(worker, o), null);
 
-    private async Task<bool> CanRunAsync(string provider, CancellationToken ct)
+    /// <summary>Is it the provider the critic's model and executable are configured for?</summary>
+    private static bool IsConfigured(string provider, CriticOptions critic) =>
+        string.Equals(provider, string.IsNullOrWhiteSpace(critic.Provider) ? "codex" : critic.Provider.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private async Task<bool> CanRunAsync(string provider, Action<string>? refused, CancellationToken ct)
+    {
+        if (await RefusalAsync(provider, ct).ConfigureAwait(false) is not { } why)
+            return true;
+        refused?.Invoke(why == WorkerFailures.ClaudeLoginExpired ? why : $"{provider}: {why}");
+        return false;
+    }
+
+    /// <summary>Why the provider cannot be called now; null when it can.</summary>
+    private async Task<string?> RefusalAsync(string provider, CancellationToken ct)
     {
         if (!WorkerDefaults.IsEnabled(provider, options.Value))
-            return false;
-        if (health is not null && !health.IsAvailable(provider))
-            return false;
-        if (provider is "ollama" or "gemini" or "openrouter")
-            return completions.Find(provider) is { IsAvailable: true };
-        if (provider == AnthropicOptions.ProviderName && completions.Find(provider) is not { IsAvailable: true })
-            return false;
-        if (budget is null)
-            return true;
+            return "disabled";
+        if (health is not null && CriticProviders.Paused(health, provider) is { } paused)
+            return provider == "claude" && WorkerFailures.SaysLoginExpired(health.GetStatus(provider).LastFailureReason)
+                ? WorkerFailures.ClaudeLoginExpired
+                : paused;
+        if (completions.Find(provider) is not { } completion)
+            return "not registered";
+        var critic = options.Value.Critic;
+        if (completion.Unavailable(IsConfigured(provider, critic) ? critic.Executable : null) is { } missing)
+            return missing;
+        if (provider is "ollama" or "gemini" or "openrouter" || budget is null)
+            return null;
         return await CriticProviders.BudgetAsync(budget, provider, "critic", logger, ct).ConfigureAwait(false)
-            is not { Action: BudgetAction.Refuse };
+            is { Action: BudgetAction.Refuse } decision ? decision.Reason ?? "out of budget" : null;
     }
 
     /// <summary>
@@ -406,14 +457,15 @@ public sealed class DiffCritic(
     internal async Task<string?> RunReadOnlyAsync(
         string provider, string repoPath, string prompt, string schema, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var critic = options.Value.Critic;
         provider = provider.Trim().ToLowerInvariant();
         try
         {
-            if (!await CanRunAsync(provider, ct).ConfigureAwait(false))
+            if (!await CanRunAsync(provider, null, ct).ConfigureAwait(false))
                 return null;
 
-            var isCriticProvider = string.Equals(provider, critic.Provider?.Trim(), StringComparison.OrdinalIgnoreCase);
+            var isCriticProvider = IsConfigured(provider, critic);
             if (completions.Find(provider) is not { } completion)
                 return null;
 
@@ -555,6 +607,15 @@ public sealed class DiffCritic(
             foreach (var test in modified)
                 sb.AppendLine($"- {test}");
             sb.AppendLine("Report this as a 'blocking' finding unless the original request justifies changing those tests.");
+            sb.AppendLine();
+        }
+        if (request.PassedChecks is { Count: > 0 } passed)
+        {
+            sb.AppendLine("## Checks this commit passed");
+            sb.AppendLine($"Capataz, not the agent, ran these on this very commit and they passed: {string.Join(", ", passed)}.");
+            sb.AppendLine("What they prove is not a finding: with `types` in the list, for instance, the code compiles, so do not report a missing import, an unused one or a type error. Look for what they do not see.");
+            if (passed.Contains("geometry"))
+                sb.AppendLine("`geometry` measured the rendered frames: size, position, contrast, overlap and clipping of the text are right in this commit, and somebody else judges what the film looks like. A text that \"may\" be cut, leave the safe area or cover another is not a finding, and neither is the taste of a movement. A function of the frame (`interpolate`, `spring`, an easing) is movement that comes from the frame.");
             sb.AppendLine();
         }
         if (total > 1)

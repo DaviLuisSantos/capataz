@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using System.Text.RegularExpressions;
 using Capataz.Core.Api;
 using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -64,9 +66,14 @@ public sealed partial class OpenRouterClient(
     private readonly Func<string, string?> _env = environment ?? Environment.GetEnvironmentVariable;
     private readonly RequestRateWindow _rate = new(time ?? TimeProvider.System);
 
+    // How the schema goes to each model that refused it; the others get it as json_schema.
+    private readonly ConcurrentDictionary<string, SchemaWay> _schemaWays = new(StringComparer.OrdinalIgnoreCase);
+
+    private enum SchemaWay { JsonSchema, JsonObject, PromptOnly }
+
     /// <param name="DailyFreeLimit">The account's daily allowance of free models is used up (<c>free-models-per-day</c>).</param>
 
-    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null);
+    private sealed record Attempt(string? Content, TokenUsage? Tokens, string? Model, string? Error, bool TryNext, bool DailyFreeLimit = false, int? StatusCode = null, int? RetrySeconds = null, bool SchemaRefused = false);
 
     public static int RetrySeconds(HttpResponseMessage response, DateTimeOffset now)
     {
@@ -137,6 +144,7 @@ public sealed partial class OpenRouterClient(
                 return Failure($"openrouter {readError}", null, started);
             inline = read;
         }
+        candidates = candidates.Where(DataScope.ModelFilter("openrouter")).ToList();
         // Once a model's text was passed on, the text of another would be read as its continuation.
         var passedOn = false;
 
@@ -144,6 +152,7 @@ public sealed partial class OpenRouterClient(
         TimeSpan? soonest = null;
         var called = false;
         var next = 0;
+        var limits = new FreeLimits();
         Task<Attempt>? pending = null;
         bool TryCallNext(out OpenRouterResponse? end)
         {
@@ -210,7 +219,10 @@ public sealed partial class OpenRouterClient(
             if (!TryCallNext(out var end))
             {
                 if (end is not null)
+                {
+                    limits.Settle();
                     return end;
+                }
                 // Every model is held back for a moment: a long call (a plan) waits, a short one goes to another provider.
                 if (called || soonest is not { } wait || wait > (total - _time.GetElapsedTime(started)) / 2)
                     break;
@@ -225,6 +237,13 @@ public sealed partial class OpenRouterClient(
             try
             {
                 attempt = await pending!.ConfigureAwait(false);
+            }
+            catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+            {
+                // The cap is of the account: the other free models would be refused too.
+                limits.Add(refused.Limit);
+                lastError = $"openrouter free quota of the job reached: {refused.Limit.Detail}";
+                break;
             }
             catch (FreeCallContext.Refused)
             {
@@ -244,13 +263,28 @@ public sealed partial class OpenRouterClient(
                     dailyExhausted: attempt.DailyFreeLimit,
                     cooldownSeconds: attempt.StatusCode == 429 && !attempt.DailyFreeLimit ? attempt.RetrySeconds ?? 60 : null);
 
-            if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate))
-                FreeCallContext.Current?.Stop("OpenRouter stream returned 429",
-                    _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
+            if (attempt.StatusCode == 429 && OpenRouterLimits.IsFreeModel(candidate) && FreeCallContext.Current is { Enforcing: true })
+            {
+                limits.AddRateLimit("openrouter", candidate, attempt.DailyFreeLimit && freeQuota is not null
+                    ? freeQuota.GetSnapshot("openrouter", candidate).ResetsAt
+                    : _time.GetUtcNow().AddSeconds(attempt.RetrySeconds ?? 60));
+                // Running out of free calls does not make the job pay for the next one.
+                for (var i = candidates.Count - 1; i >= next; i--)
+                    if (!OpenRouterLimits.IsFreeModel(candidates[i]))
+                        candidates.RemoveAt(i);
+            }
             if (attempt.Error is null)
             {
                 return new OpenRouterResponse(
                     attempt.Content, attempt.Tokens, ElapsedMs(started), attempt.Model ?? candidate, null, false);
+            }
+
+            // The same model again, with the schema in the prompt: a call of its own, which the quotas count.
+            if (attempt.SchemaRefused)
+            {
+                next--;
+                lastError = attempt.Error;
+                continue;
             }
 
             if (!attempt.TryNext)
@@ -259,6 +293,7 @@ public sealed partial class OpenRouterClient(
             lastError = attempt.Error;
         }
 
+        limits.Settle();
         return Failure($"openrouter: no model available; last error: {lastError}", lastModel, started, exhausted: true);
     }
 
@@ -366,9 +401,10 @@ public sealed partial class OpenRouterClient(
         using var limits = new StreamLimits(timeout, firstTokenSeconds, _time, ct);
         try
         {
+            var way = string.IsNullOrWhiteSpace(schema) ? SchemaWay.JsonSchema : _schemaWays.GetValueOrDefault(model);
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(StreamBody(model, prompt, images, schema), Encoding.UTF8, "application/json"),
+                Content = new StringContent(StreamBody(model, prompt, images, schema, way), Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("Authorization", $"Bearer {apiKey}");
             req.Headers.TryAddWithoutValidation("HTTP-Referer", "Capataz");
@@ -386,8 +422,16 @@ public sealed partial class OpenRouterClient(
                 return ParseResponse(answer, model);
 
             var status = (int)resp.StatusCode;
+            var refused = status == 400 && !string.IsNullOrWhiteSpace(schema) && way != SchemaWay.PromptOnly && NamesSchema(answer);
+            if (refused)
+                _schemaWays[model] = way + 1;
             return new Attempt(null, null, null, $"openrouter HTTP {status} ({model}): {Clip(answer)}",
-                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null);
+                IsUnavailable(status, answer), OpenRouterLimits.SaysDailyFreeLimit(answer), status, status == 429 ? RetrySeconds(resp, _time.GetUtcNow()) : null,
+                SchemaRefused: refused);
+        }
+        catch (FreeCallContext.Refused)
+        {
+            throw;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && FreeCallContext.Current?.Paused != true)
         {
@@ -401,10 +445,19 @@ public sealed partial class OpenRouterClient(
         }
     }
 
-    private static string StreamBody(string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema)
+    /// <summary>The error is about the answer format, not about the rest of the request.</summary>
+    private static bool NamesSchema(string answer) =>
+        answer.Contains("response_format", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("schema", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("json_object", StringComparison.OrdinalIgnoreCase)
+        || answer.Contains("structured output", StringComparison.OrdinalIgnoreCase);
+
+    private static string StreamBody(string model, string prompt, IReadOnlyList<InlineImage>? images, string? schema, SchemaWay way)
     {
-        var body = JsonNode.Parse(
-            ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode, images))!;
+        var body = JsonNode.Parse(way == SchemaWay.JsonSchema
+            ? ChatCompletionsProtocol.Body(model, prompt, schema, ChatCompletionsProtocol.JsonSchemaMode, images)
+            : ChatCompletionsProtocol.Body(model, JsonText.WithSchema(prompt, schema!), way == SchemaWay.JsonObject ? schema : null,
+                ChatCompletionsProtocol.JsonObjectMode, images))!;
         body["stream"] = true;
         // The usage comes in a chunk of its own, right before [DONE].
         body["stream_options"] = new JsonObject { ["include_usage"] = true };
@@ -412,9 +465,11 @@ public sealed partial class OpenRouterClient(
     }
 
     /// <summary>Puts the deltas of a streamed answer together and reads them as an answer that came in one piece.</summary>
-    private static async Task<Attempt> ReadStreamAsync(
+    private async Task<Attempt> ReadStreamAsync(
         HttpResponseMessage response, string model, StreamLimits limits, Func<string, ValueTask>? onDelta)
     {
+        var policy = options.Value.StuckDetection;
+        var repetition = policy.Enabled ? new StreamRepetition(policy.StopRepeatedText) : null;
         var content = new StringBuilder();
         string? answeredBy = null;
         JsonElement? usage = null;
@@ -448,6 +503,8 @@ public sealed partial class OpenRouterClient(
                 if (!choices[0].TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
                     continue;
                 var text = GetString(delta, "content");
+                if (repetition?.Stop(text) == true)
+                    return Failed("stuck_loop: repeated response blocks", tryNext: false);
                 content.Append(text);
                 // A model that reasons first is answering, even though its reasoning is not part of the content.
                 if (!string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(GetString(delta, "reasoning")))

@@ -7,6 +7,7 @@ using Capataz.Tests.Support;
 
 namespace Capataz.Tests;
 
+[Collection(FakeCliTimeLimitCollection.Name)]
 public class AcpWorkerTests
 {
     [Fact]
@@ -71,6 +72,8 @@ public class AcpWorkerTests
                 console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }));
               } else if (msg.method === 'session/prompt') {
                 pendingPromptId = msg.id;
+                const image = msg.params.prompt[1];
+                if (image?.type !== 'image' || image.mimeType !== 'image/png' || image.data !== 'AQI=') process.exit(3);
                 console.log(JSON.stringify({
                   jsonrpc: '2.0',
                   method: 'session/update',
@@ -117,13 +120,15 @@ public class AcpWorkerTests
         var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = exe });
         var seenActivities = new List<WorkerActivity>();
         var parser = new WorkerActivityParser();
+        var image = Path.Combine(dir.Path, "sheet.png");
+        await File.WriteAllBytesAsync(image, [1, 2]);
 
         var result = await worker.RunAsync(dir.Path, "Say hello", TimeSpan.FromSeconds(60), line =>
         {
             if (line.Stream == OutputStream.StdOut && parser.Feed(line.Text) is { } act)
                 seenActivities.Add(act);
             return ValueTask.CompletedTask;
-        }, CancellationToken.None);
+        }, CancellationToken.None, new WorkerSettings(Images: [new PromptImage(image, "image/png")]));
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("ACP done.", result.FinalMessage);
@@ -354,6 +359,25 @@ public class AcpWorkerTests
     }
 
     [Fact]
+    public void ReadableOutside_includes_existing_toolchain_dirs_and_never_allows_writes()
+    {
+        using var dir = new TempDir("capataz-acp-toolchain");
+        var (paths, work) = CreateDataDirectory(dir.Path);
+        var readable = ServiceCollectionExtensions.ReadableOutside(paths);
+        var tools = ServiceCollectionExtensions.ToolchainDirectories().ToList();
+
+        // The tests run with the .NET SDK, so at least that one is there.
+        Assert.Contains(tools, d => Directory.Exists(Path.Combine(d, "sdk")));
+        foreach (var tool in tools)
+        {
+            Assert.Contains(tool, readable);
+            Assert.Equal((true, "a"), AcpWorker.DecidePermission(PermissionRequest("read", tool), work, readableOutside: readable));
+            foreach (var kind in new[] { "edit", "delete", "execute" })
+                Assert.Equal((false, "r"), AcpWorker.DecidePermission(PermissionRequest(kind, tool), work, readableOutside: readable));
+        }
+    }
+
+    [Fact]
     public void DecidePermission_still_denies_secrets_traversal_writes_and_commands_outside_the_worktree()
     {
         using var dir = new TempDir("capataz-acp-readable");
@@ -472,6 +496,98 @@ public class AcpWorkerTests
         var kept = AcpWorker.WithQuotaFailure(normalAnswer);
         Assert.Equal(0, kept.ExitCode);
         Assert.Null(kept.FailureReason);
+    }
+
+    [Fact]
+    public async Task A_turn_that_ends_with_thinking_alone_goes_on_in_the_same_session()
+    {
+        using var dir = new TempDir("capataz-acp-thinking");
+        var script = Path.Combine(dir.Path, "acp-thinking.mjs");
+        await File.WriteAllTextAsync(script, """
+            import readline from 'node:readline';
+            const say = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
+            let prompts = 0;
+            readline.createInterface({ input: process.stdin }).on('line', (line) => {
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') say({ id: msg.id, result: { protocolVersion: 1 } });
+              else if (msg.method === 'session/new') say({ id: msg.id, result: { sessionId: 'sess-1' } });
+              else if (msg.method === 'session/prompt' && ++prompts === 1)
+                say({ id: msg.id, result: { stopReason: 'end_turn', usage: { outputTokens: 0, thoughtTokens: 32000 } } });
+              else if (msg.method === 'session/prompt') {
+                say({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'the plan' } } } });
+                say({ id: msg.id, result: { stopReason: 'end_turn', usage: { outputTokens: 7, thoughtTokens: 1 } } });
+              }
+            });
+            """);
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = "node", Arguments = [script] });
+        var result = await worker.RunAsync(dir.Path, "Plan it", TimeSpan.FromSeconds(60), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal("the plan", result.FinalMessage);
+        Assert.Equal(32001, result.Tokens?.ReasoningOutputTokens);
+    }
+
+    [Fact]
+    public async Task A_long_prompt_reaches_an_agent_that_is_still_talking()
+    {
+        using var dir = new TempDir("capataz-acp-talking");
+        var script = Path.Combine(dir.Path, "acp-talking.mjs");
+        // The write blocks until someone reads it, and the prompt is only read after it: both are larger than a pipe holds.
+        await File.WriteAllTextAsync(script, """
+            import fs from 'node:fs';
+            import readline from 'node:readline';
+            const say = (o) => fs.writeSync(1, JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
+            readline.createInterface({ input: process.stdin }).on('line', (line) => {
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') say({ id: msg.id, result: { protocolVersion: 1 } });
+              else if (msg.method === 'session/new') {
+                say({ id: msg.id, result: { sessionId: 'sess-1' } });
+                say({ method: 'session/update', params: { update: { sessionUpdate: 'available_commands_update', filler: 'x'.repeat(500000) } } });
+              } else if (msg.method === 'session/prompt') {
+                const length = String(msg.params.prompt[0].text.length);
+                say({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: length } } } });
+                say({ id: msg.id, result: { stopReason: 'end_turn' } });
+              }
+            });
+            """);
+
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = "node", Arguments = [script] });
+        var result = await worker.RunAsync(dir.Path, new string('p', 500_000), TimeSpan.FromSeconds(20), _ => ValueTask.CompletedTask,
+            CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(40));
+
+        Assert.False(result.TimedOut);
+        Assert.True(int.Parse(result.FinalMessage!) >= 500_000);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task An_agent_that_goes_silent_gets_one_more_try_on_a_new_process()
+    {
+        using var dir = new TempDir("capataz-acp-silent");
+        var script = Path.Combine(dir.Path, "acp-silent.mjs");
+        await File.WriteAllTextAsync(script, """
+            import fs from 'node:fs';
+            import readline from 'node:readline';
+            const say = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
+            readline.createInterface({ input: process.stdin }).on('line', (line) => {
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') say({ id: msg.id, result: { protocolVersion: 1 } });
+              else if (msg.method === 'session/new') say({ id: msg.id, result: { sessionId: 'sess-1' } });
+              else if (msg.method === 'session/prompt') {
+                if (!fs.existsSync('tried')) return fs.writeFileSync('tried', '');
+                say({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'here' } } } });
+                say({ id: msg.id, result: { stopReason: 'end_turn' } });
+              }
+            });
+            """);
+
+        // Also the time the agent has to start, so it is not shorter.
+        var worker = new AcpWorker("custom-acp", new AcpWorkerOptions { Executable = "node", Arguments = [script], SilenceTimeoutSeconds = 5 });
+        var result = await worker.RunAsync(dir.Path, "Plan it", TimeSpan.FromSeconds(60), _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.True(File.Exists(Path.Combine(dir.Path, "tried")));
+        Assert.Equal("here", result.FinalMessage);
+        Assert.Null(result.FailureReason);
     }
 
     [Fact]

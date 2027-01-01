@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,6 +10,16 @@ const originalConsoleLog = console.log;
 function emit(findings, exitCode = 0) {
   process.stdout.write(JSON.stringify({ findings }) + '\n');
   process.exitCode = exitCode;
+}
+
+// Which scene broke and when: without it, whoever repairs gets only "Cannot read properties of undefined". The names come
+// from the page, up to where React's own functions begin.
+function whereItBroke(err, frame) {
+  const names = (err?.stackFrame ?? []).map((f) => f?.functionName || '');
+  const react = names.indexOf('renderWithHooks');
+  const own = names.slice(0, react < 0 ? 3 : react).filter(Boolean).slice(0, 4);
+  return (own.length > 0 ? `, in ${own.join(' < ')}` : '')
+    + (frame === null ? '' : `, drawing frame ${frame} of the film`);
 }
 
 function setupFinding(message) {
@@ -44,6 +55,9 @@ function parseFramesFile(filePath) {
     .filter(Boolean);
 
   return {
+    propsFile: parsed?.propsFile,
+    fps: parsed?.fps,
+    durationInFrames: parsed?.durationInFrames,
     width: typeof parsed?.width === 'number' && parsed.width > 0 ? parsed.width : null,
     height: typeof parsed?.height === 'number' && parsed.height > 0 ? parsed.height : null,
     samples,
@@ -80,6 +94,11 @@ function findEntryPoint(cwd) {
   return null;
 }
 
+// The words of a title share one selector: without the text, one word that enters after another looks like a lasting defect.
+// A letter is told by its place too: a word has more than one of the same.
+const keyOf = (finding) =>
+  `${finding.rule}|${finding.selector}|${finding.text}${finding.text?.length < 3 ? `|${Math.round(finding.x / 50)}` : ''}`;
+
 // Only the CLI reads remotion.config.* (webpack override, publicDir, entry point...), and the stills stage renders with it.
 // So the bundle measured here is made by it too: `remotion bundle` since 4.0.89, its config loader before that.
 async function bundleProject(cwd, outDir) {
@@ -115,7 +134,69 @@ async function bundleProject(cwd, outDir) {
   });
 }
 
-function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
+// The component of each scene, by the name it has in its file: src/scenes/S1Opening.tsx gives S1Opening.
+function sceneComponents(cwd) {
+  const plain = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const names = new Set();
+  const src = path.join(cwd, 'src');
+  if (!fs.existsSync(src)) return [];
+  for (const rel of fs.readdirSync(src, { recursive: true }).map(String)) {
+    const parts = rel.split(/[\\/]/);
+    if (!parts.slice(0, -1).includes('scenes') || !/\.[jt]sx$/.test(rel)) continue;
+    const text = fs.readFileSync(path.join(src, rel), 'utf8');
+    const file = plain(parts.at(-1).replace(/\.[jt]sx$/, ''));
+    const exported = [...text.matchAll(/export\s+(?:default\s+)?(?:const|function)\s+([A-Z]\w*)/g)].map((m) => m[1]);
+    for (const name of exported.length === 1 ? exported : exported.filter((n) => plain(n) === file)) names.add(name);
+  }
+  return [...names];
+}
+
+// The frame of the film where the clock of each mounted scene starts, read from the sequence that holds it.
+function sceneStartsInPage(names) {
+  const wanted = new Set(names);
+  const found = [];
+  const container = [...document.querySelectorAll('*')].find((el) => Object.keys(el).some((k) => k.startsWith('__reactContainer$')));
+  if (!container) return found;
+  const pending = [[container[Object.keys(container).find((k) => k.startsWith('__reactContainer$'))], 0]];
+  while (pending.length > 0) {
+    let [fiber, start] = pending.pop();
+    if (fiber.sibling) pending.push([fiber.sibling, start]);
+    const value = fiber.memoizedProps?.value;
+    if (typeof value?.cumulatedFrom === 'number' && typeof value.relativeFrom === 'number') start = value.cumulatedFrom + value.relativeFrom;
+    const type = fiber.type?.type ?? fiber.type;
+    if (typeof type === 'function' && wanted.has(type.displayName || type.name)) found.push({ name: type.displayName || type.name, start });
+    if (fiber.child) pending.push([fiber.child, start]);
+  }
+  return found;
+}
+
+// A scene mounted again, in another <Sequence>, begins from its first frame in the middle of the film.
+function restartedScenes(startsByFrame, fps) {
+  const findings = [];
+  const last = new Map();
+  let before = null;
+  for (const frame of [...startsByFrame.keys()].sort((a, b) => a - b)) {
+    for (const { name, start } of startsByFrame.get(frame)) {
+      const known = last.get(name);
+      // Seen in the frame before this one, or in this very one: a scene the film comes back to later may start over.
+      if (known && known.start !== start && (known.frame === frame || known.frame === before) && !findings.some((f) => f.selector === name)) {
+        const again = Math.max(known.start, start);
+        findings.push({
+          severity: 'blocking',
+          rule: 'restarted',
+          message: `${name} starts over at frame ${again}, in the middle of the film: it is mounted a second time in another <Sequence>, where useCurrentFrame() is 0 again, so the picture jumps back to its first frame. Mount each scene once, in one <Sequence> that lasts from its entrance to the end of its exit, and make the transition in a wrapper whose style depends on the frame.`,
+          selector: name,
+          timeSeconds: Number((again / fps).toFixed(3)),
+        });
+      }
+      last.set(name, { frame, start });
+    }
+    before = frame;
+  }
+  return findings;
+}
+
+async function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds, photoData }) {
   const findings = [];
   const IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE']);
   const OVERFLOW_TOLERANCE = 1;
@@ -257,8 +338,137 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
     };
   }
 
+  // The boxes the letters themselves fill, one per line. The box of the element has the leading in it: the lines of a tight
+  // title share some of that without a letter touching another.
+  const pen = document.createElement('canvas').getContext('2d');
+  function inkOf(el, style, rect) {
+    const lines = [];
+    for (const node of el.childNodes) {
+      const raw = node.nodeType === 3 ? node.textContent.trim() : '';
+      if (!raw) continue;
+      pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const m = pen.measureText(style.textTransform === 'uppercase' ? raw.toUpperCase() : raw);
+      const full = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+      const above = full > 0 ? (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent) / full : 0;
+      const below = full > 0 ? (m.fontBoundingBoxDescent - m.actualBoundingBoxDescent) / full : 0;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0.5 || r.height <= 0.5) continue;
+        lines.push({ left: r.left, right: r.right, top: r.top + r.height * above, bottom: r.bottom - r.height * below });
+      }
+    }
+    return lines.length > 0 ? lines : [rect];
+  }
+
+  // What a canvas, a picture or a gradient shows has no color in the DOM: it is read from the photo of the frame without its letters.
+  const photo = await readPhoto();
+  async function readPhoto() {
+    if (!photoData) return null;
+    const image = new Image();
+    image.src = `data:image/jpeg;base64,${photoData}`;
+    await image.decode();
+    const copy = document.createElement('canvas');
+    copy.width = image.naturalWidth;
+    copy.height = image.naturalHeight;
+    const context = copy.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0);
+    return context.getImageData(0, 0, copy.width, copy.height);
+  }
+
+  function pixelAt(x, y) {
+    const px = Math.floor((x / canvasWidth) * photo.width);
+    const py = Math.floor((y / canvasHeight) * photo.height);
+    if (px < 0 || py < 0 || px >= photo.width || py >= photo.height) return null;
+    const i = (py * photo.width + px) * 4;
+    return { r: photo.data[i], g: photo.data[i + 1], b: photo.data[i + 2], a: 1 };
+  }
+
+  // Whether a picture shows through behind this point of the text, with no solid panel in between.
+  function overPicture(el, x, y) {
+    const stack = document.elementsFromPoint(x, y);
+    const from = stack.indexOf(el);
+    if (from < 0) return false;
+    for (const under of stack.slice(from)) {
+      const opacity = effectiveOpacity(under);
+      if (opacity <= 0) continue;
+      const style = window.getComputedStyle(under);
+      if (['CANVAS', 'IMG', 'VIDEO'].includes(under.tagName) || (style.backgroundImage && style.backgroundImage !== 'none')) return true;
+      if ((parseRgba(style.backgroundColor)?.a ?? 0) * opacity >= 0.999) return false;
+    }
+    return false;
+  }
+
+  // How much of a text over a picture cannot be told from it; null when the text is not over one.
+  function lostOver(item, fg, threshold) {
+    if (!photo) return null;
+    let seen = 0;
+    let lost = 0;
+    for (const line of item.ink) {
+      for (let column = 0; column < 16; column++) {
+        for (const row of [0.25, 0.5, 0.75]) {
+          const x = line.left + ((column + 0.5) / 16) * (line.right - line.left);
+          const y = line.top + row * (line.bottom - line.top);
+          const back = overPicture(item.el, x, y) ? pixelAt(x, y) : null;
+          if (!back) continue;
+          seen++;
+          if (contrastRatio(compositeOver(fg, back), back) < threshold) lost++;
+        }
+      }
+    }
+    return seen > 0 ? lost / seen : null;
+  }
+
+  // elementsFromPoint leaves out what takes no clicks, which is most of a film.
+  const clickable = document.createElement('style');
+  clickable.textContent = '* { pointer-events: auto !important; }';
+  document.head.appendChild(clickable);
+
+  // The solid color an element paints; null for one that lets what is behind it show.
+  const fills = new Map();
+  function fillOf(el) {
+    if (!fills.has(el)) {
+      const color = parseRgba(window.getComputedStyle(el).backgroundColor);
+      fills.set(el, color && color.a * effectiveOpacity(el) >= 0.9 ? { ...color, a: 1 } : null);
+    }
+    return fills.get(el);
+  }
+
+  // The panels, other than the ones it is in, that a text meets: how much of it each one hides, or is behind it.
+  function panelsMet(item) {
+    const met = new Map();
+    let seen = 0;
+    for (const line of item.ink) {
+      for (let column = 0; column < 24; column++) {
+        for (const row of [0.2, 0.5, 0.8]) {
+          const stack = document.elementsFromPoint(
+            line.left + ((column + 0.5) / 24) * (line.right - line.left), line.top + row * (line.bottom - line.top));
+          const own = stack.indexOf(item.el);
+          if (own < 0) continue;
+          seen++;
+          for (let i = 0; i < stack.length; i++) {
+            if (i === own || stack[i].contains(item.el) || item.el.contains(stack[i])) {
+              // What is behind the panel the text is in does not touch it.
+              if (i > own && fillOf(stack[i])) break;
+              continue;
+            }
+            if (!fillOf(stack[i])) continue;
+            const panel = met.get(stack[i]) ?? { el: stack[i], hides: 0, holds: 0 };
+            if (i < own) panel.hides++;
+            else panel.holds++;
+            met.set(stack[i], panel);
+            if (i > own) break;
+          }
+        }
+      }
+    }
+    return [...met.values()].map((p) => ({ ...p, hides: p.hides / seen, holds: p.holds / seen }));
+  }
+
   const root = document.getElementById('__remotion-root') || document.body;
   const textItems = [];
+  let text = '';
+  const report = (finding) => findings.push({ ...finding, message: `${finding.message} Text: "${text}".`, text });
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
   let node = walker.nextNode();
   while (node) {
@@ -271,10 +481,11 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
           textItems.push({
             el: node,
             rect,
-            area: rect.width * rect.height,
+            ink: inkOf(node, style, rect),
             style,
             opacity,
             selector: selectorFor(node),
+            text: node.textContent.trim().replace(/\s+/g, ' ').slice(0, 40),
             allowOverflow: Boolean(node.closest('[data-layout-allow-overflow]')),
           });
         }
@@ -285,6 +496,7 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
 
   for (const item of textItems) {
     const { el, rect, style, opacity, selector, allowOverflow } = item;
+    text = item.text;
     const box = boxOf(rect);
 
     // 1. overflow: extends beyond the composition canvas
@@ -295,7 +507,7 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
       const outBottom = rect.bottom > canvasHeight + OVERFLOW_TOLERANCE;
       if (outLeft || outTop || outRight || outBottom) {
         const sides = [outLeft && 'left', outTop && 'top', outRight && 'right', outBottom && 'bottom'].filter(Boolean);
-        findings.push({
+        report({
           severity: 'blocking',
           rule: 'overflow',
           message: `${selector} overflows the ${canvasWidth}x${canvasHeight} frame on the ${sides.join(', ')} edge.`,
@@ -311,7 +523,7 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
       let reportedClipped = false;
       if ((selfClipX && el.scrollWidth > el.clientWidth + 2) || (selfClipY && el.scrollHeight > el.clientHeight + 2)) {
         reportedClipped = true;
-        findings.push({
+        report({
           severity: 'blocking',
           rule: 'clipped',
           message: `${selector} is clipped by its own overflow: ${style.overflowX}/${style.overflowY} (${el.scrollWidth}x${el.scrollHeight} inside ${el.clientWidth}x${el.clientHeight}).`,
@@ -331,7 +543,7 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
             const clippedX = clipX && (rect.left < aRect.left - CLIP_TOLERANCE || rect.right > aRect.right + CLIP_TOLERANCE);
             const clippedY = clipY && (rect.top < aRect.top - CLIP_TOLERANCE || rect.bottom > aRect.bottom + CLIP_TOLERANCE);
             if (clippedX || clippedY) {
-              findings.push({
+              report({
                 severity: 'blocking',
                 rule: 'clipped',
                 message: `${selector} is clipped by ancestor ${selectorFor(ancestor)} (overflow: hidden).`,
@@ -347,12 +559,66 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
       }
     }
 
-    // 4. text_below_floor: 28px scaled for 1080p
+    // A panel laid over a part of the text, or one whose edge runs through it
+    const panels = panelsMet(item);
+    const under = panels.find((p) => p.holds > 0.92);
+    if (!allowOverflow && opacity >= 0.5) {
+      const own = under ? fillOf(under.el) : resolveBackground(el);
+      const over = panels.find((p) => p.hides >= 0.08 && p.hides <= 0.92);
+      const crossed = panels.find((p) => p.holds >= 0.08 && p.holds <= 0.92 && own && contrastRatio(fillOf(p.el), own) >= 1.3);
+      if (over || crossed) {
+        const { el: panel, hides, holds } = over ?? crossed;
+        const b = boxOf(panel.getBoundingClientRect());
+        report({
+          severity: 'blocking',
+          rule: 'covered',
+          message: over
+            ? `${selector} is partly hidden: ${Math.round(hides * 100)}% of it is behind the panel ${selectorFor(panel)} at ${b.x},${b.y} (${b.width}x${b.height}).`
+            : `${selector} runs over the edge of the panel ${selectorFor(panel)} at ${b.x},${b.y} (${b.width}x${b.height}): ${Math.round(holds * 100)}% of it is on the panel and the rest is outside.`,
+          selector,
+          timeSeconds,
+          ...box,
+        });
+      }
+    }
+
+    // A text pushed against one side of its panel. A label that fits tight on both sides is a label.
     const baseFontPx = parseFloat(style.fontSize);
     const scale = effectiveScale(el);
     const effectiveFontPx = Number.isFinite(baseFontPx) ? baseFontPx * scale : 0;
+    if (!allowOverflow && opacity >= 0.5) {
+      let holder = under?.el ?? el;
+      while (holder && !fillOf(holder)) holder = holder.parentElement;
+      const p = holder?.getBoundingClientRect();
+      if (p && (p.width < canvasWidth * 0.98 || p.height < canvasHeight * 0.98)) {
+        const top = Math.min(...item.ink.map((l) => l.top)) - p.top;
+        const bottom = p.bottom - Math.max(...item.ink.map((l) => l.bottom));
+        const left = Math.min(...item.ink.map((l) => l.left)) - p.left;
+        const right = p.right - Math.max(...item.ink.map((l) => l.right));
+        const [x, y] = [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2];
+        for (const [side, gap, other, outX, outY] of [
+          ['top', top, bottom, x, p.top - 3], ['bottom', bottom, top, x, p.bottom + 3],
+          ['left', left, right, p.left - 3, y], ['right', right, left, p.right + 3, y]]) {
+          if (gap < -1 || gap >= 0.2 * effectiveFontPx || other < effectiveFontPx) continue;
+          // A box of the color of what is around it has no edge to be seen.
+          const around = document.elementsFromPoint(outX, outY).find((e) => fillOf(e));
+          if (!around || around === holder || contrastRatio(fillOf(around), fillOf(holder)) < 1.15) continue;
+          report({
+            severity: 'blocking',
+            rule: 'at_edge',
+            message: `${selector} touches the ${side} edge of its panel ${selectorFor(holder)}: ${Math.max(0, Math.round(gap))}px from it, and ${Math.round(other)}px on the opposite side. Leave at least half of the size of the letters.`,
+            selector,
+            timeSeconds,
+            ...box,
+          });
+          break;
+        }
+      }
+    }
+
+    // 4. text_below_floor: 28px scaled for 1080p
     if (effectiveFontPx > 0 && effectiveFontPx < fontFloor - 0.5) {
-      findings.push({
+      report({
         severity: 'blocking',
         rule: 'text_below_floor',
         message: `${selector} has effective font size ${effectiveFontPx.toFixed(1)}px, below the ${fontFloor.toFixed(1)}px minimum (28px at 1080p).`,
@@ -364,15 +630,27 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
 
     // 5. contrast: WCAG AA (4.5:1 normal text, 3:1 large text)
     const fgRaw = parseRgba(style.color);
-    const bg = resolveBackground(el);
-    if (fgRaw && bg) {
+    const bg = under ? fillOf(under.el) : resolveBackground(el);
+    const weight = parseInt(style.fontWeight, 10) || (style.fontWeight === 'bold' ? 700 : 400);
+    const isLarge = effectiveFontPx >= 24 || (weight >= 700 && effectiveFontPx >= 18.67);
+    const threshold = isLarge ? 3.0 : 4.5;
+    const lost = fgRaw ? lostOver(item, { ...fgRaw, a: fgRaw.a * opacity }, threshold) : null;
+    if (lost !== null) {
+      if (lost >= 0.2) {
+        report({
+          severity: 'blocking',
+          rule: 'contrast',
+          message: `${selector} is lost over the picture behind it: ${Math.round(lost * 100)}% of it has a contrast below ${threshold.toFixed(1)}:1.`,
+          selector,
+          timeSeconds,
+          ...box,
+        });
+      }
+    } else if (fgRaw && bg) {
       const fg = compositeOver({ r: fgRaw.r, g: fgRaw.g, b: fgRaw.b, a: fgRaw.a * opacity }, bg);
       const ratio = contrastRatio(fg, bg);
-      const weight = parseInt(style.fontWeight, 10) || (style.fontWeight === 'bold' ? 700 : 400);
-      const isLarge = effectiveFontPx >= 24 || (weight >= 700 && effectiveFontPx >= 18.67);
-      const threshold = isLarge ? 3.0 : 4.5;
       if (ratio < threshold) {
-        findings.push({
+        report({
           severity: 'blocking',
           rule: 'contrast',
           message: `${selector} has WCAG contrast ratio ${ratio.toFixed(2)}:1, below AA ${threshold.toFixed(1)}:1 (${isLarge ? 'large' : 'normal'} text).`,
@@ -384,31 +662,91 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
     }
   }
 
-  // 3. overlap: non-ancestor visible text boxes intersecting meaningfully
+  // A panel with nothing on it: a slab over the scene, which the viewer takes for an error.
+  const paints = (el) => {
+    if (effectiveOpacity(el) <= 0.05) return false;
+    const style = window.getComputedStyle(el);
+    return ['CANVAS', 'IMG', 'VIDEO'].includes(el.tagName) || el instanceof SVGGeometryElement || hasDirectText(el)
+      || (parseRgba(style.backgroundColor)?.a ?? 0) > 0.05 || (style.backgroundImage && style.backgroundImage !== 'none')
+      || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) > 0 && (parseRgba(style[`border${side}Color`])?.a ?? 0) > 0.05);
+  };
+  for (const panel of root.querySelectorAll('*')) {
+    const fill = IGNORED_TAGS.has(panel.tagName) || panel.closest('[data-layout-allow-overflow]') ? null : fillOf(panel);
+    if (!fill) continue;
+    const r = panel.getBoundingClientRect();
+    const left = Math.max(0, r.left);
+    const top = Math.max(0, r.top);
+    const width = Math.min(canvasWidth, r.right) - left;
+    const height = Math.min(canvasHeight, r.bottom) - top;
+    // Smaller is a detail; of the width or the height of the frame, it is a field, a band or a mask.
+    if (width <= 0 || height <= 0 || width * height < 0.12 * canvasWidth * canvasHeight) continue;
+    if (width >= 0.95 * canvasWidth || height >= 0.95 * canvasHeight) continue;
+    let own = 0;
+    let seen = 0;
+    for (let column = 0; column < 32; column++) {
+      for (let row = 0; row < 18; row++) {
+        const stack = document.elementsFromPoint(left + ((column + 0.5) / 32) * width, top + ((row + 0.5) / 18) * height);
+        if (!stack.includes(panel)) continue;
+        seen++;
+        const first = stack.find(paints);
+        if (first === panel || (first && fillOf(first) && !hasDirectText(first) && contrastRatio(fillOf(first), fill) < 1.15)) own++;
+      }
+    }
+    if (seen === 0 || own < 0.985 * seen) continue;
+    // A detail too small for the points above, as the buttons of a window, still says what the panel is.
+    const shown = (e) => {
+      const box = e.getBoundingClientRect();
+      const [x, y] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+      if (x <= left || x >= left + width || y <= top || y >= top + height || e.contains(panel) || !paints(e)) return false;
+      if (fillOf(e) && !hasDirectText(e) && contrastRatio(fillOf(e), fill) < 1.15) return false;
+      return document.elementsFromPoint(x, y).find(paints) === e;
+    };
+    if ([...root.querySelectorAll('*')].some(shown)) continue;
+    const behind = document.elementsFromPoint(left + width / 2, top + height / 2).find((e) => e !== panel && !panel.contains(e) && !(fillOf(e) && contrastRatio(fillOf(e), fill) < 1.15) && paints(e));
+    if (!behind) continue;
+    findings.push({
+      severity: 'blocking',
+      rule: 'empty_panel',
+      message: `${selectorFor(panel)} is an empty panel of ${Math.round(width)}x${Math.round(height)}px: nothing is drawn on it, and it hides what is behind. What the shot says goes on it, over it in the order of the elements (HTML covers the whole canvas of a 3D scene), from the frame where it comes in; or take it out.`,
+      selector: selectorFor(panel),
+      timeSeconds,
+      ...boxOf({ left, top, width, height }),
+    });
+    break;
+  }
+
+  clickable.remove();
+
+  // 3. overlap: the letters of non-ancestor visible texts intersecting meaningfully
   for (let i = 0; i < textItems.length; i++) {
     for (let j = i + 1; j < textItems.length; j++) {
       const a = textItems[i];
       const b = textItems[j];
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-      const ix1 = Math.max(a.rect.left, b.rect.left);
-      const iy1 = Math.max(a.rect.top, b.rect.top);
-      const ix2 = Math.min(a.rect.right, b.rect.right);
-      const iy2 = Math.min(a.rect.bottom, b.rect.bottom);
-      const iw = ix2 - ix1;
-      const ih = iy2 - iy1;
-      if (iw <= 2 || ih <= 2) continue;
-      const minArea = Math.min(a.area, b.area);
-      if (minArea > 0 && iw * ih >= 0.04 * minArea) {
-        findings.push({
+      let worst = null;
+      for (const p of a.ink) {
+        for (const q of b.ink) {
+          const x = Math.max(p.left, q.left);
+          const y = Math.max(p.top, q.top);
+          const w = Math.min(p.right, q.right) - x;
+          const h = Math.min(p.bottom, q.bottom) - y;
+          if (w <= 2 || h <= 2 || (worst && w * h <= worst.w * worst.h)) continue;
+          const area = Math.min((p.right - p.left) * (p.bottom - p.top), (q.right - q.left) * (q.bottom - q.top));
+          if (w * h >= 0.04 * area) worst = { x, y, w, h };
+        }
+      }
+      if (worst) {
+        text = `${a.text} / ${b.text}`;
+        report({
           severity: 'blocking',
           rule: 'overlap',
-          message: `${a.selector} overlaps ${b.selector} (${Math.round(iw)}x${Math.round(ih)}px).`,
+          message: `${a.selector} overlaps ${b.selector} (${Math.round(worst.w)}x${Math.round(worst.h)}px).`,
           selector: a.selector,
           timeSeconds,
-          x: Math.round(ix1),
-          y: Math.round(iy1),
-          width: Math.round(iw),
-          height: Math.round(ih),
+          x: Math.round(worst.x),
+          y: Math.round(worst.y),
+          width: Math.round(worst.w),
+          height: Math.round(worst.h),
         });
       }
     }
@@ -417,17 +755,48 @@ function inspectDomInPage({ canvasWidth, canvasHeight, timeSeconds }) {
   return findings;
 }
 
+// The frame without its letters, at half its size, in base64; null when nothing in it hides its colors from the DOM.
+async function photograph(page, width, height) {
+  const hide = 'capataz-no-letters';
+  const needed = await page.evaluate((id) => {
+    if (!document.querySelector('canvas, img, video')) return false;
+    const style = document.createElement('style');
+    style.id = id;
+    style.textContent =
+      '* { color: transparent !important; -webkit-text-fill-color: transparent !important; -webkit-text-stroke-color: transparent !important; text-shadow: none !important; }';
+    document.head.appendChild(style);
+    return true;
+  }, hide);
+  if (!needed) return null;
+  try {
+    const answer = await page._client().send('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 85,
+      clip: { x: 0, y: 0, width, height, scale: 0.5 },
+      captureBeyondViewport: true,
+      fromSurface: true,
+    });
+    return (answer?.value ?? answer)?.data || null;
+  } catch {
+    // Without a photo only what the DOM says is judged: this part of the browser changes between Remotion versions.
+    return null;
+  } finally {
+    await page.evaluate((id) => document.getElementById(id)?.remove(), hide);
+  }
+}
+
 // renderStill does what the bundle needs to show a frame (composition mode, seek, delayRender, fonts), through an internal
 // protocol that changes between Remotion versions. So the page is never driven here: the DOM is read just before
-// renderStill closes the page it opened in our browser.
+// renderStill closes the page it opened in our browser. Several are drawn at once: the store says whose page each one is.
 function inspectPagesOnClose(browser) {
   const newPage = browser.newPage.bind(browser);
-  const hook = { inspect: null, result: null };
+  const hooks = new AsyncLocalStorage();
   browser.newPage = async (...args) => {
+    const hook = hooks.getStore();
     const page = await newPage(...args);
     const close = page.close.bind(page);
     page.close = async (...closeArgs) => {
-      if (hook.inspect && !hook.result) {
+      if (hook && !hook.result) {
         // Kept, never thrown here: Remotion does not always await the close.
         hook.result = hook.inspect(page).then(
           (findings) => ({ findings }),
@@ -439,13 +808,26 @@ function inspectPagesOnClose(browser) {
     };
     return page;
   };
-  return hook;
+  return hooks;
+}
+
+// The same defect is seen in every frame it lasts: one finding says it, with the time it goes on for.
+function onePerDefect(findings) {
+  const known = new Map();
+  for (const finding of findings) {
+    const key = keyOf(finding);
+    const same = known.get(key);
+    if (same && finding.timeSeconds - same.until <= 1.01) same.until = finding.timeSeconds;
+    else if (!same) known.set(key, { finding, until: finding.timeSeconds });
+  }
+  return [...known.values()].map(({ finding, until }) =>
+    until > finding.timeSeconds ? { ...finding, message: `${finding.message} Seen from ${finding.timeSeconds}s to ${until}s.` } : finding);
 }
 
 async function main() {
-  const [compositionId, framesPath] = process.argv.slice(2);
+  const [compositionId, framesPath, gl] = process.argv.slice(2);
   if (!compositionId || !framesPath) {
-    emit([setupFinding('Usage: node .capataz/remotion-geometry.mjs <composition> <frames-json-path>')], 1);
+    emit([setupFinding('Usage: node .capataz/remotion-geometry.mjs <composition> <frames-json-path> [gl]')], 1);
     return;
   }
 
@@ -475,36 +857,88 @@ async function main() {
     // A folder that does not exist yet: the first `remotion bundle` refuses one that does, even when empty.
     const serveUrl = await bundleProject(process.cwd(), path.join(bundleDir, 'bundle'));
 
-    browser = await openBrowser('chrome');
-    const hook = inspectPagesOnClose(browser);
+    // A scene in WebGL needs the renderer the CLI is given with --gl: the config file does not reach this browser.
+    const chromiumOptions = gl ? { gl } : {};
+    browser = await openBrowser('chrome', { chromiumOptions });
+    const hooks = inspectPagesOnClose(browser);
 
-    const composition = await selectComposition({ serveUrl, id: compositionId, puppeteerInstance: browser });
+    const inputProps = parsedFrames.propsFile ? JSON.parse(fs.readFileSync(parsedFrames.propsFile, 'utf8').replace(/^\uFEFF/, '')) : {};
+    const composition = await selectComposition({ serveUrl, id: compositionId, chromiumOptions, puppeteerInstance: browser, inputProps });
+    for (const field of ['width', 'height', 'fps', 'durationInFrames']) {
+      const expected = parsedFrames[field];
+      if (expected != null && Math.abs(composition[field] - expected) > 0.00001)
+        throw new Error(`Composition ${compositionId}: ${field}=${composition[field]}, timeline.json expects ${expected}. Check composition and props.`);
+    }
     const canvasWidth = composition.width || parsedFrames.width || 1920;
     const canvasHeight = composition.height || parsedFrames.height || 1080;
     const fps = composition.fps || 30;
 
-    const allFindings = [];
-    for (const sample of parsedFrames.samples) {
-      const frame = Math.min(Math.max(0, sample.frame), Math.max(0, (composition.durationInFrames || 1) - 1));
-      const timeSeconds = Number((sample.seconds ?? frame / fps).toFixed(3));
-
-      hook.result = null;
-      hook.inspect = (page) => page.evaluate(inspectDomInPage, { canvasWidth, canvasHeight, timeSeconds });
-      await renderStill({ composition, serveUrl, frame, output: null, puppeteerInstance: browser });
-      hook.inspect = null;
+    const lastFrame = Math.max(0, (composition.durationInFrames || 1) - 1);
+    const scenes = sceneComponents(process.cwd());
+    const startsByFrame = new Map();
+    async function drawAndInspect(frame) {
+      const hook = {
+        result: null,
+        inspect: async (page) => {
+          startsByFrame.set(frame, await page.evaluate(sceneStartsInPage, scenes));
+          return page.evaluate(inspectDomInPage,
+            { canvasWidth, canvasHeight, timeSeconds: Number((frame / fps).toFixed(3)), photoData: await photograph(page, canvasWidth, canvasHeight) });
+        },
+      };
+      try {
+        await hooks.run(hook, () =>
+          renderStill({ composition, serveUrl, inputProps, frame, output: null, chromiumOptions, puppeteerInstance: browser }));
+      } catch (err) {
+        if (err && typeof err === 'object') err.drawing ??= frame;
+        throw err;
+      }
 
       // A frame nobody looked at must not pass as a frame without findings.
       if (!hook.result) throw new Error(`Frame ${frame} was rendered but its page could not be inspected.`);
       const { findings, error } = await hook.result;
       if (error) throw error;
-      allFindings.push(...findings);
+      return findings;
     }
 
+    // Each frame is drawn once, also when it is half a second from another that is looked at.
+    const drawn = new Map();
+    function inspectFrame(frame) {
+      // A font or a picture may fail to load with several pages open: only what fails again is the fault of the film.
+      if (!drawn.has(frame)) drawn.set(frame, drawAndInspect(frame).catch(() => drawAndInspect(frame)));
+      return drawn.get(frame);
+    }
+
+    const frames = [...new Set(parsedFrames.samples.map((s) => Math.min(Math.max(0, s.frame), lastFrame)))].sort((a, b) => a - b);
+    const found = new Map();
+    async function checkFrame(frame) {
+      const findings = await inspectFrame(frame);
+      // Half a second on either side: what is there only while something enters or leaves is the animation, not a defect.
+      const lasting = new Set();
+      for (const other of [frame + Math.round(fps / 2), frame - Math.round(fps / 2)]) {
+        if (other < 0 || other > lastFrame || findings.every((f) => lasting.has(keyOf(f)))) continue;
+        for (const there of await inspectFrame(other)) lasting.add(keyOf(there));
+      }
+      // A text read for one second has its defect for less than that: a quarter of a second before and after counts too.
+      const [before, after] = [frame - Math.round(fps / 4), frame + Math.round(fps / 4)];
+      if (before >= 0 && after <= lastFrame && findings.some((f) => !lasting.has(keyOf(f)))) {
+        const then = new Set((await inspectFrame(before)).map(keyOf));
+        for (const there of await inspectFrame(after)) if (then.has(keyOf(there))) lasting.add(keyOf(there));
+      }
+      found.set(frame, findings.filter((f) => lasting.has(keyOf(f))));
+    }
+
+    const waiting = [...frames];
+    await Promise.all(Array.from({ length: Math.min(3, Math.max(1, Math.floor(os.cpus().length / 2))) }, async () => {
+      while (waiting.length > 0) await checkFrame(waiting.shift());
+    }));
+
+    const allFindings = onePerDefect(frames.flatMap((f) => found.get(f)));
+    allFindings.push(...restartedScenes(startsByFrame, fps));
     console.log = originalConsoleLog;
     emit(allFindings, 0);
   } catch (err) {
     console.log = originalConsoleLog;
-    emit([setupFinding(`Remotion geometry check failed: ${err?.message || err}`)], 1);
+    emit([setupFinding(`Remotion geometry check failed: ${err?.message || err}${whereItBroke(err, err?.drawing ?? null)}`)], 1);
   } finally {
     try {
       if (browser) await browser.close({ silent: true });

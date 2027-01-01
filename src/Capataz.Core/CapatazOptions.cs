@@ -49,6 +49,9 @@ public sealed class CapatazOptions
 
     public RepoMemoryOptions Memory { get; set; } = new();
 
+    /// <summary>Which providers the content of each repository may go to.</summary>
+    public PrivacyOptions Privacy { get; set; } = new();
+
     /// <summary>Workspace (Project) settings for Living Instructions, auto-titles, and file uploads.</summary>
     public WorkspaceOptions Workspaces { get; set; } = new();
 
@@ -78,6 +81,9 @@ public sealed class CapatazOptions
 
     /// <summary>Where <c>capataz update</c> publishes from and into (Windows; see <see cref="UpdateOptions"/>).</summary>
     public UpdateOptions Update { get; set; } = new();
+
+    /// <summary>Periodic backups of the data directory.</summary>
+    public BackupOptions Backup { get; set; } = new();
 
     public string CodexExecutable { get; set; } = "codex";
 
@@ -271,6 +277,8 @@ public sealed class CapatazOptions
         !string.IsNullOrWhiteSpace(name) && OpenAiCompatible.TryGetValue(name.Trim(), out var o) && o.Enabled ? o : null;
 
     public OpenCodeOptions OpenCode { get; set; } = new();
+
+    public FreeHttpOptions FreeHttp { get; set; } = new();
 
     public Dictionary<string, AcpWorkerOptions> AcpWorkers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

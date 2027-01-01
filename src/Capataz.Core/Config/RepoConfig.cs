@@ -18,6 +18,14 @@ public sealed record RepoHooks(
 /// <summary>A page of the preview to open in the browser, and the size of the window.</summary>
 public sealed record VisualCheck(string Path = "/", int Width = 1280, int Height = 800, string? Name = null);
 
+/// <summary>Composition and tracked JSON input shared by Remotion checks and rendering.</summary>
+public sealed record RemotionSettings(string? Composition = null, string? PropsFile = null, string? PreviewScene = null);
+
+/// <summary>Where the content of the repository may go; it only adds limits to the ones of the configuration.</summary>
+/// <param name="Level">any, no-training or local.</param>
+/// <param name="Providers">The only providers (or provider/model) that may receive it; null = all that the level allows.</param>
+public sealed record RepoPrivacy(string? Level = null, IReadOnlyList<string>? Providers = null);
+
 /// <summary>Per-repository defaults read from <c>.capataz.json</c> at the repo root.</summary>
 public sealed record RepoConfig(
     string? TestCommand,
@@ -39,7 +47,15 @@ public sealed record RepoConfig(
     string? PreviewCommand = null,
     string? PreviewUrl = null,
     IReadOnlyList<VisualCheck>? VisualChecks = null,
-    TeamOptions? Team = null)
+    TeamOptions? Team = null,
+    RemotionSettings? Remotion = null,
+    RepoPrivacy? Privacy = null,
+    /// <summary>Variables of each worktree, whose values may have <c>{port}</c>, <c>{id}</c> and <c>{cache}</c> of its own.</summary>
+    IReadOnlyDictionary<string, string>? Environment = null,
+    /// <summary>Run in the worktree before it goes away, to undo what its setup or its tests made outside it.</summary>
+    string? TeardownCommand = null,
+    /// <summary>By name of what only one subtask at a time may use, the files whose change uses it.</summary>
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ExclusiveResources = null)
 {
     public const string FileName = ".capataz.json";
 

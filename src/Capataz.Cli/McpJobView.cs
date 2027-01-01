@@ -22,6 +22,9 @@ public static class McpJobView
     public const string UnverifiedNotice =
         "NOT VERIFIED: no testCommand was given, so no tests were run on this result. Read the diff (capataz_diff_job) and run the tests yourself before relying on it.";
 
+    public const string DoneOutsideNotice =
+        "NOT VERIFIED: the worker says it did this outside the repository (see answer). No file changed and there is nothing to merge: check the result there before relying on it, and do not ask for it again without checking.";
+
     public const string VisualUnverifiedNotice =
         "NOT VERIFIED: the visual result could not be checked (no review, no geometry check, or the review still blocks it). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
 
@@ -32,7 +35,8 @@ public static class McpJobView
     public static object Job(JobState job, ToolCall? last = null) => new
     {
         job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         job.Unverified,
         NextStep = NextStep(job),
@@ -52,6 +56,8 @@ public static class McpJobView
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
         Deferred = True(job.Deferred),
+        job.DeferredReason,
+        job.WaitsFor,
         ContextCut = True(job.ContextCut),
         VoiceNotMade = True(job.VoiceNotMade),
         Syncing = True(job.Syncing),
@@ -120,7 +126,8 @@ public static class McpJobView
     public static object Waited(JobState job, string? stat) => new
     {
         JobId = job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         Branch = job.IntegrationBranch,
         job.Unverified,
@@ -144,7 +151,8 @@ public static class McpJobView
     public static object Summary(JobSummary job) => new
     {
         job.Id,
-        job.Status,
+        Status = job.Paused ? "paused" : Reports.StatusName(job.Status),
+        Paused = True(job.Paused),
         job.IsTerminal,
         job.Unverified,
         Prompt = Cut(job.Prompt, MaxListPrompt),
@@ -156,6 +164,7 @@ public static class McpJobView
         job.FailureKind,
         job.EscalatedTo,
         job.ContinuesFrom,
+        job.WaitsFor,
         job.IntegrationBranch,
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
@@ -183,6 +192,10 @@ public static class McpJobView
             return WaitingStep(wait.Lead, wait.Until);
         if (job.Subtasks.Select(s => WaitOf(job, s)).FirstOrDefault(w => w is not null) is { } subtaskWait)
             return WaitingStep(subtaskWait.Worker, subtaskWait.Until);
+        if (job.WaitsFor is { } waits)
+            return $"Not started: it starts by itself when {string.Join(", ", waits.Jobs)} {(waits.Jobs.Count == 1 ? "is" : "are")} {waits.Until}. "
+                + (waits.Until == WaitConditions.Merged ? "Merge what it waits for, " : "Wait for it with capataz_wait_job, ")
+                + "or start it now with capataz_release_job.";
         if (!job.IsTerminal)
         {
             // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
@@ -193,15 +206,21 @@ public static class McpJobView
                 + (untested ? " It has no testCommand: if it changes code, the result will NOT be verified." : "");
         }
 
+        if (job.Paused)
+            return "Check the pause reason before calling capataz_resume_job. Completed subtasks are kept.";
         return job.Status switch
         {
             JobStatus.Planned => "Review the plan, then run it with capataz_execute_plan.",
             JobStatus.Failed when job.EscalatedTo is { } next => $"Retried automatically as job {next}: follow that one with capataz_wait_job.",
+            JobStatus.Failed when job.FailureKind == JobChain.WaitFailed =>
+                "It never started, because of the job it waited for (reason). Once that one goes on, capataz_resume_job makes this one wait again; "
+                    + "otherwise create it again without waitFor.",
             JobStatus.Failed => "Read reason and the reason of each subtask before trying again; repeating the same request usually fails the same way."
                 + RestoredNotice(job) + LeftoverNotice(job),
             JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? Notice(job) : null,
             JobStatus.Completed when job.Question =>
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
+            JobStatus.Completed when job.DoneOutside => DoneOutsideNotice,
             JobStatus.Completed when job.NoChanges => "The worker changed no file: there is nothing to merge.",
             JobStatus.Completed when job.UnresolvedBlocking > 0 => BlockingNotice(job),
             JobStatus.Completed when job.Missing.Count > 0 =>
@@ -246,7 +265,8 @@ public static class McpJobView
             + (job.Unverified ? " " + Notice(job) : "");
 
     private static string Notice(JobState job) =>
-        job.Kind == JobKinds.General ? TextNotice(job.TextReview)
+        job.DoneOutside ? DoneOutsideNotice
+        : job.Kind == JobKinds.General ? TextNotice(job.TextReview)
         : string.IsNullOrWhiteSpace(job.TestCommand) && JobKinds.VerifiedByTests(job.Kind) ? UnverifiedNotice : VisualUnverifiedNotice;
 
     private static string TextNotice(TextFinished? text) => "NOT VERIFIED: " + (text?.Review is not { } review

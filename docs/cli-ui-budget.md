@@ -97,7 +97,7 @@ reaches a model, the server stops asking until the next restart. A failed read k
 | `GET` | `/ui/folders` | `{ "last", "recent" }` (up to 10, most recent first) |
 | `POST` | `/ui/folders` | Body `{ "path" }`; returns the project info (`path`, `name`, `isRepo`, `testCommand`, `buildCommand`, `configured`, `commandSource`: `config`, `saved`, `detected` or `none`). Only a git repository is remembered; anything else answers `200` with `isRepo:false` |
 | `GET` | `/ui/remote?path=` | `200 { "behind": { "upstream": "origin/main", "remoteCommit": "<sha>" } }`, or `{ "behind": null }` when there is nothing to warn about (see "Remote behind warning") |
-| `POST` | `/local-git` | Also `/ui/local-git`. Body `{ "repoPath", "prompt", "confirmation"? }`, only from loopback. Without `confirmation`, the preview: `{ matched, branch, files, staged, remote, commits, confirmation }` (no `confirmation` when there is nothing to do); with it, the action: `commit`, `pushed` and, when the push failed after the commit, `partial`. `blocked: { code, message, detail? }` says why nothing was done; `{ "matched": false }` is a text about something else. See "Commit and push of your checkout" |
+| `POST` | `/local-git` | Also `/ui/local-git`. Body `{ "repoPath", "prompt", "confirmation"? }`, only from loopback. Without `confirmation`, the preview: `{ matched, branch, files, staged, chosen, message, suggested, remote, commits, confirmation }` (no `confirmation` when there is nothing to do); with it, the action: `commit`, `pushed` and, when the push failed after the commit, `partial`. `blocked: { code, message, detail? }` says why nothing was done; `{ "matched": false }` is a text about something else. See "Commit and push of your checkout" |
 | `GET` | `/ui/project?path=` | Project info without remembering the folder. Commands come from `.capataz.json`, else from `ui-state.json`, else from detection (.NET, Node, Python, Rust, Go), which is then saved |
 | `PUT` | `/ui/project` | Body `{ "path", "testCommand", "buildCommand" }`; saves to `ui-state.json`; both commands are optional (empty test = no tests). `400` if the path is not a repository |
 | `POST` | `/ui/pick-folder` | Opens a folder dialog on the server machine (Windows only): `200 { "path" }`, `204` cancelled, `501` no dialog available (type the path), `403` if the request is not from loopback |
@@ -120,6 +120,7 @@ O Capataz implementa **Projetos** (conhecidos como Workspaces no backend, estilo
 - `GET /workspaces/{id}` — detalhes do projeto com itens de contexto
 - `PUT /workspaces/{id}` — atualiza nome, descrição, repo, branch base, instruções, `instructionsMode`, `memoryMode`, defaults e `archived`
 - `DELETE /workspaces/{id}` — exclui projeto; sessões vinculadas ficam soltas (`WorkspaceId = null`)
+- `POST /workspaces/{id}/pause` e `POST /workspaces/{id}/resume` — pausa (com `reason`, `until` e `running` opcionais) e reativa o projeto; ver [jobs.md](jobs.md), "Pausing a project"
 - `POST /workspaces/{id}/context` — adiciona item `repo_path`, `note` ou `file`
 - `DELETE /workspaces/{id}/context/{itemId}` — remove item de contexto
 - `POST /workspaces/{id}/files` — anexa um arquivo de texto/markdown como item de contexto `file`
@@ -178,13 +179,14 @@ imediatamente, sem esperar o fim de uma sessão.
 - **Exportar conversa (.md)**: no menu da sessão e na paleta de comandos, com todos os turnos.
 
 **CLI (`capataz` / `capataz mcp`):**
-- `capataz workspaces create|list|get|update|delete|context|instructions`
+- `capataz workspaces create|list|get|update|delete|pause|resume|context|instructions`
 - `capataz workspaces list [--include-archived]`, `capataz workspaces get <id>`
+- `capataz workspaces pause <id> [--reason <motivo>] [--until <data>] [--running finish|pause]`, `capataz workspaces resume <id>`
 - `capataz workspaces context <id> add [--kind repo_path|note|file]`
 - `capataz workspaces instructions <id> refresh [--force-apply]|accept|discard|revert`
 - `capataz --workspace <id> run "<prompt>"` — cria a sessão já vinculada ao projeto
 - Tools MCP: `capataz_create_workspace`, `capataz_list_workspaces`, `capataz_get_workspace`,
-  `capataz_refresh_instructions` (e demais operações de workspace expostas pelo servidor MCP)
+  `capataz_pause_workspace`, `capataz_resume_workspace`, `capataz_refresh_instructions` (e demais operações de workspace expostas pelo servidor MCP)
 
 **Jobs sem plano.** `POST /jobs` aceita `"skipPlan": true`: o lead não é chamado; o job recebe uma subtarefa
 
@@ -393,11 +395,18 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 
 ### No file changed
 
-A change task whose worker exits with code 0, gives a non-empty answer and commits nothing **succeeds** with
-`noChanges` and the warning `no files changed`: no repair and no escalation. When every subtask of a job ends this
-way, the job skips integration and tests and ends `completed` with `noChanges` and the text in `answer`; it is not
-`unverified` and can be continued like a question. The CLI shows the answer and exits 0. Without an answer, with a
-non-zero exit code or at the step limit, the subtask fails as before and goes through the repair ladder.
+A change task whose worker commits nothing **succeeds** only when the worker says why, in the last line of its message:
+
+- `STATUS: no_change - <why>`: it only answered, the work was already done, or it lacks the context to act. The task gets
+  `noChanges` and the warning `no files changed: <why>`.
+- `STATUS: done_outside - <what it did>`: the request was for an action outside the repository, such as calls to a service, and
+  it did it. The task also gets `doneOutside`. Nobody checks what was done there, so the job is `unverified`, and the worker is
+  told to create no file to report it and to say apart what it did now and what was already done.
+
+There is no repair and no escalation. When every subtask of a job ends this way, the job skips integration and tests and ends
+`completed` with `noChanges` and the text in `answer`; it can be continued like a question, and the CLI exits 0. A worker that
+changed nothing without one of these lines is sent back in its session (`Capataz:Trajectory:MaxNoChangeNudges`); after that, with a
+non-zero exit code or at the step limit, the subtask fails and goes through the repair ladder.
 
 ### Commit and push of your checkout
 
@@ -405,14 +414,22 @@ non-zero exit code or at the step limit, the subtask fails as before and goes th
 isolated copy: the server does them in your checkout. The Web UI, `capataz run`, `capataz chat`, `capataz_local_git` (MCP) and
 `POST /local-git` read the text with the same rule, show the branch, files, commits and remote, and only act after you
 confirm (`capataz run --yes` skips the question). The confirmation is valid for 5 minutes and only while the repository
-stays as it was shown. The commit message is fixed, and no git hook of the commit runs.
+stays as it was shown.
 
+- The message comes from the request: `commit de tudo com a mensagem "Corrige o login" e push`, `commit -m "..."`, `with the message
+  "..."`. In quotes it may have accents, several lines and any length; without quotes it is the rest of the text, and is refused when
+  that could be another order ("... mensagem ajustes e push"). Without a message, the preview shows one made from the names of the
+  changed files; no code leaves the machine for it.
+- "commit do arquivo a.txt e src/b.cs" (or a folder) commits only those, from the root of the repository; what else is staged stays
+  staged. A chosen file with only part of its changes staged is refused.
+- The hooks `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit` run, over the files of the commit only, and `pre-push`
+  on the push. One that fails, changes the files of the commit or passes 110 seconds stops the commit, and its output is shown.
 - "commit do staged" commits the index as it is; what is not staged stays loose, also in the same files. "commit de tudo"
   refuses a checkout with only part of the changes staged, so that a careful index is never lost.
 - "push" sends the commits that exist and leaves loose changes alone.
-- A request that mixes this with something else ("faz o commit e corrige o bug"), contradicts itself, or asks for a message or
-  chosen files never becomes a job: it is refused with an explanation, also in `POST /jobs` and `POST /tasks`. A long request (more
-  than 200 characters) and a question are not read this way.
+- A request that mixes this with something else ("faz o commit e corrige o bug"), or contradicts itself, never
+  becomes a job: it is refused with an explanation, also in `POST /jobs` and `POST /tasks`. So is one that starts as a commit or push
+  and goes on for more than 200 characters, not counting the message. A question is not read this way.
 - What is in the way is said before anything is changed: a detached HEAD, a merge or rebase in progress, unresolved conflicts, no
   upstream, an upstream other than the same branch of `origin`, or a remote with commits you lack.
 

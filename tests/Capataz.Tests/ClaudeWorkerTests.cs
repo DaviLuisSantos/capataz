@@ -193,13 +193,16 @@ public class ClaudeWorkerTests
 
         Assert.Equal("/tmp/mcp.json", ValueAfter(args, "--mcp-config"));
         Assert.Contains("--strict-mcp-config", args);
-        Assert.Equal("mcp__figma__*,mcp__local__list", ValueAfter(args, "--allowedTools"));
-        Assert.Equal("mcp__capataz_approval__approve", ValueAfter(args, "--permission-prompt-tool"));
+        Assert.Equal("mcp__local__list", ValueAfter(args, "--allowedTools"));
+        Assert.DoesNotContain("--permission-prompt-tool", args);
+        var edit = ClaudeWorker.BuildArguments(new ClaudeWorkerOptions(), "/w", settings with { ChatMode = false }, mcpConfigPath: "/tmp/mcp.json");
+        Assert.Equal("mcp__figma__*,mcp__local__list", ValueAfter(edit, "--allowedTools"));
+        Assert.Equal("mcp__capataz_approval__approve", ValueAfter(edit, "--permission-prompt-tool"));
         Assert.Equal("Read,Glob,Grep", ValueAfter(args, "--tools"));
         // --safe-mode would switch the MCP servers off.
         Assert.DoesNotContain("--safe-mode", args);
         // The user's hooks stay out all the same.
-        Assert.Equal("project", ValueAfter(args, "--setting-sources"));
+        Assert.Equal("", ValueAfter(args, "--setting-sources"));
         // The secret goes in the config file, never in the command line.
         Assert.DoesNotContain(args, a => a.Contains("secret", StringComparison.Ordinal));
     }

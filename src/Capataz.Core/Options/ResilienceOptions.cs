@@ -33,7 +33,9 @@ public sealed class CircuitBreakerOptions
 public sealed class StuckDetectionOptions
 {
     public bool Enabled { get; set; } = true;
-    public int RepeatToolThreshold { get; set; } = 4;
+    /// <summary>Stop on three identical long blocks. Off records only a content-free counter.</summary>
+    public bool StopRepeatedText { get; set; }
+    public int RepeatToolThreshold { get; set; } = 3;
     public int RepeatOutputThreshold { get; set; } = 3;
 
     /// <summary>
@@ -55,10 +57,25 @@ public sealed class StuckDetectionOptions
 public sealed class TrajectoryOptions
 {
     /// <summary>Cancel and escalate a run when the rule fires. Off: the rule only records what it would have done.</summary>
-    public bool EarlyEscalate { get; set; }
+    public bool EarlyEscalate { get; set; } = true;
 
     /// <summary>Tool calls without a file change (from the start or the last change) in a change task; 0 = off.</summary>
     public int MaxCallsWithoutFileChange { get; set; } = 60;
+
+    /// <summary>Tool calls without a file change after which the worker is told, in its session, to edit or say what blocks it; 0 = off.</summary>
+    public int NudgeCallsWithoutFileChange { get; set; } = 20;
+
+    /// <summary>The same for a second, firmer notice; 0 = off.</summary>
+    public int SecondNudgeCallsWithoutFileChange { get; set; } = 45;
+
+    /// <summary>Edits of one file, with the same tool error after each, that make the worker be told to change approach; 0 = off.</summary>
+    public int MaxEditThrashPerFile { get; set; } = 3;
+
+    /// <summary>
+    /// Times a worker that ended a change task without changing any file, and without saying why, is sent back in the same
+    /// session before the task fails; 0 = off.
+    /// </summary>
+    public int MaxNoChangeNudges { get; set; } = 2;
 
     /// <summary>Times one non-edit call (same tool and target) may be made in a run; 0 = off.</summary>
     public int MaxRepeatedCall { get; set; }

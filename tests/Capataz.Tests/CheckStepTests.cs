@@ -165,6 +165,8 @@ public class CheckStepTests : IDisposable
 
         Assert.True(Score().CompareTo(found) < 0);
         Assert.True(Score(new CheckFinding("blocking", "output", "Killed")).CompareTo(found) < 0);
+        // The scene broke and nothing was measured: a repair that lets the real findings show is not a regression.
+        Assert.True(Score(new CheckFinding("blocking", "setup", "Cannot read properties of undefined")).CompareTo(found) < 0);
     }
 
     [Theory]
@@ -210,6 +212,19 @@ public class CheckStepTests : IDisposable
             delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["glued words"], "failed", false, _cts.Token)));
 
         Assert.Equal([("c1", null)], _rolledBack);
+    }
+
+    /// <summary>An improvement without quota does not keep what is ready from the user, whoever asked for it.</summary>
+    [Fact]
+    public async Task An_accepted_commit_is_delivered_when_there_is_no_quota_for_what_a_reviewer_asked()
+    {
+        var (result, requests, _) = await RunAsync(_ => Exit(0),
+            repaired: new RepairOutcome(false, null, 1, 0, [], null, 0, 0, "needs_human", LastReason: "quota exceeded · retry-after: 900"),
+            run: (step, delivery) => step.RepairAsync(
+                delivery, "branch", new CheckStepResult("c1", false, null, []), RepairKind.VisualFeedback, ["empty panel"], "failed", false, default));
+
+        Assert.True(Assert.Single(requests).HoldsAccepted);
+        Assert.Equal("c1", result.Commit);
     }
 
     private static readonly CheckStage Compile = new("compile", "typst compile", "integration", CheckStage.TypstParse);

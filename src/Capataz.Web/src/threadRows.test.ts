@@ -28,6 +28,7 @@ const EXPECTED: Record<string, [ids: string[], open: string[], you: boolean]> = 
   merged: [[...DELIVERED, 'merged'], [], false],
   discarded: [[...DELIVERED, 'discarded'], [], false],
   question: [['subtask:T1'], [], false],
+  doneOutside: [['plan', 'subtask:T1', 'unverified'], [], false],
   noChanges: [['plan', 'subtask:T1', 'noChanges'], [], false],
   chat: [['subtask:T1'], [], false],
   raceWon: [['plan', 'race:R1', 'race:R2', 'integration', 'tests'], [], true],
@@ -258,6 +259,14 @@ describe('needsYou', () => {
     expect(needsYou(FINALS.approved.job, { merged: false, discarded: true })).toBe(false);
     expect(needsYou(FINALS.partial.job, { merged: true, discarded: false })).toBe(false);
   });
+});
+
+it('has no plan row for a job that did not start', () => {
+  const { job } = FINALS.failedPlan;
+  const ids = (change: Partial<JobState>) => threadRows({ ...job, ...change }, []).map((r) => r.id);
+  expect(ids({})).toContain('plan');
+  expect(ids({ failureKind: 'wait_failed' })).not.toContain('plan');
+  expect(ids({ status: 'preparing', isTerminal: false, deferred: true })).not.toContain('plan');
 });
 
 it('says a paused job is paused, in the plan row and in its notice', () => {

@@ -7,6 +7,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
@@ -70,6 +71,8 @@ public sealed class TaskOrchestrator(
         using var quotaCancellation = freeContext is null ? null : CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, Capataz.Core.Budget.FreeCallScope.Current!.Token);
         cancellationToken = quotaCancellation?.Token ?? cancellationToken;
+        using var privacy = Privacy.DataScope.Enter(options?.Value ?? new CapatazOptions(), state.RepoPath, state.JobId is not { } owner ? null
+            : sent => store.AppendAsync(owner, JobEventTypes.DataSent, sent, new EventScope(owner, state.SubtaskId), CancellationToken.None));
         var originals = new LinkedOriginals();
         var progress = new Progress();
         Terminal terminal;
@@ -165,10 +168,12 @@ public sealed class TaskOrchestrator(
     /// <summary>
     /// What a run of the worker left. <paramref name="Terminal"/> ends the task if no other round follows;
     /// <paramref name="Commit"/> is null when the run delivered nothing, else its files are those of every round so far;
-    /// <paramref name="Failure"/> is set when another round could fix what the check showed.
+    /// <paramref name="Failure"/> is set when another round could fix what the check showed;
+    /// <paramref name="GaveUp"/> when the worker ended well without changing anything or saying why.
     /// </summary>
     private sealed record Delivery(
-        Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null);
+        Terminal Terminal, CommitInfo? Commit = null, IReadOnlyList<string>? SyncedFiles = null, FailedCheck? Failure = null,
+        bool GaveUp = false);
 
     /// <summary>The sessions the rounds of a task kept; the worker forgets them when the task ends.</summary>
     private sealed class TaskSessions(IResumableWorker? worker) : IDisposable
@@ -202,6 +207,17 @@ public sealed class TaskOrchestrator(
             : new WorkerSettings(state.Model, state.Effort, session);
     }
 
+    /// <summary>The compile check of <see cref="WorkerSettings.CompileCheck"/>, as the text the model reads.</summary>
+    private async Task<string> CompileForAsync(TaskState state, string worktreePath, CancellationToken ct)
+    {
+        const int maxChars = 4_000;
+        var check = await SubtaskCompileCheck.CheckAsync(new GitClient(), worktrees, verifier, paths, state, worktreePath, ct).ConfigureAwait(false);
+        if (check.Passed)
+            return check.Tool == FastCompileCheck.None ? "compile: nothing you changed compiles" : "compile: ok";
+        var errors = string.Join('\n', check.Diagnostics);
+        return $"{FreeHttpWorker.CompileFailed}\n{(errors.Length <= maxChars ? errors : errors[^maxChars..])}";
+    }
+
     private async Task<Terminal> ExecuteAsync(
         TaskState state, string worktreePath, LinkedOriginals originals, Progress progress, CancellationToken cancellationToken)
     {
@@ -213,6 +229,8 @@ public sealed class TaskOrchestrator(
         var worker = workers.Find(state.Worker);
         if (worker is null)
             return Failed($"Unknown worker '{state.Worker}'.");
+        if (Privacy.DataScope.Refusal(worker.Name, state.Model) is { } notAllowed)
+            return Failed(notAllowed);
 
         // Released on return, so a finished task has already freed the shared worktree. It gets no branch and stays.
         await using var shared = await TryAcquireSharedWorktreeAsync(state, cancellationToken).ConfigureAwait(false);
@@ -232,9 +250,10 @@ public sealed class TaskOrchestrator(
         IReadOnlyList<string>? mergedBranches = null;
         if (state.MergeBranches.Count > 0)
         {
+            var filesOf = await FilesOfBranchesAsync(state).ConfigureAwait(false);
             var merge = inheritedHead is null
-                ? await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false)
-                : await MergeAsideAsync(state, cancellationToken).ConfigureAwait(false);
+                ? await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken, filesOf).ConfigureAwait(false)
+                : await MergeAsideAsync(state, filesOf, cancellationToken).ConfigureAwait(false);
             if (!merge.Succeeded)
                 return Failed($"merge conflict with {merge.ConflictBranch}: {string.Join(", ", merge.ConflictFiles)}");
             headCommit = merge.HeadCommit;
@@ -244,6 +263,7 @@ public sealed class TaskOrchestrator(
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
 
         RepoConfig? repoConfig = null;
+        WorktreeEnvironment? opened = null;
         if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
         {
             // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
@@ -252,7 +272,26 @@ public sealed class TaskOrchestrator(
             var job = await JobOfAsync(state).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
                 workspaces, paths, job?.WorkspaceId, cancellationToken, job?.Kind, job?.RepoPath, job?.BaseCommit, logger).ConfigureAwait(false));
-            try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
+            RemotionEngine.GiveLook(state.Prompt, worktreePath);
+            try
+            {
+                repoConfig = RepoConfig.Load(state.RepoPath);
+                opened = WorktreeEnvironment.Open(worktreePath, repoConfig, problem =>
+                {
+                    logger.LogWarning("Task {TaskId}: {Problem}", taskId, problem);
+                    return ValueTask.CompletedTask;
+                });
+            }
+            catch (InvalidDataException ex)
+            {
+                return Failed(ex.Message);
+            }
+        }
+        // Until the task ends: the commands of the worker and the checks in its worktree use the same values.
+        await using var environment = opened;
+        var taskPrompt = environment?.Note() is { } ownValues ? $"{state.Prompt}\n\n{ownValues}\n" : state.Prompt;
+        if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
+        {
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 // Links only when what the task declares is known.
@@ -281,6 +320,8 @@ public sealed class TaskOrchestrator(
             ? 0
             : Math.Max(0, repair.WarmAttempts);
 
+        var maxNudges = readOnly ? 0 : Math.Max(0, options?.Value.Trajectory.MaxNoChangeNudges ?? 0);
+
         var settings = SettingsFor(worker, state);
         if (state.KeepSession && worker is IResumableWorker memberWorker)
         {
@@ -304,10 +345,13 @@ public sealed class TaskOrchestrator(
                 McpServers = tools.Mcp.Servers.Count > 0 ? tools.Mcp.Servers : null,
                 McpApproval = approvalRun is null ? null : approvals.EndpointFor(approvalRun, state.JobId!, options.Value.Port),
             };
+        if (worker is FreeHttpWorker && !readOnly)
+            settings = (settings ?? new WorkerSettings()) with { CompileCheck = token => CompileForAsync(state, worktreePath, token) };
         var keepsSession = settings?.KeepSession == true;
         using var sessions = new TaskSessions(worker as IResumableWorker);
-        // Kept for a warm round and, by the workers that need it, to take a correction without starting over.
-        if (worker is IResumableWorker resumable && (warmAttempts > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
+        // Kept for a warm round, to send back a worker that changed nothing and, by the workers that need it, to take a
+        // correction without starting over.
+        if (worker is IResumableWorker resumable && (warmAttempts > 0 || maxNudges > 0 || (!readOnly && resumable.SteersOnlyKeptSessions)))
         {
             var kept = (settings ?? new WorkerSettings()) with { KeepSession = true };
             keepsSession = resumable.CanResume(kept);
@@ -319,7 +363,7 @@ public sealed class TaskOrchestrator(
         var workerTimeout = timeout;
         // It may ask only when it got the server it asks through, which a run nobody would answer does not get.
         if (options?.Value.WorkerQuestions is { Enabled: true } asking
-            && tools.Mcp.Servers.Any(s => s.Name == McpAccess.CapatazServer))
+            && tools.Mcp.Servers.Any(s => s.Name == McpAccess.CapatazServer && s.Env?.ContainsKey(McpAccess.CannotAskVariable) != true))
             workerTimeout += TimeSpan.FromSeconds(asking.TimeoutSeconds);
 
         // What the worker started from is the merged head when dependencies were merged, else the base commit.
@@ -334,6 +378,9 @@ public sealed class TaskOrchestrator(
         // Time the worker used, over every round; the checks have their own limit.
         var workerClock = new System.Diagnostics.Stopwatch();
 
+        if (await Privacy.DataScope.PassAsync(options?.Value, worker.Name, state.Model ?? (worker as IWorkerDefaults)?.DefaultModel)
+            .ConfigureAwait(false) is { } refusal)
+            return Failed(refusal);
         async Task<WorkerRun> RunRoundAsync(string prompt, WorkerSettings? roundSettings)
         {
             var limit = workerClock.Elapsed == TimeSpan.Zero ? workerTimeout : Max(workerTimeout - workerClock.Elapsed, MinRestartLimit);
@@ -353,13 +400,45 @@ public sealed class TaskOrchestrator(
         bool CanRepairWarm(int attempt, WorkerRun last) =>
             attempt <= warmAttempts && !last.Result.StepLimitHit && workerTimeout - workerClock.Elapsed >= MinRestartLimit;
 
-        var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
+        var run = await RunRoundAsync(taskPrompt, settings).ConfigureAwait(false);
         if (settings?.ResumeSession is not null && run.Result.SessionUnusable)
-            run = await RunRoundAsync(state.Prompt, settings with { ResumeSession = null }).ConfigureAwait(false);
+            run = await RunRoundAsync(taskPrompt, settings with { ResumeSession = null }).ConfigureAwait(false);
         // The compile check only decides on a warm round: without one to give, it does not run.
         var delivery = await DeliverAsync(
             state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
             cancellationToken).ConfigureAwait(false);
+
+        // A worker that stops without doing the task still has everything it read in its session: it is asked to finish there.
+        var nudges = 0;
+        while (delivery.GaveUp && nudges < maxNudges && keepsSession && WorkerValues.Clean(run.Result.SessionId) is { } idle
+            && workerTimeout - workerClock.Elapsed >= MinRestartLimit)
+        {
+            nudges++;
+            await AppendAsync(taskId, EventTypes.WorkerNudged,
+                new WorkerNudged(NudgeRules.NoChanges, WorkerPrompts.NoChangeNudge, true)).ConfigureAwait(false);
+            WorkerRun next;
+            try
+            {
+                next = await RunRoundAsync(WarmRepairPrompt.NoChanges(), settings! with { ResumeSession = idle }).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Task {TaskId}: could not send back the worker that changed nothing", taskId);
+                break;
+            }
+            if (next.Result.SessionUnusable)
+                break;
+            run = next;
+            delivery = await DeliverAsync(
+                state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (delivery.GaveUp && maxNudges > 0 && nudges == maxNudges)
+        {
+            var last = WorkerStatus.Parse(run.Result.FinalMessage).Message;
+            return Failed($"{WorkerFailures.NoChangesConfirmed}: worker finished without changing any file, also after being sent back {nudges} time(s)"
+                + (string.IsNullOrWhiteSpace(last) ? "." : $": {Summarize(last)}"));
+        }
 
         for (var attempt = 1; delivery.Failure is { } failure && CanRepairWarm(attempt, run); attempt++)
         {
@@ -399,13 +478,14 @@ public sealed class TaskOrchestrator(
     /// The merge the inherited work was committed on, made again in a worktree of its own: the branch of the task never leaves
     /// that work, so a crash in the middle does not lose it.
     /// </summary>
-    private async Task<MergeResult> MergeAsideAsync(TaskState state, CancellationToken cancellationToken)
+    private async Task<MergeResult> MergeAsideAsync(
+        TaskState state, Func<string, IReadOnlyList<string>?>? filesOf, CancellationToken cancellationToken)
     {
         var aside = paths.VerifyWorktree(state.Id);
         try
         {
             await worktrees.CreateDetachedWorktreeAsync(state.RepoPath, aside, state.BaseCommit, cancellationToken).ConfigureAwait(false);
-            return await worktrees.MergeAsync(aside, state.MergeBranches, cancellationToken).ConfigureAwait(false);
+            return await worktrees.MergeAsync(aside, state.MergeBranches, cancellationToken, filesOf).ConfigureAwait(false);
         }
         finally
         {
@@ -450,7 +530,7 @@ public sealed class TaskOrchestrator(
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name, WorkerValues.Clean(state.Model) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             WorkerValues.Clean(state.Effort) ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
         WorkerResult result;
-        var activities = new WorkerActivityParser();
+        var activities = new WorkerActivityParser(completedOnly: true);
         var stuckOptions = options?.Value.StuckDetection ?? new StuckDetectionOptions();
         // A run that waits for the user's approval is silent, not stuck.
         if (settings?.McpApproval is not null && stuckOptions.MaxIdleSeconds > 0)
@@ -463,7 +543,8 @@ public sealed class TaskOrchestrator(
                 MaxIdleSeconds = stuckOptions.MaxIdleSeconds + (int)McpApprovalBroker.WaitLimit.TotalSeconds,
             };
         var detector = stuckOptions.Enabled ? new StuckDetector(stuckOptions, time) : null;
-        var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time);
+        var notices = new System.Collections.Concurrent.ConcurrentQueue<TrajectoryNudge>();
+        var trajectory = new TrajectoryTracker(options?.Value.Trajectory, WorkerPrompts.IsReadOnly(state.Prompt), time, notices.Enqueue);
         using var stuckCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         ToolCallRun? current = null;
         // Waiting for a tool or for the answer to a question is silence, not a stuck run.
@@ -499,7 +580,7 @@ public sealed class TaskOrchestrator(
                         limit,
                         async line =>
                         {
-                            detector?.Touch();
+                            detector?.Observe(line);
                             await log.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(state, EventTypes.WorkerOutput, line);
                             // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.
@@ -524,7 +605,11 @@ public sealed class TaskOrchestrator(
                             {
                                 trajectory.FeedLine(line.Text);
                             }
-                            if (tripped is not null)
+                            // Only a worker that takes it in its session hears it: a notice never restarts a run.
+                            while (tripped is null && notices.TryDequeue(out var notice))
+                                await AppendAsync(taskId, EventTypes.WorkerNudged, new WorkerNudged(
+                                    notice.Rule, notice.Text, steering?.Nudge(notice.Text) is not null)).ConfigureAwait(false);
+                            if ((tripped ?? trajectory.TriggeredReason) is not null)
                                 try { stuckCts.Cancel(); } catch (ObjectDisposedException) { }
                         },
                         runCts.Token,
@@ -666,7 +751,8 @@ public sealed class TaskOrchestrator(
         async Task<Delivery> StoppedHalfwayAsync(string reason)
         {
             CommitInfo? left = null;
-            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && JobScheduler.IsProviderFailure(reason))
+            if (previous is null && !WorkerPrompts.IsReadOnly(state.Prompt) && (JobScheduler.IsProviderFailure(reason)
+                || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)))
             {
                 try
                 {
@@ -684,7 +770,9 @@ public sealed class TaskOrchestrator(
         if (StuckDetector.IsSilence(round.StuckReason))
             return await StoppedHalfwayAsync(round.StuckReason).ConfigureAwait(false);
         if (round.StuckReason is not null)
-            return new Delivery(Failed($"{WorkerFailures.Stuck}: {round.StuckReason}"));
+            return await StoppedHalfwayAsync($"{WorkerFailures.Stuck}: {round.StuckReason}").ConfigureAwait(false);
+        if (result.LoopDetected && !cancellationToken.IsCancellationRequested)
+            return await StoppedHalfwayAsync(result.FailureReason ?? WorkerFailures.Stuck).ConfigureAwait(false);
         if (result.TimedOut)
         {
             // In a warm round the earlier commit stands; half a fix is not added to it.
@@ -751,7 +839,8 @@ public sealed class TaskOrchestrator(
             syncedFiles = Union(syncedFiles, sync.SyncedFiles);
         }
         if (commit is null)
-            return new Delivery(NoChangesOutcome(result, report));
+            return new Delivery(NoChangesOutcome(result, report), GaveUp: result is { ExitCode: 0, StepLimitHit: false, Cancelled: false }
+                && (report.NoChange is null || string.IsNullOrWhiteSpace(report.Message)));
         // The files of a warm round join those of the rounds before: the task delivers them all.
         if (previous?.Commit is { } earlier)
             commit = commit with { Files = Union(earlier.Files, commit.Files)! };
@@ -769,8 +858,14 @@ public sealed class TaskOrchestrator(
         var tested = !string.IsNullOrWhiteSpace(state.TestCommand);
         var command = tested ? state.TestCommand! : checkCommand;
         var unverified = new Terminal(EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, Partial: report.Partial));
+        // What the architecture test of Capataz would only say at the end, known now without compiling.
+        var layers = FastCompileCheck.CheckCoreLayerRules(worktreePath, commit.Files);
+        var layerFailure = layers.Count == 0 ? null : new FailedCheck(FastCompileCheck.LayerRules, layers);
+        var derived = !tested && command == FastCompileCheck.FromChanges;
+        if (derived)
+            command = FastCompileCheck.CommandFor(worktreePath, commit.Files);
         if (command is null)
-            return Ends(unverified);
+            return Ends(unverified, layerFailure);
 
         // Test guard: a worker must not pass by editing, deleting or skipping the tests that already existed, nor by
         // touching CI configuration or a lockfile on its own (the lockfiles the dependency sync wrote are exempt).
@@ -821,7 +916,7 @@ public sealed class TaskOrchestrator(
         if (!tested)
         {
             var (check, _) = await VerifyAsync(state, command, commit.Commit, timeout, null, cancellationToken).ConfigureAwait(false);
-            return Ends(unverified, FixableFailure(command, check));
+            return Ends(unverified, (derived && !FastCompileCheck.SaysTheCodeIsWrong(check) ? null : FixableFailure(command, check)) ?? layerFailure);
         }
 
         // Fast gate: only this subtask's tests run here; integration and repairs run the complete command.
@@ -844,7 +939,7 @@ public sealed class TaskOrchestrator(
             return Ends(StepLimitFailure(report.Message));
         return Ends(
             new Terminal(EventTypes.TaskCompleted, new TaskCompleted(passed, true, warning, Partial: passed ? report.Partial : null)),
-            FixableFailure(ran, verification));
+            FixableFailure(ran, verification) ?? layerFailure);
     }
 
     /// <summary>
@@ -968,7 +1063,9 @@ public sealed class TaskOrchestrator(
         // the answer, with nothing to repair or escalate.
         if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
             return new Terminal(EventTypes.TaskCompleted,
-                new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
+                new TaskCompleted(true, false,
+                    $"{(report.DoneOutside ? WorkerFailures.DoneOutsideWarning : WorkerFailures.NoChangesWarning)}: {Summarize(why)}",
+                    NoChanges: true, DoneOutside: report.DoneOutside));
         // A change task that touched nothing without saying why failed, even with a message: it goes to the
         // no_changes repair.
         return string.IsNullOrWhiteSpace(report.Message)
@@ -1025,6 +1122,47 @@ public sealed class TaskOrchestrator(
         }
     }
 
+    /// <summary>
+    /// The files the plan gave to the subtask of each branch to merge; null when the job cannot be read. A branch with
+    /// no known subtask, or whose subtask declares no files, gives null.
+    /// </summary>
+    private async Task<Func<string, IReadOnlyList<string>?>?> FilesOfBranchesAsync(TaskState state)
+    {
+        if (state.JobId is null)
+            return null;
+        try
+        {
+            var subtaskOf = new Dictionary<string, string>();
+            var files = new Dictionary<string, IReadOnlyList<string>?>();
+            foreach (var e in await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false))
+            {
+                if (e.Type == JobEventTypes.SubtaskScheduled && e.GetPayload<SubtaskScheduled>() is var scheduled)
+                    subtaskOf[scheduled.Branch] = scheduled.SubtaskId;
+                foreach (var subtask in PlannedIn(e))
+                    files[subtask.Id] = subtask.Files;
+            }
+            return branch => subtaskOf.TryGetValue(branch, out var id) ? files.GetValueOrDefault(id) : null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read who writes what in job {JobId}; the conflicts of task {TaskId} are not settled", state.JobId, state.Id);
+            return null;
+        }
+    }
+
+    /// <summary>The subtasks an event of the job brings, new or replaced.</summary>
+    private static IEnumerable<Subtask> PlannedIn(TaskEvent e)
+    {
+        if (e.Type == JobEventTypes.PlanCreated)
+            return e.GetPayload<PlanCreated>().Plan.Subtasks;
+        if (e.Type == JobEventTypes.PlanAmended)
+        {
+            var amendment = e.GetPayload<PlanAmendment>();
+            return [.. amendment.Added, .. amendment.Replaced];
+        }
+        return e.Type == JobEventTypes.PlanEarlyDispatched ? [e.GetPayload<EarlySubtaskDispatched>().Subtask] : [];
+    }
+
     /// <summary>The files the caller and the plan declared for the task; null when the job cannot be read.</summary>
     private async Task<IReadOnlyList<string>?> DeclaredFilesAsync(TaskState state)
     {
@@ -1035,16 +1173,9 @@ public sealed class TaskOrchestrator(
             var files = new List<string>();
             foreach (var e in await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false))
             {
-                IEnumerable<Subtask> subtasks = [];
                 if (e.Type == JobEventTypes.JobCreated)
                     files.AddRange(e.GetPayload<JobCreated>().Caller?.Files ?? []);
-                else if (e.Type == JobEventTypes.PlanCreated)
-                    subtasks = e.GetPayload<PlanCreated>().Plan.Subtasks;
-                else if (e.Type == JobEventTypes.PlanAmended && e.GetPayload<PlanAmendment>() is var amendment)
-                    subtasks = [.. amendment.Added, .. amendment.Replaced];
-                else if (e.Type == JobEventTypes.PlanEarlyDispatched)
-                    subtasks = [e.GetPayload<EarlySubtaskDispatched>().Subtask];
-                files.AddRange(subtasks.Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));
+                files.AddRange(PlannedIn(e).Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));
             }
             return files;
         }

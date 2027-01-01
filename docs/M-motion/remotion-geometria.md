@@ -18,6 +18,7 @@ O estágio `geometry` do `RemotionEngine` executa uma inspeção determinística
    - Faz o bundle com a configuração do projeto, a mesma do estágio `stills` (ver [Configuração do projeto](#configuração-do-projeto)).
    - Abre o Chromium via `openBrowser('chrome')`, consulta metadados com `selectComposition` e chama `renderStill` para cada frame listado, nesse mesmo navegador. O DOM é medido logo antes de o `renderStill` fechar a página que abriu; um frame cuja página não pôde ser medida vira achado `setup`, nunca um frame sem achados.
    - A página nunca é dirigida pelo script: modo de composição, troca de frame, `delayRender` e fontes usam um protocolo interno do Remotion que muda entre versões, e quem o fala é o `renderStill`.
+   - Um quadro com achados é medido de novo meio segundo depois e, se preciso, antes. O que só aparece durante uma entrada ou saída (um selo crescendo, linhas deslizando) é animação e sai da lista. O achado diz o texto do elemento, e só conta como o mesmo se o texto for igual: numa frase que entra palavra por palavra, cada palavra é uma.
    - Testado com Remotion 4.0.0, 4.0.50, 4.0.88, 4.0.89, 4.0.200, 4.0.400 e 4.0.552.
    - Redireciona `console.log` para `stderr` durante bundle/navegação para manter `stdout` estritamente como `{ "findings": [...] }`.
 
@@ -78,16 +79,18 @@ Todas as regras inspecionam elementos visíveis (excluindo `display: none`, `vis
 | `clipped` | `blocking` | Texto cortado por `overflow: hidden` ou `overflow: clip` no próprio elemento (`scrollWidth > clientWidth + 2` ou `scrollHeight > clientHeight + 2`) ou em algum ancestral (tolerância de `1px`). Também respeita `data-layout-allow-overflow`. |
 | `overlap` | `blocking` | Dois elementos de texto visíveis (sem relação ancestral/descendente) com interseção maior que `2px` em largura e altura e área de interseção `>= 4%` da menor caixa. |
 | `text_below_floor` | `blocking` | Tamanho efetivo de fonte (`fontSize` multiplicado pela menor escala CSS acumulada via `transform`) abaixo de `28 * (height / 1080)` px (tolerância de `0.5px`). |
-| `contrast` | `blocking` | Contraste WCAG 2.1 AA entre a cor efetiva do texto e o fundo sólido composto pelos ancestrais abaixo de `4.5:1` (texto normal) ou `3.0:1` (texto grande: `>= 24px` ou `>= 18.67px` com `font-weight >= 700`). |
+| `contrast` | `blocking` | Contraste WCAG 2.1 AA entre a cor efetiva do texto e o fundo sólido composto pelos ancestrais abaixo de `4.5:1` (texto normal) ou `3.0:1` (texto grande: `>= 24px` ou `>= 18.67px` com `font-weight >= 700`). Sobre `<canvas>`, imagem, vídeo ou gradiente, a cor do fundo vem de uma foto do quadro sem as letras, e o achado aparece quando 20% ou mais do texto fica abaixo do limite. |
 
 Em caso de erro de configuração/execução (argumentos ausentes, entry point não encontrado, `@remotion/renderer` ou `@remotion/cli` indisponível, configuração do projeto que falha, erro no bundle, falha ao abrir o navegador), o script emite um achado `blocking` com `rule: "setup"` e sai com código `1`.
 
 ## Limitações conhecidas
 
 - **Dependências do projeto:** exige `@remotion/renderer` e `@remotion/cli` (que o estágio `stills` já usa) e o binário de Chromium acessível ao Remotion no projeto.
-- **Contraste em fundos não sólidos:** a checagem de `contrast` compõe apenas `background-color` CSS dos ancestrais. Quando o texto está sobre `background-image` (gradientes ou imagens), `<canvas>`, `<video>` ou `<svg>` sem uma camada sólida opaca intermediária, o fundo real não é amostrado por pixel e a regra de contraste é omitida para evitar falsos positivos (esses casos ficam cobertos pelo crítico visual).
+- **Contraste em fundos não sólidos:** a foto do quadro só é tirada quando a página tem `<canvas>`, `<img>` ou `<video>`. Sem nenhum deles, um texto sobre gradiente ou `<svg>` não é medido e fica para o crítico visual. A foto usa uma parte interna do navegador do Remotion; se ela mudar numa versão nova, vale só o que o DOM diz.
 - **Texto fora do DOM HTML:** texto desenhado em `<canvas>`, rasterizado em `<img>`/`<video>` ou convertido em curvas `<path>` de SVG não possui nó de texto HTML e não é medido.
 - **Animações de relógio real:** animações que dependam de temporizadores em vez de `useCurrentFrame()` podem não acompanhar o frame solicitado.
-- **Opções de renderização:** só a configuração do bundle é aplicada. O que o `remotion.config.*` define para o navegador (`setChromiumOpenGlRenderer`, o limite do `delayRender`, `setBrowserExecutable`) e as variáveis do `.env` não chegam ao `renderStill` da medição. Uma cena que dependa disso para renderizar vira achado `setup`; uma que só mude de texto com o `.env` é medida sem ele.
+- **Opções de renderização:** são aplicadas a configuração do bundle e o OpenGL: o de `setChromiumOpenGlRenderer` ou, num projeto com `three` que não escolhe, `angle` (`swangle` no Linux). O resto que o `remotion.config.*` define para o navegador (o limite do `delayRender`, `setBrowserExecutable`) e as variáveis do `.env` não chegam ao `renderStill` da medição. Uma cena que dependa disso para renderizar vira achado `setup`; uma que só mude de texto com o `.env` é medida sem ele.
 - **Tempo:** cada frame abre uma página (cerca de 0,7 s por frame numa cena simples em 1280x720).
-- **Sobreposição de caixas:** a detecção de `overlap` usa `getBoundingClientRect()` (retângulo envolvente alinhado aos eixos); elementos rotacionados podem produzir interseções de caixa maiores do que os glifos visuais.
+- **Sobreposição de caixas:** a detecção de `overlap` usa, por linha, a altura que as letras do texto ocupam (sem a folga da entrelinha), num retângulo alinhado aos eixos; elementos rotacionados ainda podem produzir interseções maiores do que os glifos visuais.
+
+Quando uma cena quebra ao ser desenhada, o achado `setup` diz em que funções e em que quadro do filme (`in cameraAt < EquipeScene, drawing frame 643 of the film`).

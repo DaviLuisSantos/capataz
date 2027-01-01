@@ -55,6 +55,10 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
     label: 'Telemetry service name',
     description: 'Name under which Capataz appears in the traces; only takes effect when the export address is filled in.',
   },
+  'Backup.Enabled': { group: 'Backup', label: 'Automatic backups', description: 'Periodically back up data while the server is running.' },
+  'Backup.IntervalHours': { group: 'Backup', label: 'Interval in hours', description: 'Time since the last successful backup.' },
+  'Backup.Keep': { group: 'Backup', label: 'Backups to keep', description: 'Keep the most recent backups. Pre-restore copies are exempt from this limit.' },
+  'Backup.Directory': { group: 'Backup', label: 'Backup destination', description: 'Folder on this or another drive. Leave empty to use backups in the data directory.' },
   'GitHubLoop.Enabled': {
     group: 'GitHub loop',
     label: 'Follow GitHub PRs and issues',

@@ -111,6 +111,10 @@ export interface JobSummary {
   createdAt: string;
   isTerminal: boolean;
   deferred?: boolean;
+  /** Why it waits: busy, no_idle_quota or project_paused; absent while it waits for other jobs. */
+  deferredReason?: string | null;
+  /** The jobs it waits for before it starts, and what each must reach; absent once the wait ended. */
+  waitsFor?: { jobs: string[]; until: string } | null;
   /** A run of a comparison (`capataz paired`): true in the job list, which run in the job itself. */
   paired?: boolean | { set: string; task: string; arm: string } | null;
   /** Cancelled by a pause: it goes on with resume. */
@@ -121,6 +125,8 @@ export interface JobSummary {
   unverified?: boolean;
   escalatedTo?: string | null;
   continuesFrom?: string | null;
+  /** The first request this one is another version of. */
+  versionOf?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
   chat?: boolean;
@@ -352,6 +358,12 @@ export interface ScoutFinished {
   reason?: string | null;
 }
 
+/** A provider that received content of the job. */
+export interface DataSent {
+  provider: string;
+  model?: string | null;
+}
+
 export interface JobState extends JobSummary {
   verdicts?: Record<string, { verdict: string; summary: string }>;
   merged?: boolean;
@@ -395,6 +407,8 @@ export interface JobState extends JobSummary {
   contract?: ContractPrepared | null;
   testStrength?: TestStrengthChecked | null;
   routes?: JobRoute[];
+  /** Who received content of the job, in order; jobs of before it was recorded have none. */
+  sentTo?: DataSent[];
   advice?: AdvisorSuggestion | null;
   pendingApprovals?: ApprovalRequested[];
   pendingQuestions?: WorkerQuestionAsked[];
@@ -585,6 +599,14 @@ export interface ProviderStats {
   totals: Totals;
 }
 
+export interface ActivityStats {
+  activity: string;
+  jobs: number;
+  totals: Totals;
+  averageLatencyMs: number;
+  byModel: { model: string; totals: Totals }[];
+}
+
 /** `/stats` */
 export interface StatsReport {
   from: string;
@@ -609,6 +631,7 @@ export interface StatsReport {
   } | null;
   routes?: { calls: number; diverged: number; byReason: Record<string, number> } | null;
   byOutcome?: { outcome: string; jobs: number; totals: Totals }[];
+  byActivity?: ActivityStats[] | null;
 }
 
 export interface Installation { id: string; name: string; version: string }
@@ -751,6 +774,8 @@ export interface Thread {
   rootId: string;
   jobs: JobSummary[];
   last: JobSummary;
+  /** The request each one continues, for the ones that continue some. */
+  parents?: Record<string, string>;
 }
 
 export interface DiffLine {
@@ -876,6 +901,14 @@ export interface Workspace {
   defaultMode?: WorkspaceMode;
   mcpServers?: string[] | null;
   starterPrompts?: WorkspaceStarterPrompt[] | null;
+  pause?: WorkspacePause | null;
+}
+
+/** A paused project starts no job; `until` takes it back by itself. */
+export interface WorkspacePause {
+  at: string;
+  reason?: string | null;
+  until?: string | null;
 }
 
 export interface WorkspaceSummary {
@@ -1024,6 +1057,8 @@ export interface JobSummary {
   unverified?: boolean;
   escalatedTo?: string | null;
   continuesFrom?: string | null;
+  /** The first request this one is another version of. */
+  versionOf?: string | null;
   integrationBranch?: string | null;
   question?: boolean;
   chat?: boolean;
@@ -1060,4 +1095,32 @@ export interface ToolCall {
   durationMs?: number | null;
   exitCode?: number | null;
   error?: string | null;
+}
+
+/** A token with a name, or a browser session opened with a token (`parent`, its id). */
+export interface RemoteGrant {
+  id: string;
+  kind: 'token' | 'session';
+  name?: string | null;
+  parent?: string | null;
+  address?: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface RemoteAction {
+  at: string;
+  action: string;
+  target?: string | null;
+  origin: string;
+  token?: string | null;
+  result: string;
+}
+
+/** GET /remote/access */
+export interface RemoteAccessView {
+  enabled: boolean;
+  mainToken?: string | null;
+  grants: RemoteGrant[];
+  actions: RemoteAction[];
 }

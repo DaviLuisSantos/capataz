@@ -97,6 +97,7 @@ public static class SubtaskPrompt
             sb.AppendLine(request.Handoff.TrimEnd());
         }
         AppendContinuation(sb, request.Continues);
+        request.Prior?.AppendTo(sb);
         if (!string.IsNullOrWhiteSpace(request.DependencyReports))
         {
             sb.AppendLine();

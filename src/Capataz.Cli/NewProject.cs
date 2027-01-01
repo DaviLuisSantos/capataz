@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Capataz.Client.I18n;
@@ -14,9 +15,23 @@ namespace Capataz.Cli;
 /// <param name="run">Runs a program in a folder: program, arguments, folder.</param>
 public sealed class NewProject(Func<string, IReadOnlyList<string>, string, CancellationToken, Task<ProcOutput>> run)
 {
-    private static readonly JsonSerializerOptions ConfigJson = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    private static readonly JsonSerializerOptions ConfigJson = new()
+    {
+        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private static readonly string[] Ignored = ["node_modules/", "out/", ".capataz/"];
+
+    // The packages of a 3D video. Those of Remotion take the version of the project; the others were seen working together
+    // (postprocessing 6.39 does not accept three 0.188).
+    private static readonly string[] ThreeOfRemotion = ["@remotion/three", "@remotion/transitions", "@remotion/media-utils"];
+
+    private static readonly (string Name, string Version)[] ThreePackages =
+    [
+        ("three", "~0.187.0"), ("@types/three", "~0.187.0"), ("@react-three/fiber", "^9.8.2"),
+        ("@react-three/postprocessing", "^3.2.3"), ("postprocessing", "^6.39.6"),
+    ];
 
     public static NewProject Default { get; } = new((program, args, folder, ct) =>
         program == "git" ? Proc.GitAsync(folder, args, ct: ct)
@@ -24,8 +39,11 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
         : Task.FromResult(new ProcOutput(127, false, "", Texts.T("cli-run.new.noProgram", ("program", program)))));
 
     /// <summary>The engine used when <c>--engine</c> is not given; null for an unknown kind or an engine of another kind.</summary>
-    public static string? EngineOf(string kind, string? engine)
+    /// <param name="three">A video with three.js, which only Remotion makes.</param>
+    public static string? EngineOf(string kind, string? engine, bool three = false)
     {
+        if (three)
+            return kind == JobKinds.Motion && engine is null or RemotionEngine.EngineName ? RemotionEngine.EngineName : null;
         string[] engines = kind switch
         {
             JobKinds.Motion => [HyperFramesEngine.EngineName, RemotionEngine.EngineName],
@@ -36,12 +54,12 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
     }
 
     /// <summary>Whether the command can make this kind with this <c>--engine</c>; <c>general</c> has no engine, so it takes none.</summary>
-    public static bool Accepts(string kind, string? engine) =>
-        kind == JobKinds.General ? engine is null : EngineOf(kind, engine) is not null;
+    public static bool Accepts(string kind, string? engine, bool three = false) =>
+        kind == JobKinds.General ? engine is null && !three : EngineOf(kind, engine, three) is not null;
 
     /// <summary>Null when the project was made, else why not.</summary>
     /// <param name="engine">A result of <see cref="EngineOf"/>; null for <c>general</c>.</param>
-    public async Task<string?> CreateAsync(string kind, string? engine, string folder, CancellationToken ct, bool installSkills = false)
+    public async Task<string?> CreateAsync(string kind, string? engine, string folder, CancellationToken ct, bool installSkills = false, bool three = false)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (File.Exists(folder) || (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()))
@@ -71,6 +89,9 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
             }
         }
 
+        if (three && await AddThreeAsync(folder, ct).ConfigureAwait(false) is { } threeFailed)
+            return threeFailed;
+
         Directory.CreateDirectory(folder);
         await WriteAsync(folder, RepoConfig.FileName, JsonSerializer.Serialize(new { kind, engine }, ConfigJson)).ConfigureAwait(false);
         if (kind == JobKinds.Motion)
@@ -98,6 +119,24 @@ public sealed class NewProject(Func<string, IReadOnlyList<string>, string, Cance
             return noRepo;
         return await StepAsync("git", ["add", "-A"], folder, ct).ConfigureAwait(false)
             ?? await StepAsync("git", ["commit", "--quiet", "-m", "chore: capataz new"], folder, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Declares the packages of a 3D video; installs them only when the engine had already installed its own.</summary>
+    private async Task<string?> AddThreeAsync(string folder, CancellationToken ct)
+    {
+        var path = Path.Combine(folder, "package.json");
+        var package = JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false))!.AsObject();
+        if (package["dependencies"] is not JsonObject dependencies)
+            package["dependencies"] = dependencies = [];
+        var remotion = dependencies["remotion"]?.GetValue<string>() ?? "latest";
+        foreach (var name in ThreeOfRemotion)
+            dependencies[name] = remotion;
+        foreach (var (name, version) in ThreePackages)
+            dependencies[name] = version;
+        await WriteAsync(folder, "package.json", package.ToJsonString(ConfigJson)).ConfigureAwait(false);
+        return File.Exists(Path.Combine(folder, "package-lock.json"))
+            ? await StepAsync("npm", ["install", "--no-audit", "--no-fund"], folder, ct).ConfigureAwait(false)
+            : null;
     }
 
     private async Task<string?> StepAsync(string program, string[] args, string folder, CancellationToken ct)

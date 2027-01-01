@@ -1,5 +1,6 @@
 using Capataz.Core.Budget;
 using Capataz.Core.Events;
+using Capataz.Core.Privacy;
 using Capataz.Core.Routing;
 using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
@@ -28,6 +29,34 @@ internal sealed class LeadSelector(
         string jobId, JobCreated job, int attempt, Dictionary<string, LeadFailure> failedLeads, HashSet<string> rejected,
         CancellationToken ct)
     {
+        var choice = await PickAsync(jobId, job, attempt, failedLeads, rejected, ct).ConfigureAwait(false);
+        if (FreeLeadsOnly && (choice.Out is not null || (choice.Lead is { } picked && !IsFree(picked))))
+            PauseForFreeCalls(ct);
+        return choice;
+    }
+
+    /// <summary>A free lead ran out of the calls of this job: the plan does not become paid for that.</summary>
+    private static bool FreeLeadsOnly => FreeCallScope.Current?.LeadLimit is not null;
+
+    private bool IsFree(ILead candidate) => candidate.Name.ToLowerInvariant() switch
+    {
+        "gemini" => options.Value.Gemini.FreeTierOnly,
+        "openrouter" => options.Value.OpenRouter.Models.All(OpenRouterLimits.IsFreeModel),
+        _ => false,
+    };
+
+    private static void PauseForFreeCalls(CancellationToken ct)
+    {
+        var calls = FreeCallScope.Current!;
+        calls.Stop(calls.LeadLimit!);
+        ct.ThrowIfCancellationRequested();
+        calls.Token.ThrowIfCancellationRequested();
+    }
+
+    private async Task<LeadChoice> PickAsync(
+        string jobId, JobCreated job, int attempt, Dictionary<string, LeadFailure> failedLeads, HashSet<string> rejected,
+        CancellationToken ct)
+    {
         var tier = ComplexityTier(options.Value, lead.Name, job.Decision?.Complexity);
         var choice = await policy.ChooseAsync(
             new PolicyRequest(CallRole.Lead, jobId, null, attempt, 0, lead.Name, tier?.Model, tier?.Effort,
@@ -35,7 +64,7 @@ internal sealed class LeadSelector(
                 EscalatedFromDirect: !string.IsNullOrWhiteSpace(job.PriorFailure), Complexity: job.Decision?.Complexity),
             ct).ConfigureAwait(false);
         // A lead already out of quota does not stop the job for its budget: another one takes the plan, or the job waits.
-        if (!choice.Proceed && !IsOutOfQuota(lead.Name, failedLeads))
+        if (!choice.Proceed && !IsOutOfQuota(lead.Name, failedLeads) && DataScope.Refusal(lead.Name) is null)
             return new LeadChoice(null, null, choice);
 
         var active = choice.Route.Reason == RouteReasons.LeadFallback ? fallbackLead!
@@ -51,7 +80,8 @@ internal sealed class LeadSelector(
 
         // A lead that failed on the provider (quota, rate limit, auth, infrastructure), wrote an invalid plan or whose circuit
         // is open does not get the next attempt: the reserve lead takes it, with a model of its own.
-        var providerOut = failedLeads.ContainsKey(active.Name) || health?.IsAvailable(active.Name) == false;
+        var refusal = DataScope.Refusal(active.Name, model);
+        var providerOut = refusal is not null || (FreeLeadsOnly && !IsFree(active)) || failedLeads.ContainsKey(active.Name) || health?.IsAvailable(active.Name) == false;
         if (!providerOut && !rejected.Contains(active.Name))
             return new LeadChoice(active, model, choice);
 
@@ -63,6 +93,9 @@ internal sealed class LeadSelector(
             if (next is null && FirstBack(job, failedLeads) is { } back
                 && (back.ComesBack || IsOutOfQuota(active.Name, failedLeads)))
                 return new LeadChoice(null, null, choice, back);
+            // No lead the privacy level allows is left: the plan is not asked to one it refuses.
+            if (next is null && refusal is not null)
+                return new LeadChoice(null, null, choice with { Proceed = false, StopReason = refusal });
         }
         return next is null ? new LeadChoice(active, model, choice) : new LeadChoice(next, null, choice);
     }
@@ -106,6 +139,12 @@ internal sealed class LeadSelector(
             health?.RecordFailure(active.Name, error);
         failedLeads[active.Name] = new LeadFailure(
             error, health?.IsAvailable(active.Name) == false, health?.GetStatus(active.Name).CircuitOpenUntil);
+        if (FreeLeadsOnly)
+        {
+            if (await NextLeadAsync(jobId, job, [.. failedLeads.Keys], active.Name, true, ct).ConfigureAwait(false) is null)
+                PauseForFreeCalls(ct);
+            return true;
+        }
         return FailureClassifier.ComesBack(error) || FirstBack(job, failedLeads) is { ComesBack: true }
             || await NextLeadAsync(jobId, job, [.. failedLeads.Keys], active.Name, true, ct).ConfigureAwait(false) is not null;
     }
@@ -161,7 +200,7 @@ internal sealed class LeadSelector(
             ? resolveLead?.Invoke(name.Trim()) : null;
         var others = every ? (leadNames ?? []).Select(n => resolveLead?.Invoke(n)) : [];
         return new[] { fallbackLead, lead, escalation }.Concat(others).OfType<ILead>()
-            .Where(c => c.IsAvailable
+            .Where(c => c.IsAvailable && DataScope.Refusal(c.Name) is null && (!FreeLeadsOnly || IsFree(c))
                 && (ReferenceEquals(c, lead)
                     || !ReservedWorkers.Blocks(c.Name, options.Value, job.Decision?.Complexity, job.ForceClaude)));
     }

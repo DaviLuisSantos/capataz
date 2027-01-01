@@ -10,7 +10,8 @@ namespace Capataz.Tests;
 /// <summary>
 /// Tests whose fake CLI must answer within a product time limit run alone. Among the parallel tests, node on the Windows
 /// CI runner took up to 25 s to reach the first line of its script (under 0.1 s on the idle machine), too close to the
-/// 30 s handshake of <see cref="CodexAppServerClient"/>.
+/// 30 s handshake of <see cref="CodexAppServerClient"/> and to the 30 s <see cref="OpenCodeWorker"/> gives a model to
+/// send its first output.
 /// </summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class FakeCliTimeLimitCollection

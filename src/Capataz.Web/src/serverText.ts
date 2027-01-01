@@ -76,6 +76,10 @@ const FIXED = new Map<string, ServerText>([
 
 /** Messages with variable parts: the named groups fill the text. The first that matches wins. */
 const PATTERNS: Array<[RegExp, Key, Key?]> = [
+  // PrivacyRules. What comes before says which step was refused.
+  [/privacy: '(?<name>[^']+)' may not receive this repository \(level (?<level>[\w-]+)\)/, 'common.serverText.privacy.level',
+    'common.serverText.privacy.next'],
+  [/privacy: '(?<name>[^']+)' is not in the provider list of this repository/, 'common.serverText.privacy.list', 'common.serverText.privacy.next'],
   // BranchMerger. The final period is optional: "Not merged: ..." is split off with it.
   [/^The repository is on a detached HEAD; check out a branch first\.?$/, 'common.serverText.merge.detached'],
   [/^(?<branch>\S+) was already merged into (?<current>\S+) \((?<commit>\w+)\); nothing was changed\.?$/,
@@ -112,6 +116,11 @@ const PATTERNS: Array<[RegExp, Key, Key?]> = [
   [/^merge of (?<branch>\S+) conflicted and could not be repaired$/, 'job.failure.mergeConflict'],
   [/^o reparo desfez a mudança do worker em (?<files>.*)$/s, 'job.failure.undone'],
   [/^no lead with quota left: (?<error>.*)$/s, 'job.failure.noQuota'],
+  // JobChain: a job that did not start because of the one it waited for.
+  [/^not started: job (?<id>\S+) was cancelled$/, 'job.failure.waitCancelled'],
+  [/^not started: job (?<id>\S+) was discarded$/, 'job.failure.waitDiscarded'],
+  [/^not started: job (?<id>\S+) completed without verification$/, 'job.failure.waitUnverified'],
+  [/^not started: job (?<id>\S+) delivered only part of its plan$/, 'job.failure.waitPartial'],
   // ConfigSchema.
   [/^Valor inválido; opções: (?<options>.*)\.$/s, 'common.serverText.config.invalidChoice'],
 ];
@@ -188,6 +197,13 @@ export function renamedNotice(raw: string | null | undefined): string {
 /** Known server texts translated; anything else comes back as it was, without `next`. */
 export function serverText(raw: string | null | undefined): ServerText {
   const s = raw || '';
+
+  // JobChain: what follows is the reason of the other job, which may be any of the ones below.
+  const waited = /^not started: job (\S+) failed(?:: (.*))?$/s.exec(s);
+  if (waited) {
+    const reason = waited[2] ? stopped(serverText(waited[2]).text) : '';
+    return { text: t('job.failure.waitFailed', { id: waited[1], reason }).trim() };
+  }
 
   const notice = renamedNotice(s);
   if (notice) {

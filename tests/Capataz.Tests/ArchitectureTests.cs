@@ -11,6 +11,7 @@ public class ArchitectureTests
     [InlineData("Workers", "Jobs", "Budget")]
     [InlineData("Completions", "Jobs", "Events", "Budget")]
     [InlineData("Kinds", "Jobs", "Workers", "Budget")]
+    [InlineData("Privacy", "Jobs", "Events", "Workers", "Budget", "Completions")]
     [InlineData("Artifacts", "Jobs", "Workers")]
     [InlineData("Fleet", "Jobs", "Workers", "Budget")]
     [InlineData("Media", "Jobs", "Workers", "Kinds")]

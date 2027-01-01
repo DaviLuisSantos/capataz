@@ -37,6 +37,21 @@ public sealed record TrajectorySummary(
     int? RuleAt = null,
     bool Escalated = false);
 
+/// <summary>A notice to a run that is not progressing.</summary>
+/// <param name="Rule">One of <see cref="NudgeRules"/>.</param>
+/// <param name="Text">What the worker is told.</param>
+public sealed record TrajectoryNudge(string Rule, string Text);
+
+/// <summary>Why a worker was told to change course (recorded in <c>worker.nudged</c>).</summary>
+public static class NudgeRules
+{
+    public const string NoFileChange = "no_file_change";
+    public const string EditThrash = "edit_thrash";
+    public const string Monologue = "monologue";
+    /// <summary>The run ended without changing any file and without saying why.</summary>
+    public const string NoChanges = "no_changes";
+}
+
 /// <summary>
 /// Records the trajectory signals of one worker run from its activity stream and raw stdout lines, and applies the
 /// early-escalation rule of <see cref="TrajectoryOptions"/>. With <c>EarlyEscalate</c> off the rule still runs in shadow
@@ -72,10 +87,22 @@ public sealed partial class TrajectoryTracker
     private string? _rule;
     private int? _ruleAt;
 
+    /// <summary>Messages in a row, with no tool call between them, that count as a monologue.</summary>
+    private const int MonologueMessages = 3;
+
+    private readonly Action<TrajectoryNudge>? _onNudge;
+    private readonly HashSet<string> _nudged = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Edits, string? Error, int ErrorsSeen)> _edits = new(StringComparer.OrdinalIgnoreCase);
+    private string? _lastError;
+    private int _messages;
+
     /// <param name="readOnly">A read-only run never changes files, so the file-change rule does not apply to it.</param>
     /// <param name="time">Clock for the time without a file change; null for a replay, which has no timing.</param>
-    public TrajectoryTracker(TrajectoryOptions? options = null, bool readOnly = false, TimeProvider? time = null)
+    /// <param name="onNudge">Gets each notice, once per rule and limit, before the rule that cancels the run. Must not block.</param>
+    public TrajectoryTracker(
+        TrajectoryOptions? options = null, bool readOnly = false, TimeProvider? time = null, Action<TrajectoryNudge>? onNudge = null)
     {
+        _onNudge = readOnly ? null : onNudge;
         _options = options ?? new TrajectoryOptions();
         _readOnly = readOnly;
         _time = time;
@@ -110,7 +137,8 @@ public sealed partial class TrajectoryTracker
                 _consecutiveErrors = 0;
             _lastCallFailed = false;
             _calls++;
-            var fileChange = IsFileChange(activity);
+            _messages = 0;
+            var fileChange = activity.Changed ?? IsFileChange(activity);
             if (fileChange)
             {
                 _fileChanges++;
@@ -122,6 +150,8 @@ public sealed partial class TrajectoryTracker
                     _maxIdle = Max(_maxIdle, now - _lastChangeTime);
                     _lastChangeTime = now;
                 }
+                if (target is not null)
+                    WatchThrash(target);
             }
             else
             {
@@ -133,18 +163,60 @@ public sealed partial class TrajectoryTracker
             }
             _maxWithout = Math.Max(_maxWithout, _calls - _lastChangeAt);
             Evaluate(tool, target, fileChange);
+            if (_rule is null)
+                WatchIdleCalls();
             return TriggeredReason;
         }
+    }
+
+    private void WatchIdleCalls()
+    {
+        var idle = _calls - _lastChangeAt;
+        if (_options.SecondNudgeCallsWithoutFileChange > 0 && idle >= _options.SecondNudgeCallsWithoutFileChange)
+            Nudge(NudgeRules.NoFileChange, "second", $"{idle} tool calls without changing any file. Stop exploring: make the edit now with what you know, "
+                + "or end with STATUS: no_change - <what blocks you>. The run is stopped if this goes on.");
+        else if (_options.NudgeCallsWithoutFileChange > 0 && idle >= _options.NudgeCallsWithoutFileChange)
+            Nudge(NudgeRules.NoFileChange, "first", $"{idle} tool calls without changing any file. If you know what to change, edit it now; "
+                + "if something is missing, look only for that.");
+    }
+
+    /// <summary>Edits of the same file count only when the same error came back after each of them.</summary>
+    private void WatchThrash(string file)
+    {
+        var seen = _edits.TryGetValue(file, out var last);
+        var again = seen && _errors > last.ErrorsSeen && (last.Error is null || last.Error == _lastError);
+        var edits = again ? last.Edits + 1 : 1;
+        _edits[file] = (edits, again ? _lastError : null, _errors);
+        if (_options.MaxEditThrashPerFile > 0 && edits >= _options.MaxEditThrashPerFile)
+            Nudge(NudgeRules.EditThrash, "", $"'{Clip(file)}' was edited {edits} times and the same error came back: {Clip(_lastError!)}. "
+                + "Change the approach: read the error again and look for the cause outside those lines.");
+    }
+
+    private void Nudge(string rule, string step, string text)
+    {
+        if (_onNudge is not null && _nudged.Add(rule + step))
+            _onNudge(new TrajectoryNudge(rule, text));
     }
 
     /// <summary>Records one raw stdout line of the worker: a tool result that is an error counts as one.</summary>
     public void FeedLine(string? line)
     {
         if (ToolError(line) is not { } error)
+        {
+            if (_onNudge is not null && IsMessage(line))
+                lock (_gate)
+                {
+                    // After an edit, several messages are the report of the work.
+                    if (++_messages >= MonologueMessages && _fileChanges == 0)
+                        Nudge(NudgeRules.Monologue, "", $"{_messages} messages in a row without using a tool or changing any file. "
+                            + "Do not describe the change: make it.");
+                }
             return;
+        }
         lock (_gate)
         {
             _errors++;
+            _lastError = error;
             if (!_lastCallFailed)
                 _consecutiveErrors++;
             _lastCallFailed = true;
@@ -212,6 +284,8 @@ public sealed partial class TrajectoryTracker
                 return null;
             switch (Str(root, "type"))
             {
+                case "tool_call_update" when Str(root, "status") == "failed":
+                    return Normalize(Str(root, "error") ?? "tool error");
                 case "tool_result":
                     return Str(root, "status") is { } status && status != "completed"
                         ? Normalize(Str(root, "result") ?? status) : null;
@@ -245,6 +319,41 @@ public sealed partial class TrajectoryTracker
             return null;
         }
     }
+
+    /// <summary>
+    /// Whether the line is one whole text message of the agent, with no tool call in it: Claude, Codex (exec and app-server) and
+    /// OpenCode. The pieces of a streamed message do not count, nor does one that already ends the work with its status.
+    /// </summary>
+    internal static bool IsMessage(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line) || !line.TrimStart().StartsWith('{') || line.Contains("STATUS:", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return false;
+            if (Str(root, "type") == "text")
+                return root.TryGetProperty("part", out var part) && HasText(part);
+            if (Str(root, "type") == "item.completed")
+                return root.TryGetProperty("item", out var item) && Str(item, "type") == "agent_message" && HasText(item);
+            if (Str(root, "method") == "item/completed")
+                return root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object
+                    && p.TryGetProperty("item", out var appItem) && Str(appItem, "type") == "agentMessage" && HasText(appItem);
+            if (Str(root, "type") != "assistant" || !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+                || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+                return false;
+            var blocks = content.EnumerateArray().ToList();
+            return blocks.Any(b => Str(b, "type") == "text" && HasText(b)) && blocks.All(b => Str(b, "type") is "text" or "thinking");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasText(JsonElement element) => !string.IsNullOrWhiteSpace(Str(element, "text"));
 
     private static string? FailedCommand(JsonElement item, string type, string exitName, string outputName)
     {

@@ -1,4 +1,5 @@
 // The session list by project: workspaces, then loose sessions by folder and by group, with the project commands.
+import type { ComponentChildren } from 'preact';
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import { norm } from '../fmt';
@@ -12,7 +13,7 @@ import {
 import type { Thread, WorkspaceSummary } from '../types';
 import { Icon } from '../ui';
 import {
-  filterWorkspacesAndSessions, openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, workspaces,
+  filterWorkspacesAndSessions, isPaused, openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, workspaces,
 } from '../workspaces';
 import { SessionRow, overWorkspace, threadDropTarget } from './SessionRow';
 
@@ -155,6 +156,7 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
           onClick={() => { openWorkspaceHub(id); sideOpen.value = false; }}>
           <Icon name="folder" size={15} />
           <span class="ptree-name">{ws.workspace.name}</span>
+          {isPaused(ws.workspace) && <span class="ptree-pill">{tr('shell.projectTree.paused')}</span>}
           {ws.workspace.memoryMode === 'project_only' && <span class="ptree-pill">{tr('shell.projectTree.isolated')}</span>}
           <span class="count">{ws.activeThreads}</span>
         </button>
@@ -267,7 +269,7 @@ function GroupSection({ name, items, searching }: { name: string; items: Project
   );
 }
 
-export function ProjectTree({ words }: { words: string[] }) {
+export function ProjectTree({ words, children }: { words: string[]; children?: ComponentChildren }) {
   const [adding, setAdding] = useState(false);
   const searching = words.length > 0;
 
@@ -333,6 +335,7 @@ export function ProjectTree({ words }: { words: string[] }) {
         {loose.map((p) => <ProjectItem key={p.path} p={p} searching={searching} />)}
         {draggingGrouped && <p class="drop-hint">{tr('shell.projectTree.dropUngroup')}</p>}
       </div>
+      {children}
     </nav>
   );
 }

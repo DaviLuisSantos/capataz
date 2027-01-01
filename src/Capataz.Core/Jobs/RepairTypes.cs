@@ -16,8 +16,10 @@ public enum RepairKind { SubtaskBuild, SubtaskNoChanges, IntegrationConflict, In
 /// is then that stage's, and an attempt that leaves it worse (<see cref="CheckScore"/>) is taken off the branch.
 /// <paramref name="PromoteWarnings"/> are the rules whose warnings block in that stage: without them an attempt would look better than it is.
 /// <paramref name="CheckParse"/> is how that stage reads its output (<see cref="Kinds.CheckStage.Parse"/>).
+/// <paramref name="Frames"/> are the frames that stage measures (<see cref="Kinds.CheckStage.Frames"/>).
 /// <paramref name="Misplaced"/> are the files the findings ask to move, which a worker can only leave empty: those are deleted.
 /// <paramref name="Sides"/> are the subtasks whose work conflicts: whoever repairs is none of their workers when there is another.
+/// <paramref name="HoldsAccepted"/>: a commit already accepted waits for this repair, so the quota is waited for only for a while.
 /// <paramref name="Trail"/> follows what the attempts leave on the branch, for a caller that may have to take it back.
 /// </summary>
 public sealed record RepairRequest(
@@ -43,7 +45,9 @@ public sealed record RepairRequest(
     string? CheckParse = null,
     BranchTrail? Trail = null,
     IReadOnlyList<string>? Misplaced = null,
-    IReadOnlyList<ConflictSide>? Sides = null);
+    IReadOnlyList<ConflictSide>? Sides = null,
+    Media.StageFrames? Frames = null,
+    bool HoldsAccepted = false);
 
 /// <summary>One of the subtasks whose work conflicts.</summary>
 public sealed record ConflictSide(string Title, string Goal, string Worker);
@@ -63,6 +67,47 @@ public sealed class BranchTrail(string tip)
     }
 }
 
+/// <summary>An attempt that failed the verification or ran out of time, as the next ones are told of it.</summary>
+/// <param name="ApproachSummary">What it changed and what it said it did.</param>
+/// <param name="FailureHash">Two attempts with the same one failed in the same way (<see cref="Verification.FailureFingerprint"/>); empty when no check ran.</param>
+/// <param name="RootCause">The first failure of the check or, without one, why the attempt ended.</param>
+public sealed record DeadEndEntry(
+    string Worker, string ModelFamily, string ApproachSummary, string FailureHash, string RootCause);
+
+/// <summary>The dead ends of a repair, as text for a prompt.</summary>
+public static class DeadEndLedger
+{
+    private const int MaxChars = 3_000;
+    private const int MaxEntryChars = 700;
+
+    /// <summary>One line each, the latest last; the oldest are left out when they do not fit. Null when there is none.</summary>
+    public static string? Render(IReadOnlyList<DeadEndEntry>? entries)
+    {
+        if (entries is not { Count: > 0 })
+            return null;
+        var lines = new List<string>();
+        var size = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in entries.Reverse())
+        {
+            // The same failure again says more than its text would: the hash itself means nothing to a model.
+            var repeats = e.FailureHash.Length > 0 && entries.TakeWhile(o => !ReferenceEquals(o, e)).Any(o => o.FailureHash == e.FailureHash);
+            var line = $"- {e.Worker} ({e.ModelFamily}): {e.ApproachSummary} -> {(repeats ? "the same failure as before: " : "")}{e.RootCause}"
+                .ReplaceLineEndings(" ");
+            if (line.Length > MaxEntryChars)
+                line = line[..(MaxEntryChars - 3)] + "...";
+            if (!seen.Add(line))
+                continue;
+            if (size + line.Length + 1 > MaxChars)
+                break;
+            size += line.Length + 1;
+            lines.Add(line);
+        }
+        lines.Reverse();
+        return string.Join('\n', lines);
+    }
+}
+
 /// <summary>Reason is "needs_human" when the repair failed.</summary>
 /// <param name="Cause">What the user must fix for a repair to work (<see cref="Workers.WorkerFailures.ClaudeLoginExpired"/>); null when there is none.</param>
 /// <param name="BestCommit">With <see cref="RepairRequest.FailedCheck"/>, the tip a failed repair left when the stage says it is better than the start.</param>
@@ -72,6 +117,8 @@ public sealed class BranchTrail(string tip)
 /// <paramref name="NoChanges"/>, why the worker said nothing needed changing.
 /// </param>
 /// <param name="NoChanges">It succeeded without a commit: the worker said the subtask needs no change.</param>
+/// <param name="DoneOutside">With <paramref name="NoChanges"/>: the worker says it did what was asked outside the repository.</param>
+/// <param name="DeadEnds">What a failed repair tried, for whoever goes on with the work; null when nothing was tried.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
     string? Commit,
@@ -86,7 +133,9 @@ public sealed record RepairOutcome(
     bool OriginalsChanged = false,
     string? BestCommit = null,
     string? LastReason = null,
-    bool NoChanges = false);
+    bool NoChanges = false,
+    IReadOnlyList<DeadEndEntry>? DeadEnds = null,
+    bool DoneOutside = false);
 
 public interface IRepairEngine
 {

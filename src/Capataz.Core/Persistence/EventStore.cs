@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Capataz.Core.Events;
 using Capataz.Core.Streaming;
@@ -72,7 +73,20 @@ public interface IEventStore : IEventReader
             .Take(max)
             .ToList();
     }
+
+    /// <summary>What the workers of the jobs said at the end of each run, newest first, read as it is asked for.</summary>
+    async IAsyncEnumerable<FinalMessage> ReadFinalMessagesAsync([EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var events = await ReadByTypesAsync([EventTypes.WorkerFinished], DateTimeOffset.MinValue, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        foreach (var e in events.Reverse())
+        {
+            if (e.JobId is { } jobId && e.GetPayload<WorkerFinished>().FinalMessage is { Length: > 0 } text)
+                yield return new FinalMessage(jobId, e.OccurredAt, text);
+        }
+    }
 }
+
+public sealed record FinalMessage(string JobId, DateTimeOffset OccurredAt, string Text);
 
 public sealed record EventScope(string JobId, string? SubtaskId);
 
@@ -157,6 +171,9 @@ public sealed class WorkspaceRecord
     public required string DefaultMode { get; set; } = Workspaces.WorkspaceModes.Code;
     public string? McpServersJson { get; set; }
     public string? StarterPromptsJson { get; set; }
+    public DateTimeOffset? PausedAt { get; set; }
+    public string? PauseReason { get; set; }
+    public DateTimeOffset? PausedUntil { get; set; }
 }
 
 /// <summary>Context item attached to a workspace (repo_path or note).</summary>
@@ -474,6 +491,20 @@ public sealed class SqliteEventStore(IDbContextFactory<CapatazDbContext> factory
             .ToListAsync(ct).ConfigureAwait(false);
         // DateTimeOffset comparisons are not reliably translated by the SQLite provider; filter in memory.
         return rows.Where(r => r.OccurredAt >= from).Select(ToEvent).ToList();
+    }
+
+    public async IAsyncEnumerable<FinalMessage> ReadFinalMessagesAsync([EnumeratorCancellation] CancellationToken ct = default)
+    {
+        // Only the message leaves the database, and the rows come one by one: a search stops at the ones it needs.
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var rows = db.Database.SqlQuery<FinalMessage>($"""
+            SELECT jobId AS JobId, occurredAt AS OccurredAt, json_extract(payload, '$.finalMessage') AS Text
+            FROM events
+            WHERE type = {EventTypes.WorkerFinished} AND jobId IS NOT NULL AND json_extract(payload, '$.finalMessage') <> ''
+            ORDER BY occurredAt DESC
+            """).AsAsyncEnumerable();
+        await foreach (var row in rows.WithCancellation(ct).ConfigureAwait(false))
+            yield return row;
     }
 
     private static TaskEvent ToEvent(EventRecord r)

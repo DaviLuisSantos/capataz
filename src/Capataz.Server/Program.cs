@@ -156,6 +156,14 @@ if (bindsPort && PortGuard.FirstInUse(endpoints) is { } busy)
     return 1;
 }
 
+if (bindsPort && VirtualizedDataGuard.Redirected(app.Services.GetRequiredService<DataPaths>().DatabasePath) is { } redirected)
+{
+    Console.Error.WriteLine($"Not starting: this process sees a private copy of the database ({redirected}), not the one in the data "
+        + "directory. It was started from inside another app's package: start Capataz from your own terminal.");
+    await app.DisposeAsync();
+    return 1;
+}
+
 // A server that is still starting has not bound the port yet, but it already holds its data directory.
 using var dataLock = bindsPort
     ? await DataDirectoryLock.TryAcquireAsync(app.Services.GetRequiredService<DataPaths>().Root, TimeSpan.FromSeconds(10))
@@ -213,6 +221,7 @@ if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Capata
         app.Logger.LogWarning("Fleet:Receive is on, but Remote:Listen is empty: only installations on this machine can send.");
 }
 
+app.UseAuditTrail();
 app.UseAccessGuard();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -235,6 +244,7 @@ app.MapAdminEndpoints();
 app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
 app.MapProviderKeyEndpoints();
+app.MapRemoteAccessEndpoints();
 app.MapA2aEndpoints();
 app.MapModelsEndpoints();
 

@@ -26,6 +26,15 @@
 @media (min-width: 761px) {
   .team-cols .set-field-md > .set-row-control { width: calc(var(--k, 1) * 150px); }
 }
+/* A field with its "no limit" button needs 260px: in a narrow card it goes below the text, which would be left with no width. */
+.team-cols > .set-card { container-type: inline-size; }
+@container (max-width: 460px) {
+  .team-cols .set-row.set-field-md:has(.cfg-unit-row > .btn) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'text menu' 'control control';
+  }
+  .team-cols .set-field-md:has(.cfg-unit-row > .btn) > .set-row-control { width: auto; }
+}
 .team-quota-row { flex-wrap: wrap; }
 .team-empty { margin: 0; padding: 10px 0; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .team-diff {

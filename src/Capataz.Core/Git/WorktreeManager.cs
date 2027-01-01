@@ -518,16 +518,27 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     /// Merges <paramref name="branches"/> into the worktree's HEAD, one after the other. On the first conflict the merge
     /// is aborted (the worktree is left clean) and the conflicting branch and files are reported.
     /// </summary>
-    public async Task<MergeResult> MergeAsync(string worktree, IReadOnlyList<string> branches, CancellationToken ct = default)
+    /// <param name="filesOf">
+    /// The files each branch was asked to write; null when it is not known. A conflict in a file only one side was asked to
+    /// write keeps the version of that side, and in a file neither was, the one already merged: the branches that fixed the
+    /// same file of a dependency, each in its way, still come together.
+    /// </param>
+    public async Task<MergeResult> MergeAsync(
+        string worktree, IReadOnlyList<string> branches, CancellationToken ct = default,
+        Func<string, IReadOnlyList<string>?>? filesOf = null)
     {
-        foreach (var branch in branches)
+        for (var i = 0; i < branches.Count; i++)
         {
+            var branch = branches[i];
             var merge = await git.RunAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), .. MergeDriverConfig(), "merge", "--no-edit", "--no-stat", "--end-of-options", branch], ct).ConfigureAwait(false);
             if (merge.Success)
                 continue;
 
             var unmerged = await git.RunAsync(worktree, ["diff", "--name-only", "--diff-filter=U"], ct).ConfigureAwait(false);
             var files = unmerged.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (files.Length > 0 && filesOf is not null
+                && await KeepOwnersAsync(worktree, files, [.. branches.Take(i)], branch, filesOf, ct).ConfigureAwait(false))
+                continue;
             // Without a merge in progress (e.g. unknown branch) there is nothing to abort.
             await git.RunAsync(worktree, ["merge", "--abort"], CancellationToken.None).ConfigureAwait(false);
             await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
@@ -539,6 +550,30 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
         await SaveHeadAsync(worktree, ct).ConfigureAwait(false);
         var head = (await git.RunCheckedAsync(worktree, ["rev-parse", "HEAD"], ct).ConfigureAwait(false)).Trim();
         return new MergeResult(true, head, null, []);
+    }
+
+    /// <summary>Ends the merge in progress with the version of who was asked to write each file. False when that does not decide it.</summary>
+    private async Task<bool> KeepOwnersAsync(
+        string worktree, string[] conflicts, string[] merged, string branch, Func<string, IReadOnlyList<string>?> filesOf, CancellationToken ct)
+    {
+        static bool Has(IReadOnlyList<string> files, string file) =>
+            files.Any(f => string.Equals(f.Replace('\\', '/').TrimStart('.', '/'), file.TrimStart('.', '/'), StringComparison.OrdinalIgnoreCase));
+
+        // Without a declaration there is no telling whose file it is.
+        if (filesOf(branch) is not { Count: > 0 } incoming)
+            return false;
+        foreach (var file in conflicts)
+        {
+            var theirs = Has(incoming, file);
+            if (theirs && merged.Any(b => filesOf(b) is not { Count: > 0 } files || Has(files, file)))
+                return false;
+            var taken = await git.RunAsync(worktree, ["checkout", theirs ? "--theirs" : "--ours", "--", file], ct).ConfigureAwait(false);
+            // The side that is kept deleted the file: nothing to take.
+            if (!taken.Success || !(await git.RunAsync(worktree, ["add", "--", file], ct).ConfigureAwait(false)).Success)
+                return false;
+        }
+        return (await git.RunAsync(worktree, [.. await CommitConfigAsync(worktree, ct).ConfigureAwait(false), "commit", "--quiet", "--no-edit"], ct)
+            .ConfigureAwait(false)).Success;
     }
 
     /// <summary>
@@ -670,6 +705,27 @@ public sealed class WorktreeManager(GitClient git, WorktreeReaper reaper)
     {
         var r = await git.RunAsync(repo, ["merge-base", "--is-ancestor", ancestor, descendant], ct).ConfigureAwait(false);
         return r.Success;
+    }
+
+    /// <summary>
+    /// <paramref name="branches"/> without the ones another of them already contains: merging that other one brings them,
+    /// with the conflicts among them settled as whoever merged them did.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> OutermostAsync(string repo, IReadOnlyList<string> branches, CancellationToken ct = default)
+    {
+        var kept = branches.ToList();
+        foreach (var branch in branches)
+        {
+            foreach (var other in kept.Where(b => b != branch).ToList())
+            {
+                if (!await IsAncestorAsync(repo, await RefAsync(repo, branch, ct).ConfigureAwait(false),
+                        await RefAsync(repo, other, ct).ConfigureAwait(false), ct).ConfigureAwait(false))
+                    continue;
+                kept.Remove(branch);
+                break;
+            }
+        }
+        return kept;
     }
 
     /// <summary>Creates a branch at <paramref name="commit"/>, or moves an existing one there. One of a job is an internal ref.</summary>

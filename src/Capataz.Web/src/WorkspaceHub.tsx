@@ -17,7 +17,10 @@ import {
   threadMetaMap,
   threadDisplayTitle,
   openWorkspaceHub,
+  isPaused,
+  setWorkspacePause,
 } from './workspaces';
+import { PauseProjectModal } from './PauseProjectModal';
 import {
   threads,
   attentionMap,
@@ -40,12 +43,11 @@ import type {
   WorkerChoice,
 } from './types';
 import { TURN_MODES, fromTurnMode, type TurnMode } from './modes';
+import { notify } from './notice';
 import { Icon, MenuPill } from './ui';
 import { focused, newSession, openPicker, sendPrompt, setPaneError, openSession } from './store';
 import { markdownHtml, enhanceMarkdown } from './markdown';
 import { MemoryPanel } from './MemoryPanel';
-
-const WORKSPACE_HASH_PREFIX = '#/projeto/';
 
 /** Renders sanitized Markdown HTML and applies progressive enhancement (code highlighting, copy buttons, scrollable tables). */
 function MarkdownView({ html }: { html: string }) {
@@ -71,17 +73,6 @@ export function buildQuickComposerArgs(
   if (!hasRepo || (turn === 'talk' && !hasPrompt)) return { defaultMode: 'chat', mode: 'auto', planOverride: 'auto' };
   const { mode, plan } = fromTurnMode(turn);
   return { defaultMode: 'code', mode, planOverride: plan, ...(worker !== 'auto' ? { workerOverride: worker } : {}) };
-}
-
-function SyncHash({ id }: { id: string | null }) {
-  useEffect(() => {
-    if (id) {
-      history.replaceState(null, '', WORKSPACE_HASH_PREFIX + encodeURIComponent(id));
-    } else if (location.hash.startsWith(WORKSPACE_HASH_PREFIX)) {
-      history.replaceState(null, '', location.pathname + location.search);
-    }
-  }, [id]);
-  return null;
 }
 
 function Badge({ text }: { text: string }) {
@@ -174,7 +165,7 @@ function SessionRow({ entry, meta, onOpen, onPin, onArchive, onRemoveFromProject
   };
 
   return (
-    <div class={`hub-session-row${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`} draggable={true}>
+    <div class={`hub-session-row${isPinned ? ' pinned' : ''}${isArchived ? ' archived' : ''}`}>
       <div class="hub-session-main" onClick={editingTitle ? undefined : onOpen}>
         <span class={`hub-session-mark ${group}${tone === 'bad' ? ' bad' : ''}`} aria-hidden="true">
           {group === 'running'
@@ -304,8 +295,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   const [mcpServersDraft, setMcpServersDraft] = useState<string[]>([]);
   const [mcpCatalog, setMcpCatalog] = useState<McpServerCatalogItem[]>([]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [showPause, setShowPause] = useState(false);
 
   // Composer fields for new session in this workspace
   const [composerText, setComposerText] = useState('');
@@ -345,22 +335,16 @@ export function WorkspaceHub({ id }: { id: string }) {
     }
   }, [detail]);
 
-  // Close hub when navigating away
-  useEffect(() => {
-    const onHashChange = () => {
-      if (!location.hash.startsWith(WORKSPACE_HASH_PREFIX + encodeURIComponent(id))) {
-        openWorkspaceHub(null);
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [id]);
-
-  const clearMessages = () => {
-    setError(null);
-    setSuccess(null);
-    setTimeout(() => { setError(null); setSuccess(null); }, 3000);
-  };
+  const changeRepo = () => openPicker(async (path) => {
+    if (!detail) return;
+    const updated = await updateWorkspace(id, { ...detail.workspace, repoPath: path });
+    if (updated) {
+      setDetail(updated);
+      notify(t('boards.hub.repoChanged'), 'ok');
+    } else {
+      notify(t('boards.hub.repoChangeFailed'));
+    }
+  });
 
   const handleSaveName = async () => {
     if (!detail || !nameDraft.trim()) return;
@@ -368,11 +352,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditName(false);
-      setSuccess(t('boards.hub.nameSaved'));
+      notify(t('boards.hub.nameSaved'), 'ok');
     } else {
-      setError(t('boards.hub.nameFailed'));
+      notify(t('boards.hub.nameFailed'));
     }
-    clearMessages();
   };
 
   const handleSaveDesc = async () => {
@@ -381,11 +364,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditDesc(false);
-      setSuccess(t('boards.hub.descSaved'));
+      notify(t('boards.hub.descSaved'), 'ok');
     } else {
-      setError(t('boards.hub.descFailed'));
+      notify(t('boards.hub.descFailed'));
     }
-    clearMessages();
   };
 
   const handleSaveInstructions = async () => {
@@ -394,11 +376,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditInstructions(false);
-      setSuccess(t('boards.hub.instructionsSaved'));
+      notify(t('boards.hub.instructionsSaved'), 'ok');
     } else {
-      setError(t('boards.hub.instructionsFailed'));
+      notify(t('boards.hub.instructionsFailed'));
     }
-    clearMessages();
   };
 
   const handleSaveInstructionsMode = async () => {
@@ -410,11 +391,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditInstructionsMode(false);
-      setSuccess(t('boards.hub.instructionsModeSaved'));
+      notify(t('boards.hub.instructionsModeSaved'), 'ok');
     } else {
-      setError(t('boards.hub.instructionsModeFailed'));
+      notify(t('boards.hub.instructionsModeFailed'));
     }
-    clearMessages();
   };
 
   const handleRefreshInstructions = async () => {
@@ -422,16 +402,15 @@ export function WorkspaceHub({ id }: { id: string }) {
     try {
       const result = await refreshWorkspaceInstructions(id, false);
       if (!result) {
-        setError(t('boards.hub.refreshFailed'));
+        notify(t('boards.hub.refreshFailed'));
       } else if (result.updated) {
         setDetail(result.workspace);
-        setSuccess(result.applied ? t('boards.hub.refreshApplied') : t('boards.hub.refreshProposed'));
+        notify(result.applied ? t('boards.hub.refreshApplied') : t('boards.hub.refreshProposed'), 'ok');
       } else {
-        setSuccess(result.reason ?? t('boards.hub.refreshNotNeeded'));
+        notify(result.reason ?? t('boards.hub.refreshNotNeeded'), 'ok');
       }
     } finally {
       setRefreshing(false);
-      clearMessages();
     }
   };
 
@@ -445,15 +424,12 @@ export function WorkspaceHub({ id }: { id: string }) {
           : await revertWorkspaceInstructions(id);
       if (updated) {
         setDetail(updated);
-        setSuccess(
-          action === 'accept' ? t('boards.hub.proposalApplied') : action === 'discard' ? t('boards.hub.proposalDiscarded') : t('boards.hub.instructionsReverted')
-        );
+        notify(action === 'accept' ? t('boards.hub.proposalApplied') : action === 'discard' ? t('boards.hub.proposalDiscarded') : t('boards.hub.instructionsReverted'), 'ok');
       } else {
-        setError(t('boards.hub.instructionsActionFailed'));
+        notify(t('boards.hub.instructionsActionFailed'));
       }
     } finally {
       setInstructionsBusy(false);
-      clearMessages();
     }
   };
 
@@ -463,11 +439,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditMemoryMode(false);
-      setSuccess(t('boards.hub.memoryModeSaved'));
+      notify(t('boards.hub.memoryModeSaved'), 'ok');
     } else {
-      setError(t('boards.hub.memoryModeFailed'));
+      notify(t('boards.hub.memoryModeFailed'));
     }
-    clearMessages();
   };
 
   const handleSaveDefaults = async () => {
@@ -486,11 +461,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     if (updated) {
       setDetail(updated);
       setEditDefaults(false);
-      setSuccess(t('boards.hub.defaultsSaved'));
+      notify(t('boards.hub.defaultsSaved'), 'ok');
     } else {
-      setError(t('boards.hub.defaultsFailed'));
+      notify(t('boards.hub.defaultsFailed'));
     }
-    clearMessages();
   };
 
   const toggleMcpServer = (name: string) => {
@@ -504,11 +478,10 @@ export function WorkspaceHub({ id }: { id: string }) {
       setDetail({ ...detail, contextItems: [...detail.contextItems, item] });
       setNewContextLabel('');
       setNewContextValue('');
-      setSuccess(t('boards.hub.contextAdded'));
+      notify(t('boards.hub.contextAdded'), 'ok');
     } else {
-      setError(t('boards.hub.contextAddFailed'));
+      notify(t('boards.hub.contextAddFailed'));
     }
-    clearMessages();
   };
 
   const handleUploadFile = async (file: File) => {
@@ -517,15 +490,14 @@ export function WorkspaceHub({ id }: { id: string }) {
       const item = await uploadWorkspaceFile(id, file.name, file);
       if (item) {
         setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
-        setSuccess(t('boards.hub.fileAdded', { name: file.name }));
+        notify(t('boards.hub.fileAdded', { name: file.name }), 'ok');
       } else {
-        setError(t('boards.hub.fileSendFailed', { name: file.name }));
+        notify(t('boards.hub.fileSendFailed', { name: file.name }));
       }
     } catch {
-      setError(t('boards.hub.fileReadFailed'));
+      notify(t('boards.hub.fileReadFailed'));
     } finally {
       setUploading(false);
-      clearMessages();
     }
   };
 
@@ -538,13 +510,12 @@ export function WorkspaceHub({ id }: { id: string }) {
         setDetail(d => (d ? { ...d, contextItems: [...d.contextItems, item] } : d));
         setUploadName('');
         setUploadContent('');
-        setSuccess(t('boards.hub.textFileAdded'));
+        notify(t('boards.hub.textFileAdded'), 'ok');
       } else {
-        setError(t('boards.hub.textFileFailed'));
+        notify(t('boards.hub.textFileFailed'));
       }
     } finally {
       setUploading(false);
-      clearMessages();
     }
   };
 
@@ -553,11 +524,10 @@ export function WorkspaceHub({ id }: { id: string }) {
     const ok = await removeWorkspaceContext(id, itemId);
     if (ok) {
       setDetail({ ...detail, contextItems: detail.contextItems.filter(i => i.id !== itemId) });
-      setSuccess(t('boards.hub.contextRemoved'));
+      notify(t('boards.hub.contextRemoved'), 'ok');
     } else {
-      setError(t('boards.hub.contextRemoveFailed'));
+      notify(t('boards.hub.contextRemoveFailed'));
     }
-    clearMessages();
   };
 
   const handleArchive = async () => {
@@ -566,23 +536,29 @@ export function WorkspaceHub({ id }: { id: string }) {
     const updated = await updateWorkspace(id, { ...detail.workspace, archived: archived });
     if (updated) {
       setDetail(updated);
-      setSuccess(archived ? t('boards.hub.projectArchived') : t('boards.hub.projectUnarchived'));
+      notify(archived ? t('boards.hub.projectArchived') : t('boards.hub.projectUnarchived'), 'ok');
     } else {
-      setError(t('boards.hub.archiveFailed'));
+      notify(t('boards.hub.archiveFailed'));
     }
-    clearMessages();
+  };
+
+  const handleResume = async () => {
+    try {
+      setDetail(await setWorkspacePause(id, null));
+      notify(t('boards.hub.pauseResumed'), 'ok');
+    } catch {
+      notify(t('boards.hub.pauseFailed'));
+    }
   };
 
   const handleDelete = async () => {
     const ok = await deleteWorkspace(id);
     if (ok) {
       openWorkspaceHub(null);
-      history.replaceState(null, '', location.pathname + location.search);
-      setSuccess(t('boards.hub.projectDeleted'));
+      notify(t('boards.hub.projectDeleted'), 'ok');
     } else {
-      setError(t('boards.hub.deleteFailed'));
+      notify(t('boards.hub.deleteFailed'));
     }
-    clearMessages();
   };
 
   const handleNewSession = async () => {
@@ -601,7 +577,6 @@ export function WorkspaceHub({ id }: { id: string }) {
       const sessionKey = focused.value;
       sendPrompt(sessionKey, promptText, args.mode, args.planOverride, args.workerOverride).catch((e) => setPaneError(sessionKey, (e as Error).message));
     }
-    clearMessages();
   };
 
   const handleComposerKeyDown = (e: KeyboardEvent) => {
@@ -644,7 +619,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   );
   const metaOf = new Map(filteredSessions.map(s => [s.thread.rootId, s.meta]));
 
-  const activeCount = sessions.filter(s => !s.meta.archived && !s.meta.pinned).length;
+  const activeCount = sessions.filter(s => !s.meta.archived).length;
   const pinnedCount = sessions.filter(s => s.meta.pinned).length;
   const archivedCount = sessions.filter(s => s.meta.archived).length;
 
@@ -669,10 +644,10 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   const ws = detail.workspace;
   const isArchived = !!ws.archivedAt;
+  const paused = isPaused(ws);
 
   return (
     <>
-      <SyncHash id={id} />
       <div role="region" class="hub" aria-label={t('boards.hub.projectAria', { name: ws.name })}>
         <header class="hub-header">
           <div class="hub-header-main">
@@ -692,7 +667,7 @@ export function WorkspaceHub({ id }: { id: string }) {
               {ws.repoPath && (
                 <span class="hub-repo">
                   <Icon name="folder" size={14} />
-                  <span onClick={() => openPicker(() => { /* update repo path */ })} class="hub-repo-path" title={t('boards.hub.changeRepo')}>{ws.repoPath}</span>
+                  <button type="button" onClick={changeRepo} class="hub-repo-path" title={t('boards.hub.changeRepo')}>{ws.repoPath}</button>
                 </span>
               )}
               {ws.defaultBaseRef && <span class="hub-branch"><Icon name="gitMerge" size={14} /> {t('boards.hub.base', { ref: ws.defaultBaseRef })}</span>}
@@ -703,12 +678,28 @@ export function WorkspaceHub({ id }: { id: string }) {
             </div>
           </div>
           <div class="hub-header-actions">
+            {paused
+              ? <button type="button" class="btn btn-primary" onClick={handleResume}>{t('boards.hub.pauseResume')}</button>
+              : <button type="button" class="btn" onClick={() => setShowPause(true)}>{t('boards.hub.pause')}</button>}
             <button type="button" class="btn" onClick={handleArchive}>
               {isArchived ? t('boards.hub.unarchive') : t('boards.hub.archive')}
             </button>
             <button type="button" class="btn btn-danger" onClick={() => setShowDeleteConfirm(true)}>{t('boards.hub.delete')}</button>
           </div>
         </header>
+
+        {paused && (
+          <p class="hub-paused" role="status">
+            <strong>{ws.pause?.until ? t('boards.hub.pausedUntil', { when: formatDate(ws.pause.until) }) : t('boards.hub.pausedOpen')}</strong>
+            {ws.pause?.reason && <> {ws.pause.reason}</>}
+            <span class="muted"> {t('boards.hub.pausedHelp')}</span>
+          </p>
+        )}
+
+        {showPause && (
+          <PauseProjectModal id={id} onClose={() => setShowPause(false)}
+            onPaused={(d) => { setDetail(d); setShowPause(false); }} />
+        )}
 
         {showDeleteConfirm && (
           <div class="modal-back" onClick={() => setShowDeleteConfirm(false)}>
@@ -1004,15 +995,11 @@ export function WorkspaceHub({ id }: { id: string }) {
               <h4>{t('boards.hub.linkedRepo')}</h4>
               <div class="hub-settings-row">
                 {ws.repoPath ? (
-                  <span class="hub-repo-path">{ws.repoPath}</span>
+                  <span class="hub-repo-name">{ws.repoPath}</span>
                 ) : (
                   <span class="muted">{t('boards.hub.noLinkedRepo')}</span>
                 )}
-                <button type="button" class="btn btn-sm" onClick={() => openPicker(async (path) => {
-                  if (!detail) return;
-                  const updated = await updateWorkspace(id, { ...detail.workspace, repoPath: path });
-                  if (updated) setDetail(updated);
-                })}>
+                <button type="button" class="btn btn-sm" onClick={changeRepo}>
                   <Icon name="folder" size={14} /> {ws.repoPath ? t('boards.hub.change') : t('boards.hub.choose')}
                 </button>
               </div>
@@ -1059,7 +1046,7 @@ export function WorkspaceHub({ id }: { id: string }) {
                                 defaultMode: detail.workspace.repoPath ? detail.workspace.defaultMode : 'chat',
                               });
                               openWorkspaceHub(null);
-                            }
+                            } else notify(t('session.pane.splitFailed'));
                           }}
                         />
                       );
@@ -1071,8 +1058,6 @@ export function WorkspaceHub({ id }: { id: string }) {
           </section>
         )}
 
-        {error && <div class="hub-error" role="alert">{error}</div>}
-        {success && <div class="hub-success" role="status">{success}</div>}
       </div>
     </>
   );

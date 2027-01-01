@@ -40,6 +40,10 @@ public interface IFreeQuotaTracker
         CanAccept(provider, model, estimatedInputTokens);
 
     void RecordAttempt(string provider, string? model, long inputTokens, bool rateLimited, bool dailyExhausted, int? cooldownSeconds = null);
+
+    /// <summary>Gives back a slot taken by <see cref="TryStart"/> for a request that did not go to that model.</summary>
+    void ReleaseUnsent(string provider, string model) { }
+
     void SyncProviderDailyUsage(string provider, int usedRequestsToday, int? dailyLimit = null);
     FreeQuotaSnapshot GetSnapshot(string provider, string? model = null);
     IReadOnlyList<FreeQuotaSnapshot> GetAllSnapshots();

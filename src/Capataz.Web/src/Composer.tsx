@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import { locale, t, tn } from './i18n';
 import {
-  CMDS, acceptFolder, activeProject, checkPending, checkRemote, drafts, ensureProject, folderAccepted, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
+  CMDS, acceptFolder, activeProject, checkPending, checkRemote, drafts, ensureProject, folderAccepted, isDraft, jobData, liveSummary, threadLeaf, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
   getPaneKind, setPaneKind, addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
@@ -15,7 +15,7 @@ import type { ConfigView, JobState, ModeChoice, PlanChoice, RemoteBehind, Reques
 import { Icon, MenuPill, startPointerResize } from './ui';
 import { warmChat } from './warmup';
 import { KINDS, continuedKind, needsTestCommand, type Kind } from './panel/previewState';
-import { getJson } from './api';
+import { getJson, postJson } from './api';
 import { fieldAt, view as configView } from './settings/state';
 
 const REMOTE_DEBOUNCE_MS = 30_000;
@@ -30,6 +30,12 @@ function ensureConfigLoaded() {
 }
 
 interface TeamProfileChoice { name: string; mode: string; approval?: string | null }
+interface ChatAccess {
+  web: boolean;
+  files: boolean;
+  transcript: boolean;
+  connectors: Record<string, 'auto' | 'read' | 'incompatible' | 'unavailable' | 'approval'>;
+}
 
 /** Common model names per worker, offered as shortcuts in the chat composer; any other name can be typed. */
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
@@ -94,6 +100,18 @@ export function Composer({
   // The folder decides, consistently with Pane and sendPrompt: without one the session is a conversation (chat).
   const folder = sessionFolder(k);
   const isChat = !folder;
+  useEffect(() => {
+    function reference(event: Event) {
+      const detail = (event as CustomEvent<{ pane: string; reference: string }>).detail;
+      if (locked || detail?.pane !== k || !detail.reference) return;
+      onTurn('talk');
+      onOptions?.({ profile: undefined, race: 0, reproTest: false, webSearch: false });
+      onValue([detail.reference, value.trim()].filter(Boolean).join('\n\n') + '\n');
+      ta.current?.focus();
+    }
+    window.addEventListener('capataz:scene-reference', reference);
+    return () => window.removeEventListener('capataz:scene-reference', reference);
+  }, [k, locked, value, onTurn, onOptions, onValue]);
   const [teamProfiles, setTeamProfiles] = useState<{ folder: string; profiles: TeamProfileChoice[] } | null>(null);
   useEffect(() => {
     let current = true;
@@ -217,8 +235,10 @@ export function Composer({
   const behind = remote && remote.path === projectPath ? remote.behind : null;
   // A request from the folder takes the uncommitted changes along. Not one that builds on an earlier delivery or on
   // a branch the draft names: only there they are left out.
+  const shownLast = threadLeaf(k);
+  const leaf = shownLast && liveSummary(shownLast);
   const leavesPendingOut = thread
-    ? pendingFolderChange(k) === undefined && !!liveSummary(thread.last).integrationBranch
+    ? pendingFolderChange(k) === undefined && !!leaf?.integrationBranch
     : !!draft?.baseRef && draft.baseRef !== 'HEAD';
   const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat && leavesPendingOut ? pending.count : 0;
 
@@ -229,7 +249,7 @@ export function Composer({
       : thread ? t('session.composer.placeholderContinueChat') : t('session.composer.placeholderChat');
   }
   else if (live) placeholder = t('session.composer.placeholderLive');
-  else if (thread && liveSummary(thread.last).status === 'planned') placeholder = t('session.composer.placeholderPlanned');
+  else if (leaf?.status === 'planned') placeholder = t('session.composer.placeholderPlanned');
   else if (thread) placeholder = t('session.composer.placeholderContinue');
 
   const workerList = workers.value;
@@ -271,9 +291,24 @@ export function Composer({
   useEffect(() => { ensureConfigLoaded(); }, []);
   const allowWebSearch = fieldAt('ClaudeWorker.AllowWebSearch')?.effective === true;
   const canWebSearch = !options.profile && (turn === 'talk' || (isChat && turn === 'auto'));
-  const showWebSearch = allowWebSearch && canWebSearch && !!onOptions;
+  const effectiveWorker = worker === 'auto' ? workspace?.defaultWorker || 'auto' : worker;
+  const [access, setAccess] = useState<ChatAccess | null>(null);
+  const [accessFailed, setAccessFailed] = useState(false);
   useEffect(() => {
-    if ((!canWebSearch || (configView.value !== null && !allowWebSearch)) && options.webSearch && onOptions) {
+    let current = true;
+    setAccess(null);
+    setAccessFailed(false);
+    if (!canWebSearch) return;
+    void postJson<ChatAccess>('/chat/access', { worker: effectiveWorker, workspaceId: saveTo, mcpServers })
+      .then(a => { if (current) setAccess(a); })
+      .catch(() => { if (current) setAccessFailed(true); });
+    return () => { current = false; };
+  }, [canWebSearch, effectiveWorker, saveTo, mcpServers.join('\u0000'), allowWebSearch]);
+  const showWebSearch = canWebSearch && !!onOptions && (allowWebSearch || options.webSearch);
+  const files = attachments.length || access?.files && (folder || saveTo);
+  const required = options.mcpServers ?? [];
+  useEffect(() => {
+    if (!canWebSearch && options.webSearch && onOptions) {
       onOptions({ webSearch: false });
     }
   }, [canWebSearch, allowWebSearch, options.webSearch]);
@@ -283,6 +318,25 @@ export function Composer({
     && needsTestCommand(getPaneKind(k), continued, info.kind);
   // The folder without git that still blocks the send; null once accepted, unless the server refuses it.
   const plain = !isChat && info && !info.isRepo && (info.refusal || !folderAccepted(info.path)) ? info : null;
+
+  const modelPicker = onOptions && (
+    <>
+      <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
+        className={options.model?.trim() ? 'on' : undefined}
+        title={isChat ? t('session.composer.chatModelTitle') : t('session.composer.forceModel')}
+        options={modelOptions}
+        onChange={(v) => {
+          if (v === '__custom') { setCustomModel(true); return; }
+          setCustomModel(false);
+          onOptions({ model: v || undefined });
+        }} />
+      {customModel && (
+        <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label={t('session.composer.customModel')}
+          placeholder={t('session.composer.customModelPlaceholder')} spellcheck={false} size={14} value={options.model ?? ''}
+          title={t('session.composer.customModelTitle')} onInput={(e) => onOptions({ model: e.currentTarget.value })} />
+      )}
+    </>
+  );
 
   return (
     <div class="composer-wrap">
@@ -333,6 +387,20 @@ export function Composer({
           {onClearQueued && <button type="button" class="link-btn t-bad" onClick={() => onClearQueued(i)}>{t('session.shared.cancel')}</button>}
         </div>
       ))}
+      {canWebSearch && (accessFailed || access) && (
+        <div class="queue-band" role="status">
+          <span class="queue-text">
+            {accessFailed ? t('session.composer.checkFailed') : [
+              access?.web ? t('session.composer.webReady') : t('session.composer.noWeb'),
+              files ? t('session.composer.filesReady') : t('session.composer.contextOnly'),
+              access?.transcript || attachments.some(a => /\.(srt|vtt)$/i.test(a.name)) || value.includes('-->')
+                ? t('session.composer.transcript') : t('session.composer.noTranscript'),
+            ].join(' · ')}
+          </span>
+          {allowWebSearch && !access?.web && workerList.some(w => w.name === 'claude') &&
+            <button type="button" class="link-btn" onClick={() => onWorker('claude')}>{t('session.composer.chooseClaude')}</button>}
+        </div>
+      )}
       {locked && (
         <div class="lock-band" role="status">
           <LockIcon />
@@ -487,22 +555,7 @@ export function Composer({
               ]}
               onChange={(approval) => onOptions({ approval: approval === 'automatic' || approval === 'staged' ? approval : undefined })} />
           )}
-          {isChat && onOptions && (
-            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
-              className={options.model?.trim() ? 'on' : undefined}
-              title={t('session.composer.chatModelTitle')}
-              options={modelOptions}
-              onChange={(v) => {
-                if (v === '__custom') { setCustomModel(true); return; }
-                setCustomModel(false);
-                onOptions({ model: v || undefined });
-              }} />
-          )}
-          {isChat && onOptions && customModel && (
-            <input class={`pill select${options.model?.trim() ? ' on' : ''}`} aria-label={t('session.composer.customModel')}
-              placeholder={t('session.composer.customModelPlaceholder')} spellcheck={false} size={14} value={options.model ?? ''}
-              title={t('session.composer.customModelTitle')} onInput={(e) => onOptions({ model: e.currentTarget.value })} />
-          )}
+          {isChat && modelPicker}
           {isChat && onOptions && (
             <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title={t('session.composer.effortTitle')}
@@ -510,6 +563,7 @@ export function Composer({
           )}
           {showWebSearch && (
             <button type="button" class={`pill select${options.webSearch ? ' on' : ''}`}
+              disabled={!access?.web && !options.webSearch}
               aria-pressed={!!options.webSearch}
               title={t('shell.composer.webSearchTitle')}
               onClick={() => onOptions({ webSearch: !options.webSearch })}>
@@ -517,10 +571,16 @@ export function Composer({
             </button>
           )}
           {mcpServers.map((name) => (
-            <button type="button" key={name} class="pill select"
-              title={t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
-              onClick={() => wsId && openWorkspaceHub(wsId)}>
+            <button type="button" key={name} class={`pill select${required.includes(name) ? ' on' : ''}${canWebSearch ? '' : ' mcp-pill'}`}
+              aria-pressed={required.includes(name)}
+              title={canWebSearch ? t('session.composer.requireConnector') : t('session.composer.mcpTitle', { names: mcpServers.join(', ') })}
+              onClick={() => {
+                if (!canWebSearch || !onOptions) { if (wsId) openWorkspaceHub(wsId); return; }
+                const next = required.includes(name) ? required.filter(n => n !== name) : [...required, name];
+                onOptions({ mcpServers: next });
+              }}>
               <Icon name="wrench" size={12} /> {name}
+              {canWebSearch && access && ' · ' + t(`session.composer.connector.${access.connectors[name] ?? 'unavailable'}`)}
             </button>
           ))}
           {!isChat && mode !== 'read' && (
@@ -562,24 +622,13 @@ export function Composer({
             <MenuPill label={t('session.composer.repro')} disabled={mode === 'read'}
               className={options.reproTest ? 'on' : undefined}
               title={t('session.composer.reproTitle')}
-              value={String(options.reproTest)}
+              value={String(!!options.reproTest)}
               options={[
                 { value: 'false', label: t('session.composer.reproOff') },
                 { value: 'true', label: t('session.composer.reproOn'), hint: t('session.composer.reproHint') },
               ]}
               onChange={(v) => onOptions({ reproTest: v === 'true' })} />
-            <MenuPill label={t('session.composer.model')} value={options.model?.trim() ?? ''}
-              className={options.model?.trim() ? 'on' : undefined}
-              title={t('session.composer.forceModel')}
-              options={modelOptions}
-              onChange={(v) => {
-                if (v === '__custom') {
-                  // For advanced options, just set empty to indicate custom
-                  onOptions({ model: '' });
-                  return;
-                }
-                onOptions({ model: v || undefined });
-              }} />
+            {modelPicker}
             <Choice<string> label={t('session.composer.effort')} value={options.effort || 'auto'} onChange={(v) => onOptions({ effort: v === 'auto' ? undefined : v })}
               title={t('session.composer.effortTitle')}
               options={EFFORT_OPTIONS} />

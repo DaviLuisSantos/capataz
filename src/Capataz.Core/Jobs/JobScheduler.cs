@@ -85,6 +85,7 @@ public sealed class JobScheduler(
     MemberPool members,
     TeamMailbox mailbox,
     QualityGateEngine gates,
+    ResourceReservations resources,
     ILogger<JobScheduler> logger)
 {
     private readonly IRouteSelector? _selector = selector;
@@ -124,7 +125,8 @@ public sealed class JobScheduler(
         var contractOwner = contractFiles is null ? null : ContractPlan.Owner(plan, contractFiles);
 
         // The parts of such a delivery are bound to its contract, and an atomic change is one part.
-        if (contractFiles is not null || plan.Atomic || plan.Subtasks.Count < 2 || job.Question || job.Race is > 1)
+        if (contractFiles is not null || plan.Atomic || (plan.Subtasks.Count < 2 && swarm?.Replanner?.ShrinkOnly != true)
+            || job.Question || job.Race is > 1)
             swarm = null;
         var recorded = swarm?.Recorded;
         var facts = new SwarmFacts();
@@ -236,7 +238,7 @@ public sealed class JobScheduler(
         // A question leaves no branch to resume from, no worker has money or budget left, everything builds on the contract, or a
         // wave that must be checked together lost a part of it.
         bool StopsJob(string subtaskId, JobFailure cause, IReadOnlyList<string> blocked) =>
-            job.Question || plan.Atomic || cause.Kind is BudgetExceeded or WorkerFailures.OutOfCredit || subtaskId == contractOwner
+            job.Question || plan.Atomic || cause.Kind is BudgetExceeded or PrivacyRefused or WorkerFailures.OutOfCredit || subtaskId == contractOwner
             || (pendingChecks.Count > 0 && blocked.Append(subtaskId).Any(id => !byId[id].VerifyAlone && pendingChecks.Contains(levels[id])));
 
         async Task SkipAsync(string subtaskId, string reason)
@@ -276,6 +278,8 @@ public sealed class JobScheduler(
             if (scope.Overlaps.Count > 0)
                 await NoticeAsync(new SwarmNotice(SwarmNotices.Overlap, subtaskId,
                     [.. scope.Overlaps.Values.SelectMany(f => f).Distinct()], [.. scope.Overlaps.Keys])).ConfigureAwait(false);
+            if (stops.Replanner?.Reorder(plan, board, subtaskId, scope.Unowned) is { } reordered)
+                await AmendAsync(reordered, null).ConfigureAwait(false);
             landing[lane.MergeAsync(byId[subtaskId], branchOf[subtaskId], changed, askingStop.Token)] = (subtaskId, outcome);
         }
 
@@ -371,7 +375,7 @@ public sealed class JobScheduler(
             var outcome = attempt.Outcome;
             if (swarm is null || stops.Replanner is null || outcome is null || stopped || cancelled || ct.IsCancellationRequested)
                 return false;
-            if (attempt.Kind is BudgetExceeded or WorkerFailures.OutOfCredit)
+            if (attempt.Kind is BudgetExceeded or PrivacyRefused or WorkerFailures.OutOfCredit)
                 return false;
             // The reason of a subtask nobody could repair is only that.
             var seen = outcome.Succeeded ? outcome : outcome with { Reason = attempt.UnderlyingReason ?? outcome.Reason };
@@ -400,7 +404,8 @@ public sealed class JobScheduler(
                     stops.Replanner.AskBegins();
                     asking[swarm.Write(
                         new AmendmentAsk(decision.Trigger!, decision.Asked, recorded!, board.Describe(), byId[subtaskId],
-                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail, baseOf.GetValueOrDefault(subtaskId)), askingStop.Token)] = (subtaskId, decision, attempt);
+                            outcome.Commit ?? outcome.PartialCommit, attempt.Detail, baseOf.GetValueOrDefault(subtaskId),
+                            DeadEndLedger.Render(outcome.DeadEnds)), askingStop.Token)] = (subtaskId, decision, attempt);
                     return true;
                 case ReplanAction.Block:
                     await BlockAsync(subtaskId, decision.BlockReason!, decision.Asked, outcome.Succeeded).ConfigureAwait(false);
@@ -606,7 +611,7 @@ public sealed class JobScheduler(
                         ContractFiles: contractFiles,
                         ContractOwner: contractOwner == s.Id,
                         Continues: carried.GetValueOrDefault(s.Id),
-                        Swarm: stops.Replanner is not null,
+                        Swarm: stops.Replanner is { ShrinkOnly: false },
                         SwarmNotes: facts.For(s),
                         OthersFiles: s.FilesGuessed ? [.. byId.Values.Where(o => o.Id != s.Id).SelectMany(o => o.Files ?? []).Except(s.Files ?? []).Distinct()] : null,
                         Standards: StandardsOf(job),
@@ -910,6 +915,12 @@ public sealed class JobScheduler(
     public const string NeedsHuman = "needs_human";
     public const string BudgetExceeded = "budget_exceeded";
 
+    /// <summary>The privacy level of the repository allows nobody who could do the work.</summary>
+    public const string PrivacyRefused = "privacy";
+
+    /// <summary>The kind of failure when the policy does not let a call happen.</summary>
+    internal static string StopKind(string? reason) => Privacy.DataScope.IsRefusal(reason) ? PrivacyRefused : BudgetExceeded;
+
     /// <summary>Failure kind of a job stopped because the merged result of a wave failed its check (see <see cref="CapatazOptions.VerifyEachWave"/>).</summary>
     public const string WaveVerifyFailed = "wave_verify_failed";
 
@@ -1045,9 +1056,52 @@ public sealed class JobScheduler(
         var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var refusals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
+        ResourceHold? held = null;
+        // Over every job of the repository: a shared database or device does not know which job uses it.
+        var named = job.Question ? [] : ExclusiveResources.Used(request.Subtask.Files, ExclusiveResources.Of(request.RepoPath));
+        // More than a run and its queue take: only one that hangs loses the resources.
+        var lasts = TimeSpan.FromSeconds(Math.Max(60, request.TimeoutSeconds) * 2) + TimeSpan.FromMinutes(10);
+
+        void Release()
+        {
+            if (held is not null)
+                resources.Release(held);
+            held = null;
+        }
+
+        // False when the job failed while the subtask waited.
+        async Task<bool> HoldAsync()
+        {
+            if (named.Count == 0 || (held is not null && resources.Renew(held, lasts)))
+                return true;
+            held = resources.TryTake(request.RepoPath, named, lasts);
+            if (held is not null)
+                return true;
+            await store.AppendAsync(request.JobId, JobEventTypes.SwarmNotice, new SwarmNotice(SwarmNotices.ResourceBusy, request.Subtask.Id, named),
+                new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
+            turn?.Release();
+            stops.WaitBegins();
+            try
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, stops.Failing.Token);
+                held = await resources.TakeAsync(request.RepoPath, named, lasts, wait.Token).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return false;
+            }
+            finally
+            {
+                stops.WaitEnds();
+            }
+        }
+
         async Task<QuotaWait> WaitAsync(string error, string? failure, TimeSpan pause = default)
         {
             waitingSince ??= time.GetUtcNow();
+            // Who waits for quota, maybe for hours, keeps nobody else waiting.
+            Release();
             turn?.Release();
             stops.WaitBegins();
             try
@@ -1084,7 +1138,7 @@ public sealed class JobScheduler(
             {
                 var reason = choice.StopReason ?? BudgetExceeded;
                 if (race || !IsQuotaStop(reason))
-                    return await NotRunAsync(request, reason, BudgetExceeded).ConfigureAwait(false);
+                    return await NotRunAsync(request, reason, StopKind(reason)).ConfigureAwait(false);
                 var (back, error, _) = await WaitAsync(reason, null).ConfigureAwait(false);
                 if (back is null)
                     return await NotRunAsync(request, NoWorkerWithQuota + error, BudgetExceeded).ConfigureAwait(false);
@@ -1133,6 +1187,8 @@ public sealed class JobScheduler(
 
             SubtaskOutcome outcome;
             var retriedSilent = false;
+            // The free routes this subtask already used up: the pause, if it comes to that, is until the first one back.
+            var spentRoutes = new FreeLimits();
 
             async Task HandOverAsync(PolicyChoice next)
             {
@@ -1163,10 +1219,34 @@ public sealed class JobScheduler(
 
             while (true)
             {
-                (outcome, var retry) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn).ConfigureAwait(false);
+                if (!await HoldAsync().ConfigureAwait(false))
+                    return await NotRunAsync(request, "job failed", null).ConfigureAwait(false);
+                (outcome, var retry, var refused) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn).ConfigureAwait(false);
                 // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
                 leftBranch = !outcome.Succeeded && outcome.Reason?.StartsWith(JobRunner.ShutdownReason, StringComparison.Ordinal) != true;
                 partial = outcome.PartialCommit ?? partial;
+                // The run stopped at the free calls of the job. Work it delivered that did not pass goes to the repair instead.
+                if (refused is not null && retry is null && !ct.IsCancellationRequested && !outcome.Succeeded
+                    && (outcome.Commit is null || outcome.PartialCommit is not null))
+                {
+                    spentRoutes.Add(refused);
+                    tried.Add(request.Subtask.Worker);
+                    if (outcome.PartialCommit is not null)
+                        FreeCallScope.Current?.ForgetDiff();
+                    var next = await _policy.ChooseAsync(new PolicyRequest(CallRole.Subtask, request.JobId, request.Subtask.Id,
+                        1, 0, request.Subtask.Worker, request.Model, request.Effort, job.AllowedWorkers,
+                        job.ForceClaude, RouteReasons.Plan, ExcludedWorkers: [.. tried], Complexity: job.Decision?.Complexity)
+                        { OutOfCalls = spentRoutes.Nearest }, ct).ConfigureAwait(false);
+                    if (next.Proceed && catalog?.Get(next.Route.Worker).Billing == WorkerBilling.Free
+                        && !tried.Contains(next.Route.Worker))
+                    {
+                        await HandOverAsync(next).ConfigureAwait(false);
+                        continue;
+                    }
+                    FreeCallScope.Current?.Stop(spentRoutes.Nearest!);
+                    ct.ThrowIfCancellationRequested();
+                    break;
+                }
                 // A run that ended well before the request reached it keeps its result.
                 if (retry is not null && !outcome.Succeeded && !ct.IsCancellationRequested)
                 {
@@ -1227,9 +1307,10 @@ public sealed class JobScheduler(
             if (!outcome.Succeeded && !ct.IsCancellationRequested && IsOutOfCredit(outcome))
                 return new Attempt(outcome, null, WorkerFailures.OutOfCredit, outcome.Reason);
             // It changed nothing because it needs a file it may not edit: a repair would find the same, and the plan can give it.
-            var asksForFile = stops.Replanner?.HasRoom == true && outcome is { Succeeded: false, Handoff.Needs.Count: > 0 }
+            var asksForFile = stops.Replanner is { ShrinkOnly: false, HasRoom: true } && outcome is { Succeeded: false, Handoff.Needs.Count: > 0 }
                 && outcome.Reason?.Contains(NoChangesMarker, StringComparison.Ordinal) == true;
             var (final, repairNote) = outcome.Succeeded || race || job.Question || asksForFile || !IsRepairable(outcome) || ct.IsCancellationRequested
+                || !await HoldAsync().ConfigureAwait(false)
                 ? (outcome, null)
                 : await RepairAsync(request, job, outcome, ct).ConfigureAwait(false);
             // From here on the branch is what the subtask ended with, for the integration or for whoever looks at the failure.
@@ -1283,11 +1364,13 @@ public sealed class JobScheduler(
         }
         finally
         {
+            Release();
             turn?.Give();
             stops.Spread?.Give(request.Subtask.Id);
             if (leftBranch && ct.IsCancellationRequested)
             {
-                if (!stops.Shutdown.IsCancellationRequested)
+                // A pause for quota is not a cancel of the person: the work done until then waits on the branch.
+                if (!stops.Shutdown.IsCancellationRequested && (partial is null || FreeCallScope.Current?.PauseReason is null))
                     await DropBranchAsync(request.RepoPath, request.Branch, request.Subtask.Id).ConfigureAwait(false);
                 else if (partial is not null)
                     await KeepPartialAsync(request, partial).ConfigureAwait(false);
@@ -1299,11 +1382,11 @@ public sealed class JobScheduler(
     /// One attempt, which a person may stop to have the subtask run again: the request comes with the outcome. A contestant
     /// of a race cannot be stopped that way.
     /// </summary>
-    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry)> RunAttemptAsync(
+    private async Task<(SubtaskOutcome Outcome, SubtaskRetry? Retry, FreeLimit? Refused)> RunAttemptAsync(
         SubtaskRunRequest request, bool race, CancellationToken ct, StartTurn? turn)
     {
         if (race)
-            return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null);
+            return (await RunReservedAsync(request, ct, turn).ConfigureAwait(false), null, null);
 
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
         void Stop()
@@ -1311,6 +1394,7 @@ public sealed class JobScheduler(
             try { attempt.Cancel(); } catch (ObjectDisposedException) { }
         }
         SubtaskOutcome outcome;
+        using var watch = FreeCallScope.Current?.WatchRoutes();
         using (retries.Track(request.JobId, request.Subtask.Id, Stop))
         {
             try
@@ -1323,7 +1407,7 @@ public sealed class JobScheduler(
                 outcome = new SubtaskOutcome(request.Subtask.Id, "", false, SubtaskRetryRegistry.Reason, null);
             }
         }
-        return (outcome, retries.Take(request.JobId, request.Subtask.Id));
+        return (outcome, retries.Take(request.JobId, request.Subtask.Id), watch?.Refusal);
     }
 
     /// <summary>
@@ -1410,7 +1494,9 @@ public sealed class JobScheduler(
 
     private static SubtaskRunRequest WithRoute(SubtaskRunRequest request, PolicyChoice choice) => request with
     {
-        Subtask = request.Subtask with { Worker = choice.Route.Worker },
+        Subtask = string.Equals(request.Subtask.Worker, choice.Route.Worker, StringComparison.OrdinalIgnoreCase)
+            ? request.Subtask
+            : request.Subtask with { Worker = choice.Route.Worker, Model = null, Effort = null },
         Model = choice.Route.Model,
         Effort = choice.Route.Effort,
         Route = choice.Route,
@@ -1451,16 +1537,18 @@ public sealed class JobScheduler(
 
     /// <summary>
     /// The workers that may run the subtask once their quota comes back, the first one back first: its own and the ones a
-    /// failover would look at.
+    /// failover would look at, but none on the account of its own, which comes back at the same time.
     /// </summary>
     private async Task<List<QuotaOut>> OutOfQuotaAsync(
         SubtaskRunRequest request, JobCreated job, string? failure, CancellationToken ct)
     {
         var current = request.Subtask.Worker;
         var tokens = PromptTokens(request, job);
+        string? AccountOf(string worker) => catalog is null ? null : QuotaAccount.Key(catalog.Get(worker), worker);
+        var account = AccountOf(current);
         var found = Candidates(job, failure, widen: false).Concat(Candidates(job, failure, widen: true))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(w => !string.Equals(w, current, StringComparison.OrdinalIgnoreCase) && !WorkerTooSmall(w, tokens))
+            .Where(w => !string.Equals(AccountOf(w), account, StringComparison.OrdinalIgnoreCase) && !WorkerTooSmall(w, tokens))
             .Select(w => QuotaOutOf(w, null))
             .OfType<QuotaOut>()
             .ToList();
@@ -1940,7 +2028,8 @@ public sealed class JobScheduler(
     }
 
     internal static bool IsProviderFailure(string reason) =>
-        FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
+        reason.StartsWith(FreeLimits.NoRoute, StringComparison.Ordinal)
+        || FailureClassifier.Classify(reason).Class is FailureClass.QuotaExhausted or FailureClass.RateLimited
             or FailureClass.ProviderAuthOrBilling or FailureClass.TransientInfra;
 
     /// <summary>
@@ -2028,7 +2117,8 @@ public sealed class JobScheduler(
 
         await Record(review.Provider, blocking.Count, false, fixedUp.Cause ?? fixedUp.Reason ?? NeedsHuman).ConfigureAwait(false);
         var found = $"review found blocking problems:\n{string.Join('\n', blocking)}";
-        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, fixedUp.Cause ?? NeedsHuman, outcome.Commit),
+        return (new SubtaskOutcome(outcome.SubtaskId, outcome.TaskId, false, fixedUp.Cause ?? NeedsHuman, outcome.Commit,
+                ChangedFiles: outcome.ChangedFiles, DeadEnds: fixedUp.DeadEnds, NeedsUser: fixedUp.Cause is not null),
             fixedUp.Cause ?? fixedUp.Reason, WithNote(found, RepairNote(fixedUp, found)));
     }
 
@@ -2069,6 +2159,10 @@ public sealed class JobScheduler(
             : reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal) || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
                 ? RepairKind.SubtaskMaxSteps
             : RepairKind.SubtaskNoChanges;
+        request = request with
+        {
+            Prior = await PriorWork.ReadCorrectionsAsync(store, request.JobId, request.Subtask.Id).ConfigureAwait(false),
+        };
         var repairRequest = new RepairRequest(
             request.JobId,
             request.Subtask.Id,
@@ -2092,14 +2186,16 @@ public sealed class JobScheduler(
         {
             // The job's state only learns that a subtask changed nothing from the end of a task. It goes in the job's stream:
             // the failed task's own stays as it ran.
-            var warning = repaired.LastReason is { } why ? $"{WorkerFailures.NoChangesWarning}: {why}" : WorkerFailures.NoChangesWarning;
-            await store.AppendAsync(request.JobId, EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, NoChanges: true),
+            var ended = repaired.DoneOutside ? WorkerFailures.DoneOutsideWarning : WorkerFailures.NoChangesWarning;
+            var warning = repaired.LastReason is { } why ? $"{ended}: {why}" : ended;
+            await store.AppendAsync(request.JobId, EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, NoChanges: true, DoneOutside: repaired.DoneOutside),
                 new EventScope(request.JobId, request.Subtask.Id), CancellationToken.None).ConfigureAwait(false);
             return (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, failed.Commit, NoChanges: true), null);
         }
         return repaired.Succeeded
             ? (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, repaired.Commit ?? failed.Commit), null)
-            : (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit), RepairNote(repaired, reason));
+            : (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, false, repaired.Cause ?? NeedsHuman, failed.Commit,
+                ChangedFiles: failed.ChangedFiles, DeadEnds: repaired.DeadEnds, NeedsUser: repaired.Cause is not null), RepairNote(repaired, reason));
     }
 
     /// <summary>

@@ -54,6 +54,7 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
     public async Task<CriticVerdict> ReviewAsync(Func<TextCompletionRequest> build,
         Func<string, string, TextCompletionResult, CriticReview?> read, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var candidates = Candidates();
         CriticVerdict? first = null;
         var unused = new List<CriticCall>();
@@ -77,10 +78,8 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
     /// <summary>Why the provider is not to be called now; null when it may be.</summary>
     private async Task<string?> RefusalAsync(string provider, CancellationToken ct)
     {
-        if (!health.IsAvailable(provider))
-            return health.GetStatus(provider).LastFailureReason is { Length: > 0 } last
-                ? $"paused after failures ({last})"
-                : "paused after failures";
+        if (Paused(health, provider) is { } paused)
+            return paused;
         // While they are kept on free models these spend no budget.
         if (provider is "gemini" or "openrouter" or "ollama" && !Hedge.IsPaid(provider, options()))
             return null;
@@ -88,6 +87,12 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
             ? decision.Reason ?? "out of budget"
             : null;
     }
+
+    /// <summary>Why the circuit of the provider refuses a call; null when it is closed.</summary>
+    internal static string? Paused(IWorkerHealth health, string provider) =>
+        health.IsAvailable(provider) ? null
+        : health.GetStatus(provider).LastFailureReason is { Length: > 0 } last ? $"paused after failures ({last})"
+        : "paused after failures";
 
     /// <summary>What the budget says of a call to the provider; null when it cannot be read, which stops nobody.</summary>
     internal static async Task<BudgetDecision?> BudgetAsync(IBudgetGuard budget, string provider, string critic, ILogger? logger, CancellationToken ct)

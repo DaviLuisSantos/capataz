@@ -39,7 +39,6 @@ public sealed class DirectAnswerer(
     ProcessSlots slots,
     IWorkspaceStore workspaces,
     ToolCallRecorder recorder,
-    McpApprovalBroker approvals,
     MemoryRecall recall,
     JobMcp jobMcp)
 {
@@ -55,10 +54,8 @@ public sealed class DirectAnswerer(
     private readonly IWorkspaceStore? _workspaces = workspaces;
     private readonly DataPaths _paths = paths;
 
-    /// <param name="query">The message being answered: a long document enters by its matching sections. Null for the
-    /// session key, which must not change from one message to the next.</param>
     private async Task<string?> BuildProjectContextAsync(
-        string workspaceId, string repoPath, string worker, CancellationToken ct, string? query = null)
+        string workspaceId, string repoPath, string worker, CancellationToken ct, string query, ChatContext snapshot)
     {
         if (_workspaces is null)
             return null;
@@ -68,11 +65,54 @@ public sealed class DirectAnswerer(
         var filesRoot = Path.Combine(_paths.Root, "workspace-files", workspaceId);
         var budget = await WorkspaceContextBuilder.BuildWithReportAsync(
             detail, repoPath, options.Value.Workspaces.ContextMaxChars, options.Value.Workspaces.MaxContextFileChars,
-            filesRoot, ct, query).ConfigureAwait(false);
+            filesRoot, ct, query, chat: snapshot).ConfigureAwait(false);
         // Only claude opens images and PDFs with its own tools.
         var note = worker != "claude" ? null : WorkspaceAttachments.ChatNote(
             await WorkspaceAttachments.ListAsync(_workspaces, _paths, workspaceId, ct).ConfigureAwait(false));
-        return note is null ? budget.Text : $"{budget.Text?.TrimEnd()}\n\n{note}";
+        var gaps = budget.Items.Where(i => i.Missing || i.Overflow || i.Truncated)
+            .Select(i => $"{i.Label} ({(i.Missing || i.Overflow ? "unread" : "partial")})").Take(12).ToArray();
+        var warning = gaps.Length == 0 ? null : "Source limits: " + string.Join(", ", gaps)
+            + ". State any missing evidence. Cite only timestamps present in the source.";
+        return string.Join("\n\n", new[] { budget.Text, note, warning }.Where(t => !string.IsNullOrWhiteSpace(t)));
+    }
+
+    public sealed record Access(string Worker, bool Web, bool Files, bool Transcript, Dictionary<string, string> Connectors);
+
+    private static bool LocalReads(IWorker? worker) =>
+        worker is ClaudeWorker or AnthropicWorker or CodexWorker or GeminiWorker or DshWorker or OpenCodeWorker;
+
+    private async Task<(IReadOnlyList<ResolvedMcpServer> Servers, Dictionary<string, string> Status)> ReadServersAsync(
+        string worker, IReadOnlyList<string>? names, string? workspaceId, CancellationToken ct)
+    {
+        var found = await jobMcp.ResolveAsync(names, workspaceId, ct).ConfigureAwait(false);
+        var status = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names ?? []) if (!string.IsNullOrWhiteSpace(name)) status[name.Trim()] = "unavailable";
+        var eligible = new List<ResolvedMcpServer>();
+        foreach (var server in found)
+        {
+            if (worker != "auto" && catalog.Get(worker).Mcp != McpSupport.Gated)
+                status[server.Name] = "incompatible";
+            else if (McpAccess.ReadOnly(server) is not { } read)
+                status[server.Name] = "approval";
+            else if (worker == "auto") status[server.Name] = "auto";
+            else eligible.Add(read);
+        }
+        if (eligible.Count == 0) return ([], status);
+        var selected = await jobMcp.SelectAsync(worker, eligible, ct).ConfigureAwait(false);
+        foreach (var server in selected.Servers) status[server.Name] = "read";
+        foreach (var name in selected.Unreachable) status[name] = "unavailable";
+        foreach (var name in selected.Unsupported) status[name] = "incompatible";
+        return (selected.Servers, status);
+    }
+
+    public async Task<Access> PreviewAsync(string worker, string? workspaceId, string[]? names, CancellationToken ct)
+    {
+        var detail = _workspaces is null || string.IsNullOrEmpty(workspaceId)
+            ? null : await _workspaces.GetAsync(workspaceId, ct).ConfigureAwait(false);
+        var (_, status) = await ReadServersAsync(worker, names ?? detail?.Workspace.McpServers, workspaceId, ct).ConfigureAwait(false);
+        return new(worker, worker == "claude" && options.Value.ClaudeWorker.AllowWebSearch,
+            LocalReads(workers.Find(worker)), detail?.ContextItems.Any(i =>
+                Path.GetExtension(i.Value).ToLowerInvariant() is ".srt" or ".vtt") == true, status);
     }
 
     /// <summary>The folder of the workspace's files, when the run works in another one and there are attachments to open.</summary>
@@ -118,29 +158,17 @@ public sealed class DirectAnswerer(
     /// </summary>
     public async Task<bool> WarmAsync(ChatWarmRequest request, CancellationToken ct)
     {
+        using var privacy = Privacy.DataScope.Enter(options.Value, request.RepoPath);
         if (workers.Find("claude") is not ClaudeWorker worker
             || !catalog.Get(worker.Name).Enabled
             || (health is not null && !health.IsAvailable(worker.Name)))
             return false;
 
-        var found = await jobMcp.ResolveAsync(request.McpServers, request.WorkspaceId, ct).ConfigureAwait(false);
-        var usable = (await jobMcp.SelectAsync(worker.Name, found, ct).ConfigureAwait(false)).Servers;
+        var (usable, _) = await ReadServersAsync(worker.Name, request.McpServers, request.WorkspaceId, ct).ConfigureAwait(false);
         IReadOnlyList<ResolvedMcpServer>? resolved = usable.Count == 0 ? null : usable;
-        // Servers that ask the user: the process starts with a secret no job owns (a request made with it is refused)
-        // and the first message adopts it, as the next turn of a live conversation does.
-        McpApprovalEndpoint? approval = null;
-        if (resolved?.Any(s => !s.Trusted) == true)
-        {
-            if (approvals is null)
-                return false;
-            approval = new McpApprovalEndpoint($"http://127.0.0.1:{options.Value.Port}{McpApprovalBroker.Path}",
-                Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
-                token => approvals.Adopt(token, ""));
-        }
-
         var dir = !string.IsNullOrWhiteSpace(request.RepoPath) ? request.RepoPath : ChatWorkDir(request.WorkspaceId);
         var settings = new WorkerSettings(WorkerValues.Clean(request.Model), WorkerValues.Clean(request.Effort),
-            McpServers: resolved, ChatMode: true, McpApproval: approval, KeepSession: true, StreamText: true,
+            McpServers: resolved, ChatMode: true, KeepSession: true, StreamText: true,
             ReadFolder: await AttachmentsFolderAsync(request.WorkspaceId, dir, ct).ConfigureAwait(false),
             NoFiles: HasNoFiles(request.RepoPath, request.WorkspaceId));
         return worker.Warm(request.WorkspaceId ?? "", dir, settings);
@@ -180,10 +208,12 @@ public sealed class DirectAnswerer(
                 job.AllowedWorkers, job.ForceClaude, ReasonOf(decision)),
             ct).ConfigureAwait(false);
         if (!choice.Proceed)
-            return new DirectAnswerOutcome(null, choice.StopReason ?? JobScheduler.BudgetExceeded, JobScheduler.BudgetExceeded);
+            return new DirectAnswerOutcome(null, choice.StopReason ?? JobScheduler.BudgetExceeded, JobScheduler.StopKind(choice.StopReason));
 
         // A budget swap may pick a worker that needs a checkout of its own.
         var route = choice.Route;
+        if (job.Chat && !string.Equals(route.Worker, decision.Worker, StringComparison.OrdinalIgnoreCase))
+            return new DirectAnswerOutcome(null, "O executor solicitado está indisponível. Selecione outro executor ou tente de novo.");
         if (!await CanAnswerAsync(jobId, route.Worker, job, acquire: true, ct).ConfigureAwait(false)
             || workers.Find(route.Worker) is not { } worker)
             return null;
@@ -193,25 +223,25 @@ public sealed class DirectAnswerer(
         var subtask = new Subtask(SubtaskId, "Answer the question", work.Prompt, [], [], "answered", worker.Name);
         // The servers of a chat and of a question about the folder; a job that changes files gets its own by kind (JobMcp).
         IReadOnlyList<ResolvedMcpServer>? resolvedMcp = null;
-        if (job.Chat || job.Question)
-        {
-            var found = await jobMcp.ResolveAsync(job.McpServers, job.WorkspaceId, ct).ConfigureAwait(false);
-            var selection = await jobMcp.SelectAsync(worker.Name, found, ct).ConfigureAwait(false);
-            foreach (var skipped in new[] { selection.Unsupported, selection.Unreachable })
-            {
-                if (skipped.Count > 0)
-                    await store.AppendAsync(jobId, JobEventTypes.McpSkipped, new McpSkipped(worker.Name, skipped),
-                        new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
-            }
-            resolvedMcp = selection.Servers.Count == 0 ? null : selection.Servers;
-        }
-        // Valid only until this method ends. The time the user takes to answer counts against the limit of the run.
-        using var approvalRun = approvals is not null && resolvedMcp?.Any(s => !s.Trusted) == true ? approvals.Begin(jobId) : null;
-        var approval = approvalRun is null ? null
-            : approvals!.EndpointFor(approvalRun, jobId, options.Value.Port);
-        if (approvalRun is not null)
-            timeout = Math.Max(timeout, McpApprovalBroker.RunTimeoutSeconds);
-        var runDir = !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
+
+        if (job.WebSearch && (!options.Value.ClaudeWorker.AllowWebSearch || worker.Name != "claude"))
+            return new DirectAnswerOutcome(null, "Pesquisa web indisponível. Selecione Claude ou desligue a pesquisa.");
+        var (readServers, status) = await ReadServersAsync(worker.Name, job.McpServers, job.WorkspaceId, ct).ConfigureAwait(false);
+        foreach (var group in status.Where(p => p.Value != "read").GroupBy(p => p.Value))
+            await store.AppendAsync(jobId, JobEventTypes.McpSkipped,
+                new McpSkipped(worker.Name, group.Select(p => p.Key).ToList(), group.Key),
+                new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
+        if (job.McpServers is { Count: > 0 } && status.Any(p => p.Value != "read"))
+            return new DirectAnswerOutcome(null, "Conector solicitado sem acesso de leitura. Troque o executor ou remova o conector: "
+                + string.Join(", ", status.Where(p => p.Value != "read").Select(p => $"{p.Key} ({p.Value})")));
+        resolvedMcp = readServers.Count == 0 ? null : readServers;
+        var isolated = job.Chat && !LocalReads(worker);
+        var runDir = isolated ? ChatWorkDir(null)
+            : !string.IsNullOrWhiteSpace(job.RepoPath) ? job.RepoPath : ChatWorkDir(job.WorkspaceId);
+        var snapshot = new ChatContext();
+        var projectContext = job.WorkspaceId is null ? null
+            : await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt, snapshot).ConfigureAwait(false);
+        ChatContext.Seen? seen = null;
 
         // A worker that keeps sessions picks up the one the previous message of the thread left, when nothing changed.
         string? sessionKey = null;
@@ -220,20 +250,21 @@ public sealed class DirectAnswerer(
         string? knownSessions = null;
         if (worker is ISessionWorker { ResumesSessions: true })
         {
-            // The key reads the project context without the message: with it, a long document would enter by other
-            // sections on each message, the key would change and the session would never be resumed.
-            var keyContext = job.WorkspaceId is not null
-                ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct).ConfigureAwait(false)
-                : null;
-            sessionKey = AnswerSessions.Key(job.Chat, resolvedMcp?.Select(s => s.Name).ToList(),
-                job.Chat ? null : job.BaseCommit, keyContext);
+
+            var keyContext = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                snapshot.Version, job.WorkspaceId, job.RepoPath, job.WebSearch, route.Model, isolated, resolvedMcp
+            });
+            sessionKey = AnswerSessions.Key(job.Chat, null, job.Chat ? null : job.BaseCommit, keyContext);
             if (!string.IsNullOrWhiteSpace(job.ContinuesFrom))
             {
                 var earlier = await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false);
                 var previous = AnswerSessions.Find(earlier);
-                if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey))
+                if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey)
+                    && !await AnswerSessions.MovedOnAsync(store, job.ContinuesFrom, previous!, jobId, ct).ConfigureAwait(false))
                 {
                     resume = previous!.SessionId;
+                    seen = earlier.LastOrDefault(e => e.Type == ChatContext.Event)?.GetPayload<ChatContext.Seen>();
                     knownSessions = earlier.LastOrDefault(e => e.Type == JobEventTypes.SessionsInjected)?.GetPayload<SessionsInjected>().Hash;
                 }
             }
@@ -253,9 +284,7 @@ public sealed class DirectAnswerer(
                 Question: job.Chat ? false : true,
                 RepoMap: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await repoMap().ConfigureAwait(false),
                 Context: context,
-                ProjectContext: job.WorkspaceId is not null
-                    ? await BuildProjectContextAsync(job.WorkspaceId, job.RepoPath, worker.Name, ct, job.Prompt).ConfigureAwait(false)
-                    : null,
+                ProjectContext: projectContext,
                 Chat: job.Chat,
                 Memory: job.Chat || string.IsNullOrWhiteSpace(job.RepoPath) ? null : await recall.ForJobAsync(jobId, job, ct).ConfigureAwait(false),
                 Sessions: (await sessions().ConfigureAwait(false))?.Text));
@@ -268,6 +297,7 @@ public sealed class DirectAnswerer(
         {
             var built = SubtaskPrompt.BuildResumed(work.Prompt, question: !job.Chat,
                 BoardText.Update(await sessions().ConfigureAwait(false), knownSessions));
+            if (snapshot.Delta(seen) is { } delta) built = delta + "\n\n" + built;
             return allowWebSearch ? AppendWebSearchInstruction(built) : built;
         }
         var prompt = await (resume is null ? FullPromptAsync() : ResumedPromptAsync()).ConfigureAwait(false);
@@ -287,9 +317,9 @@ public sealed class DirectAnswerer(
         {
             try
             {
-                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, approval,
+                var result = await RunWorkerAsync(jobId, runTaskId, worker, dir, runPrompt, timeout, route, ct, resolvedMcp, job.Chat, null,
                     sessionKey, resumeSession, job.WorkspaceId ?? "", allowWebSearch,
-                    noFiles: job.Chat && HasNoFiles(job.RepoPath, job.WorkspaceId)).ConfigureAwait(false);
+                    noFiles: isolated || job.Chat && HasNoFiles(job.RepoPath, job.WorkspaceId)).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var report = WorkerStatus.Parse(result.FinalMessage);
                 return (report.Message, report.Partial, FailureOf(result, report.Message, timeout),
@@ -330,6 +360,7 @@ public sealed class DirectAnswerer(
         // The session is gone or belongs to another account: the agent never started, so it is asked again from scratch.
         if (sessionUnusable)
         {
+            seen = null;
             var newPrompt = await FullPromptAsync().ConfigureAwait(false);
             await RestartAsync(failure ?? "the previous session could not be resumed", job.RepoPath, newPrompt).ConfigureAwait(false);
             (answer, partial, failure, timedOut, exitNonZero, _) =
@@ -381,6 +412,9 @@ public sealed class DirectAnswerer(
 
         if (failure is null)
         {
+            if (sessionKey is not null && job.WorkspaceId is not null)
+                await store.AppendAsync(jobId, ChatContext.Event, snapshot.Remember(seen),
+                    new EventScope(jobId, null), CancellationToken.None).ConfigureAwait(false);
             health?.RecordSuccess(worker.Name, route.Model);
             await AppendAsync(taskId, EventTypes.TaskCompleted, new TaskCompleted(true, false, Partial: partial)).ConfigureAwait(false);
             return new DirectAnswerOutcome(answer, null);
@@ -394,7 +428,7 @@ public sealed class DirectAnswerer(
 
         await AppendAsync(taskId, EventTypes.TaskFailed, new TaskFailed(failure, FailureCategoryClassifier.Classify(failure))).ConfigureAwait(false);
 
-        if (failure != RepoChangedReason
+        if (!job.Chat && !job.WebSearch && failure != RepoChangedReason
             // Another worker would repeat what this one already did through the MCP servers.
             && resolvedMcp is null
             // A denied permission says nothing about the provider's health, but another worker may still answer.
@@ -491,12 +525,16 @@ public sealed class DirectAnswerer(
         string? sessionKey = null, string? resumeSession = null, string? warmKey = null, bool allowWebSearch = false,
         bool noFiles = false)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Worker);
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         // A conversation with no model asked for may take another one than the rest of the worker's runs.
         var model = WorkerValues.Clean(route.Model)
             ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatModel) : null);
         var effort = WorkerValues.Clean(route.Effort)
             ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatEffort) : null);
+        if (await Privacy.DataScope.PassAsync(options.Value, worker.Name, model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel))
+            .ConfigureAwait(false) is { } refusal)
+            return new WorkerResult(-1, null, null, false, false, TimeSpan.Zero, ErrorTail: refusal, FailureReason: refusal);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
             model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             effort ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);
@@ -504,7 +542,7 @@ public sealed class DirectAnswerer(
         void Publish(string type, object payload) =>
             hub.Publish(StreamEvent.Transient(taskId, type, time.GetUtcNow(), payload, jobId, SubtaskId));
 
-        var readFolder = await AttachmentsFolderAsync(warmKey, repo, ct).ConfigureAwait(false);
+        var readFolder = noFiles ? null : await AttachmentsFolderAsync(warmKey, repo, ct).ConfigureAwait(false);
         WorkerResult result;
         var activities = new WorkerActivityParser();
         var deltas = new AnswerDeltaParser();

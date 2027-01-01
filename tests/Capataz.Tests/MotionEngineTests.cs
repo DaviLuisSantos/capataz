@@ -36,6 +36,57 @@ public sealed class MotionEngineTests
         Assert.Equal("remotion", EngineDetector.Detect(HyperFramesPackage, repo));
     }
 
+    private static Task<IReadOnlyList<CheckStage>> SceneStages(string props = "data/input.json", string scene = "body",
+        string composition = "PfVideo", string json = "{}")
+    {
+        var files = new Dictionary<string,string>
+        {
+            ["package.json"] = """{"dependencies":{"remotion":"4.0.550"}}""",
+            ["timeline.json"] = """{"fps":30,"width":640,"height":360,"scenes":[{"id":"intro","start":0,"duration":2},{"id":"body","start":2,"duration":3},{"id":"end","start":5,"duration":1}]}""",
+            ["data/input.json"] = json,
+        };
+        var config = new RepoConfig(null, null, null, Remotion: new(composition, props, scene));
+        return new KindStageSource(Options.Create(new CapatazOptions())).StagesAsync(
+            new KindRegistry().Resolve("motion", config), config,
+            (path, _) => Task.FromResult(files.GetValueOrDefault(path)), default);
+    }
+
+    [Fact]
+    public async Task One_composition_and_props_for_geometry_scene_and_full_delivery()
+    {
+        var stages = await SceneStages(json: """{"slug":"amostra"}""");
+        var frames = stages.Single(s => s.Id == "geometry").Frames!;
+        Assert.Equal("data/input.json", frames.PropsFile);
+        Assert.Equal(30d, frames.Fps);
+        Assert.Equal(180, frames.DurationInFrames);
+        var preview = stages.Single(s => s.Id == "scene-preview");
+        Assert.Contains("--frames=45-164", preview.Command);
+        Assert.Equal("integration", preview.When);
+        foreach (var stage in stages.Where(s => s.Id is "scene-preview" or "render" or "stills"))
+        {
+            Assert.Contains("render PfVideo ", stage.Command);
+            Assert.Contains("--props=data/input.json", stage.Command);
+        }
+        var final = Assert.Single(stages, s => s.When == "final");
+        Assert.DoesNotContain("--frames", final.Command);
+        Assert.Equal(["out/video.mp4"], final.Collect);
+        Assert.Contains("--frames=0-74", (await SceneStages(scene: "intro")).Single(s => s.Id == "scene-preview").Command);
+        Assert.Contains("--frames=135-179", (await SceneStages(scene: "end")).Single(s => s.Id == "scene-preview").Command);
+    }
+
+    [Theory]
+    [InlineData("../outside.json", "body", "Main", "{}")]
+    [InlineData("data/x&start.json", "body", "Main", "{}")]
+    [InlineData("missing.json", "body", "Main", "{}")]
+    [InlineData("data/input.json", "missing", "Main", "{}")]
+    [InlineData("data/input.json", "body", "x;echo", "{}")]
+    [InlineData("data/input.json", "body", "Main", "[]")]
+    [InlineData("data/input.json", "body", "Main", "{")]
+    public async Task Invalid_inputs_fail_before_any_render(string path, string scene, string composition, string json)
+    {
+        Assert.Equal("setup", Assert.Single(await SceneStages(path, scene, composition, json)).Id);
+    }
+
     [Fact]
     public void Remotion_stills_are_one_render_with_a_frame_list()
     {
@@ -48,6 +99,40 @@ public sealed class MotionEngineTests
         Assert.Equal(
             "npx remotion render Main out/.capataz/frames --sequence --frames=0,9,45 --scale=0.5 --image-format=jpeg",
             stills.Command);
+    }
+
+    [Fact]
+    public async Task A_remotion_project_with_three_gets_an_opengl_renderer_in_every_stage_that_opens_the_browser()
+    {
+        const string timeline = """{"fps":30,"width":1920,"height":1080,"scenes":[{"id":"a","start":0,"duration":2}]}""";
+        var files = new Dictionary<string, string>
+        {
+            ["package.json"] = """{"dependencies":{"remotion":"4.0.0","@remotion/three":"4.0.0"}}""",
+            ["timeline.json"] = timeline,
+            ["remotion.config.ts"] = "Config.setChromiumOpenGlRenderer(\"swangle\");",
+        };
+
+        var stages = await StagesAsync("motion", files);
+
+        Assert.All(stages.Where(s => s.Id is "stills" or "render"), s => Assert.EndsWith(" --gl=swangle", s.Command));
+        Assert.EndsWith(" .capataz/frames.json swangle", stages.Single(s => s.Id == "geometry").Command);
+        Assert.NotNull(RemotionEngine.OpenGlOf(files["package.json"], null));
+        Assert.Null(RemotionEngine.OpenGlOf("""{"dependencies":{"remotion":"4.0.0"}}""", "// Config.setChromiumOpenGlRenderer(\"angle\")"));
+    }
+
+    [Fact]
+    public void Only_a_worker_told_to_look_at_its_scene_gets_the_script_out_of_the_commits()
+    {
+        using var dir = new TempDir("capataz-look");
+        File.WriteAllText(Path.Combine(dir.Path, "package.json"), """{"dependencies":{"remotion":"4.0.0","three":"0.187.0"}}""");
+        var script = Path.Combine(dir.Path, RemotionEngine.LookScriptPath);
+
+        RemotionEngine.GiveLook("Write the scene", dir.Path);
+        Assert.False(File.Exists(script));
+
+        RemotionEngine.GiveLook(new KindRegistry().Resolve("motion", null).WorkerRules!, dir.Path);
+        Assert.Contains("const GL = '", File.ReadAllText(script), StringComparison.Ordinal);
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(Path.GetDirectoryName(script)!, ".gitignore")));
     }
 
     [Fact]
@@ -68,7 +153,7 @@ public sealed class MotionEngineTests
         Assert.Equal("node .capataz/remotion-geometry.mjs Main .capataz/frames.json", geometry.Command);
         Assert.NotNull(geometry.Frames);
         Assert.Equal((1920, 1080), (geometry.Frames!.Width, geometry.Frames.Height));
-        Assert.Equal(samples, geometry.Frames.Samples);
+        Assert.Equal(FramePlan.Denser(samples), geometry.Frames.Samples);
     }
 
     [Fact]

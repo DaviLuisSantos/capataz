@@ -1,0 +1,18 @@
+{
+  "backup.help": "  backup                     Ask the server to create a backup\n  backup list                List backups and report the last failure\n  backup restore <file> [--yes]  Verify and restore with the server stopped",
+  "backup.created": "Backup created at {file}.",
+  "backup.none": "Warning. No backups found.",
+  "backup.failed": "Warning. The last backup failed on {date} ({error}).",
+  "backup.preview": "Restore the backup from {date}, Capataz {version}, to {root}.",
+  "backup.confirm": "Replace current data after saving a safety copy? [y/N] ",
+  "backup.cancelled": "Restore cancelled.",
+  "backup.restored": "Data restored. Safety copy saved at {file}.",
+  "backup.locked": "Stop the server using this data directory before restoring.",
+  "backup.refused": "Restore failed ({error}). Check the ZIP, version, free space and permissions.",
+  "backup.secrets": "Secrets omitted from the backup. Re-enter any that are missing on this machine. Omitted fields — {paths}",
+  "backup.tokens": "Tokens and key files are excluded. Set them up again on a new machine.",
+  "backup.skipped": "Skipped files — {paths}",
+  "backup.off": "Automatic backups are off.",
+  "backup.stale": "Warning. The newest backup is from {date}, more than twice the configured interval ago.",
+  "backup.unavailable": "Warning. Could not check backups."
+}

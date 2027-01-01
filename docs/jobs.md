@@ -19,7 +19,9 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
    id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
-   subtasks that declare the same file (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   subtasks that declare the same file, or write the same resource: two files of one migrations or generated folder, or a
+   package manifest and its lockfile, or what the repository names in
+   [`exclusiveResources`](config.md#repository-fields-capatazjson) (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
    from the start of the accepted lead attempt until its first subtask could start.
    With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
    and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file
@@ -64,6 +66,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    - `partial`, `missing_task`, `failure`: a lead writes 1 to 3 new subtasks. For a failure they take the place of the one
      that failed, and only when others wait for it and the cause is not quota, credit or login. A subtask written this way
      never asks a lead again.
+   - `outside_scope`, only with `Swarm:OutOfScope` `replan`: the subtask changed files it had not declared. The ones that did not
+     start yet and have those files, or write the same resource, now wait for it. Files nobody else has change nothing.
    At most `Swarm:MaxAmendments` changes and `Swarm:MaxAddedSubtasks` new subtasks per job. What is refused is a
    `subtask.blocked` (`repeated`, `limit`, `protected`, `no_lead`, `invalid`, or `conflict`, see below), with `kept: true` when the work the subtask had
    delivered stays. Atomic plans, plans with a contract and jobs that verify each wave never change.
@@ -75,11 +79,14 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    when there is another; if nobody can, the later subtask fails (`subtask.blocked`, `conflict`) and the rest goes on.
    `swarm.notice` tells what the merges showed, by `kind`: `outside_scope`, `overlap` (files of a running subtask),
    `conflict`, `build_broken` (the first merge that does not compile; the end of the job repairs it) and `stale_base` (a
-   running worker that takes messages without stopping was told that files it uses changed).
+   running worker that takes messages without stopping was told that files it uses changed). In any job, `resource_busy` says that a subtask waits for an `exclusiveResources`
+   another one is using; its `files` are the names of the resources.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
-   direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
+   direct and transitive dependencies are merged into its worktree. In a conflict, a file only one side declared keeps the
+   version of that side, and a file neither declared (both fixed a dependency) keeps the one already merged; a file both
+   declared fails the subtask.
    The branches of a job are not in your list of branches: see "Where the commits are" below.
 4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
    verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
@@ -146,6 +153,13 @@ worker); only `--effort`, or no option, goes to the next worker of the policy. I
 The stopped attempt is logged as `task.failed` with reason `retry requested` before the new `subtask.scheduled`; if it
 succeeds at the moment of the request, its result stands and nothing is run again.
 
+**What the next worker is told.** When another worker takes over unfinished work (quota, silence, a retry, the resume of the
+job), its prompt has a record of up to the 3 last attempts, written by Capataz from the events and the activity log: why each
+stopped, the commit of its work, the last result of each command it ran (up to 8; the ones that only read are left out, and
+a result older than the last edit says so) and its last message, marked as its own word. Secrets are masked and the texts are
+cut; the transcript is never sent. What you sent to a running worker (`/corrigir`) goes to every later worker of that subtask and
+to its repair, as part of the request. Decisions the worker did not write in its last message are not recovered.
+
 **Unfixed blocking findings.** A job may end `completed` with blocking findings of the critic that nobody fixed
 (`unresolvedBlocking`). The final card of the Web UI warns and its main button is "Fix", which continues the job with the
 findings; the CLI and MCP (`nextStep`) say the same (`capataz run --continue <jobId> "fix the critic's findings"`).
@@ -154,7 +168,7 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
 `succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
 `durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
-`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `partial` (also on each subtask), `contextCut`
+`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `doneOutside`, `partial` (also on each subtask), `contextCut`
 and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
 the last three too).
 
@@ -251,7 +265,7 @@ window is too small for it get no packet. See `Capataz:ContextPacket` in `docs/c
 **Warm repair.** A subtask whose check fails goes back to the **same worker in the same worktree** before the repair
 ladder: `task.warm_repair` (attempt, command, output tail), a new run with the request, the last 60 output lines and
 "fix only what the output shows", a new commit, the test guard again and the check again. A worker that can resume its
-session (`IResumableWorker`) gets only the failure, in that session. `Repair:WarmAttempts` (default `1`, `0` turns it off)
+session (`IResumableWorker`) gets only the failure, in that session. `Repair:WarmAttempts` (default `2`, `0` turns it off)
 limits the rounds; there is none after a step limit, a failed dependency install or a check that timed out, nor with
 less than 30 s of the worker's time left. `worker.started` / `worker.finished` are written once per round, each with its
 own tokens and cost. What is checked:
@@ -298,6 +312,38 @@ running job to go on later: it writes `job.pause.requested` and cancels. The job
 resume continues it, keeping the subtasks that have their commit (one paused while being prepared is prepared again). A
 paused job is never resumed by itself.
 
+**Waiting for another job.** `waitFor` in `POST /jobs` (and in `capataz_create_job`; `capataz run --after <id[,id]>`) lists the
+jobs that must get there first, and `waitUntil` (`--until`) says where: `completed` (the default), `verified` (its tests ran and
+nothing of its plan is missing) or `merged`. A job that ends with no branch, such as a question, counts as merged.
+
+- **Base.** With `continuesFrom` (`--continue`) naming one of those jobs, the new one starts from its result. Without it, it
+  starts from `baseRef`, read when the wait ends: with `merged`, that is your branch after the merge.
+- **When the other job does not get there** (it failed, was cancelled or discarded, or no longer can meet the condition), this
+  one does not start: it ends `failed` with `failureKind: wait_failed` and the reason. Resume makes it wait again. A paused
+  or interrupted job, and a plan not approved yet, may still go on, so they are waited for. One that was replanned
+  (`escalatedTo`) is followed to the job that replaced it.
+- **While it waits** it uses no worker and no quota, and does not hold back a deferrable job or a restart. The job has
+  `waitsFor: { jobs, until }` and `deferred: true`, and the wait goes on after a restart of the server. Cancel ends it;
+  `POST /jobs/{id}/release` (`capataz release <id>`, `capataz_release_job` or **Começar agora**) starts it at once, unless it
+  continues a job that has no result yet. `job.ready` records the end of the wait.
+- **Cycles** cannot be written: only a job that already exists can be named, and a wait never changes. A request that could
+  never start is refused with `400`. A chat cannot wait.
+
+**Pausing a project.** `POST /workspaces/{id}/pause` (`capataz workspaces pause <id>`, `capataz_pause_workspace` or **Pausar** in the
+project) stops a project from using any model, with an optional `reason` and an optional `until`, when it goes on by itself.
+
+- **New jobs**, questions and chats included, are accepted and wait: `deferred: true` and `deferredReason: project_paused`. Cancel
+  takes one out of the queue.
+- **Running jobs** finish (`running: finish`, the default) or are paused with the project (`running: pause`).
+- **Automatic tasks** skip it: the refresh of its instructions, its repository memories and the pull request loop. Automatic
+  resume leaves its interrupted jobs for when it goes on.
+- **Refused with `409`**: resume, execute plan, sync with the base and the manual refresh of the instructions. Reading, history,
+  diff and merge keep working.
+- **When it goes on** (`POST /workspaces/{id}/resume`, or the date), the queue leaves one job at a time, the oldest first: each
+  starts when the one before it ended, and the usual limits apply. The jobs paused with the project are resumed in the same line.
+- The pause is saved and survives a restart. The other projects, and the jobs of the same folder outside a project, are not
+  affected.
+
 **Automatic resume** also covers a job that an earlier start did not bring back, for up to 24 hours after its
 interruption. A job resumed 3 times in a row without getting anywhere is left for you.
 
@@ -314,7 +360,7 @@ and its event does not repeat it:
 - **Push:** it is already idempotent in git, since pushing a commit the remote has changes nothing.
 
 **Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
-but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
+but an overlap between two that declare the same file fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
 cost is what the CLI reports, a DSH cost comes from the configured price table.
 
 **Acceptance (2026-11-24, details in [docs/M2a-acceptance.md](M2a-acceptance.md)).** Real lead and real
@@ -343,7 +389,10 @@ review anything: **the tests are the judge**.
    commit (`Capataz:SpeculativeReview`, default `true`; the repro check waits when `MaxConcurrentVerifications` is `1`).
    If the commit is not accepted they are cancelled before the repair or the end of the job (`critic.finished` with
    `skipped: "cancelled"`) and run again on the repaired commit. A repair of what the critic blocks still happens only
-   after the verification.
+   after the verification. For a kind with stages (types, geometry...), the critic is told which ones the commit passed, so that it does
+   not report what they prove, and with `Capataz:Critic:AutoRepairBlocking` its repair must pass them again, or it is undone.
+   A critic that cannot run (disabled, its executable missing, paused after failures, without budget) is not called, and the other of
+   `Capataz:Critic:Provider` and `FallbackProvider` reviews. When neither does, `reviewSkipped` has the reason of each.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2). With `CrossModelRung1` (on by default), a
@@ -354,9 +403,14 @@ review anything: **the tests are the judge**.
    first rung-1 worker for one that clearly succeeds more often. What a worker said in an attempt that changed nothing
    is `said` in `repair.finished` and is given to the next one. The ladder stops early (`needs_human`) when an attempt
    asks for files outside the allowed list, or two different workers say nothing needs changing. In the repair of a
-   subtask that changed nothing, a declared `no_change` completes it.
+   subtask that changed nothing, a declared `no_change` or `done_outside` completes it.
    When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
    (category `auth`, `failureKind: "needs_human"`); the worker's circuit stays open for 5 minutes, then one call tries again.
+   When the last attempt found the quota used up and the provider said when it comes back (`retry-after` in the reason of
+   `repair.finished`), the repair waits for it, at least `Admission:PollSeconds` and at most `Admission:MaxWaitHours` in all, and
+   the ladder starts again; `repair.waiting` says so, once, with the reason and the time of the next try. A repair that a review
+   asked for in a commit that already passed its stages waits at most 30 minutes: after that the commit is delivered as it is, as
+   not approved by the review.
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
    `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
 
@@ -393,6 +447,7 @@ worker, but the lead only gets it when you list it in `allowedWorkers`.
 | `Capataz:Repair:OutputTailLines` | `60` | Failure output lines given to the repairer |
 | `Capataz:Repair:DelayCostUsd` | `0.02` | Cost (US$) of the time a failed rung-1 attempt wastes, in the expected-value rule of rung 1 |
 | `Capataz:Repair:RaceAfterRung2` | `false` | Race two workers of different model families on a subtask the escalation could not repair |
+| `Capataz:Repair:ShrinkOnFailure` | `true` | When a subtask of a code job fails for good and it ran out of time or steps, or has three files or more, a lead splits it into two or three smaller ones that take its place. Works with `Swarm:Mode` off and in a job of one subtask, also one that skipped the lead; not in an atomic plan, a team or a race. Counts in `Swarm:MaxAmendments` |
 | `Capataz:Router:Bandit:Pacing` / `PacingEta` / `LambdaMinPerUsd` | `false` / `0.5` / `0.1` | Daily pacing of the bandit's cost weight to the money budget |
 | `Capataz:Router:Bandit:KnnPrior` / `KnnK` / `KnnMaxWeight` / `KnnMinSimilarity` | `false` / `10` / `3` / `0.2` | Contextual prior of the bandit from the most similar past tasks (see "Bandit kNN prior") |
 | `Capataz:ClaudeWorker:Executable` / `Model` / `Lean` / `TimeoutSeconds` | `claude` / `sonnet` / `true` / `600` | The `claude` worker (direct jobs and escalation) |
@@ -551,7 +606,9 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     (`job.verify.started` / `job.verify.finished`; `reused: true` when the repair itself was already verified with that
     command). A failure there is repaired like any other, within the same `MaxRepairRounds`.
 - **`final`**: run after the review and before the auto-merge. The videos they produce are inspected with `ffprobe` and
-  `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). A failure
+  `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). When only the loudness is more than
+  3 LU away from `Media:LoudnessTargetLufs`, `ffmpeg` levels the sound and the result is kept as the next version of the video, with the picture
+  untouched. A failure
   gets one repair and one more render (none with `MaxRepairRounds` `0`), and the same commit is not rendered twice. The
   repaired commit must also pass the `testCommand`, with no repair left if it does not; one that renders worse than the
   commit before it is taken off the branch.
@@ -566,8 +623,8 @@ A kind with a visual rubric (`motion`, `document`) also has a model look at what
 order: test command, `integration` stages, visual critic or [text critic](#text-critic), diff critic, `final` stages, auto-merge. A `code` job skips the
 visual step and writes no `visual.*` event.
 
-The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
-most, a frame per scene first, the middle one or another that is not its entrance; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
+The stills the `stills` stage kept are put together in one contact sheet, or two for a film (`Capataz:Checks:ContactSheetFrames` of them in each at
+most, a frame per scene first, the middle one or another that is not its entrance, then the last frame of the film, then two more of each scene over 4 seconds; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
 there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of at most 5 MB each) as reference, to a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
@@ -575,15 +632,16 @@ provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It 
 A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages and the `testCommand` decide on the
 repaired commit, with repairs of their own as above, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
 The `warning` findings of that look go along as secondary; alone, they start no repair.
-There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
+When the diff critic then has the commit repaired, the visual critic looks at the result as well, since that repair may move what is on screen.
+There are at most two of these repairs (one with `MaxRepairRounds` `1`), and a third, with `MaxRepairRounds` `3` or more, when the second left `blocking` findings in fewer scenes. When a repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings. When a repair was made but the stages or the
 `testCommand` can no longer pass, it is undone: the branch goes back to the commit that had passed them, which is delivered with
 `unverified: true`, since its last look still blocks it. A cause only the user can fix still fails the job.
 
-A repair can also make the delivery worse. When the look at the repaired commit has more `blocking` findings than the one before,
-the repair is undone and there is no other: the branch goes back to the commit before it, delivered with `unverified: true`, and
-its `*.finished` event is written again, without cost or tokens, so that the last one is about what is delivered. With as many
-findings or fewer, the repaired commit stays. A look that did not happen is not compared.
+A repair can also make the delivery worse. When the look at the repaired commit has `blocking` findings in more scenes than the one before
+(for a text, more findings; several remarks on one scene count once), the repair is undone: the branch goes back to the commit before it, and its `*.finished` event is written again, without cost or tokens,
+so that the last one is about what is delivered. One more repair starts from there, told that the earlier one was undone; when it is worse
+too, that commit is delivered with `unverified: true`. Otherwise the repaired commit stays. A look that did not happen is not compared.
 
 When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked. A provider paused after failures
 or without budget is not asked; with none left, the review is skipped and `skipped` says why for each. A review that was made
@@ -604,7 +662,7 @@ A job that ends this way is never merged automatically: `job.auto_merge` is writ
 ## Text critic
 
 A kind with a text rubric (`general`) has a model read the text it delivers, at the same point of the job. It works as the
-visual critic does: the same repairs (at most two, undone when the stages or the `testCommand` can no longer pass, or when the critic then blocks more than before), the same
+visual critic does: the same repairs (at most two, a third when the second left fewer findings that block, and one more after one that was undone; undone when the stages or the `testCommand` can no longer pass, or when the critic then has more findings that block than before), the same
 fallback provider, and the same rule for a provider paused after failures or without budget. Any provider serves
 (`Capataz:TextCritic`, see `docs/config.md`). Each look writes `text.started` and `text.finished`; with no provider, only
 `text.finished`. A review that was made counts in the budget and in the statistics as `text-critic`.

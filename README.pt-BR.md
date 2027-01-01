@@ -117,7 +117,8 @@ os jobs, e o Ollama pode cuidar de pequenas etapas de apoio, como o roteamento. 
 Capataz pelo servidor MCP dele (`capataz mcp`). No Claude Code, o plugin configura esse servidor e traz uma skill de
 delegação ([`plugins/capataz`](plugins/capataz/README.md)): `/plugin marketplace add DaviLuisSantos/capataz`, depois
 `/plugin install capataz@capataz`. No Codex: `codex plugin marketplace add DaviLuisSantos/capataz`, depois
-`codex plugin add capataz@capataz`. No Gemini CLI: `gemini extensions install https://github.com/DaviLuisSantos/capataz`.
+`codex plugin add capataz@capataz`. No Gemini CLI: `gemini extensions install https://github.com/DaviLuisSantos/capataz`
+(o Gemini desliga os servidores MCP em pasta que você não marcou como confiável).
 No Antigravity: `agy plugin install https://github.com/DaviLuisSantos/capataz/tree/main/plugins/capataz-antigravity`.
 
 Plano, situação e backlog: [`docs/PLANO.md`](docs/PLANO.md).
@@ -262,9 +263,9 @@ passa (2200 passaram, 9 pulados, 0 falharam), e um job real (`capataz run ... --
 "python3 test_calc.py"`, CLI do codex para Linux) terminou aprovado com a integração verificada (US$ 0.05, 14 s).
 
 - Build: `dotnet publish src/Capataz.Server -c Release -r linux-x64` gera um único binário `capataz` (~106 MiB).
-- Sem a biblioteca ICU (imagens mínimas, Ubuntu do WSL sem `libicu`) o .NET para na inicialização; instale `libicu` ou
-  defina `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (o Capataz não usa formatação específica de cultura). Um console sem
-  locale UTF-8 também quebra a CLI `dotnet`: defina `LANG=C.UTF-8`.
+- O binário `capataz` não precisa da biblioteca ICU. O SDK do .NET precisa, para compilar do código: sem ela (imagens
+  mínimas, Ubuntu do WSL sem `libicu`), instale `libicu` ou defina `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`. Um console
+  sem locale UTF-8 também quebra a CLI `dotnet`: defina `LANG=C.UTF-8`.
 - A porta vem de `Capataz:Port` (`Capataz__Port=5318`); `serve --urls` é ignorado. A CLI acha o servidor por `CAPATAZ_URL`.
 - A suíte de testes precisa do `node` no `PATH`: os agentes ACP falsos, o Copilot, o app-server do Codex e os testes de
   interrupção são scripts Node. As CLIs falsas são scripts `sh`, tornados executáveis pelos testes.

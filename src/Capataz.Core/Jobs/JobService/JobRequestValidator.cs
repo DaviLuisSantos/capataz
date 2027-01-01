@@ -29,6 +29,63 @@ internal sealed class JobRequestValidator(
     /// <summary>Stands for the worker a subtask of the caller does not name, until one is picked.</summary>
     private const string PendingWorker = "auto";
 
+    /// <summary>
+    /// The wait a new request asks for, each job once; null when it asks for none. Throws when a job does not exist or can no
+    /// longer reach the condition.
+    /// </summary>
+    internal async Task<JobWait?> WaitOfAsync(CreateJobRequest request, CancellationToken ct)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var until = WaitConditions.Normalize(request.WaitUntil);
+        if (until is null)
+            errors["waitUntil"] = [$"waitUntil must be {string.Join(", ", WaitConditions.All)}."];
+        if (request.WaitFor is not { Count: > 0 } named)
+        {
+            if (!string.IsNullOrWhiteSpace(request.WaitUntil))
+                errors["waitUntil"] = ["waitUntil needs waitFor."];
+            return errors.Count > 0 ? throw new JobValidationException(errors) : null;
+        }
+
+        var jobs = named.Select(id => id?.Trim() ?? "").Distinct(StringComparer.Ordinal).ToList();
+        foreach (var id in jobs)
+        {
+            if (await queries.GetAsync(id, ct).ConfigureAwait(false) is null)
+                errors["waitFor"] = [$"No job with id '{id}'."];
+            else if (until is not null)
+            {
+                var now = await JobChain.FollowAsync(id, queries.GetAsync, ct).ConfigureAwait(false);
+                if (JobChain.Judge(now, await queries.GetAsync(now, ct).ConfigureAwait(false), until) is { Met: false } never)
+                    errors["waitFor"] = [$"It would never start: {never.Reason}."];
+            }
+        }
+        return errors.Count > 0 ? throw new JobValidationException(errors) : new JobWait(jobs, until!);
+    }
+
+    /// <summary>
+    /// The checks of a request that is to wait. What it continues may not have a result yet: the rest is checked against its
+    /// folder, and the whole request again when the wait ends.
+    /// </summary>
+    internal async Task<ValidatedRequest> ValidateWaitingAsync(CreateJobRequest request, JobWait wait, CancellationToken ct)
+    {
+        var checkedNow = request;
+        if (request.ContinuesFrom?.Trim() is { } id && wait.Jobs.Contains(id)
+            && await queries.GetAsync(id, ct).ConfigureAwait(false) is { } running
+            && JobChain.Judge(id, running, WaitConditions.Completed).Met is null)
+        {
+            checkedNow = request with
+            {
+                ContinuesFrom = null,
+                RepoPath = string.IsNullOrWhiteSpace(request.RepoPath) ? running.RepoPath : request.RepoPath,
+                WorkspaceId = request.WorkspaceId ?? running.WorkspaceId,
+                Chat = request.Chat ?? running.Chat,
+            };
+        }
+        var validated = await ValidateAsync(checkedNow, ct).ConfigureAwait(false);
+        return validated.Chat
+            ? throw new JobValidationException(new Dictionary<string, string[]> { ["waitFor"] = ["A chat answers at once: it cannot wait for a job."] })
+            : validated;
+    }
+
     /// <summary>The checks that need no router, lead or network: the request, the continued job and the repository.</summary>
     internal async Task<ValidatedRequest> ValidateAsync(CreateJobRequest request, CancellationToken ct)
     {
@@ -133,6 +190,14 @@ internal sealed class JobRequestValidator(
                 Error("repoPath", "repoPath cannot be combined with detachRepo.");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.VersionOf))
+        {
+            if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
+                Error("versionOf", "versionOf is for a request that continues no job: two that continue the same job are already versions.");
+            else if (await queries.GetAsync(request.VersionOf.Trim(), ct).ConfigureAwait(false) is null)
+                Error("versionOf", $"No job with id '{request.VersionOf.Trim()}'.");
+        }
+
         // The workspace of the request, or the one the thread belongs to now. A workspace that was inherited and no
         // longer exists is ignored; one that the request named must exist.
         var explicitWorkspace = !string.IsNullOrWhiteSpace(request.WorkspaceId);
@@ -177,6 +242,11 @@ internal sealed class JobRequestValidator(
             Error("detachRepo", "Só uma conversa pode ficar sem pasta: detachRepo exige chat.");
         if (request.WebSearch == true && !isChat && request.Question != true)
             Error("webSearch", "WebSearch só é permitido em conversa (chat) ou pergunta (question), nunca em jobs que alteram arquivos.");
+
+        if (request.WebSearch == true && !settings.ClaudeWorker.AllowWebSearch)
+            Error("webSearch", "Pesquisa web desativada. Ative a pesquisa nas configurações ou remova o pedido de pesquisa.");
+        if (request.WebSearch == true && given is { Count: > 0 } && !given.Contains("claude", StringComparer.OrdinalIgnoreCase))
+            Error("webSearch", "Pesquisa web incompatível com o executor. Selecione Claude ou desative a pesquisa.");
 
         ValidateCallerFields(request, isChat, Error);
 

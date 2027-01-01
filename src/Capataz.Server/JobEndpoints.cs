@@ -24,12 +24,14 @@ public static partial class JobEndpoints
         MapTeamRuntime(jobs);
         jobs.MapPost("", CreateAsync);
         jobs.MapGet("", ListAsync);
+        jobs.MapGet("/search", (string? q, int? limit, IEventStore store, CancellationToken ct) => AnswerSearch.FindAsync(store, q, limit ?? 20, ct));
         jobs.MapGet("/{id}", GetAsync);
         jobs.MapGet("/{id}/events", StreamEventsAsync);
         jobs.MapGet("/{id}/activity", ActivityAsync);
         jobs.MapGet("/{id}/team-status", TeamStatusAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapPost("/{id}/pause", PauseAsync);
+        jobs.MapPost("/{id}/release", ReleaseAsync);
         jobs.MapPost("/{id}/pr", OpenPullRequestAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
@@ -44,12 +46,16 @@ public static partial class JobEndpoints
         jobs.MapPost("/{id}/steer", SteerLatestAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/retry", RetryAsync);
         jobs.MapPost("/{id}/subtasks/{subtaskId}/question", QuestionAsync);
+        jobs.MapPost("/{id}/subtasks/{subtaskId}/compile", CompileAsync);
         jobs.MapPost("/{id}/questions/{questionId}/reply", Reply);
         app.MapPost("/chat/warmup", Warmup);
+        app.MapPost("/chat/access", (AccessRequest body, DirectAnswerer answerer, CancellationToken ct) =>
+            answerer.PreviewAsync(body.Worker ?? "auto", body.WorkspaceId, body.McpServers, ct));
         return app;
     }
 
     /// <summary>The body of <c>POST /chat/warmup</c>: what identifies the first message of a new chat conversation.</summary>
+    public sealed record AccessRequest(string? Worker, string? WorkspaceId, string[]? McpServers);
     public sealed record WarmupRequest(
         string? WorkspaceId = null, string? RepoPath = null, List<string>? McpServers = null, string? Model = null, string? Effort = null);
 
@@ -142,6 +148,12 @@ public static partial class JobEndpoints
             _ => Results.Problem(statusCode: 409, title: "Job finished.", detail: r.Detail),
         };
     }
+
+    /// <summary>A running worker compiles what it changed so far: 200 with the result; 404 when no worker of the subtask runs.</summary>
+    private static async Task<IResult> CompileAsync(string id, string subtaskId, SubtaskCompileCheck check, CancellationToken ct) =>
+        await check.RunAsync(id, subtaskId, ct) is { } result
+            ? Results.Ok(result)
+            : Results.Problem(statusCode: 404, title: "Subtask not running.", detail: $"No worker of subtask '{subtaskId}' is running in job '{id}'.");
 
     /// <summary>The caller's answer to a pending question: 200; 400 when empty or too long; 409 when it no longer waits.</summary>
     private static IResult Reply(string id, string questionId, [FromBody] ReplyRequest? body, WorkerQuestionBroker broker)
@@ -269,8 +281,11 @@ public static partial class JobEndpoints
     /// 202 <c>{status:"started"}</c> at once while the sync runs in the background (job.sync.started, job.synced);
     /// <c>?wait=true</c> answers when it ends, with the sync result.
     /// </summary>
-    private static async Task<IResult> SyncBaseAsync(string id, bool? wait, JobBaseSyncer syncer, CancellationToken ct)
+    private static async Task<IResult> SyncBaseAsync(string id, bool? wait, JobBaseSyncer syncer, JobService service, CancellationToken ct)
     {
+        // A conflict or a failed test would be repaired by a worker.
+        if (await service.ProjectPausedAsync(id, ct))
+            return Results.Problem(statusCode: 409, title: "Project paused.", detail: ProjectGate.Refusal);
         if (wait != true)
         {
             var start = await syncer.StartAsync(id, ct);
@@ -338,6 +353,22 @@ public static partial class JobEndpoints
             JobResumeStatus.NotFound => JobNotFound(id),
             JobResumeStatus.AlreadyRunning => Results.Problem(statusCode: 409, title: "Job already running.", detail: $"Job '{id}' is running."),
             JobResumeStatus.NotResumable => Results.Problem(statusCode: 409, title: "Job cannot be resumed.", detail: result.Detail),
+            _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
+        };
+    }
+
+    /// <summary>
+    /// Starts a job that waits for others without waiting any longer: 202 with the job; 404 for an unknown job; 409 when it
+    /// waits for none, or continues one that is still running.
+    /// </summary>
+    private static async Task<IResult> ReleaseAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.ReleaseAsync(id, ct);
+        return result.Status switch
+        {
+            JobReleaseStatus.NotFound => JobNotFound(id),
+            JobReleaseStatus.NotWaiting => Results.Problem(statusCode: 409, title: "Job not waiting.", detail: $"Job '{id}' is not waiting for another job."),
+            JobReleaseStatus.NotReady => Results.Problem(statusCode: 409, title: "Job cannot start yet.", detail: result.Detail),
             _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
         };
     }
@@ -431,7 +462,7 @@ public static partial class JobEndpoints
     /// Durable frames carry the global event id as the SSE id, so Last-Event-ID resumes across all streams.
     /// Ends after the job's terminal event.
     /// </summary>
-    private static async Task StreamEventsAsync(string id, HttpContext context, IEventStore store, TaskEventHub hub, CancellationToken ct)
+    private static async Task StreamEventsAsync(string id, HttpContext context, IEventStore store, TaskEventHub hub, TimeProvider time, CancellationToken ct)
     {
         var lastEventId = ParseLastEventId(context.Request);
 
@@ -462,6 +493,9 @@ public static partial class JobEndpoints
             await WriteAsync(response, StreamEvent.FromDurable(e), id, ct);
             sentId = e.Id;
         }
+        // The pieces of the answer have no id to resume from: the text until now replaces whatever the client has.
+        if (!finished && subscription.AnswerSoFar is { Length: > 0 } answer)
+            await WriteAsync(response, StreamEvent.Transient(id, EventTypes.AnswerDelta, time.GetUtcNow(), new AnswerDelta(answer, Reset: true), id), id, ct);
 
         try
         {

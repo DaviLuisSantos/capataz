@@ -77,7 +77,7 @@ public sealed class JobIntegrator(WorktreeManager worktrees, DataPaths paths, IE
         try
         {
             await worktrees.CreateBranchWorktreeAsync(r.RepoPath, path, branch, r.BaseCommit, ct).ConfigureAwait(false);
-            foreach (var merge in r.OrderedBranches)
+            foreach (var merge in await worktrees.OutermostAsync(r.RepoPath, r.OrderedBranches, ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
                 var conflicts = await worktrees.StartMergeAsync(path, merge, ct).ConfigureAwait(false);

@@ -102,22 +102,18 @@ public class McpApprovalTests : IClassFixture<McpApprovalTests.Host>
         _client.CreateJobAsync(new { prompt = "Envie o e-mail", chat = true, mcpServers = new[] { "mail" }, allowedWorkers = workers });
 
     [Fact]
-    public async Task The_call_waits_for_the_user_and_gets_the_answer()
+    public async Task A_chat_can_only_read_even_when_the_server_also_offers_writes()
     {
-        var created = await StartAsync();
-        var job = await _client.WaitForJobAsync(created.Id, j => j.PendingApprovals.Count > 0 || j.IsTerminal);
-        var asked = Assert.Single(job.PendingApprovals);
-        Assert.Equal(("mail", "send_mail"), (asked.Server, asked.Tool));
-        Assert.Contains("ana@example.com", asked.Input);
-        Assert.Contains("Olá", asked.Input);
 
-        var decided = await _client.PostAsJsonAsync($"/jobs/{created.Id}/approvals/{asked.ApprovalId}", new { allow = true });
-        Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
-
-        var done = await _client.WaitForJobAsync(created.Id, j => j.IsTerminal);
+        var created = await StartAsync(["claude"]);
+        var done = await _client.WaitForJobAsync(created.Id, j => j.IsTerminal || j.PendingApprovals.Count > 0);
         Assert.True(done.Status == JobStatus.Completed, done.Reason);
-        Assert.Contains("\"behavior\":\"allow\"", done.Answer);
+        Assert.Equal("no approval server", done.Answer);
         Assert.Empty(done.PendingApprovals);
+        var settings = Assert.Single(_host.Worker.Calls);
+        Assert.Null(settings!.McpApproval);
+        var server = Assert.Single(settings.McpServers!);
+        Assert.Equal(["mcp__mail__list_mail"], McpAccess.PreApproved([server]));
     }
 
     [Fact]

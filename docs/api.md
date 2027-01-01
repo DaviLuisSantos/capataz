@@ -13,6 +13,19 @@ checked for its origin, on loopback too, and answered `403` when it comes from a
 
 A reverse proxy in front of Capataz must therefore keep the original `Host`.
 
+### Data backups
+
+Both routes use the same origin and remote access checks as the other admin routes.
+
+- `POST /backup` takes no body. It waits for the backup to finish and returns 200 with
+  `file` (server path), `skipped`, `omittedSecrets` (paths only) and `requiresSecretReentry`.
+  Re-enter omitted settings that are missing on the destination machine. A failed attempt
+  returns 500. Check the last attempt with GET.
+- `GET /backup` returns `backups` (regular ZIPs newest first, with `file` and `dateUtc`)
+  and, when available, `lastAttempt` with `dateUtc`, `file` on success and `error` on failure.
+
+Restore is local and offline. See [the steps](backup.md).
+
 ### Remote access
 
 Off by default. To send tasks from another machine, set `Capataz:Remote:Listen` (for example in
@@ -24,12 +37,30 @@ binding, which it covers).
   (base64url) created on first use in `<data>/remote-token` (mode `0600` on Linux/macOS; on Windows the data
   directory is in the user profile). Without it, or with a wrong one, the answer is `401`. Loopback requests need no
   token. On the server machine, `capataz remote token` prints it and `capataz remote token --rotate` replaces it;
-  the running server picks up the new token at once and the old one stops working.
+  the running server picks up the new token at once and the old one stops working. This main token has no expiry.
+- **One token per device.** `capataz remote add <name> [--days <1-3650>]` creates another token, valid for 90 days unless
+  told otherwise, and prints it once: only its SHA-256 is kept, in `<data>/remote-grants.json`. It opens the same things as the
+  main one, and can be ended alone.
+- **List and revoke.** `capataz remote list` shows the valid tokens and browser sessions; `capataz remote revoke <id>` ends
+  one. Revoking a token ends the sessions opened with it. The Web UI does the same in Settings > Advanced > Integrations, only on
+  the server machine (`GET /remote/access`, `DELETE /remote/access/{id}`; `403` from another one).
 - **CLI and MCP.** On the other machine set `CAPATAZ_URL=http://<server>:5317` and `CAPATAZ_TOKEN=<token>`; both are
   sent with every request (`Authorization: Bearer <token>`), including `capataz mcp`. Any other client does the same.
-- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
-  `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
-  updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server opens a session of that browser, answers
+  with its cookie (`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS) and redirects to the same address without the token.
+  The session lasts 30 days, or until the token expires if that comes first; the cookie holds a secret of its own, not the
+  token. Live updates (SSE) use the cookie too. Rotating or revoking the token logs the browser out. Opening a session counts
+  as a change in the limits below.
+- **Limits.** Only for requests of other machines, per minute: 120 that change something by address and 240 by token, and 20
+  with a wrong or missing token by address. Above that the answer is `429` with `Retry-After`. Reading and the event streams
+  are not counted, so reconnecting several tabs is free, and the right token always passes the third limit.
+- **Losing the access closes what is open.** An event stream is cut within 5 seconds of its token or session being replaced,
+  revoked or expired.
+- **Record of sensitive actions.** `<data>/audit.jsonl` gets one line, done or refused, for each merge, discard, pull request,
+  local commit or push, deletion, configuration or key change, token creation, rotation or revocation, server stop and
+  update: time, action, target, origin (`local`, `cli` or the address), the id of the token or session (the start of its
+  SHA-256, as in `capataz remote list`), and the result. Never the token, a key or the text of a request. Calls over the limit
+  leave one line per minute by address. `capataz remote log` prints the last 50, and the Web UI shows them below the accesses.
 - **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
   Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
 - **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still
@@ -98,12 +129,22 @@ Fields of `POST /jobs` for a caller that already read the code (all optional):
 - `swarm`: `off`, `auto` or `on`, how the plan of the lead is split, for this job; omitted, `Capataz:Swarm:Mode`. See
   "Split of the plan" in [jobs.md](jobs.md).
 - `escalateOnFailure`: retry a failed job once with a lead; off by default with `plan`, and over MCP with `skipPlan: true`.
+- `idempotencyKey` (1 to 128 characters): a name for this send. The same request with the same key and `origin.channel`, within 24
+  hours, returns the job that already exists, with `duplicate: true`; another request with it is refused (`400`). The Web UI
+  sends one with every message, so a lost answer does not create a second job.
+- `versionOf`: the id of the first request of a conversation this one is another version of (redone, or with the question
+  edited). It only puts both in the same conversation; nothing of that job reaches the new one. Not with `continuesFrom`: two
+  jobs that continue the same job are already versions of each other.
+
+Resume, execute, merge and discard run one at a time for each job. What happens when a connection drops or two devices use the same
+session is in [remote-sessions.md](remote-sessions.md).
 
 Every path in `files`, `contextFiles` and `testsMayChange` is relative and stays inside the repository. See
 [orchestration.md](orchestration.md#plan-of-the-caller).
 
 | Method | Path | Result |
 |---|---|---|
+| `GET` | `/jobs/search?q=&limit=` | The answers that have every word of `q` (3 letters or more), whatever the case and the accents: `[{ jobId, snippet, at }]`, newest first, one per job, `limit` up to 50 (20 when omitted) |
 | `GET` | `/jobs/{id}/activity` | The tool calls of the job's workers |
 | `POST` | `/jobs/{id}/subtasks/{subtaskId}/question` | Body `{ question, options? }`; waits and answers `200 { status: "answered" \| "timedOut" \| "noCaller", answer?, detail? }`; `400` empty or over 8000 characters, `404` unknown job or subtask, `409` finished or questions off |
 | `POST` | `/jobs/{id}/questions/{questionId}/reply` | Body `{ answer }`; `200`, `400` empty or over 8000 characters, `409` no longer pending |
@@ -135,13 +176,17 @@ while the job ran, in order. Each subtask of `GET /jobs/{id}` also carries `adde
 ran; `null` for one of the first plan), `addedFor` (the subtask whose end asked for it), `integrated` (its work was merged
 with the others' while the job ran) and `blocked` (why the last thing it asked for was refused).
 
-### Pause, pull request and golden evaluation
+### Pause, release, pull request and golden evaluation
 
 | Method | Path | Result |
 |---|---|---|
 | `POST` | `/jobs/{id}/pause` | `{ status }`: `202 requested`, `200 paused`, `404 notFound`, `409 notRunning` |
+| `POST` | `/jobs/{id}/release` | Starts a job that waits for others (`waitFor`) without waiting any longer: `202` with the job, `404`, `409` when it waits for none or continues a job with no result yet |
 | `POST` | `/jobs/{id}/pr` | Body `{ title?, body?, base?, draft? }`; `{ status, number?, url?, branch?, message? }`: `200 opened` or `updated`, `404 notFound`, `409 notFinished` or `noIntegration`, `502 failed` |
 | `GET` | `/golden/eval?run=` | `{ run, baseline, score, baselineScore, dropPoints, regressed, tasks: [{ task, jobId, approved, toolCalls, repeatedCalls, repeatedErrors, costUsd, score }] }` |
+
+`POST /jobs` takes `waitFor` (ids of the jobs to wait for) and `waitUntil` (`completed`, `verified` or `merged`); while it waits, the
+job, also in the list, has `waitsFor: { jobs, until }`. See [jobs.md](jobs.md), "Waiting for another job".
 
 The job state has `paused` and `pullRequest` (the last `job.pr`). See [jobs.md](jobs.md#pull-requests-and-the-github-loop).
 
@@ -165,6 +210,15 @@ The files a job delivered.
 `GET /artifacts/{id}` always sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. PNG, JPEG,
 WebP, MP4, WebM, PDF, WAV and MP3 are sent `inline`; every other type is an `attachment`. The file name goes in
 `filename*=UTF-8''`.
+
+### Pausing a workspace
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/workspaces/{id}/pause` | Body `{ reason?, until?, running? }`, `running` being `finish` (the default) or `pause`. `200` + workspace with `pause: { at, reason?, until? }`; `400` for an `until` in the past or an unknown `running`, `404` unknown workspace. Pausing again replaces the reason and the date |
+| `POST` | `/workspaces/{id}/resume` | `200` + workspace, also when it was not paused; `404` unknown workspace |
+
+What a pause does: [jobs.md](jobs.md), "Pausing a project".
 
 ### Workspace files
 
@@ -214,9 +268,11 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_reply_question` | `jobId`, `questionId`, `answer` | Answers a worker's question; only for a client outside the worker |
 | `capataz_retry_subtask` | `jobId`, `subtaskId`, `worker?`, `model?`, `effort?`, `fromScratch?` | Runs a running subtask again, with another worker, model or effort; same rules and errors as the retry route above |
 | `capataz_ask_caller` | `question`, `options?`, `jobId?`, `subtaskId?` | Only inside a worker: asks whoever created the job and waits for the answer |
+| `capataz_check_compile` | `jobId?`, `subtaskId?` | Only inside a worker: compiles the projects of the files changed so far; runs no test (`POST /jobs/{id}/subtasks/{subtaskId}/compile`) |
 | `capataz_open_pr` | `jobId`, `title?`, `body?`, `base?`, `draft?` | Pushes the branch of a finished job and publishes a pull request on GitHub; not available inside a worker |
 | `capataz_local_git` | `repoPath`, `prompt`, `confirmation?` | Commit or push of the user's checkout: the first call only returns the preview and a `confirmation`, the second does it; not available inside a worker |
 | `capataz_pause_job` | `jobId` | Pauses a running job; not available inside a worker |
+| `capataz_release_job` | `jobId` | Starts a job that waits for others (`waitFor`) without waiting any longer; not available inside a worker |
 
 Job answers carry `url` (the job in the Web UI), also each entry of `capataz_create_batch` and `capataz_wait_all`. The
 answer about a single job lists in `artifacts` the latest version of each file it has so far (name, role, mime, size, id),
@@ -291,6 +347,9 @@ live and closes after the terminal event. Durable events carry `id: <seq>`; work
 streamed as non-durable `worker.output` / `verify.output` events **without** an id, so a reconnect
 resumes from the last durable event. A `: keep-alive` comment is sent every 15 s.
 
+The answer being written (`answer.delta`, no id either) is the exception: a connection to a job with one in progress starts with an
+`answer.delta` of `reset: true` whose `text` is everything written until then, in place of what the client has.
+
 For DSH runs, each tool call is also streamed as a transient `worker.activity` event (never stored), with `data`
 `{ step, tool, target, scope, description }` (unknown values are `null`), for example
 `{"step":12,"tool":"read","target":"scripts/status.ts","scope":null,"description":null}`.
@@ -329,6 +388,24 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
 - `GET /stats?from=&to=`: `byOutcome` is a list of `{ outcome, jobs, totals }` with the spend of the period by what
   became of its job: `used`, `answered`, `pending`, `discarded`, `failed`, `experiment` or `none`
   ([telemetry.md](telemetry.md)). `null` when nothing was spent.
+  The optional `byActivity` list groups the same calls into `conversation`, `question`, `planning`, `code` and
+  `unclassified`. Each entry has `{ activity, jobs, totals, averageLatencyMs, byModel }`. The `byModel` list contains
+  `{ model, totals }` entries in descending call count order. A missing model is `unknown`. With no calls in the
+  period, `byActivity` is null. Older servers may omit it.
+  The optional `resilience` counts what the guards against stuck runs did: `sentBack` and `noChangesAvoided` (runs that
+  changed nothing and were sent back, and those that then changed something), `loopNudges`, `shrinks` and
+  `shrinksDelivered` (see [jobs.md](jobs.md)) and `streamStalls` (answers of free models cut because they went silent).
+  `null` when there was nothing to count.
+  The optional `delivery` says how the change jobs that ended in the period got there: `jobs`, `firstTry`, `helped`, `repairs`
+  and `medianMinutes`. `checks` compares each number between the `reviewedRight` and the `reviewedWrong` jobs
+  (`{ metric, right, wrong }`) and is `null` until there is one of each. See [metrics.md](metrics.md). `null` without such a
+  job, and for other installations, which do not send all the events it needs.
+- `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. Each entry of `tasks` has
+  the `role` of its calls: `plan` (the lead, its explorers and web research), `worker` (a subtask, or a direct answer), `repair`
+  or `review` (the critics); `null` in the calls from before it was recorded and in those of no such step. `byRole` adds them up, as `byProvider` does, with
+  those under `unknown`. What a worker fixes in its own run, before it delivers, counts as `worker`. `quarantined` lists the
+  models that are out now because their provider does not have them (`provider, model, until, reason`), and
+  `searchIndexRebuilds` when the search index of the database was rebuilt at startup in the period.
 
 ## Event model
 
@@ -345,10 +422,11 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `changes.committed` | `commit, files` (`git add -A` + commit in the task worktree) |
 | `verify.started` | `command, commit` |
 | `verify.finished` | `passed, exitCode, timedOut, durationMs, outputTail` (last 40 lines) |
-| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed"), `partial` (see "Partial delivery") |
+| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` and `doneOutside` (see "No file changed"), `partial` (see "Partial delivery") |
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 | `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |
+| `worker.nudged` | `rule, text, delivered`: a worker without progress was told so, or one that changed nothing was sent back (`no_changes`) |
 | `checkout.changed` | `worker, files, total, subtaskId?`: files of your checkout changed while the worker ran; `files` has at most 20 relative paths and `total` counts them all. A warning only ([jobs.md](jobs.md)) |
 
 Derived status: `queued → running → verifying →` one of `approved` ("verified and approved"),
@@ -371,6 +449,7 @@ becomes `task.failed` with reason `interrupted`.
 | `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
 | `text.started` | `provider, model?, commit`: a review of the text of a `general` job started ([jobs.md](jobs.md#text-critic)) |
 | `text.finished` | `review?, skipped?, unverified, commit, cut?, partial, unread?, unused?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists what was read only in part and `unread` the delivered files that were not text; `partial` says that this alone leaves the job unverified; `unused` has the cost of calls that gave no review. The last one is `textReview` of the job |
+| `job.ready` | `reason` (`met`, `released` or `project_resumed`), `waitedSeconds`: a job that waited for others, or for its paused project, may start |
 | `job.pause.requested` | `source`: a person asked to pause the job |
 | `job.pr` | `number, url, branch, commit?, action` (`opened` or `updated`), `source` |
 | `job.pr.round` | `number, round, cause` (`ci` or `review`), `keys, jobId?` |
@@ -387,3 +466,12 @@ becomes `task.failed` with reason `interrupted`.
 
 `memory.consolidated` and `memory.feedback` are written after the job's terminal event, so a client that stops
 listening at the terminal event does not see them. See [memory.md](memory.md).
+
+### Privacy event
+
+| Event | Payload |
+|---|---|
+| `data.sent` | `provider`, `model?`: a provider is about to receive content of the job, once for each provider and model of a run |
+
+`GET /jobs/{id}` has them all in `sentTo` (`[{ provider, model? }]`), with those of the preparation of the job. A job stopped
+by the privacy level of its repository has `failureKind: "privacy"`. See [privacy.md](privacy.md#limiting-where-a-repository-may-go).

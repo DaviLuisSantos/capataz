@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using Capataz.Core.Budget;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Privacy;
 using Capataz.Core.Streaming;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
@@ -27,13 +29,15 @@ internal sealed class LeadCaller(
         string? previousError, bool outOfTurns, List<EarlySubtask>? live, Stopwatch clock, CancellationToken ct,
         string? amendment = null)
     {
+        if (await DataScope.PassAsync(options.Value, active.Name, model ?? active.ConfiguredModel(options.Value)).ConfigureAwait(false) is { } refusal)
+            return new LeadResult(null, refusal, new LeadUsage(null, null, 0, null, inputs.Lean));
         var onLine = LeadLineSink(jobId, quietDeltas: live is not null);
         // The lead's span, and the one around it: what starts while the lead still answers belongs to the outer one.
         Activity? span = null;
         var outer = Activity.Current;
         if (live is not null)
         {
-            var picker = new EarlySubtaskPicker(inputs.Workers);
+            var picker = new EarlySubtaskPicker(inputs.Workers, exclusive: ExclusiveResources.Of(job.RepoPath));
             var sink = onLine;
             onLine = async line =>
             {
@@ -67,6 +71,9 @@ internal sealed class LeadCaller(
             || (attempt == 1
                 && ((!string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot)
                     || (inputs.HasLikelyFiles && options.Value.Lead.LexicalSingleShot)));
+        // A lead without free calls left is not a paused job yet: the selector looks for another free one.
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Plan);
+        using var routes = FreeCallScope.Current?.WatchRoutes();
         using var lead = span = CapatazTelemetry.StartAgent(
             "lead", jobId, JobRunner.LeadSubtaskId, active.Name, model ?? active.ConfiguredModel(options.Value));
         try
@@ -95,6 +102,11 @@ internal sealed class LeadCaller(
                     Sessions: inputs.Sessions),
                 ct).ConfigureAwait(false);
             CapatazTelemetry.FinishAgent(span, result.Usage.Tokens, result.Usage.CostUsd, result.Usage.Model, result.Error);
+            if (result.Plan is null && routes?.Refusal is { } limit)
+            {
+                FreeCallScope.Current?.LeadOut(limit);
+                result = result with { ModelOnly = true };
+            }
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

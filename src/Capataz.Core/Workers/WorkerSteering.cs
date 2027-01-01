@@ -118,6 +118,23 @@ public sealed class WorkerSteering
     }
 
     /// <summary>
+    /// Sends an automatic notice to a worker that takes it in its running session: the method, or null when it would have to
+    /// start again, and then nothing is sent. It is not a correction of the user: no later prompt repeats it.
+    /// </summary>
+    public string? Nudge(string text)
+    {
+        lock (_gate)
+        {
+            if (_closed || _method is not { } method)
+                return null;
+            _channel.Writer.TryWrite(NudgePrefix + text);
+            return method;
+        }
+    }
+
+    private const string NudgePrefix = "Automatic notice from Capataz: ";
+
+    /// <summary>
     /// Orchestrator: a run of the worker starts; a later restart cancels <paramref name="run"/>. Returns every
     /// correction so far, which the run's prompt must carry (<see cref="WithCorrections"/>).
     /// </summary>
@@ -162,8 +179,9 @@ public sealed class WorkerSteering
     }
 
     /// <summary>The text a worker that steers in-session sends as its next turn.</summary>
-    public static string CorrectionTurn(string text, bool readOnly) =>
-        "Correction from the user (stop what you were doing and take it into account; keep the work already done "
+    public static string CorrectionTurn(string text, bool readOnly) => text.StartsWith(NudgePrefix, StringComparison.Ordinal)
+        ? text + "\nKeep the work already done.\n\n" + (readOnly ? WorkerPrompts.ReadOnly : WorkerPrompts.EditOnly)
+        : "Correction from the user (stop what you were doing and take it into account; keep the work already done "
         + "that is still right):\n" + text.Trim() + "\n\n" + (readOnly ? WorkerPrompts.ReadOnly : WorkerPrompts.EditOnly);
 
     /// <summary>The prompt of a restarted run: the original prompt plus a "Correction from the user:" section.</summary>

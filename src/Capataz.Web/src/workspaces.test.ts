@@ -1,6 +1,6 @@
 // Vitest unit tests for workspace helpers
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { attachmentView, filterWorkspacesAndSessions, uploadWorkspaceFile, threadDisplayTitle, threadMetaMap } from './workspaces';
+import { attachmentView, filterWorkspacesAndSessions, isPaused, uploadWorkspaceFile, threadDisplayTitle, threadMetaMap } from './workspaces';
 import { buildQuickComposerArgs } from './WorkspaceHub';
 import type { WorkspaceSummary, Workspace, Thread, ThreadMetadata, JobSummary } from './types';
 
@@ -196,6 +196,18 @@ describe('buildQuickComposerArgs', () => {
 
   it('includes workerOverride when not auto', () => {
     expect(buildQuickComposerArgs('auto', 'codex', true, true).workerOverride).toBe('codex');
+  });
+});
+
+describe('isPaused', () => {
+  it('stops counting a pause whose time came', () => {
+    const now = Date.parse('2027-01-10T12:00:00Z');
+    const ws = (pause: Workspace['pause']) => ({ pause }) as Workspace;
+    const at = '2027-01-01T00:00:00Z';
+    expect(isPaused(ws(null), now)).toBe(false);
+    expect(isPaused(ws({ at }), now)).toBe(true);
+    expect(isPaused(ws({ at, until: '2027-01-11T00:00:00Z' }), now)).toBe(true);
+    expect(isPaused(ws({ at, until: '2027-01-10T12:00:00Z' }), now)).toBe(false);
   });
 });
 

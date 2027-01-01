@@ -1,10 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { canContinue, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
-import { dur, stepLimited, unique, usd4 } from '../fmt';
+import { SYNC_UP_TO_DATE, canContinue, doneOutside, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
+import { clip, dur, stepLimited, unique, usd4 } from '../fmt';
 import { t, tn } from '../i18n';
+import { notifyError } from '../notice';
 import { renamedNotice, serverText } from '../serverText';
-import { announce, isDiscarded, isMerged, projectInfo, setProjectAutoMerge } from '../store';
+import { announce, isDiscarded, isMerged, jobs, projectInfo, setProjectAutoMerge } from '../store';
 import { needsYou } from '../threadRows';
 import type { JobBaseSyncResult, JobState, MergeResponse, Tone } from '../types';
 import { Elapsed } from '../ui';
@@ -28,6 +29,7 @@ interface FinalProps {
   onDiscard: () => void;
   onCancel: () => void;
   onPause: () => void;
+  onRelease: () => void;
   onOpenPr: () => void;
   pr?: { busy?: boolean; error?: string } | null;
   onResume: () => void;
@@ -46,6 +48,15 @@ const findingLine = (f: { file: string; message: string }) => (f.file ? `${f.fil
 export function fixPrompt(j: JobState): string {
   const lines = blockingFindings(j).map((f) => `- ${findingLine(f)}`);
   return lines.length ? t('job.final.fixPrompt', { findings: lines.join('\n') }) : t('job.final.fixPromptNoList');
+}
+
+/** What a waiting job waits for: the requests of the other jobs, or their ids when the list does not have them. */
+function waitText(wait: NonNullable<JobState['waitsFor']>): string {
+  const names = wait.jobs.map((id) => {
+    const job = jobs.value.find((x) => x.id === id);
+    return job ? `“${clip(job.prompt, 60)}”` : id;
+  }).join(', ');
+  return t(wait.until === 'merged' ? 'job.final.waitsMerged' : wait.until === 'verified' ? 'job.final.waitsVerified' : 'job.final.waitsCompleted', { jobs: names });
 }
 
 /** The plumb line's weight: where the thread ends when the next move is the user's. */
@@ -78,7 +89,7 @@ function Box({ tone, vez, label, title, meta, children }: {
   );
 }
 
-export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onPause, onOpenPr, pr, onResume, onRetryWithPlan, onEditPrompt, onFix, fixing }: FinalProps) {
+export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutput = true, onDiff, onSync, onExecutePlan, onAdjustPlan, onMerge, onDiscard, onCancel, onPause, onRelease, onOpenPr, pr, onResume, onRetryWithPlan, onEditPrompt, onFix, fixing }: FinalProps) {
   const [branchCopied, setBranchCopied] = useState(false);
   const [autoMergeBusy, setAutoMergeBusy] = useState(false);
   const cost = usd4(j.estimatedCostUsd);
@@ -97,9 +108,11 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
           <Glyph name="spin" tone="run" spin />
           <div class="th-head">
             <span class="th-main">
-              <span class="th-title t-run">{j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
+              <span class="th-title t-run">{j.waitsFor ? t('job.final.waitingJob') : j.deferredReason === 'project_paused' ? t('job.final.waitingProject') : j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
               <span class="th-sub mono"><Elapsed since={j.createdAt} /> · {cost}</span>
+              {j.waitsFor && <span class="th-sub"> · {waitText(j.waitsFor)}</span>}
             </span>
+            {j.waitsFor && <button type="button" class="btn btn-sm" title={t('job.final.releaseTitle')} onClick={onRelease}>{t('job.final.release')}</button>}
             <button type="button" class="btn btn-sm" onClick={onPause}>{t('job.final.pause')}</button>
             <button type="button" class="btn btn-danger btn-sm" onClick={onCancel}>{t('job.shared.cancel')}</button>
           </div>
@@ -118,12 +131,14 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const partialNote = j.partial && <div class="warn-band">{t(j.missing?.length ? 'job.final.missingNote' : 'job.final.partialNote', { missing: j.partial })}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
-    const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning') : t('job.final.answered');
-    const warn = limited || !!j.partial;
+    const outside = doneOutside(j);
+    const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning')
+      : outside ? t('job.final.unverified') : t('job.final.answered');
+    const warn = limited || !!j.partial || outside;
     return (
       <Box tone={warn ? 'warn' : 'ok'} vez={vez} title={title} meta={`${time} · ${cost}`}
-        label={j.partial ? title : j.question ? t('job.final.questionAnswered') : t('job.final.answeredNoChanges')}>
-        {j.noChanges && <p class="fbox-text">{t('job.final.noFileChanged')}</p>}
+        label={j.partial || outside ? title : j.question ? t('job.final.questionAnswered') : t('job.final.answeredNoChanges')}>
+        {j.noChanges && <p class="fbox-text">{t(outside ? 'job.final.outside' : 'job.final.noFileChanged')}</p>}
         {partialNote}
         {limited && <div class="warn-band">{t('job.final.stepLimitAnswer')}</div>}
         {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">{t('job.final.noAnswer')}</p>}
@@ -204,7 +219,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
                   onClick={async () => {
                     setAutoMergeBusy(true);
                     try { await setProjectAutoMerge(j.repoPath, true); }
-                    catch (e) { announce((e as Error).message); }
+                    catch (e) { notifyError(e); }
                     finally { setAutoMergeBusy(false); }
                   }}>
                   {autoMergeBusy ? t('job.final.enabling') : t('job.final.enableAutoMerge')}
@@ -224,8 +239,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
         </div>
         {sync?.res && <p class="msg-res t-bad" role="alert">{sync.res.reason || sync.res.status}</p>}
         {!sync?.res && !j.syncing && j.lastSync && (
-          <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason ? 't-ok' : 't-warn'}`} role="status">
-            {j.lastSync.reason || (j.lastSync.repaired ? t('job.final.baseRepaired') : t('job.final.baseUpdated'))}
+          <p class={`msg-res ${j.lastSync.verified || !j.lastSync.reason || j.lastSync.reason === SYNC_UP_TO_DATE ? 't-ok' : 't-warn'}`} role="status">
+            {j.lastSync.reason === SYNC_UP_TO_DATE ? t('session.derive.syncUpToDate') : j.lastSync.reason || (j.lastSync.repaired ? t('job.final.baseRepaired') : t('job.final.baseUpdated'))}
           </p>
         )}
         {mt && <p class={`msg-res ${mt.ok ? 't-ok' : 't-bad'}`} role="status">{mt.text}</p>}
@@ -278,9 +293,11 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const total = j.subtasks.length;
     const title = interrupted ? t('job.final.interrupted')
       : t('job.final.failed') + (j.failureKind === 'needs_human' ? ` · ${t('job.final.yourTurn')}` : j.failureKind === 'budget_exceeded' ? ` · ${t('job.final.budget')}`
-        : j.failureKind === 'worker_out_of_credit' ? ` · ${t('job.final.outOfCredit')}` : '');
+        : j.failureKind === 'worker_out_of_credit' ? ` · ${t('job.final.outOfCredit')}`
+        : j.failureKind === 'privacy' ? ` · ${t('job.final.privacy')}` : '');
     const out = showTestOutput ? (j.lastTestOutput || []).slice(-12) : [];
-    const retry = onRetryWithPlan && !j.question;
+    // One that never started waits again when it continues; a plan would not help it.
+    const retry = onRetryWithPlan && !j.question && j.failureKind !== 'wait_failed';
     const go = canContinue(j);
     return (
       <Box tone={interrupted ? 'warn' : 'bad'} vez={vez} label={t('job.final.failureReason')} title={title} meta={`${time} · ${cost}`}>
@@ -318,6 +335,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     return (
       <Box tone="info" vez={false} label={t('job.final.paused')} title={t('job.final.paused')} meta={`${time} · ${cost}`}>
         <p class="fbox-text">{t('job.final.pausedText')}</p>
+        {j.reason && j.reason !== 'cancelled' && <p class="fbox-text">{j.reason}</p>}
         {j.question && j.answer && <Answer text={j.answer} />}
         {canContinue(j) && (
           <div class="row-btns"><button type="button" class="btn" onClick={onResume}>{t('job.final.resume')}</button></div>

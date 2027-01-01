@@ -79,6 +79,30 @@ public sealed class NewProjectTests
     }
 
     [Fact]
+    public async Task Three_declares_the_3d_packages_in_the_version_of_remotion()
+    {
+        using var root = new TempDir();
+        var folder = Path.Combine(root.Path, "video-3d");
+        var project = new NewProject((program, _, _, _) =>
+        {
+            if (program == "npx")
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "package.json"), """{"name":"video-3d","dependencies":{"remotion":"4.0.552"}}""");
+            }
+            return Task.FromResult(new ProcOutput(0, false, "", ""));
+        });
+
+        Assert.Equal(RemotionEngine.EngineName, NewProject.EngineOf(JobKinds.Motion, null, three: true));
+        Assert.False(NewProject.Accepts(JobKinds.Motion, HyperFramesEngine.EngineName, three: true));
+        Assert.Null(await project.CreateAsync(JobKinds.Motion, RemotionEngine.EngineName, folder, CancellationToken.None, three: true));
+
+        var package = await File.ReadAllTextAsync(Path.Combine(folder, "package.json"));
+        Assert.Contains("\"@remotion/three\": \"4.0.552\"", package);
+        Assert.Contains("\"@react-three/fiber\"", package);
+    }
+
+    [Fact]
     public async Task Install_skills_flag_applies_only_to_new_and_does_not_invoke_npx_for_non_motion_kinds()
     {
         var ok = CliArgs.Parse(["new", "motion", "demo", "--install-skills"]);

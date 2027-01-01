@@ -412,6 +412,25 @@ public sealed class GeminiIntegrationTests
     }
 
     [Fact]
+    public async Task GeminiLead_asks_the_next_full_model_after_a_503()
+    {
+        var gemini = new FakeGeminiClient
+        {
+            RouterModel = "gemini-3.5-flash-lite",
+            Handler = (_, _, _, _) => new GeminiResponse(null, null, null, 5, [], "gemini HTTP 503: high demand", ModelUnavailable: true),
+        };
+        var options = new CapatazOptions();
+        options.Gemini.FreeTierOnly = true;
+        options.Lead.Fallback = "openrouter";
+        options.OpenRouter.Models = ["vendor/paid"];
+
+        await new GeminiLead(gemini, Options.Create(options)).PlanAsync(
+            new LeadRequest("/repo", "Edit a.cs", ["codex"], null, null, Complexity: "complex"), CancellationToken.None);
+
+        Assert.Equal(["gemini-4-hydrogen", "gemini-3.8-flash"], gemini.Calls.Select(c => c.Model));
+    }
+
+    [Fact]
     public async Task GeminiLead_keeps_its_own_failover_when_the_reserve_lead_is_disabled()
     {
         // Lead:Fallback = codex with codex turned off: no reserve will plan, so Gemini must not give up its light model.

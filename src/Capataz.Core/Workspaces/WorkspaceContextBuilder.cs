@@ -47,6 +47,7 @@ public static class WorkspaceContextBuilder
     /// matching sections instead of its beginning.</param>
     /// <param name="inWorktree">The uploaded text files the reader also has as files (stored name, path): one that does not fit
     /// whole is only pointed at, instead of entering in part.</param>
+    /// <param name="chat">Optional snapshot of source versions and selected excerpts for conversation resumption.</param>
     /// <returns>The built block and its budget report.</returns>
     public static async Task<WorkspaceContextBuildResult> BuildWithReportAsync(
         WorkspaceDetail detail,
@@ -56,8 +57,9 @@ public static class WorkspaceContextBuilder
         string? filesRoot = null,
         CancellationToken ct = default,
         string? query = null,
-        IReadOnlyDictionary<string, string>? inWorktree = null)
+        IReadOnlyDictionary<string, string>? inWorktree = null, ChatContext? chat = null)
     {
+        chat?.Begin(detail);
         var items = detail.ContextItems?
             .OrderByDescending(i => i.Pinned)
             .ThenBy(i => i.SortOrder)
@@ -127,6 +129,11 @@ public static class WorkspaceContextBuilder
                 {
                     var noteHeader = $"\n### {item.Label}\n";
                     var noteContent = item.Value.Trim();
+                    if (chat is not null && noteContent.Length > maxFileChars && remaining > noteHeader.Length + 64)
+                    {
+                        noteContent = chat.Select(item, noteContent, query, repoRoot, Math.Min(maxFileChars, remaining - noteHeader.Length - 1));
+                        truncated = true;
+                    }
                     var needed = noteHeader.Length + noteContent.Length + 1;
                     if (needed <= remaining)
                     {
@@ -174,7 +181,7 @@ public static class WorkspaceContextBuilder
                             var sizeKb = Math.Max(1, (length + 1023) / 1024);
                             line = $"\nanexo: {item.Label}, {mime}, {sizeKb} kB\n";
                         }
-                        catch
+                        catch when (!ct.IsCancellationRequested)
                         {
                             budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
                             continue;
@@ -200,12 +207,13 @@ public static class WorkspaceContextBuilder
                         {
                             fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
                         }
-                        catch
+                        catch when (!ct.IsCancellationRequested)
                         {
                             budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
                             continue;
                         }
 
+                        chat?.Observe(item, fileContent);
                         originalChars = fileContent.Length;
                         var fileHeader = $"\n### {item.Label}\n";
                         if (inWorktree?.GetValueOrDefault(item.Value) is { } whole
@@ -230,8 +238,11 @@ public static class WorkspaceContextBuilder
                             continue;
                         }
 
-                        var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
-                        truncated = fileContent.Length > maxFileChars;
+                        var (contentToUse, contentChars) = chat is not null && fileContent.Length > maxContent
+                            ? (chat.Select(item, fileContent, query, repoRoot, maxContent), maxContent)
+                            : FitFile(fileContent, maxFileChars, query, repoRoot);
+                        truncated = fileContent.Length > (chat is null ? maxFileChars : maxContent);
+                        if (chat is not null) contentChars = contentToUse.Length;
 
                         var needed = fileHeader.Length + contentToUse.Length + 1;
                         if (needed <= remaining)
@@ -261,12 +272,13 @@ public static class WorkspaceContextBuilder
                     {
                         fileContent = await File.ReadAllTextAsync(filePath, ct).ConfigureAwait(false);
                     }
-                    catch
+                    catch when (!ct.IsCancellationRequested)
                     {
                         budgets.Add(new WorkspaceContextItemBudget(item.Id, item.Label, item.Kind, item.Pinned, 0, originalChars, false, false, true));
                         continue;
                     }
 
+                    chat?.Observe(item, fileContent);
                     originalChars = fileContent.Length;
                     var fileHeader = $"\n### {item.Label}\n";
                     var maxContent = Math.Min(maxFileChars, remaining - fileHeader.Length - 1);
@@ -277,8 +289,11 @@ public static class WorkspaceContextBuilder
                         continue;
                     }
 
-                    var (contentToUse, contentChars) = FitFile(fileContent, maxFileChars, query, repoRoot);
-                    truncated = fileContent.Length > maxFileChars;
+                    var (contentToUse, contentChars) = chat is not null && fileContent.Length > maxContent
+                        ? (chat.Select(item, fileContent, query, repoRoot, maxContent), maxContent)
+                        : FitFile(fileContent, maxFileChars, query, repoRoot);
+                    truncated = fileContent.Length > (chat is null ? maxFileChars : maxContent);
+                    if (chat is not null) contentChars = contentToUse.Length;
 
                     var needed = fileHeader.Length + contentToUse.Length + 1;
                     if (needed <= remaining)

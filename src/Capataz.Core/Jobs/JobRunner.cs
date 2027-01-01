@@ -195,7 +195,7 @@ public sealed class JobRunner
                 new CriticStep(eventLog, critic, catalog, worktrees, protection, repairs, options, logger),
                 new ReproStep(eventLog, worktrees, verifier, paths, options, logger),
                 new TestStrengthStep(eventLog, worktrees, verifier, paths, options, logger),
-                verifier, ender, options),
+                checkStep, verifier, ender, options),
             new JobAutoMerger(eventLog, store, merger, projects, exporter, logger),
             checkStep,
             new VisualStep(visualCritic, checkStep, kinds, sheet, artifacts, stageRunner, store, options, AttachmentsAsync),
@@ -218,6 +218,8 @@ public sealed class JobRunner
     {
         // The job span; its outcome tags come from the terminal event written by JobEventLog.
         using var span = CapatazTelemetry.StartJob(jobId, job);
+        using var privacy = Privacy.DataScope.Enter(options.Value, job.RepoPath,
+            sent => eventLog.AppendAsync(jobId, JobEventTypes.DataSent, sent));
         using var outputs = job.Question || job.Chat ? null : CommitOutputs(worktrees, kinds, jobId, job.Kind, job.RepoPath);
         using var economy = options.Value.FreeCalls.Active
             ? new FreeCallScope(callPaths.Root, jobId, options.Value.FreeCalls, callTime, reason =>
@@ -323,12 +325,11 @@ public sealed class JobRunner
                 }
             }
 
-            // A chat without a repository has no folder of its own for the scheduler: if it was not answered above it ends
-            // here, never in the folder of the server.
-            if (job.Chat && string.IsNullOrWhiteSpace(job.RepoPath))
+            // Never downgrade a conversation or a required tool to a scheduler run with other permissions.
+            if (job.Chat || job.WebSearch || (job.Question && job.McpServers is { Count: > 0 }))
             {
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto.", [], null, null, FailureCategoryClassifier.Classify("A conversa sem repositório não pôde ser respondida: nenhum worker respondeu direto."))).ConfigureAwait(false);
+                    new JobFailed("Nenhum executor disponível para responder diretamente com as permissões solicitadas.", [], null, null, FailureCategoryClassifier.Classify("Nenhum executor disponível para responder diretamente com as permissões solicitadas."))).ConfigureAwait(false);
                 return;
             }
 
@@ -395,7 +396,7 @@ public sealed class JobRunner
             else
             {
                 var reason = $"{result.FailureReason ?? "job failed"}; completed: [{string.Join(", ", result.Completed)}]";
-                if (result.FailureKind is not (JobScheduler.BudgetExceeded or WorkerFailures.OutOfCredit or VoiceMissing))
+                if (result.FailureKind is not (JobScheduler.BudgetExceeded or JobScheduler.PrivacyRefused or WorkerFailures.OutOfCredit or VoiceMissing))
                     await ender.EscalateAsync(jobId, job, reason, []).ConfigureAwait(false);
                 await eventLog.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(reason, result.Completed, result.FailureKind, null, FailureCategoryClassifier.Classify(result.FailureCause ?? reason), Detail: result.FailureDetail)).ConfigureAwait(false);
             }

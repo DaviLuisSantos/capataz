@@ -27,6 +27,12 @@ public sealed class SwarmOptions
     /// <summary>The most subtasks those changes add to a job, all together.</summary>
     public int MaxAddedSubtasks { get; set; } = 8;
 
+    /// <summary>
+    /// When a subtask changes files it had not declared. warn: the job only tells it. replan: the subtasks that did not start yet
+    /// and have those files, or write the same resource, wait for its work.
+    /// </summary>
+    public string OutOfScope { get; set; } = SwarmOutOfScope.Warn;
+
     /// <summary>Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.</summary>
     public bool PartialDelivery { get; set; }
 
@@ -47,4 +53,11 @@ public sealed class SwarmOptions
 
     /// <summary>The most review rounds before a team escalates for human input.</summary>
     public int MaxReviewRounds { get; set; } = 3;
+}
+
+/// <summary>The values of <see cref="SwarmOptions.OutOfScope"/>.</summary>
+public static class SwarmOutOfScope
+{
+    public const string Warn = "warn";
+    public const string Replan = "replan";
 }

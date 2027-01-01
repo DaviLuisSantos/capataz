@@ -356,6 +356,17 @@ public sealed class Verifier(WorktreeManager worktrees)
         WorktreeAssets.SyncAdopted(repo, workdir, cancellationToken);
         RepoConfig? repoConfig = null;
         try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
+        WorktreeEnvironment? opened;
+        try
+        {
+            opened = WorktreeEnvironment.Open(workdir, repoConfig, problem => onOutput(new OutputLine(OutputStream.StdErr, problem)));
+        }
+        catch (InvalidDataException ex)
+        {
+            Keep(ex.Message);
+            return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
+        }
+        await using var environment = opened;
         if (WorktreeSetup.HasWork(repoConfig, forVerify: true))
         {
             var hook = await WorktreeSetup.RunAsync(
@@ -364,6 +375,9 @@ public sealed class Verifier(WorktreeManager worktrees)
                 // Verification never links: the folders of linkDirectories are copied like the others.
                 linkDirectories: repoConfig.LinkDirectories ?? []).ConfigureAwait(false);
             installTime += TimeSpan.FromMilliseconds(hook.DurationMs);
+            // Not a verdict on the code: whoever asked must not accept it as checked, nor send it back to a worker.
+            if (hook.DiskFull)
+                throw new IOException($"worktree setup failed: {hook.Error}");
             if (!hook.Succeeded)
             {
                 Keep($"Worktree setup failed: {hook.Error}");

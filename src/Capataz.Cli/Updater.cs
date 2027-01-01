@@ -18,8 +18,11 @@ public sealed record UpdateTarget(string Repo, string InstallDir, string? Packag
     public bool IsPackage => PackageExe is not null;
 }
 
-/// <summary>What the detached updater last recorded in <c>&lt;data&gt;/update-status.json</c>.</summary>
-public sealed record UpdateProgress(string? Phase, string? Message, string? Log);
+/// <summary>
+/// What the detached updater last recorded in <c>&lt;data&gt;/update-status.json</c>. <paramref name="Run"/> is the same in
+/// every status of one update and differs between updates.
+/// </summary>
+public sealed record UpdateProgress(string? Phase, string? Message, string? Log, string Run);
 
 /// <summary>
 /// Finds and starts <c>scripts/Update-Capataz.ps1</c> detached, so the update survives the server stopping to swap
@@ -240,7 +243,8 @@ public static class Updater
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return null;
-            return new UpdateProgress(Text(root, "phase"), Text(root, "message"), Text(root, "log"));
+            var pid = root.TryGetProperty("pid", out var p) ? p.ToString() : "";
+            return new UpdateProgress(Text(root, "phase"), Text(root, "message"), Text(root, "log"), $"{Text(root, "startedAt")}/{pid}");
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {

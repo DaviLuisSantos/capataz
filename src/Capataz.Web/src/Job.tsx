@@ -2,13 +2,13 @@ import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { callText, mcpCallInfo } from './activity';
-import { mergeText, parseDiff } from './derive';
+import { mergeText, parseDiff, syncText } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob, releaseJob,
   resumeJob, syncJobBase,
-  sendPrompt, threadOfJob,
+  sendPrompt, shownThread, threadOfJob,
 } from './store';
 import { zen } from './shell';
 import { lastDelivered } from './panel/DiffTab';
@@ -95,9 +95,10 @@ export function JobBlock({
     setSync({ busy: true });
     try {
       const res = await syncJobBase(sum.id);
+      const synced = syncText(res);
       // A good result shows as the job's `lastSync`; only a failure needs a message of its own.
-      setSync(res.status === 'ok' ? null : { res });
-      announce(res.reason || (res.status === 'ok' ? t('session.job.baseUpdated') : t('session.job.baseFailed')));
+      setSync(synced.ok ? null : { res });
+      announce(synced.text);
     } catch (e) { setSync({ res: { status: 'failed', repaired: false, reason: (e as Error).message } }); }
   };
 
@@ -164,7 +165,7 @@ export function JobBlock({
 
   // A file cited in an answer: this delivery, or else the conversation's last one.
   const openRef = async (path: string, line: number) => {
-    const id = j && delivered(j) ? j.id : lastDelivered(threadOfJob.value.get(sum.id) ?? null)?.id;
+    const id = j && delivered(j) ? j.id : lastDelivered(shownThread(k))?.id;
     if (!id) return false;
     const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
     const want = norm(path);
@@ -217,7 +218,7 @@ export function JobBlock({
 
   // Redo, compare, keep and edit; empty while the request runs.
   const actions = (job: JobState, copy?: boolean) => (
-    <MessageActions sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
+    <MessageActions k={k} sum={sum} job={job} copy={copy} onDiff={(id) => onDiff(id)} onError={onError} />
   );
 
   // One turn for a question or a chat, live or done: the answer streams and stays in the same place.
@@ -235,7 +236,7 @@ export function JobBlock({
         : limited
           ? { text: t('session.job.withWarning'), cls: 'warn' }
           : job.noChanges && !job.question
-            ? { text: t('session.job.noChanges'), cls: 'muted' }
+            ? (job.unverified ? { text: t('session.job.doneOutside'), cls: 'warn' } : { text: t('session.job.noChanges'), cls: 'muted' })
             : null;
     const calls = !done && d ? Object.values(d.calls).flatMap((list) => list) : [];
     const active = [...calls].reverse().find((c) => c.state === 'running') ?? null;
@@ -255,7 +256,7 @@ export function JobBlock({
     ) : null;
 
     return (
-      <div class="assistant-turn" role="group"
+      <div class={`assistant-turn${done ? '' : ' answering'}`} role="group"
         aria-label={!done ? t('session.job.answering')
           : job.partial ? (job.noChanges ? t('session.job.nothingDone') : t('session.job.partialDelivery'))
             : job.question ? t('session.job.questionAnswered') : t('session.job.answeredNoFiles')}>
@@ -321,7 +322,7 @@ export function JobBlock({
 
   return (
     <FileRefContext.Provider value={openRef}>
-    <section class="msg" id={`job-${sum.id}`} aria-label={t('session.job.label', { prompt: clip(sum.prompt, 60) })}>
+    <section class="msg" id={`job-${sum.id}`} tabIndex={-1} aria-label={t('session.job.label', { prompt: clip(sum.prompt, 60) })}>
       {replanned ? (
         <div class="sys-note">{t('session.job.replanned')}</div>
       ) : (
@@ -353,6 +354,7 @@ export function JobBlock({
                     }}
                     onCancel={() => cancelJob(j.id).catch(fail)}
                     onPause={() => pauseJob(j.id).catch(fail)}
+                    onRelease={() => releaseJob(j.id).catch(fail)}
                     onOpenPr={() => dialog.value = {
                       text: t('job.final.prConfirm', { branch: j.integrationBranch ?? '' }),
                       okLabel: t('job.final.openPr'), onOk: doOpenPr,

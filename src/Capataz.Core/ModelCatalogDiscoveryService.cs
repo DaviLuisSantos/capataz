@@ -61,6 +61,9 @@ public sealed class ModelCatalogDiscoveryService : IModelCatalogDiscovery
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<DiscoveredModel>? GetCachedModels(string provider) => _cache.Get(provider);
+
+    /// <inheritdoc />
     public Task<IReadOnlyList<DiscoveredModel>> GetProviderModelsAsync(string provider, CancellationToken ct = default) =>
         GetProviderModelsAsync(provider, refresh: false, ct);
 

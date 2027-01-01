@@ -43,3 +43,12 @@
 .palette-input { flex: 1; min-width: 0; background: none; border: 0; padding: 9px 0; color: var(--ink); outline: none; font-size: calc(var(--k, 1) * 13px); }
 .palette-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- aviso sobre qualquer tela, acima dos modais ---------- */
+.notice { position: fixed; z-index: 70; top: 52px; left: 50%; transform: translateX(-50%); width: max-content; display: flex; align-items: flex-start; gap: 10px; max-width: min(440px, calc(100vw - 32px)); max-height: 40vh; overflow-y: auto; padding: 10px 10px 10px 14px; background: var(--g3); border: 1px solid var(--fio); border-radius: var(--r-md); box-shadow: var(--sh); color: var(--ink); font-size: calc(var(--k, 1) * 13px); line-height: 1.45; }
+.notice.ok { border-color: var(--ok); }
+.notice.bad { border-color: var(--bad); }
+.notice > svg { flex: none; margin-top: 2px; }
+.notice.ok > svg { color: var(--ok); }
+.notice.bad > svg { color: var(--bad); }
+.notice-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notice .icon-btn { flex: none; margin: -3px 0; }

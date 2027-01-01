@@ -73,3 +73,10 @@ it.each([{}, { confirmation: null }])(
     expect(mockedPostJson).toHaveBeenCalledTimes(1);
   },
 );
+
+it('shows the message of the commit and says when it is a suggestion', async () => {
+  mockedPostJson.mockResolvedValue({ ...previewResponse, chosen: true, message: 'Atualiza a.txt', suggested: true });
+  confirmMock.mockReturnValue(false);
+  await tryLocalGit(repoPath, 'commit do arquivo a.txt');
+  expect(confirmMock).toHaveBeenCalledWith(expect.stringMatching(/arquivos escolhidos[^]*Mensagem sugerida[^]*Atualiza a\.txt/));
+});

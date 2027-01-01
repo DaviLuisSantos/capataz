@@ -132,7 +132,7 @@ public sealed partial class CapatazClient : IDisposable
         SendAsync<LocalGitResult>(HttpMethod.Post, "local-git", request, ct, LocalGitTimeout);
 
     /// <summary>A push may take as long as the server lets git run, more than once.</summary>
-    private static readonly TimeSpan LocalGitTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan LocalGitTimeout = TimeSpan.FromMinutes(6);
 
     public Task<JobState> CreateJobAsync(CreateJobRequest request, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, "jobs", request, ct);
@@ -158,6 +158,13 @@ public sealed partial class CapatazClient : IDisposable
     public Task<bool> DeleteWorkspaceAsync(string id, CancellationToken ct) =>
         SendAsync<JsonElement>(HttpMethod.Delete, $"workspaces/{Uri.EscapeDataString(id)}", null, ct)
             .ContinueWith(t => t.Result.TryGetProperty("deleted", out var v) && v.GetBoolean(), TaskContinuationOptions.OnlyOnRanToCompletion);
+
+    /// <param name="running">finish or pause; null leaves it to the server (finish).</param>
+    public Task<WorkspaceDetail?> PauseWorkspaceAsync(string id, string? reason, DateTimeOffset? until, string? running, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/pause", new { reason, until, running }, ct);
+
+    public Task<WorkspaceDetail?> ResumeWorkspaceAsync(string id, CancellationToken ct) =>
+        SendAsync<WorkspaceDetail?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/resume", null, ct);
 
     public Task<WorkspaceContextItem?> AddWorkspaceContextItemAsync(string id, object request, CancellationToken ct) =>
         SendAsync<WorkspaceContextItem?>(HttpMethod.Post, $"workspaces/{Uri.EscapeDataString(id)}/context", request, ct);
@@ -235,6 +242,10 @@ public sealed partial class CapatazClient : IDisposable
 
     public Task<JobState> ResumeJobAsync(string id, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/resume", null, ct);
+
+    /// <summary>POST /jobs/{id}/release: starts a job that waits for others without waiting any longer.</summary>
+    public Task<JobState> ReleaseJobAsync(string id, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/release", null, ct);
 
     /// <summary>
     /// POST /jobs/{id}/execute: runs the plan of a planned job. <paramref name="workers"/> (subtask id to worker name)
@@ -412,6 +423,11 @@ public sealed partial class CapatazClient : IDisposable
         SendAsync<QuestionReply>(HttpMethod.Post,
             $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/question",
             new { question, options }, ct, QuestionTimeout);
+
+    /// <summary>POST /jobs/{id}/subtasks/{subtaskId}/compile: whether what the worker changed so far compiles.</summary>
+    public Task<JsonElement> CheckCompileAsync(string jobId, string subtaskId, CancellationToken ct) =>
+        SendAsync<JsonElement>(HttpMethod.Post,
+            $"jobs/{Uri.EscapeDataString(jobId)}/subtasks/{Uri.EscapeDataString(subtaskId)}/compile", null, ct, QuestionTimeout);
 
     /// <summary>POST /jobs/{id}/questions/{questionId}/reply: the caller's answer to a pending question.</summary>
     public Task ReplyQuestionAsync(string jobId, string questionId, string answer, CancellationToken ct) =>
@@ -711,6 +727,12 @@ public sealed partial class CapatazClient : IDisposable
             }
         }
     }
+
+    public Task<Core.Persistence.BackupListing> BackupsAsync(CancellationToken ct) =>
+        SendAsync<Core.Persistence.BackupListing>(HttpMethod.Get, "backup", null, ct);
+
+    public Task<Core.Persistence.BackupResult> BackupAsync(CancellationToken ct) =>
+        SendAsync<Core.Persistence.BackupResult>(HttpMethod.Post, "backup", null, ct, Timeout.InfiniteTimeSpan);
 
     private async Task<T> SendAsync<T>(HttpMethod method, string url, object? body, CancellationToken ct, TimeSpan? timeout = null)
     {

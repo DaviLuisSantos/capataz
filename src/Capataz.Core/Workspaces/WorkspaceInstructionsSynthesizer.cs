@@ -116,6 +116,7 @@ public sealed class WorkspaceInstructionsSynthesizer(
         }
 
         // Try each provider in order
+        using var privacy = Privacy.DataScope.Enter(options.Value, workspace.RepoPath);
         var localOnly = !string.IsNullOrWhiteSpace(workspace.RepoPath)
             && RepoMemoryConsolidator.IsLocalOnly(options.Value.Memory, ArmStatistics.RepoKey(workspace.RepoPath));
         foreach (var provider in options.Value.Memory.EffectiveProviders)

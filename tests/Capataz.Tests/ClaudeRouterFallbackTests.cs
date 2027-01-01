@@ -13,7 +13,7 @@ public class ClaudeRouterFallbackTests
         new WorkerRegistry(All.Select(n => (IWorker)new FakeWorker(new FakeWorkerOptions { Name = n }))),
         Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));
 
-    private static async Task<RouteDecision> Decide(string prompt)
+    private static async Task<RouteDecision> Decide(string prompt, params string[] candidates)
     {
         using var dir = new TempDir("capataz-router-rules");
         // Primary and fallback both unavailable: the rules decide.
@@ -25,7 +25,7 @@ public class ClaudeRouterFallbackTests
                 FallbackExecutable = "missing-codex-executable-xyz",
             },
             Catalog());
-        return await router.DecideAsync(new RouteRequest(prompt, dir.Path, All, false), CancellationToken.None);
+        return await router.DecideAsync(new RouteRequest(prompt, dir.Path, candidates.Length > 0 ? candidates : All, false), CancellationToken.None);
     }
 
     [Fact]
@@ -36,6 +36,17 @@ public class ClaudeRouterFallbackTests
         Assert.Equal(RuleRouter.Source, d.Source);
         Assert.False(d.Question);
         Assert.Contains("missing-claude-executable-xyz", d.Reason);
+    }
+
+    [Fact]
+    public async Task A_large_change_to_a_cheap_worker_keeps_its_plan_when_both_routers_fail()
+    {
+        var d = await Decide("Crie o vídeo de apresentação: seis cenas em Remotion, três delas em 3D, a trilha e a composição final.", "dsh");
+
+        Assert.Equal(RuleRouter.Source, d.Source);
+        Assert.Equal("dsh", d.Worker);
+        Assert.Equal("plan", d.Exit);
+        Assert.True(d.Plan);
     }
 
     [Fact]

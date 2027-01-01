@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { BrandIcon } from './BrandIcon';
 import { t } from './i18n';
 import { listDetails, listMode, setListMode } from './shell';
+import { AnswerHits } from './sidebar/AnswerHits';
 import { ProjectTree } from './sidebar/ProjectTree';
 import { SessionList } from './sidebar/SessionList';
 import { SidebarFooter, SidebarNav } from './sidebar/SidebarFooter';
@@ -32,6 +33,7 @@ export function Sidebar() {
   const filterBtn = useRef<HTMLButtonElement>(null);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const mode = listMode.value;
+  const hits = words.length ? <AnswerHits query={query} /> : null;
 
   useEffect(() => {
     if (filtering) input.current?.focus();
@@ -92,7 +94,7 @@ export function Sidebar() {
         </div>
       )}
 
-      {mode === 'project' ? <ProjectTree words={words} /> : <SessionList words={words} />}
+      {mode === 'project' ? <ProjectTree words={words}>{hits}</ProjectTree> : <SessionList words={words}>{hits}</SessionList>}
 
       <SidebarFooter />
     </aside>

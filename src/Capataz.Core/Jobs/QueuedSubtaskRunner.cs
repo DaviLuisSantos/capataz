@@ -12,14 +12,15 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Runs a subtask as an ordinary task on the shared queue (so MaxConcurrency applies) and waits for its terminal event.
 /// </summary>
-public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub, CheckPipeline? pipeline)
+public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub, CheckPipeline? pipeline,
+    ToolCallRecorder? recorder)
     : ISubtaskRunner
 {
     private const int FailureTailLines = 20;
 
-    /// <summary>A runner without stage checks: every job gets the compile check.</summary>
+    /// <summary>A runner without stage checks, where every job gets the compile check, nor an activity log.</summary>
     public QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub)
-        : this(store, queue, tasks, hub, null)
+        : this(store, queue, tasks, hub, null, null)
     {
     }
 
@@ -29,6 +30,9 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     {
         var subtask = request.Subtask;
         var taskId = Guid.CreateVersion7().ToString("N");
+
+        if (request is { Question: false, Chat: false, Prior: null })
+            request = request with { Prior = await PriorWork.ReadAsync(store, recorder, request).ConfigureAwait(false) };
 
         // Subscribe before anything is written, so the terminal event cannot be missed.
         using var subscription = hub.Subscribe(taskId);
@@ -91,7 +95,7 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     /// <summary>
     /// The check of a subtask without a build command of its own (<see cref="CapatazOptions.VerifyOnlyAtEnd"/>): for a
     /// job of a kind other than code, the commands of its <c>subtask</c> stages; without them, the compile check from the
-    /// job's commands. Null for a question and for a subtask that does not compile alone. Whether it runs is up to
+    /// job's commands or, in a code job that gives none, from the files the worker changes. Null for a question and for a subtask that does not compile alone. Whether it runs is up to
     /// <see cref="RepairOptions.WarmCompileCheck"/>, read by the orchestrator.
     /// </summary>
     public async Task<string?> CheckCommandAsync(SubtaskRunRequest request)
@@ -104,12 +108,18 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
 
         if (pipeline is not null && JobKinds.Normalize(job.Kind) != JobKinds.Code)
         {
-            var stages = await pipeline.StagesAsync(job, "subtask", request.BaseCommit, CancellationToken.None).ConfigureAwait(false);
-            if (stages.Count > 0)
-                return string.Join(" && ", stages.Select(s => s.Command));
+            // The files the stages depend on (the timeline of a film) come from the subtasks before, whose branches are merged into
+            // this one when it starts: the base of the job does not have them yet.
+            foreach (var commit in request.MergeBranches.Reverse().Append(request.BaseCommit))
+            {
+                var stages = await pipeline.StagesAsync(job, "subtask", commit, CancellationToken.None).ConfigureAwait(false);
+                if (stages.Count > 0)
+                    return string.Join(" && ", stages.Select(s => s.Command));
+            }
         }
 
-        return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand);
+        return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand)
+            ?? (JobKinds.Normalize(job.Kind) == JobKinds.Code ? FastCompileCheck.FromChanges : null);
     }
 
     private async Task WaitForTerminalAsync(string taskId, System.Threading.Channels.ChannelReader<StreamEvent> reader, CancellationToken ct)

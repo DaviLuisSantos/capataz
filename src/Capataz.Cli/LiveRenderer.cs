@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
 
@@ -21,19 +22,19 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.PlanCreated, JobEventTypes.PlanRejected, JobEventTypes.PlanApproved, JobEventTypes.PlanReplan, JobEventTypes.SwarmDecided, JobEventTypes.PlanAmended, JobEventTypes.SubtaskBlocked, JobEventTypes.SwarmNotice, JobEventTypes.WaveVerified,
         JobEventTypes.PlanEarlyDispatched, JobEventTypes.PlanEarlyDiscarded, JobEventTypes.PlanWaiting,
         JobEventTypes.SubtaskWaiting, JobEventTypes.SubtaskRetryRequested,
-        EventTypes.WorkerSilent, EventTypes.WorkerResumed,
+        EventTypes.WorkerSilent, EventTypes.WorkerResumed, EventTypes.WorkerNudged,
         EventTypes.TaskCompleted, EventTypes.TaskFailed, EventTypes.TaskCancelled,
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
         JobEventTypes.BudgetWarning, JobEventTypes.BudgetBlocked,
-        JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
+        JobEventTypes.JobAccepted, JobEventTypes.JobReady, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
         JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
         JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.JobTestStrength, JobEventTypes.AdvisorAnswered,JobEventTypes.SubtaskSteered,
         JobEventTypes.ApprovalRequested, JobEventTypes.ApprovalDecided, JobEventTypes.McpSkipped,
         JobEventTypes.WorkerQuestionAsked, JobEventTypes.WorkerQuestionAnswered, JobEventTypes.TestsUpdated,
         JobEventTypes.CriticFinished, JobEventTypes.ScoutFinished, JobEventTypes.WaveReviewed,
         JobEventTypes.RaceStarted, JobEventTypes.RaceFinished, JobEventTypes.DuelRecorded,
-        JobEventTypes.RepairFinished, JobEventTypes.RepairUndone, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
+        JobEventTypes.RepairFinished, JobEventTypes.RepairWaiting, JobEventTypes.RepairUndone, JobEventTypes.EscalationStarted, JobEventTypes.CheckFinished,
         JobEventTypes.VisualFinished, JobEventTypes.TextFinished, JobEventTypes.ContractPrepared,
         JobEventTypes.FolderAdopted, JobEventTypes.ArtifactsExported,
         EventTypes.WorktreeSetup, EventTypes.DependenciesSynced, EventTypes.TestsGuarded, EventTypes.ContractGuarded,
@@ -64,7 +65,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.SubtaskClaimed, JobEventTypes.SubtaskProgress, JobEventTypes.SubtaskCompleted, JobEventTypes.SubtaskIntegrated, JobEventTypes.SubtaskFailed,
         // Bookkeeping of the repository memory: the job log has a line for each, the followed job stays quiet.
         JobEventTypes.MemoryInjected, JobEventTypes.MemoryFeedback, JobEventTypes.MemoryConsolidated,
-        JobEventTypes.SessionsInjected,
+        JobEventTypes.SessionsInjected, JobEventTypes.DataSent,
     };
 
     private readonly object _gate = new();
@@ -77,6 +78,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
     private bool _answerShown;
     private bool _answerOpen;
     private readonly HashSet<string> _questions = new(StringComparer.Ordinal);
+    private readonly System.Text.StringBuilder _answer = new();
 
     /// <summary>True when a status line is being rewritten (a real console).</summary>
     public bool Live => live;
@@ -153,20 +155,31 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         }
     }
 
-    /// <summary>Writes a piece of the answer as running text; a reset starts a new attempt on a fresh line.</summary>
+    /// <summary>
+    /// Writes a piece of the answer as running text; a reset starts a new attempt on a fresh line. One whose text goes on from
+    /// what is already written is the server telling the whole answer to a connection that came back: only the rest is written.
+    /// </summary>
     private void WriteAnswerDelta(JsonElement delta)
     {
+        var text = Str(delta, "text");
         if (delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.True)
         {
-            Erase();
-            EndAnswerLine();
-            if (_answerShown)
-                output.WriteLine(Text("newAttempt"));
-            return;
+            if (text.Length > 0 && text.StartsWith(_answer.ToString(), StringComparison.Ordinal))
+            {
+                text = text[_answer.Length..];
+            }
+            else
+            {
+                Erase();
+                EndAnswerLine();
+                if (_answerShown)
+                    output.WriteLine(Text("newAttempt"));
+                _answer.Clear();
+            }
         }
 
-        var text = Str(delta, "text");
         if (text.Length == 0) return;
+        _answer.Append(text);
         Erase();
         output.Write(text);
         output.Flush();
@@ -252,12 +265,20 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 _cost += Dec(p, "costUsd");
                 break;
             case JobEventTypes.JobAccepted:
+                _status = Text(p.TryGetProperty("request", out var accepted) && accepted.TryGetProperty("waitFor", out var waitFor)
+                    && waitFor.ValueKind == JsonValueKind.Array ? "waitingJobs" : "preparing");
+                break;
+            case JobEventTypes.JobReady:
                 _status = Text("preparing");
                 break;
             case JobEventTypes.JobSyncStarted:
                 _status = Text("syncing");
                 break;
+            case JobEventTypes.JobDeferred when Str(p, "reason") == ProjectGate.Paused:
+                _status = Text("waitingProject");
+                break;
             case JobEventTypes.PlanWaiting:
+            case JobEventTypes.RepairWaiting:
             case JobEventTypes.JobDeferred:
                 _status = Text("waitingQuota");
                 break;

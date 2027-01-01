@@ -96,7 +96,7 @@ internal sealed class IntegrationMerger(
         try
         {
             var head = tip;
-            foreach (var merge in remaining)
+            foreach (var merge in await worktrees.OutermostAsync(repo, remaining, ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
                 var conflicts = await worktrees.StartMergeAsync(path, merge, ct).ConfigureAwait(false);

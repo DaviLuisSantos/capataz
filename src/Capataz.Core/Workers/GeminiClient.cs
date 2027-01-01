@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -19,7 +20,11 @@ public sealed record GeminiResponse(
     bool RateLimited = false,
     bool DailyQuotaExhausted = false,
     bool ModelUnavailable = false,
-    string? Model = null /* the one that gave this answer, which may not be the one asked for */);
+    string? Model = null /* the one that gave this answer, which may not be the one asked for */)
+{
+    /// <summary>A 429 with Google Search on: the quota used up may be the search's, and the model may still answer without it.</summary>
+    internal bool SearchLimited { get; init; }
+}
 
 /// <summary>Google Gemini REST API client (<c>streamGenerateContent</c>), used for lead planning, routing, diff critique and Google Search grounding.</summary>
 public interface IGeminiClient
@@ -172,6 +177,8 @@ public sealed class GeminiClient(
         var hasImages = images is { Count: > 0 };
         var candidates = BuildCandidates(
             effectiveModel, o, !string.IsNullOrWhiteSpace(jsonSchema) || googleSearch || hasImages, failover);
+        var mayUse = DataScope.ModelFilter("gemini");
+        candidates.RemoveAll(m => !mayUse(m));
         IReadOnlyList<InlineImage>? inline = null;
         if (hasImages)
         {
@@ -201,6 +208,7 @@ public sealed class GeminiClient(
         // The soonest a model held back only for a minute is free again; null once one was called.
         TimeSpan? soonest = null;
         var called = false;
+        var freeLimits = new FreeLimits();
         for (var i = 0; ; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -230,8 +238,11 @@ public sealed class GeminiClient(
 
             var remaining = effectiveTimeout - _time.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
+            {
+                freeLimits.Settle();
                 return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
                     $"gemini timed out after {(int)effectiveTimeout.TotalSeconds}s");
+            }
 
             called = true;
             Func<string, ValueTask>? forward = onDelta is null || passedOn
@@ -243,17 +254,21 @@ public sealed class GeminiClient(
                 };
             var attempt = await SendSingleAsync(
                 baseUrl, apiKey, o, candidate, prompt, inline, jsonSchema, googleSearch, thinkingLevel,
-                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, forward, ct).ConfigureAwait(false)
+                estimatedInputTokens, remaining < perAttempt ? remaining : perAttempt, started, forward, freeLimits, ct).ConfigureAwait(false)
                 with { Model = candidate };
 
             if (attempt.Error is null)
                 return attempt;
 
             lastFailure = attempt;
+            // The search has its own quota, the same for every model: each other try would spend one of the few calls of the job.
+            if (attempt.SearchLimited && FreeCallContext.Current is { Enforcing: true })
+                return attempt;
             if (!o.FreeTierOnly || !(attempt.RateLimited || attempt.ModelUnavailable) || ct.IsCancellationRequested)
                 return attempt;
         }
 
+        freeLimits.Settle();
         return lastFailure ?? new GeminiResponse(null, null, null, ElapsedMs(started), [],
             "gemini: no free model available", RateLimited: true);
     }
@@ -295,8 +310,16 @@ public sealed class GeminiClient(
         TimeSpan effectiveTimeout,
         long started,
         Func<string, ValueTask>? onDelta,
+        FreeLimits freeLimits,
         CancellationToken ct)
     {
+        // A daily allowance comes back with the quota day, which the tracker knows once the 429 is recorded.
+        void Limited(bool daily, int seconds)
+        {
+            if (o.FreeTierOnly && !googleSearch)
+                freeLimits.AddRateLimit("gemini", effectiveModel, daily && freeQuota is not null
+                    ? freeQuota.GetSnapshot("gemini", effectiveModel).ResetsAt : _time.GetUtcNow().AddSeconds(seconds));
+        }
         using var limits = new StreamLimits(effectiveTimeout, o.FirstTokenTimeoutSeconds, _time, ct);
         try
         {
@@ -353,7 +376,14 @@ public sealed class GeminiClient(
             string? body;
             if (resp.IsSuccessStatusCode && ServerSentEvents.IsStream(resp))
             {
-                body = await ReadStreamAsync(resp, limits, onDelta).ConfigureAwait(false);
+                var policy = options.Value.StuckDetection;
+                var repetition = policy.Enabled ? new StreamRepetition(policy.StopRepeatedText) : null;
+                body = await ReadStreamAsync(resp, limits, onDelta, repetition).ConfigureAwait(false);
+                if (body is null && repetition?.Detected == true && policy.StopRepeatedText)
+                {
+                    freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, false, false);
+                    return new GeminiResponse(null, null, null, ElapsedMs(started), [], "stuck_loop: repeated response blocks");
+                }
                 if (body is null)
                     return new GeminiResponse(null, null, null, ElapsedMs(started), [], "gemini returned an incomplete stream",
                         ModelUnavailable: true);
@@ -374,22 +404,31 @@ public sealed class GeminiClient(
                 // Refused with the search on, the quota may be the search's: the model may still answer without it.
                 if (!(rateLimited && googleSearch))
                     freeQuota?.RecordAttempt("gemini", effectiveModel, estimatedInputTokens, rateLimited, daily,
-                        cooldownSeconds: rateLimited && !daily ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
+                        cooldownSeconds: rateLimited && !daily ? RetrySeconds(resp, body, _time.GetUtcNow())
+                            : (int)resp.StatusCode == 503 ? OverloadedCooldownSeconds : null);
+                if (rateLimited)
+                    Limited(daily, RetrySeconds(resp, body, _time.GetUtcNow()));
                 var hint = rateLimited && !daily && !WorkerFailures.SaysShortLimit(errMsg) && !SaysAccountMoney(errMsg)
                     ? " (per minute rate limit)"
                     : "";
                 return new GeminiResponse(null, null, null, elapsed, [], $"gemini HTTP {(int)resp.StatusCode}: {errMsg}{hint}",
                     RateLimited: rateLimited, DailyQuotaExhausted: daily,
-                    ModelUnavailable: IsModelUnavailable((int)resp.StatusCode));
+                    ModelUnavailable: IsModelUnavailable((int)resp.StatusCode)) { SearchLimited = rateLimited && googleSearch };
             }
 
             var parsed = ParseResponse(body, o, effectiveModel, elapsed, _time.GetUtcNow());
             freeQuota?.RecordAttempt("gemini", effectiveModel, parsed.Tokens?.InputTokens ?? estimatedInputTokens,
                 parsed.RateLimited, parsed.DailyQuotaExhausted,
                 cooldownSeconds: parsed.RateLimited && !parsed.DailyQuotaExhausted ? RetrySeconds(resp, body, _time.GetUtcNow()) : null);
-            if (parsed.RateLimited && o.FreeTierOnly)
-                FreeCallContext.Current?.Stop("Gemini stream returned 429", _time.GetUtcNow().AddSeconds(RetrySeconds(resp, body, _time.GetUtcNow())));
+            if (parsed.RateLimited)
+                Limited(parsed.DailyQuotaExhausted, RetrySeconds(resp, body, _time.GetUtcNow()));
             return parsed;
+        }
+        catch (FreeCallContext.Refused refused) when (refused.Limit is not null)
+        {
+            freeLimits.Add(refused.Limit);
+            return new GeminiResponse(null, null, null, ElapsedMs(started), [],
+                $"gemini free quota of the job reached: {refused.Limit.Detail}", RateLimited: true);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested || FreeCallContext.Current?.Paused == true)
         {
@@ -427,7 +466,7 @@ public sealed class GeminiClient(
     /// thoughts, every grounding source and the last usage. Null when the stream ended before the model did.
     /// </summary>
     private static async Task<string?> ReadStreamAsync(
-        HttpResponseMessage response, StreamLimits limits, Func<string, ValueTask>? onDelta)
+        HttpResponseMessage response, StreamLimits limits, Func<string, ValueTask>? onDelta, StreamRepetition? repetition)
     {
         var text = new StringBuilder();
         var sources = new List<JsonElement>();
@@ -475,6 +514,8 @@ public sealed class GeminiClient(
                     limits.TokenArrived();
                     if (part.TryGetProperty("thought", out var thought) && thought.ValueKind == JsonValueKind.True)
                         continue;
+                    if (repetition?.Stop(piece) == true)
+                        return null;
                     text.Append(piece);
                     if (onDelta is not null)
                         await onDelta(piece).ConfigureAwait(false);
@@ -497,6 +538,11 @@ public sealed class GeminiClient(
             usageMetadata = usage,
         });
     }
+
+    /// <summary>
+    /// How long a model that answered 503 (high demand) is left alone: Google may count the refused call against the day's allowance.
+    /// </summary>
+    internal const int OverloadedCooldownSeconds = 300;
 
     /// <summary>This model cannot answer now (not served, overloaded, down), while another one of the same key may.</summary>
     internal static bool IsModelUnavailable(int status) => status is 404 or 408 or >= 500;

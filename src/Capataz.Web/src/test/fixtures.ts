@@ -291,6 +291,9 @@ export const FINALS: Record<string, Fixture> = {
   discarded: delivered('discarded', 'Teste um banner animado na home', { discarded: true },
     [['job.discarded', { deleted: ['capataz/job-discarded/integration'] }]]),
   question: answered('question', 'Onde o frete é calculado?', 'O frete é calculado em `src/frete/calculo.ts`, na função `calcularFrete`.', { question: true }),
+  doneOutside: answered('doneOutside', 'Adicione o filme na lista do servidor', 'Adicionei um filme; os outros dois já estavam lá.', {
+    noChanges: true, unverified: true, skipPlan: true, warning: 'done outside the repository, not verified: added one movie',
+  }),
   noChanges: answered('noChanges', 'Remova o console.log do checkout', 'Não há nenhum `console.log` no checkout; nada precisou mudar.', { noChanges: true, skipPlan: true }),
   chat: answered('chat', 'Me sugira três nomes para a newsletter', '1. Vitrine\n2. Balcão\n3. Sacola', { question: true, chat: true, repoPath: '', workspaceId: 'fx-workspace' }),
   raceWon: make('raceWon', 'Deixe a busca mais rápida', {

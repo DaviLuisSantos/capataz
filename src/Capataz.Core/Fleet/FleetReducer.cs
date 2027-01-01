@@ -141,9 +141,9 @@ public sealed partial class FleetReducer(Func<string, string> repoKey)
 
     private static WorkerFinished Finished(WorkerFinished w) => new(
         w.ExitCode, Tokens(w.Tokens), w.DurationMs, w.TimedOut, w.Cancelled, null, w.EstimatedCostUsd, w.StepLimitHit,
-        ApiCalls: w.ApiCalls is { } calls ? new ApiCallMetrics(calls.Requests, calls.Retries, calls.RateLimitHits, calls.Errors) : null);
+        ApiCalls: w.ApiCalls is { } calls ? new ApiCallMetrics(calls.Requests, calls.Retries, calls.RateLimitHits, calls.Errors, calls.Stalls) : null);
 
-    private static TaskCompleted TaskDone(TaskCompleted t) => new(t.Approved, t.Verified, null, t.NoChanges);
+    private static TaskCompleted TaskDone(TaskCompleted t) => new(t.Approved, t.Verified, null, t.NoChanges, DoneOutside: t.DoneOutside);
 
     private static CriticReview? Review(CriticReview? r) => r is null
         ? null

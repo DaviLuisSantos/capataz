@@ -52,6 +52,19 @@ public sealed class PrWatchTests
     }
 
     [Fact]
+    public async Task A_paused_project_gets_no_job_until_it_goes_on()
+    {
+        using var dir = new TempDir();
+        var env = await CreateAsync(dir);
+        env.GitHub.Checks = [new PrCheck("build", "fail", null)];
+        env.Jobs.Paused = true;
+        Assert.Equal(0, await env.SweepAsync());
+
+        env.Jobs.Paused = false;
+        Assert.Equal(1, await env.SweepAsync());
+    }
+
+    [Fact]
     public async Task A_comment_of_a_third_party_is_ignored()
     {
         using var dir = new TempDir();
@@ -198,6 +211,9 @@ public sealed class PrWatchTests
         public List<CreateJobRequest> Requests { get; } = [];
         public int Calls { get; private set; }
         public IReadOnlyList<string> DefaultWorkers => ["codex"];
+        public bool Paused { get; set; }
+
+        public Task<bool> PausedAsync(string? workspaceId, string repoPath, CancellationToken ct) => Task.FromResult(Paused);
 
         public void Finish(string jobId, JobStatus status) => _states[jobId] = new JobState
         {

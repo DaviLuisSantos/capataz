@@ -1,0 +1,13 @@
+{
+  "id": "p2",
+  "size": "pequena",
+  "title": "Remoção de objetos em lotes de 200",
+  "repo": "D:/Projetos/ControlId.Net",
+  "base": "1bcb5727b7cc37adf3cc2df9731bc1cc4f8980d4",
+  "reference": "970bbff27865a16f9d7b3ad3b6e9986d2141511b",
+  "testDirs": [
+    "tests/ControlId.Net.Tests"
+  ],
+  "command": "dotnet test tests/ControlId.Net.Tests -f net10.0 --nologo --filter \"FullyQualifiedName~AccessObjects\"",
+  "prompt": "O SDK oficial da Control iD passou a remover objetos em lotes, porque exclusões grandes de usuários falham numa requisição só. Quero o mesmo em `AccessClient.DestroyObjectsAsync`:\n\n- Nova constante `public const int DestroyPageSize = 200` em `AccessClient`.\n- Toda requisição a `destroy_objects.fcgi` feita por esse método leva o campo `limit` com esse valor, por último no corpo: `{\"object\":...,\"where\":...,\"limit\":200}`.\n- Repete a mesma requisição enquanto a resposta disser que removeu um lote cheio (`changes` igual ou maior que `DestroyPageSize`). Um lote incompleto quer dizer que acabou.\n- Devolve a soma dos registros removidos.\n\nUma exclusão pequena continua sendo uma requisição só. Ajuste os testes que conferem o corpo antigo, siga as convenções do repositório para documentação e changelog, e inclua testes seus."
+}

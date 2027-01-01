@@ -22,7 +22,19 @@ public static class Reports
     /// Status name, with "completed (unverified)" for a job that finished without a test command and
     /// "completed (partial)" for one whose worker left something undone.
     /// </summary>
-    public static string StatusLabel(JobState job) => (job.Unverified, job.Partial is not null) switch
+    /// <summary>What a job must reach (see <see cref="WaitConditions"/>), in the user's language.</summary>
+    public static string WaitLabel(string until) => until switch
+    {
+        WaitConditions.Verified => Texts.T("cli-reports.wait.verified"),
+        WaitConditions.Merged => Texts.T("cli-reports.wait.merged"),
+        _ => Texts.T("cli-reports.wait.completed"),
+    };
+
+    /// <summary>"waits for a, b (merged)"; null for a job that waits for none.</summary>
+    public static string? WaitText(JobWait? wait) => wait is null ? null
+        : Texts.T("cli-reports.wait.text", ("jobs", string.Join(", ", wait.Jobs)), ("until", WaitLabel(wait.Until)));
+
+    public static string StatusLabel(JobState job) => job.Paused ? "paused" : (job.Unverified, job.Partial is not null) switch
     {
         (true, true) => Texts.T("cli-reports.reports.completedUnverifiedPartial"),
         (true, false) => Texts.T("cli-reports.reports.completedUnverified"),
@@ -82,12 +94,14 @@ public static class Reports
         var created = Texts.T("cli-reports.reports.columnCreated");
         w.WriteLine($"{"ID",-32} {"STATUS",-10} {cost,9} {time,8}  {created,-16}  PROMPT");
         foreach (var j in jobs)
-            w.WriteLine($"{j.Id,-32} {(j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{OneLine(j.Prompt)}");
+            w.WriteLine($"{j.Id,-32} {(j.Paused ? "paused" : j.Partial is not null ? Texts.T("cli-reports.reports.statusPartial") : j.Unverified ? Texts.T("cli-reports.reports.statusUnverified") : StatusName(j.Status)),-10} {EventRenderer.Usd(j.EstimatedCostUsd),9} {EventRenderer.Duration(j.DurationMs),8}  {j.CreatedAt.UtcDateTime:yyyy-MM-dd HH:mm}  {(j.Warning is { } warning ? Texts.T("cli-reports.reports.listWarning", ("warning", warning)) : "")}{(WaitText(j.WaitsFor) is { } waits ? $"[{waits}] " : "")}{OneLine(j.Prompt)}");
     }
 
     /// <summary>Why the text, video or document a job delivers is not verified; null for code, which a test command verifies.</summary>
     public static string? TextUnverified(JobState job)
     {
+        if (job.DoneOutside)
+            return Texts.T("cli-reports.reports.doneOutside");
         if (JobKinds.VerifiedByTests(job.Kind))
             return null;
         if (job.Kind != JobKinds.General)
@@ -108,6 +122,10 @@ public static class Reports
     public static void WriteJobDetail(TextWriter w, JobState s)
     {
         w.WriteLine(Texts.T("cli-reports.reports.job", ("id", s.Id), ("status", StatusLabel(s))));
+        if (WaitText(s.WaitsFor) is { } waits)
+            w.WriteLine("  " + waits);
+        if (s.DeferredReason == ProjectGate.Paused)
+            w.WriteLine("  " + Texts.T("cli-reports.wait.project"));
         if (s.Unverified)
             w.WriteLine(TextUnverified(s) is { } text
                 ? Texts.T("cli-reports.reports.textUnverified", ("reason", text))
@@ -244,6 +262,22 @@ public static class Reports
         }
         if (r.Reviews is { } rv)
             w.WriteLine(Texts.T("cli-reports.reports.statsReviews", ("reviewed", rv.Reviewed), ("correct", rv.Correct), ("wrong", rv.Wrong), ("partial", rv.Partial), ("rate", $"{rv.FalseGreenRate * 100:0}")));
+        if (r.Delivery is { } dv)
+        {
+            static string Share(double x) => $"{x * 100:0}%";
+            static string Number(double x) => x.ToString("0.#", CultureInfo.InvariantCulture);
+            w.WriteLine(Texts.T("cli-reports.reports.statsDelivery", ("jobs", dv.Jobs), ("first", dv.FirstTry), ("firstRate", Share((double)dv.FirstTry / dv.Jobs)),
+                ("helped", dv.Helped), ("helpedRate", Share((double)dv.Helped / dv.Jobs)), ("repairs", Number((double)dv.Repairs / dv.Jobs)), ("minutes", Number(dv.MedianMinutes))));
+            if (dv.Checks is { } checks)
+            {
+                w.WriteLine(Texts.T("cli-reports.reports.statsDeliveryChecks", ("right", dv.ReviewedRight), ("wrong", dv.ReviewedWrong)));
+                foreach (var c in checks)
+                {
+                    Func<double, string> show = c.Metric is DeliveryMetrics.FirstTry or DeliveryMetrics.Helped ? Share : Number;
+                    w.WriteLine(Texts.T("cli-reports.reports.statsDeliveryCheck", ("metric", MetricName(c.Metric)), ("right", show(c.Right)), ("wrong", show(c.Wrong))));
+                }
+            }
+        }
         if (r.Swarm is { } s)
         {
             static string Ratio(double? x) => x is { } v ? v.ToString("0.##", CultureInfo.InvariantCulture) + "x" : "-";
@@ -259,6 +293,17 @@ public static class Reports
             foreach (var o in outcomes)
                 w.WriteLine(Texts.T("cli-reports.reports.outcomeJobs", ("outcome", $"{OutcomeName(o.Outcome),-12}"), ("jobs", $"{o.Jobs,3}"), ("totals", TotalsLine(o.Totals))));
         }
+        if (r.ByActivity is { Count: > 0 } activities)
+        {
+            w.WriteLine(Texts.T("cli-reports.reports.byActivity"));
+            foreach (var a in activities)
+            {
+                var models = string.Join(", ", a.ByModel.Select(m => $"{m.Model} ({m.Totals.Calls})"));
+                w.WriteLine(Texts.T("cli-reports.reports.activityJobs", ("activity", ActivityName(a.Activity)),
+                    ("jobs", a.Jobs), ("totals", TotalsLine(a.Totals)), ("input", a.Totals.InputTokens),
+                    ("output", a.Totals.OutputTokens), ("latency", $"{a.AverageLatencyMs:0.##}"), ("models", models)));
+            }
+        }
         if (r.ByWorker.Count > 0)
         {
             w.WriteLine(Texts.T("cli-reports.reports.byWorker"));
@@ -272,6 +317,25 @@ public static class Reports
                 w.WriteLine(Texts.T("cli-reports.reports.dayJobs", ("date", d.Date), ("jobs", $"{d.Jobs,3}"), ("totals", TotalsLine(d.Totals))));
         }
     }
+
+    private static string MetricName(string metric) => metric switch
+    {
+        DeliveryMetrics.FirstTry => Texts.T("cli-reports.reports.metricFirstTry"),
+        DeliveryMetrics.Helped => Texts.T("cli-reports.reports.metricHelped"),
+        DeliveryMetrics.Repairs => Texts.T("cli-reports.reports.metricRepairs"),
+        DeliveryMetrics.Minutes => Texts.T("cli-reports.reports.metricMinutes"),
+        _ => metric,
+    };
+
+    private static string ActivityName(string activity) => activity switch
+    {
+        JobActivities.Conversation => Texts.T("cli-reports.reports.activityConversation"),
+        JobActivities.Question => Texts.T("cli-reports.reports.activityQuestion"),
+        JobActivities.Planning => Texts.T("cli-reports.reports.activityPlanning"),
+        JobActivities.Code => Texts.T("cli-reports.reports.activityCode"),
+        JobActivities.Unclassified => Texts.T("cli-reports.reports.activityUnclassified"),
+        _ => activity,
+    };
 
     private static string OutcomeName(string outcome) => outcome switch
     {

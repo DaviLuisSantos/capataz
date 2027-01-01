@@ -4,7 +4,7 @@ import type { SettingsCategoryId } from './settings/types';
 import { brandSvg } from './brand';
 import { appearanceVars, iconColors, readAppearance } from './theme';
 import type { Appearance } from './theme';
-import { api, ApiError, getJson, postJson, sendJson } from './api';
+import { api, ApiError, getJson, isLostAnswer, postJson, sendJson } from './api';
 import { tryLocalGit } from './localGit';
 import {
   applyPending, clearLive, emptyPending, isCheckEvent, isPendingEmpty, jobKey, mergeCalls, mergeEvents, mergeMarks, parseDetail,
@@ -13,7 +13,7 @@ import {
 import { openPanel, panels } from './panel';
 import { artifacts, kindBody, loadArtifacts, type Kind } from './panel/previewState';
 import type { ActivityDetail, ActivityView, HistoryState, Pending } from './activity';
-import { attentionOf, buildThreads, describeEvent, endsPause, summaryOf } from './derive';
+import { SYNC_UP_TO_DATE, attentionOf, buildThreads, describeEvent, endsPause, summaryOf, threadView, type ThreadPoint } from './derive';
 import { baseName, clip, norm, unique, stepLimited } from './fmt';
 import { locale, t as tr } from './i18n';
 import { fromTurnMode, turnBody, type TurnMode } from './modes';
@@ -26,6 +26,7 @@ import {
   workspaceHubId,
   workspaces,
 } from './workspaces';
+import { announce, notify } from './notice';
 import type {
   AnswerDelta, AttentionKind, BudgetStatus, FolderMemory, HealthInfo, UpdateAvailability, JobBaseSyncResult, JobEvent, JobState, JobSummary, LayoutMode, LogLine, MergeResponse, ProjectInfo, Thread, ModeChoice, PlanChoice, WorkerChoice, WorkerInfo,
   RemoteBehind, ProjectGroup, RequestOptions, ToolCall, UsageEntry, JobBody, Plan,
@@ -35,12 +36,7 @@ import type {
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
-export function announce(text: string) {
-  const n = document.getElementById('announce');
-  if (!n) return;
-  n.textContent = '';
-  setTimeout(() => (n.textContent = text), 30);
-}
+export { announce };
 
 // ---------------------------------------------------------------- active view
 export const STATS_HASH = '#/estatisticas';
@@ -52,6 +48,8 @@ export const PROJECTS_HASH = '#/projetos';
 /** The page with every project. */
 export const projectsOpen = signal(location.hash === PROJECTS_HASH);
 export const SETTINGS_HASH = '#/config';
+/** Address of a session, by any of its requests. */
+export const SESSION_HASH = /^#\/(?:fio|job)\/(.+)$/;
 /** The settings screen is shown instead of the sessions. */
 export const settingsOpen = signal(isSettingsHash(location.hash));
 if (settingsOpen.value) applySettingsHash(location.hash);
@@ -256,7 +254,7 @@ export async function toggleNotify() {
   if (!notifyEnabled.value && typeof Notification !== 'undefined' && Notification.permission === 'default') {
     try {
       const res = await Notification.requestPermission();
-      if (res !== 'granted') { announce(tr('shell.store.notifyDenied')); return; }
+      if (res !== 'granted') { notify(tr('shell.store.notifyDenied')); return; }
     } catch { return; }
   }
   notifyEnabled.value = !notifyEnabled.value;
@@ -312,10 +310,18 @@ function noteWaiting(jobId: string, title: string, body: string) {
   }
 }
 
+async function followAgain(id: string) {
+  await refreshJob(id);
+  const thread = threadOfJob.value.get(id);
+  if (thread && panes.value.includes(thread.rootId)) await ensureJob(id);
+}
+
 function noteTransition(j: JobSummary) {
   // The list only says that the job waits; the requests and the questions come with the detail.
   const known = jobData.value[j.id]?.j;
   if (!j.isTerminal && ((j.waitingApproval && !known?.waitingApproval) || (j.waitingInput && !known?.waitingInput))) refreshJob(j.id);
+  // Resumed by another device or by the server: what this page knows is the old end, and it follows nothing.
+  if (!j.isTerminal && known?.isTerminal) void followAgain(j.id);
   const was = prevTerminal.get(j.id);
   // The list may show the end before the detail does: the transition is noted when the detail arrives (the next cycle retries a failed read).
   if (was === false && j.isTerminal && !jobData.value[j.id]?.j?.isTerminal) { refreshJob(j.id); return; }
@@ -363,7 +369,10 @@ async function flushQueued(rootId: string, fallback?: JobSummary): Promise<void>
   const queued = queuedPrompts.value[rootId];
   if (!queued?.length) return;
   const t = threadOfJob.value.get(rootId);
-  const j = t ? liveSummary(t.last) : fallback;
+  // Another version may still be running: a thread runs one request at a time.
+  if (t && !liveSummary(t.last).isTerminal) return;
+  const leaf = threadLeaf(rootId);
+  const j = leaf ? liveSummary(leaf) : fallback;
   if (!j || !j.isTerminal) return;
   if (j.status === 'failed' && j.escalatedTo) return;
   if (!((j.status === 'completed' || j.status === 'planned') && canContinue(j))) {
@@ -440,7 +449,9 @@ async function refreshUsage() {
 }
 
 export async function refreshHealth() {
-  try { health.value = await getJson<HealthInfo>('/health'); } catch { health.value = 'down'; }
+  // With a limit: on a dead connection the request would stay pending, and the page would look connected.
+  const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(8000) : undefined;
+  try { health.value = await getJson<HealthInfo>('/health', { signal }); } catch { health.value = 'down'; }
   void refreshUpdateAvailable();
 }
 
@@ -481,33 +492,40 @@ export async function loadExtra(id: string): Promise<void> {
     const j = await getJson<JobState>('/jobs/' + encodeURIComponent(id));
     extra.value = { ...extra.value, [id]: summaryOf(j) };
     patchJob(id, (d) => ({ ...d, j }));
-    if (j.continuesFrom && !threadOfJob.value.has(j.continuesFrom)) await loadExtra(j.continuesFrom);
+    const before = j.continuesFrom ?? j.versionOf;
+    if (before && !threadOfJob.value.has(before)) await loadExtra(before);
   } catch { /* not found */ }
 }
 
 // ---------------------------------------------------------------- per-job live data (state + SSE)
 const TYPES = [
   'job.created', 'job.resumed', 'scout.started', 'scout.finished', 'plan.requested', 'plan.created', 'plan.rejected', 'plan.waiting', 'swarm.decided', 'plan.amended', 'subtask.blocked', 'subtask.integrated', 'swarm.notice', 'subtask.scheduled', 'subtask.skipped', 'subtask.waiting',
-  'subtask.retry.requested', 'worker.silent', 'worker.resumed',
+  'subtask.retry.requested', 'worker.silent', 'worker.resumed', 'worker.nudged',
   'integration.started', 'integration.merged', 'integration.conflict', 'job.synced', 'job.automerge', 'job.verify.started', 'job.verify.finished',
   'critic.started', 'critic.finished',
-  'repair.started', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
+  'repair.started', 'repair.waiting', 'repair.finished', 'escalation.started', 'budget.warning', 'budget.blocked',
   'job.completed', 'job.failed', 'job.cancelled',
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
   'worker.output', 'verify.output', 'answer.delta', 'tool.call',
-  'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro', 'contract.prepared', 'job.test_strength',
+  'job.accepted', 'job.ready', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro', 'contract.prepared', 'job.test_strength',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'worker.question.asked', 'worker.question.answered', 'tests.updated', 'checkout.changed',
-  'memory.injected', 'memory.feedback', 'memory.consolidated', 'sessions.injected',
+  'memory.injected', 'memory.feedback', 'memory.consolidated', 'sessions.injected', 'data.sent',
   'job.remote_behind', 'task.warm_repair',
   'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',
   'job.pause.requested', 'job.pr', 'job.pr.round', 'hook.finished',
 ];
 const TERMINAL = ['job.completed', 'job.failed', 'job.cancelled'];
 
-interface Stream { es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean }
+interface Stream {
+  es: EventSource | null; seen: Set<number>; timer: number | null; retry: number | null; fails: number; ended: boolean;
+  /** Running while the server has an event that did not arrive here. */
+  lag: number | null;
+  /** The last event a new connection was already opened for. */
+  lagged: number;
+}
 const streams = new Map<string, Stream>();
 
 const newJobData = (): JobData => ({
@@ -625,6 +643,7 @@ export async function refreshJob(id: string) {
     noteTransition(summaryOf(j));
     noteApprovals(j);
     noteQuestions(j);
+    watchLag(id, j.lastEventId);
     if (was && !was.isTerminal && j.isTerminal) {
       refreshJobs();
       refreshHeader();
@@ -639,7 +658,7 @@ export async function refreshJob(id: string) {
       j.partial ? tr('shell.store.delivered.partial')
         : stepLimited(j.warning) ? tr('shell.store.delivered.warning')
         : j.question ? tr('shell.store.delivered.answered')
-          : j.noChanges ? tr('shell.store.delivered.noChanges')
+          : j.noChanges && !j.unverified ? tr('shell.store.delivered.noChanges')
           : j.unverified ? tr('shell.store.delivered.unverified') : tr('shell.store.delivered.done'));
   } catch { /* ignore */ }
 }
@@ -665,7 +684,8 @@ function onFrame(id: string, type: string, e: MessageEvent) {
     if (type === 'answer.delta') {
       const delta = f.data as AnswerDelta | undefined;
       if (!delta) return;
-      patchJob(id, (d) => ({ ...d, draft: delta.reset ? '' : d.draft + (delta.text ?? '') }));
+      // A reset brings the whole text until now, as on a connection that came back; empty, the answer starts over.
+      patchJob(id, (d) => ({ ...d, draft: (delta.reset ? '' : d.draft) + (delta.text ?? '') }));
       return;
     }
     if (type === 'tool.call') {
@@ -725,7 +745,7 @@ function onArtifact(id: string, ev: JobEvent) {
   const thread = threadOfJob.value.get(id);
   const k = thread?.rootId ?? id;
   if (!first || !panes.value.includes(k) || panels.value[k]) return;
-  const older = thread && thread.jobs.at(-1)?.id !== id;
+  const older = thread && threadLeaf(k)?.id !== id;
   openPanel(k, older ? { tab: 'preview', jobId: id } : { tab: 'preview' });
 }
 
@@ -753,6 +773,35 @@ function connect(id: string, st: Stream) {
   };
 }
 
+/** Changes the connection now, without waiting for the browser to notice that it died. */
+function reconnect(id: string, st: Stream) {
+  st.es?.close();
+  if (st.retry) { clearTimeout(st.retry); st.retry = null; }
+  st.fails = 0;
+  connect(id, st);
+}
+
+/**
+ * A network change (Wi-Fi to mobile) may leave a connection open that receives nothing, with no error. The state read over
+ * HTTP gives it away: five seconds after it shows an event that did not arrive, the stream connects again. Once per event, so a
+ * type the page does not listen to costs one connection and not one every five seconds.
+ */
+function watchLag(id: string, lastEventId: number) {
+  const st = streams.get(id);
+  if (!st || st.ended || st.lag || st.retry || lastEventId <= Math.max(lastSeen(st), st.lagged)) return;
+  st.lag = window.setTimeout(() => {
+    st.lag = null;
+    if (streams.get(id) !== st || st.ended || st.retry || lastSeen(st) >= lastEventId) return;
+    st.lagged = lastEventId;
+    reconnect(id, st);
+  }, 5000);
+}
+
+/** The network came back, or the page did after a while hidden: its connections may be dead. */
+function reconnectAll() {
+  streams.forEach((st, id) => { if (!st.ended) reconnect(id, st); });
+}
+
 function openStream(id: string) {
   if (typeof EventSource === 'undefined') return;
   const existing = streams.get(id);
@@ -761,7 +810,7 @@ function openStream(id: string) {
     closeStream(id);
   }
   // Events already shown are not added again when the stream replays the job's history.
-  const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false };
+  const st: Stream = { es: null, seen: new Set((jobData.value[id]?.events ?? []).map((e) => e.id)), timer: null, retry: null, fails: 0, ended: false, lag: null, lagged: 0 };
   streams.set(id, st);
   connect(id, st);
 }
@@ -772,6 +821,7 @@ function closeStream(id: string) {
   st.es?.close();
   if (st.timer) clearTimeout(st.timer);
   if (st.retry) clearTimeout(st.retry);
+  if (st.lag) clearTimeout(st.lag);
   streams.delete(id);
   flushFrames(id);
   buffers.delete(id);
@@ -815,7 +865,7 @@ async function saveGroups(next: ProjectGroup[]) {
     groups.value = (await (await sendJson('PUT', '/ui/groups', { groups: next })).json()) as ProjectGroup[];
   } catch (e) {
     groups.value = before;
-    announce(tr('shell.store.groupsSaveFailed'));
+    notify(tr('shell.store.groupsSaveFailed'));
     throw e;
   }
 }
@@ -1195,7 +1245,7 @@ export function sessionFolder(k: string): string | null {
   const d = drafts.value[k];
   if (d) return d.noFolder ? null : d.projectPath ?? null;
   if (k in folderChanges.value) return folderChanges.value[k];
-  return threadOfKey(k)?.last.repoPath || null;
+  return threadLeaf(k)?.repoPath || null;
 }
 
 /** The folder change waits for the next message: undefined when there is none. */
@@ -1209,7 +1259,7 @@ export function setSessionFolder(k: string, path: string | null) {
     drafts.value = { ...drafts.value, [k]: { ...d, projectPath: path, noFolder: path === null } };
     if (path) { activeProject.value = path; ensureProject(path); }
   } else {
-    const current = threadOfKey(k)?.last.repoPath || null;
+    const current = threadLeaf(k)?.repoPath || null;
     const { [k]: _, ...rest } = folderChanges.value;
     const same = path === null ? current === null : !!current && norm(current) === norm(path);
     folderChanges.value = same ? rest : { ...rest, [k]: path };
@@ -1239,8 +1289,9 @@ export function pendingDelivery(t: Thread | null): JobSummary | null {
 
 /** Why the folder of a session cannot change now; null when it can. */
 export function folderLock(k: string): string | null {
-  const t = threadOfKey(k);
-  if (!t || !canContinue(liveSummary(t.last))) return null;
+  const t = shownThread(k);
+  const leaf = t?.jobs.at(-1);
+  if (!leaf || !canContinue(liveSummary(leaf))) return null;
   return pendingDelivery(t) ? FOLDER_LOCKED : null;
 }
 
@@ -1295,12 +1346,24 @@ export function addToGrid(key: string) {
   }
 }
 
-/** Shows the session a job belongs to, reading it first when it is not in the list; false when it no longer exists. */
-export async function openJobSession(id: string): Promise<boolean> {
+/** A request a session was asked to show, and the words searched for in its answer. Each asking is a new object. */
+export const revealed = signal<{ k: string; id: string; words: string[] } | null>(null);
+
+/**
+ * Shows the session a job belongs to, reading it first when it is not in the list; false when it no longer exists.
+ * A job of another version, or found by a search, is brought to the screen; the last one of the conversation opens as usual.
+ * With `address`, the id of a first request is the session's own, whichever version it shows.
+ */
+export async function openJobSession(id: string, words: string[] = [], address = false): Promise<boolean> {
   if (!threadOfJob.value.has(id)) await loadExtra(id);
   const thread = threadOfJob.value.get(id);
-  if (thread) openSession(thread.rootId);
-  return !!thread;
+  if (!thread) return false;
+  const k = thread.rootId;
+  if (address && k === id) { openSession(k); return true; }
+  if (!shownThread(k)?.jobs.some((j) => j.id === id)) setThreadPoint(k, { id });
+  if (words.length || threadLeaf(k)?.id !== id) revealed.value = { k, id, words };
+  openSession(k);
+  return true;
 }
 
 /** Shows a session: focuses it when visible, otherwise puts it in the focused pane (or adds it with `side`). */
@@ -1403,9 +1466,31 @@ export function threadOfKey(key: string): Thread | null {
   return threadOfJob.value.get(key) ?? null;
 }
 
+/** The version of the conversation each session shows; without one, the line with the newest request. */
+export const threadPoints = signal<Record<string, ThreadPoint>>({});
+export function setThreadPoint(k: string, point: ThreadPoint | null) {
+  const { [k]: _, ...rest } = threadPoints.value;
+  threadPoints.value = point ? { ...rest, [k]: point } : rest;
+}
+
+/** What a session shows of its thread, and the versions of each request. */
+export function viewOfKey(k: string) {
+  const t = threadOfKey(k);
+  return t ? threadView(t, threadPoints.value[k]) : null;
+}
+
+/** The thread with only the requests the session shows (null like `threadOfKey`). */
+export function shownThread(k: string): Thread | null {
+  const t = threadOfKey(k);
+  return t && { ...t, jobs: viewOfKey(k)!.jobs };
+}
+
+/** The request the next message of a session continues: the last one it shows. */
+export const threadLeaf = (k: string): JobSummary | null => viewOfKey(k)?.jobs.at(-1) ?? null;
+
 export async function restoreLayout() {
   const saved = readSavedLayout();
-  const hash = /^#\/(?:fio|job)\/(.+)$/.exec(location.hash);
+  const hash = SESSION_HASH.exec(location.hash);
   const wanted = unique([...(saved.tabs ?? []), ...(hash ? [decodeURIComponent(hash[1])] : [])]);
   const valid: string[] = [];
   for (const id of wanted) {
@@ -1413,10 +1498,14 @@ export async function restoreLayout() {
     const t = threadOfJob.value.get(id);
     if (t && !valid.includes(t.rootId)) valid.push(t.rootId);
   }
+  // The address of a request of another version opens that version.
+  const named = hash ? decodeURIComponent(hash[1]) : '';
+  const namedRoot = threadOfJob.value.get(named)?.rootId;
+  if (namedRoot && namedRoot !== named && !shownThread(namedRoot)!.jobs.some((j) => j.id === named)) setThreadPoint(namedRoot, { id: named });
   tabs.value = valid;
   const visible = (saved.panes ?? []).map((k) => threadOfJob.value.get(k)?.rootId).filter((k): k is string => !!k && valid.includes(k));
   let pane = unique(visible).slice(0, MAX_PANES);
-  const target = hash ? threadOfJob.value.get(decodeURIComponent(hash[1]))?.rootId : null;
+  const target = namedRoot ?? null;
   if (target) pane = unique([target, ...pane]).slice(0, MAX_PANES);
   if (!pane.length && valid.length) pane = [valid[0]];
   if (pane.length) {
@@ -1435,11 +1524,13 @@ export async function restoreLayout() {
       const board = boardOpen.value;
       const settings = settingsOpen.value;
       const projects = projectsOpen.value;
+      const hub = workspaceHubId.value;
       newSession();
       projectsOpen.value = projects;
       statsOpen.value = stats;
       boardOpen.value = board;
       settingsOpen.value = settings;
+      workspaceHubId.value = hub;
     });
   }
 }
@@ -1455,8 +1546,8 @@ export interface PanePref { mode?: ModeChoice; plan?: PlanChoice; worker?: Worke
 export const panePrefs = signal<Record<string, PanePref>>({});
 /** An old conversation (its last request a chat) and a draft of a project declared as chat open with the lock on. */
 function defaultPaneMode(k: string): ModeChoice {
-  const t = threadOfKey(k);
-  if (t) return t.last.chat === true ? 'read' : 'auto';
+  const leaf = threadLeaf(k);
+  if (leaf) return leaf.chat === true ? 'read' : 'auto';
   return drafts.value[k]?.defaultMode === 'chat' ? 'read' : 'auto';
 }
 export const getPaneMode = (k: string): ModeChoice => panePrefs.value[k]?.mode ?? defaultPaneMode(k);
@@ -1657,6 +1748,34 @@ export const CMDS = [
 export interface Dialog { text: string; okLabel: string; danger?: boolean; onOk: () => void }
 export const dialog = signal<Dialog | null>(null);
 
+/** Requests whose answer never came, by where they were written: the same one sent again keeps its key. */
+const unanswered = new Map<string, { request: string; idempotencyKey: string }>();
+
+// Not randomUUID: over plain http from another device the browser does not offer it.
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Creates a request once, even when the connection drops before the answer: it is asked again with the same key, and the server
+ * returns the request it already has. `key` says where it was written (a session, a draft).
+ */
+export async function createRequest(key: string, body: JobBody): Promise<JobState> {
+  const request = JSON.stringify(body);
+  const before = unanswered.get(key);
+  const idempotencyKey = before?.request === request ? before.idempotencyKey : newKey();
+  unanswered.set(key, { request, idempotencyKey });
+  for (let tries = 1; ; tries++) {
+    try {
+      const created = await postJson<JobState>('/jobs', { ...body, idempotencyKey });
+      unanswered.delete(key);
+      return created;
+    } catch (e) {
+      if (!isLostAnswer(e)) { unanswered.delete(key); throw e; }
+      if (tries === 3) throw new Error(tr('shell.store.noAnswer'));
+      await new Promise((r) => setTimeout(r, 1000 * tries));
+    }
+  }
+}
+
 export async function sendPrompt(
   key: string,
   text: string,
@@ -1673,8 +1792,9 @@ export async function sendPrompt(
   const prompt = withAttachments(text, [...attachments]);
   const draftAtStart = getDraftText(key);
   const thread = threadOfKey(key);
-  const last = thread ? liveSummary(thread.last) : null;
-  if (last && !last.isTerminal) throw new Error(tr('shell.store.requestRunning'));
+  const leaf = threadLeaf(key);
+  const last = leaf ? liveSummary(leaf) : null;
+  if (last && !last.isTerminal || thread && !liveSummary(thread.last).isTerminal) throw new Error(tr('shell.store.requestRunning'));
 
   // Only explicit choices go in the body; whatever is missing the server decides.
   const opts = options ?? getPaneOptions(key);
@@ -1698,7 +1818,10 @@ export async function sendPrompt(
   if (folder && !read) body.includeUncommitted = true;
   if (race) body.race = race;
   if (folder && !read && opts.reproTest) body.reproTest = true;
-  if (opts.webSearch && !profile && !review && (!folder || read)) body.webSearch = true;
+  if (opts.webSearch && !profile && !review && (!folder || read)) {
+    if (worker !== 'auto' && worker !== 'claude') throw new Error(tr('session.composer.noWeb'));
+    body.webSearch = true;
+  }
   if (opts.model?.trim()) body.model = opts.model.trim();
   if (opts.effort) body.effort = opts.effort;
   if (profile) body.profile = profile;
@@ -1740,7 +1863,9 @@ export async function sendPrompt(
     if (workspaceId && !folder) body.detachRepo = true;
     if (folder && draft?.baseRef) body.baseRef = draft.baseRef;
   }
-  const s = await postJson<JobState>('/jobs', body);
+  const s = await createRequest(key, body);
+  // The line with the newest request is the one just sent to.
+  setThreadPoint(key, null);
   // The folder change went with this message: the thread has it from now on.
   if (key in folderChanges.value) { const { [key]: _, ...rest } = folderChanges.value; folderChanges.value = rest; }
   // Known as running from now on: if it is already over in the next list, that still counts as a transition.
@@ -1820,6 +1945,13 @@ export async function pauseJob(id: string) {
   refreshJobs();
 }
 
+/** Starts a job that waits for others without waiting any longer. */
+export async function releaseJob(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/release', { method: 'POST' });
+  await refreshJob(id);
+  refreshJobs();
+}
+
 /** Pushes the integration branch and opens (or updates) its pull request. */
 export async function openPullRequest(id: string) {
   try {
@@ -1883,7 +2015,7 @@ export async function discardJob(id: string) {
 }
 
 export async function mergeJob(id: string): Promise<MergeResponse> {
-  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
+  const before = syncMark(id);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/merge', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
@@ -1895,6 +2027,12 @@ export async function mergeJob(id: string): Promise<MergeResponse> {
   // The server started a base sync, as the "update base" button does.
   if (res.status === 'outdated') { await refreshJob(id); void watchSync(id, before); }
   return res;
+}
+
+/** Tells one end of a sync from another: two in a row may end with the same result, so the last event counts too. */
+function syncMark(id: string): string {
+  const j = jobData.value[id]?.j;
+  return JSON.stringify([j?.lastEventId ?? 0, j?.lastSync ?? null]);
 }
 
 const syncWatchers = new Map<string, Promise<void>>();
@@ -1911,7 +2049,7 @@ function watchSync(id: string, before: string): Promise<void> {
       await refreshJob(id);
       const j = jobData.value[id]?.j;
       if (j?.syncing) seenSyncing = true;
-      const changed = JSON.stringify(j?.lastSync ?? null) !== before;
+      const changed = syncMark(id) !== before;
       if (!j || (!j.syncing && (seenSyncing || changed)) || tries >= 240) { resolve(); return; }
       setTimeout(tick, 1500);
     };
@@ -1926,7 +2064,7 @@ function watchSync(id: string, before: string): Promise<void> {
  * `syncing` / `lastSync` until it ends. The screens show `syncing` while it lasts, so nothing waits on this promise.
  */
 export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
-  const before = JSON.stringify(jobData.value[id]?.j?.lastSync ?? null);
+  const before = syncMark(id);
   const r = await fetch('/jobs/' + encodeURIComponent(id) + '/sync-base', { method: 'POST' });
   const text = await r.text();
   let body: any = null;
@@ -1941,10 +2079,10 @@ export async function syncJobBase(id: string): Promise<JobBaseSyncResult> {
   await watchSync(id, before);
   const sync = jobData.value[id]?.j?.lastSync;
   if (!sync) return { status: 'failed', repaired: false, reason: tr('shell.store.syncNoResult') };
-  return {
-    status: sync.reason && !sync.verified ? 'failed' : 'ok',
-    baseCommit: sync.baseCommit, integrationCommit: sync.integrationCommit, repaired: sync.repaired, reason: sync.reason,
-  };
+  const { baseCommit, integrationCommit, repaired } = sync;
+  // Nothing to bring is recorded as the reason of a sync that verified nothing, but it is not a failure.
+  if (sync.reason === SYNC_UP_TO_DATE) return { status: SYNC_UP_TO_DATE, baseCommit, integrationCommit, repaired };
+  return { status: sync.reason && !sync.verified ? 'failed' : 'ok', baseCommit, integrationCommit, repaired, reason: sync.reason };
 }
 
 export async function fetchDiff(id: string): Promise<string> {
@@ -1977,8 +2115,16 @@ export async function start() {
     }));
   }, 5000);
   const resume = () => { if (!document.hidden) { refreshJobs(); refreshHeader(); loadGroups(); } };
+  let hiddenAt = 0;
   window.addEventListener('focus', resume);
-  document.addEventListener('visibilitychange', resume);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 15000) reconnectAll();
+    resume();
+  });
+  // Asked and not assumed: without internet, a server on this machine still answers.
+  window.addEventListener('offline', () => { void refreshHealth(); });
+  window.addEventListener('online', () => { reconnectAll(); resume(); });
   // A message queued before a reload may be due already.
   Object.keys(queuedPrompts.value).forEach((k) => flushQueued(k));
 }

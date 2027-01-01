@@ -42,7 +42,7 @@ const REPRO: Record<string, [string, Tone]> = {
   error: [t('session.thread.reproError'), 'bad'],
 };
 
-const SWAP_REASONS = ['worker_fallback', 'budget_swap', 'quota_swap', 'cross_model_repair', 'escalation_model'];
+const SWAP_REASONS = ['worker_fallback', 'budget_swap', 'quota_swap', 'cross_model_repair', 'escalation_model', 'privacy'];
 const SUB_END = ['task.completed', 'task.failed', 'task.cancelled', 'subtask.skipped'];
 
 const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' · ') || undefined;
@@ -112,6 +112,8 @@ function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
       meta: j.costByRole.lead > 0 ? usd4(j.costByRole.lead) : undefined,
     };
   }
+  // Still waiting for quota or for another job, or never started because of that job: no plan was ever asked for.
+  if ((j.deferred && !j.isTerminal) || j.failureKind === 'wait_failed') return null;
   if (j.status === 'failed') return { ...base, tone: 'bad', title: t('session.thread.planFailed'), detail: j.reason || undefined };
   if (j.status === 'cancelled') return { ...base, tone: 'muted', title: t(j.paused ? 'session.thread.planPaused' : 'session.thread.planCancelled') };
   if (j.isTerminal) return null;
@@ -403,7 +405,7 @@ export function threadRows(j: JobState, events: JobEvent[]): ThreadRow[] {
   if (j.partial) add(notice('partial', 'warn', t('session.thread.unfinished'), t('session.thread.missing', { what: j.partial })), END);
   if (stepLimited(j.warning)) add(notice('stepLimit', 'warn', t('session.thread.stepLimit'),
     j.question || j.noChanges ? t('session.thread.answerIncomplete') : t('session.thread.reviewTheDiff')), END);
-  if (j.noChanges && !j.question) add(notice('noChanges', 'muted', t('session.thread.noFilesChanged')), END);
+  if (j.noChanges && !j.question && !j.unverified) add(notice('noChanges', 'muted', t('session.thread.noFilesChanged')), END);
   if (j.status === 'completed' && j.unverified) {
     const why = unverifiedReason(j);
     add(notice('unverified', 'warn', t('session.thread.unverified'),

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 
 namespace Capataz.Core.Workers;
 
@@ -62,6 +63,7 @@ public sealed class OpenAiCompatibleClient(
             : Candidates(model);
         if (candidates.Count == 0)
             return Failure($"{Name} has no {(hasImages ? "vision " : "")}model configured", null, started);
+        candidates = candidates.Where(DataScope.ModelFilter(Name)).ToList();
 
         IReadOnlyList<InlineImage>? inline = null;
         if (hasImages)

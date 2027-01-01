@@ -5,6 +5,17 @@ namespace Capataz.Tests;
 public class PlanValidatorTests
 {
     [Fact]
+    public void Subtasks_that_use_the_same_resource_of_the_repository_are_ordered()
+    {
+        var plan = new Plan([S("A", ["e2e/login.ts"]), S("B", ["e2e/cart.ts"]), S("C", ["src/c.ts"])]);
+        var exclusive = new Dictionary<string, IReadOnlyList<string>> { ["staging"] = ["e2e/**"] };
+
+        Assert.Equal(new AddedDependency("B", "A", "e2e/login.ts", "e2e/cart.ts"),
+            Assert.Single(PlanValidator.Validate(plan, Workers, exclusive: exclusive).AddedDependencies));
+        Assert.Empty(PlanValidator.Validate(plan, Workers).AddedDependencies);
+    }
+
+    [Fact]
     public void Quality_gates_require_contract_fields_without_changing_ordinary_plans()
     {
         var task = S("A");
@@ -158,6 +169,25 @@ public class PlanValidatorTests
         Assert.Equal("B", added.Subtask);
         Assert.Equal("A", added.DependsOn);
         Assert.Equal(["A"], r.Plan!.Subtasks[1].DependsOn);
+    }
+
+    [Theory]
+    [InlineData("src/Data/Migrations/01_Users.cs", "src/Data/Migrations/02_Orders.cs", true)]
+    [InlineData("src/Data/Migrations/", "src/data/migrations/02_Orders.cs", true)]
+    [InlineData("src/A/Migrations/01.cs", "src/B/Migrations/01.cs", false)]
+    [InlineData("web/src/generated/a.ts", "web/src/generated/deep/b.ts", true)]
+    [InlineData("web/package.json", "web/package-lock.json", true)]
+    [InlineData("pnpm-lock.yaml", "packages/ui/package.json", true)]
+    [InlineData("a/package.json", "b/package.json", false)]
+    [InlineData("a/package-lock.json", "b/package.json", false)]
+    [InlineData("docs/migrations.md", "docs/other.md", false)]
+    public void Two_files_of_one_exclusive_resource_are_ordered(string first, string second, bool ordered)
+    {
+        var r = Run(S("A", files: [first]), S("B", files: [second]));
+
+        Assert.True(r.IsValid);
+        Assert.Equal(ordered ? ["A"] : [], r.Plan!.Subtasks[1].DependsOn);
+        Assert.Equal(ordered ? 1 : 0, r.AddedDependencies.Count);
     }
 
     [Fact]

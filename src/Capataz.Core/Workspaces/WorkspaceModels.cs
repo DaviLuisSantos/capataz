@@ -106,7 +106,16 @@ public sealed record Workspace(
     int JobsSinceInstructionsUpdate = 0,
     string DefaultMode = WorkspaceModes.Code,
     IReadOnlyList<string>? McpServers = null,
-    IReadOnlyList<WorkspaceStarterPrompt>? StarterPrompts = null);
+    IReadOnlyList<WorkspaceStarterPrompt>? StarterPrompts = null,
+    WorkspacePause? Pause = null)
+{
+    /// <summary>A pause whose time came no longer counts, even before it is cleared.</summary>
+    public bool IsPaused(DateTimeOffset now) => Pause is not null && (Pause.Until is not { } until || until > now);
+}
+
+/// <summary>A paused project starts no job and its automatic tasks call no model.</summary>
+/// <param name="Until">When it goes on by itself; null waits for a person.</param>
+public sealed record WorkspacePause(DateTimeOffset At, string? Reason = null, DateTimeOffset? Until = null);
 
 /// <summary>Lightweight summary for list views, including active thread and context item counts.</summary>
 public sealed record WorkspaceSummary(

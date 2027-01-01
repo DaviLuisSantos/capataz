@@ -38,6 +38,13 @@ internal sealed class JobPreparer(
     /// </summary>
     internal async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct, string? jobId = null)
     {
+        using var privacy = Privacy.DataScope.Enter(options.Value, validated.RepoRoot);
+        var job = await PrepareCoreAsync(validated, ct, jobId).ConfigureAwait(false);
+        return job with { SentTo = privacy.Sent };
+    }
+
+    private async Task<JobCreated> PrepareCoreAsync(ValidatedRequest validated, CancellationToken ct, string? jobId)
+    {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
 
@@ -86,6 +93,18 @@ internal sealed class JobPreparer(
                 TestBase: validated.TestBase,
                 TestsMayChange: validated.TestsMayChange);
         }
+
+        // A worker the request named must be allowed; those inherited or of the repository's file are only left out.
+        if (request.AllowedWorkers is { Count: > 0 })
+            selection.ResolveWorkers(allowed, Error);
+        else if (allowed.Count > 0 && allowed.Where(w => Privacy.DataScope.Refusal(w) is null).ToList() is { Count: > 0 } kept)
+            allowed = kept;
+        else if (allowed.Count > 0)
+            selection.ResolveWorkers(allowed, Error);
+        else
+            selection.RequireAllowed();
+        if (errors.Count > 0)
+            throw new JobValidationException(errors);
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
         // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.
@@ -305,8 +324,8 @@ internal sealed class JobPreparer(
             List<McpServerConfig> servers = chat
                 ? [.. (validated.McpServers ?? []).Select(n => settings.McpServers.GetValueOrDefault(n.Trim())).OfType<McpServerConfig>()]
                 : [];
-            if (servers.Count > 0
-                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace && servers.All(s => McpAccess.CanUse(e.Mcp, s.Trusted))), null)
+            if (servers.Any(s => s.ReadTools is { Count: > 0 })
+                && await TryEligible(catalog.All.Where(e => e.AnswersInPlace && e.Mcp == McpSupport.Gated), null)
                     .ConfigureAwait(false) is { Eligible: [var withMcp, ..] })
                 chosen = [withMcp.Name];
             // A chat without a repository can only be answered in place: the first worker that may do so.
@@ -499,7 +518,8 @@ internal sealed class JobPreparer(
             Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm),
             Profile: request.Profile,
             Approval: request.Approval,
-            WebSearch: request.WebSearch == true && (chat || question) && (options?.Value ?? settings).ClaudeWorker.AllowWebSearch);
+            WebSearch: request.WebSearch == true && (chat || question) && (options?.Value ?? settings).ClaudeWorker.AllowWebSearch,
+            VersionOf: string.IsNullOrWhiteSpace(request.VersionOf) ? null : request.VersionOf.Trim());
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

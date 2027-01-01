@@ -1,3 +1,4 @@
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -25,7 +26,8 @@ public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
         Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance",
-        Disabled = "disabled", QuotaExhausted = "quota_exhausted", QuotaUnknown = "quota_unknown";
+        Disabled = "disabled", QuotaExhausted = "quota_exhausted", QuotaUnknown = "quota_unknown",
+        Privacy = "privacy";
 
     /// <summary>Any quota reason.</summary>
     public static bool IsQuota(string reason) => reason is Quota or QuotaExhausted or QuotaUnknown;
@@ -34,7 +36,7 @@ public static class WorkerExclusions
     public static bool CanComeBack(string reason) => reason is Quota or QuotaUnknown or Budget;
 
     /// <summary>The worker cannot run at all, whoever chose it: it is never offered, not even when the request named it.</summary>
-    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled;
+    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled or Privacy;
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded)
@@ -98,6 +100,10 @@ public static class WorkerDefaults
         // Models, family, context window and enablement follow Capataz:OpenCode (see Resolve).
         new(OpenCodeWorker.WorkerName, "OpenCode CLI over free OpenRouter models. For simple changes. Has a shell and network.",
             WorkerBilling.Subscription, Shell: true, Network: true, Models: [], Efforts: [], CostRank: 5, QuotaSource: "opencode",
+            NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
+        // Models, family and enablement follow Capataz:FreeHttp (see Resolve).
+        new(FreeHttpWorker.WorkerName, "Free models called over HTTP, without a CLI. For simple changes. Edits files; has no shell and no network access.",
+            WorkerBilling.Free, Shell: false, Network: false, Models: [], Efforts: [], CostRank: 5, QuotaSource: null,
             NeedsPlan: true, Direct: false, CheapRepair: true, AnswersInPlace: true, SimpleOnly: true),
         // Billed per use in AI credits since Jun/2026; the model family follows Capataz:Copilot:Model (see Resolve).
         new(CopilotWorker.WorkerName, "GitHub Copilot CLI (pay per use in AI credits since Jun/2026). For ordinary changes. Has a shell.",
@@ -185,6 +191,19 @@ public static class WorkerDefaults
                 };
             }
         }
+        if (string.Equals(entry.Name, FreeHttpWorker.WorkerName, StringComparison.OrdinalIgnoreCase))
+        {
+            entry = entry with
+            {
+                Models = options.FreeHttp.Models,
+                ModelFamily = FreeHttpWorker.FamilyOf(options.FreeHttp.Models.FirstOrDefault()),
+                MaxContextTokens = options.FreeHttp.MaxContextTokens,
+                Enabled = options.FreeHttp.Enabled,
+                // Only a list served by OpenRouter alone ends with its allowance.
+                QuotaSource = options.FreeHttp.Models.Count > 0
+                    && options.FreeHttp.Models.All(m => m.Trim().StartsWith("openrouter/", StringComparison.OrdinalIgnoreCase)) ? "openrouter" : null,
+            };
+        }
         if (string.Equals(entry.Name, "gemini", StringComparison.OrdinalIgnoreCase)
             && options.Gemini.FreeTierOnly)
         {
@@ -261,7 +280,12 @@ public sealed class WorkerCatalog(
     public IReadOnlyList<WorkerEntry> Named =>
         [.. All, .. registry.Names.Select(Get).Where(e => e.Enabled && !WorkerDefaults.IsAutomatic(e.Name, options.Value))];
 
-    public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
+    /// <summary>A worker the privacy level of the current repository refuses counts as disabled.</summary>
+    public WorkerEntry Get(string name)
+    {
+        var entry = WorkerDefaults.Resolve(name, options.Value);
+        return entry.Enabled && DataScope.Refusal(name) is not null ? entry with { Enabled = false } : entry;
+    }
 
     public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null)
     {
@@ -286,6 +310,12 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
+            if (DataScope.Refusal(worker.Name) is not null)
+            {
+                steps.Add((new WorkerExclusion(worker.Name, WorkerExclusions.Privacy), null, null, null));
+                continue;
+            }
+
             var entry = Get(worker.Name);
             if (!entry.Enabled)
             {
@@ -307,9 +337,17 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
-            // The worker reads the key from this variable; without it every run fails.
+            // Only the models of OpenRouter need this key; with none but them and no key, every run fails.
             if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
-                && (!options.Value.OpenCode.Enabled || string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))))
+                && (!options.Value.OpenCode.Enabled || (string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))
+                    && OpenCodeWorker.NeedsOpenRouterKey(options.Value.OpenCode.Models))))
+            {
+                steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
+                continue;
+            }
+
+            if (string.Equals(entry.Name, FreeHttpWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
+                && FreeHttpWorker.Routes(options.Value, readEnv).Count == 0)
             {
                 steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;

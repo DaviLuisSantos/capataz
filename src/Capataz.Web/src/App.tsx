@@ -5,6 +5,8 @@ import { Board } from './Board';
 import { CommandPalette } from './CommandPalette';
 import { DialogHost } from './Dialog';
 import { DiffView } from './DiffView';
+import { NoticeHost } from './NoticeHost';
+import { notify } from './notice';
 import { Pane } from './Pane';
 import { ProjectPicker } from './ProjectPicker';
 import { ProjectsPage } from './ProjectsPage';
@@ -20,9 +22,9 @@ import { TabBar } from './TabBar';
 import { WorkspaceCreateModal } from './WorkspaceCreateModal';
 import { WorkspaceHub } from './WorkspaceHub';
 import {
-  BOARD_HASH, PROJECTS_HASH, STATS_HASH, projectsOpen, settingsOpen, activeDiff, boardOpen, focused, layoutMode, markRead, maximizedPane, newSession, paletteOpen,
-  panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
-  sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
+  BOARD_HASH, PROJECTS_HASH, STATS_HASH, projectsOpen, settingsOpen, activeDiff, boardOpen, focused, layoutMode, maximizedPane, newSession, openJobSession, openSession, paletteOpen,
+  SESSION_HASH, panes, resetSplitRatios, setGridCols, setGridRows, setSidebarWidth, setSplitRatio, setSpotlightRows,
+  health, sidebarCollapsed, sidebarWidth, splitRatios, start, statsOpen, syncStreams, threadOfKey, toggleSidebar,
   workspaceHubId, WORKSPACE_HASH_PREFIX,
 } from './store';
 import { Icon, startPointerResize } from './ui';
@@ -34,6 +36,39 @@ const weightsOf = (w: number[] | undefined, len: number) =>
   });
 const tracksOf = (weights: number[]) => weights.map((w) => `minmax(0,${w}fr)`).join(' 8px ');
 const clampShare = (v: number) => Math.min(0.85, Math.max(0.15, v));
+
+const clearAddress = () => history.replaceState(null, '', location.pathname + location.search);
+
+/** Writes in the address what is on screen, so a reload (or a shared link) reopens it. */
+function writeAddress() {
+  const thread = focused.value ? threadOfKey(focused.value) : null;
+  const hub = workspaceHubId.value;
+  if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
+  else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
+  else if (hub !== null) history.replaceState(null, '', WORKSPACE_HASH_PREFIX + encodeURIComponent(hub));
+  else if (projectsOpen.value) history.replaceState(null, '', PROJECTS_HASH);
+  else if (settingsOpen.value) {
+    // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
+    const h = currentSettingsHash();
+    if (location.hash === h) return;
+    if (isSettingsHash(location.hash)) history.replaceState(null, '', h);
+    else history.pushState(null, '', h);
+  }
+  else if (thread) history.replaceState(null, '', '#/fio/' + encodeURIComponent(thread.rootId));
+  else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === PROJECTS_HASH
+    || location.hash.startsWith(WORKSPACE_HASH_PREFIX) || isSettingsHash(location.hash)) {
+    // A session address stays: at startup it is still to be opened.
+    clearAddress();
+  }
+}
+
+/** A session address typed or pasted with the app open; one that no longer exists leaves the screen as it was. */
+async function openSessionAddress(id: string) {
+  if (await openJobSession(id, [], true)) return;
+  notify(t('shell.shared.requestNotFound'));
+  clearAddress();
+  writeAddress();
+}
 
 export function App() {
   const panesRef = useRef<HTMLDivElement>(null);
@@ -52,30 +87,15 @@ export function App() {
     if (workspaceHubId.value !== null) untracked(() => { projectsOpen.value = false; });
   });
 
-  // The address bar follows the focused session, so a reload (or a shared link) reopens it.
-  useSignalEffect(() => {
-    const k = focused.value;
-    const thread = k ? threadOfKey(k) : null;
-    if (statsOpen.value) history.replaceState(null, '', STATS_HASH);
-    else if (boardOpen.value) history.replaceState(null, '', BOARD_HASH);
-    else if (projectsOpen.value && workspaceHubId.value === null) history.replaceState(null, '', PROJECTS_HASH);
-    else if (settingsOpen.value) {
-      // Entering the screen or changing section adds a history entry; a bare or unknown address is normalized.
-      const h = currentSettingsHash();
-      if (location.hash === h) return;
-      if (isSettingsHash(location.hash)) history.replaceState(null, '', h);
-      else history.pushState(null, '', h);
-    }
-    else if (thread) history.replaceState(null, '', '#/fio/' + encodeURIComponent(thread.rootId));
-    else if (location.hash === STATS_HASH || location.hash === BOARD_HASH || location.hash === PROJECTS_HASH || isSettingsHash(location.hash)) {
-      history.replaceState(null, '', location.pathname + location.search);
-    }
-  });
+  // The address bar follows the screen and the focused session.
+  useSignalEffect(writeAddress);
 
   useEffect(() => {
     // Batched: the address effect must not see a half-applied route and rewrite the hash.
     const onHash = () => batch(() => {
       const hash = location.hash;
+      const session = SESSION_HASH.exec(hash);
+      if (session) { void openSessionAddress(decodeURIComponent(session[1])); return; }
       if (isSettingsHash(hash)) applySettingsHash(hash);
       statsOpen.value = hash === STATS_HASH;
       boardOpen.value = hash === BOARD_HASH;
@@ -110,12 +130,7 @@ export function App() {
         const target = panes.value[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
-          statsOpen.value = false;
-          boardOpen.value = false;
-          settingsOpen.value = false;
-          projectsOpen.value = false;
-          focused.value = target;
-          markRead(target);
+          openSession(target);
         }
       } else if (e.key === 'Escape') {
         if (sideOpen.value && !document.querySelector('.modal-back')) sideOpen.value = false;
@@ -268,6 +283,9 @@ export function App() {
         )}
         {/* The app's only main landmark. It repeats the column of .main, so each screen is laid out as a direct child. */}
         <main style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
+        {health.value === 'down' && (
+          <div class="warn-band" role="status"><Icon name="alert" size={14} /> {t('shell.app.disconnected')}</div>
+        )}
         {/* Hidden, not removed: what was typed in a pane survives a visit to the statistics or board. */}
         <div ref={panesRef}
           class={`panes n${panes.value.length} mode-${mode}${hasMax ? ' has-max' : ''}`}
@@ -302,7 +320,7 @@ export function App() {
               onDblClick={() => resetSplitRatios('gridRows')} />
           ))}
         </div>
-        {workspaceHubId.value && <WorkspaceHub id={workspaceHubId.value} />}
+        {workspaceHubId.value && <WorkspaceHub key={workspaceHubId.value} id={workspaceHubId.value} />}
         {projectsOpen.value && workspaceHubId.value === null && <ProjectsPage />}
         {boardOpen.value && <Board />}
         {statsOpen.value && <Stats />}
@@ -314,6 +332,7 @@ export function App() {
       <CommandPalette />
       <DiffView />
       <DialogHost />
+      <NoticeHost />
     </div>
   );
 }

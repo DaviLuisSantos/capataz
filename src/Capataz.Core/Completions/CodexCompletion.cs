@@ -8,11 +8,13 @@ namespace Capataz.Core.Completions;
 /// <see cref="TextCompletionRequest.OwnProcess"/> or images) one `codex exec`.
 /// </summary>
 public sealed class CodexCompletion(
-    string executable, ModelPrice? price, TimeProvider time, CodexAppServerClient? appServer = null) : ITextCompletion
+    string configured, ModelPrice? price, TimeProvider time, CodexAppServerClient? appServer = null) : ITextCompletion
 {
     public string Name => "codex";
 
-    public bool IsAvailable => appServer is not null || ExecutableResolver.Resolve(executable) is not null;
+    public bool IsAvailable => Unavailable(null) is null;
+
+    public string? Unavailable(string? executable) => appServer is not null ? null : CliCompletion.Missing(executable, configured);
 
     public bool AcceptsImages => true;
 
@@ -59,7 +61,7 @@ public sealed class CodexCompletion(
 
     private async Task<TextCompletionResult> ExecAsync(TextCompletionRequest request, CancellationToken ct)
     {
-        var exe = CliCompletion.Resolve(request, executable, out var missing);
+        var exe = CliCompletion.Resolve(request, configured, out var missing);
         if (exe is null)
             return TextCompletionResult.Skipped(missing);
 

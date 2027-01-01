@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capataz.Core;
+using Capataz.Core.Jobs;
 
 namespace Capataz.Cli;
 
@@ -34,7 +35,7 @@ public static partial class McpTools
     /// <summary>The same for a worker of a job, which must do its subtask and not delegate it.</summary>
     public const string WorkerInstructions =
         "You are a worker of a Capataz job: do the subtask yourself. Ask with capataz_ask_caller only when the request leaves "
-        + "open something that changes the result and the repository does not settle; otherwise decide and go on.";
+        + "open something that changes the result and the repository does not settle; otherwise decide and go on. After editing code, capataz_check_compile says whether it compiles.";
 
     /// <summary>What a tool does to the user's work; sent as the MCP tool annotations.</summary>
     private enum Effect { Read, Write, Destructive }
@@ -90,6 +91,7 @@ public static partial class McpTools
             + "then call capataz_wait_job. Pass testCommand for any change to code: without it the result is not verified.",
             Effect.Write, ["prompt", "question"], new()
             {
+                ["idempotencyKey"] = Text("Unique submission identifier (1–128 characters). Reuse with identical arguments after a lost response to retrieve the original job for 24 hours, including terminal jobs."),
                 ["repoPath"] = Text("Absolute path of the git repository, on the machine of the Capataz server. May be omitted when continuesFrom is provided (inherits the continued job's repository)."),
                 ["prompt"] = Text("The complete request. The worker does not see your conversation: name the files, the expected result and what must not change."),
                 ["testCommand"] = Text("Command that proves the change works, e.g. \"dotnet test tests/App.Tests\". Capataz runs it in a clean worktree and repairs failures. Without it a change to code ends completed but unverified."),
@@ -110,6 +112,8 @@ public static partial class McpTools
                 ["question"] = Flag("false: the request changes files. true: read-only, it answers and changes nothing."),
                 ["review"] = Flag("Have another model review the diff at the end (default false)."),
                 ["continuesFrom"] = Text("Id of an earlier job whose integration branch this one builds on (repo, commands and workers are inherited). Also one that failed as needs_human after its work was integrated; any other failed or cancelled job is started over from its base."),
+                ["waitFor"] = TextList("Ids of jobs that must finish first: this one starts by itself afterwards, and not at all if one of them fails or is cancelled or discarded. To build on the result of one, name it in continuesFrom too; otherwise it starts from baseRef as it is then."),
+                ["waitUntil"] = new { type = "string", @enum = WaitConditions.All, description = "What the jobs of waitFor must reach (default completed): verified also needs their tests to have run, merged their branch merged." },
                 ["testsMayChange"] = TextList("Existing test files, relative to the repository, whose assertions the request changes on purpose. Name each file, only when the request requires it: their new version counts, while every other existing test is verified in its original version. A test that is skipped is refused either way. A continuation of a job that failed inherits the list."),
                 ["race"] = Number("Run the request with 2 or 3 workers from different model families and keep the best result."),
                 ["reproTest"] = Flag("Write a failing reproduction test first (true) or never (false); omit to let the router decide."),
@@ -183,7 +187,9 @@ public static partial class McpTools
             Effect.Write, ["repoPath", "prompt"], new()
             {
                 ["repoPath"] = Text("Absolute path of the root of the git repository, on the machine of the Capataz server."),
-                ["prompt"] = Text("Only the Git request: \"commit all changes\", \"commit the staged changes\", \"commit and push all changes\" or \"push\"."),
+                ["prompt"] = Text("Only the Git request: \"commit all changes\", \"commit the staged changes\", \"commit and push all changes\" or \"push\". "
+                    + "Optional: files (commit only the files a.txt and src/b.cs) and a message, in quotes (commit all changes with the message \"Fix the login\" and push). "
+                    + "Without a message the preview suggests one."),
                 ["confirmation"] = Text("The confirmation of the preview the user agreed to."),
             }, openWorld: true),
         Tool("capataz_sync_base",
@@ -217,6 +223,9 @@ public static partial class McpTools
             Effect.Destructive, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_pause_job",
             "Pause a running job to go on with it later: it ends as cancelled and paused, and capataz_resume_job runs it again keeping the finished subtasks.",
+            Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
+        Tool("capataz_release_job",
+            "Start now a job that waits for others (waitFor), without waiting any longer. Refused while it continues a job that has not finished.",
             Effect.Write, ["jobId"], new() { ["jobId"] = JobId }),
         Tool("capataz_steer_job",
             "Correct the course of a running worker without cancelling the job: the correction interrupts the worker's turn and continues it (Claude with a live session, Codex app-server, ACP) or restarts the worker in the same worktree keeping its changes. Without subtaskId, the running subtask scheduled last. Returns subtaskId, taskId and method.",
@@ -285,6 +294,14 @@ public static partial class McpTools
                 ["jobId"] = Text("Your job. Omit it when the server set it for you."),
                 ["subtaskId"] = Text("Your subtask. Omit it when the server set it for you."),
             }),
+        Tool("capataz_check_compile",
+            "Only for a worker of a job: compiles the projects of the files you changed so far (dotnet build, tsc) and returns the errors. "
+            + "It runs no test and changes no file. Call it after the edits, before your final message.",
+            Effect.Read, [], new()
+            {
+                ["jobId"] = Text("Your job. Omit it when the server set it for you."),
+                ["subtaskId"] = Text("Your subtask. Omit it when the server set it for you."),
+            }),
         Tool("capataz_reply_question",
             "Answer a question a worker of your job asked (pendingQuestions), then call capataz_wait_job again.",
             Effect.Write, ["jobId", "questionId", "answer"], new()
@@ -340,6 +357,18 @@ public static partial class McpTools
                 ["autoMerge"] = Flag("Merge approved jobs automatically."),
                 ["instructionsMode"] = Text("manual, suggest, or auto"),
             }),
+        Tool("capataz_pause_workspace",
+            "Pause a project: its new jobs wait and its automatic tasks call no model, until it is resumed or the date comes. History and diffs stay available.",
+            Effect.Write, ["workspaceId"], new()
+            {
+                ["workspaceId"] = WorkspaceId,
+                ["reason"] = Text("Why it is paused."),
+                ["until"] = Text("When it goes on by itself, in ISO 8601 with offset. Omit to wait for a resume."),
+                ["running"] = new { type = "string", @enum = new[] { "finish", "pause" }, description = "What becomes of the jobs already running: finish (default) or pause." },
+            }),
+        Tool("capataz_resume_workspace",
+            "Take a paused project back. Its jobs leave the queue in order, one at a time.",
+            Effect.Write, ["workspaceId"], new() { ["workspaceId"] = WorkspaceId }),
         Tool("capataz_refresh_instructions",
             "Trigger an instructions refresh for a workspace (synthesizes from job history).",
             Effect.Write, ["workspaceId"], new()

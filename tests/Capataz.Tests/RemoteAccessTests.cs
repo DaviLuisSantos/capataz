@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using Capataz.Cli;
 using Capataz.Core.Config;
+using Capataz.Core.Persistence;
 using Capataz.Server;
 using Capataz.Tests.Support;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +52,8 @@ public class RemoteAccessTests
 
         public HttpClient Client { get; }
         public RemoteToken Token => _factory.Services.GetRequiredService<RemoteToken>();
+        public RemoteGrants Grants => _factory.Services.GetRequiredService<RemoteGrants>();
+        public AuditLog Audit => _factory.Services.GetRequiredService<AuditLog>();
 
         public void Dispose()
         {
@@ -85,6 +89,157 @@ public class RemoteAccessTests
         var wrongCookie = Remote("/health");
         wrongCookie.Headers.Add("Cookie", $"{RemoteAccess.CookieName}=nope");
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.SendAsync(wrongCookie)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Too_many_changes_or_wrong_tokens_are_429_and_the_sensitive_ones_are_recorded()
+    {
+        using var host = new Host(remote: true);
+        var token = host.Token.GetOrCreate();
+        const string name = "capataz.tailnet:5317";
+        Task<HttpResponseMessage> Discard(string? bearer) =>
+            host.Client.SendAsync(Post("/jobs/nope/discard", host: name, remoteIp: "100.64.0.7", bearer: bearer));
+
+        for (var i = 0; i < RemoteLimiter.FailuresPerMinute; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Discard("wrong")).StatusCode);
+        var blocked = await Discard("wrong");
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.InRange(blocked.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 1, 60);
+
+        // The right token still passes, until its own limit; reading has none.
+        for (var i = 0; i < RemoteLimiter.WritesPerAddress; i++)
+            Assert.Equal(HttpStatusCode.NotFound, (await Discard(token)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Discard(token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.Client.SendAsync(Remote("/health", token))).StatusCode);
+
+        var entries = host.Audit.Last(1000);
+        Assert.Equal(RemoteLimiter.FailuresPerMinute + 1 + RemoteLimiter.WritesPerAddress, entries.Count);
+        Assert.All(entries, e => Assert.Equal(("job.discard", "nope", "100.64.0.7", "refused"), (e.Action, e.Target, e.Origin, e.Result)));
+        Assert.Null(entries[0].Token);
+        Assert.Equal(AuditLog.TokenId(token), entries[^1].Token);
+        Assert.DoesNotContain(token, File.ReadAllText(host.Audit.FilePath));
+    }
+
+    [Fact]
+    public void The_limit_opens_again_after_the_window()
+    {
+        var time = new ClaudeUsageTests.ManualTime(UsageEnv.Utc(2026, 12, 31, 10));
+        var limiter = new RemoteLimiter(time);
+
+        Assert.Null(limiter.Take("a", 1));
+        time.Now += TimeSpan.FromSeconds(20);
+        Assert.Equal(TimeSpan.FromSeconds(40), limiter.Take("a", 1));
+        Assert.Null(limiter.Take("b", 1));
+        time.Now += TimeSpan.FromSeconds(40);
+        Assert.Null(limiter.Take("a", 1));
+    }
+
+    [Fact]
+    public void An_open_connection_is_cut_when_its_token_is_rotated()
+    {
+        using var dir = new TempDir();
+        var store = new RemoteToken(dir.Path);
+        var token = store.GetOrCreate();
+        var time = new TickTime();
+        var grants = new RemoteGrants(dir.Path, store, time);
+        using var aborted = new CancellationTokenSource();
+        var context = new DefaultHttpContext();
+        context.Features.Set<IHttpRequestLifetimeFeature>(new Lifetime(aborted));
+
+        using var watch = RemoteAccess.AbortWhenRevoked(context, grants, token, time);
+        time.Tick!();
+        Assert.False(aborted.IsCancellationRequested);
+
+        store.Rotate();
+        time.Tick!();
+        Assert.True(aborted.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void Tokens_and_sessions_expire_and_end_with_the_token_they_came_from()
+    {
+        using var dir = new TempDir();
+        var time = new ClaudeUsageTests.ManualTime(UsageEnv.Utc(2026, 12, 31, 10));
+        var main = new RemoteToken(dir.Path);
+        var grants = new RemoteGrants(dir.Path, main, time);
+        // The CLI, in another process.
+        var cli = new RemoteGrants(dir.Path, main, time);
+
+        var (phone, phoneGrant) = cli.AddToken("phone", 10);
+        var fromPhone = grants.OpenSession(phone, "100.64.0.7", null)!.Value;
+        var fromMain = grants.OpenSession(main.GetOrCreate(), "100.64.0.8", null)!.Value;
+        Assert.Equal(phoneGrant.ExpiresAt, fromPhone.Grant.ExpiresAt); // not the 30 days of a session
+        Assert.Null(grants.OpenSession(fromPhone.Secret, null, null));
+        Assert.All([phone, fromPhone.Secret, fromMain.Secret], s => Assert.True(grants.Accepts(s)));
+        Assert.DoesNotContain(phone, File.ReadAllText(grants.FilePath));
+
+        // The same browser logging in again keeps one session.
+        var again = grants.OpenSession(main.GetOrCreate(), "100.64.0.8", fromMain.Secret)!.Value;
+        Assert.False(grants.Accepts(fromMain.Secret));
+        Assert.Equal([phoneGrant.Id, fromPhone.Grant.Id, again.Grant.Id], cli.List().Select(g => g.Id));
+
+        Assert.Equal(phoneGrant, cli.Revoke(phoneGrant.Id));
+        Assert.Null(cli.Revoke(phoneGrant.Id));
+        Assert.False(grants.Accepts(phone));
+        Assert.False(grants.Accepts(fromPhone.Secret));
+        main.Rotate();
+        Assert.False(grants.Accepts(again.Secret));
+
+        var (brief, _) = grants.AddToken("brief", 1);
+        time.Now += TimeSpan.FromDays(1);
+        Assert.False(grants.Accepts(brief));
+        Assert.Empty(grants.List());
+    }
+
+    [Fact]
+    public async Task Accesses_are_listed_and_revoked_only_from_the_server_machine()
+    {
+        using var host = new Host(remote: true);
+        var (secret, grant) = host.Grants.AddToken("phone", 30);
+        HttpRequestMessage Ask(HttpMethod method, string path, bool local)
+        {
+            var request = Remote(path, local ? null : secret, local ? "localhost:5317" : "capataz.tailnet:5317");
+            request.Method = method;
+            if (local)
+            {
+                request.Headers.Remove(RemoteIpHeader);
+                request.Headers.Add(RemoteIpHeader, "127.0.0.1");
+            }
+            return request;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await host.Client.SendAsync(Remote("/jobs", secret))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.SendAsync(Ask(HttpMethod.Get, "/remote/access", local: false))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await host.Client.SendAsync(Ask(HttpMethod.Delete, $"/remote/access/{grant.Id}", local: false))).StatusCode);
+
+        var view = await (await host.Client.SendAsync(Ask(HttpMethod.Get, "/remote/access", local: true))).Content.ReadAsStringAsync();
+        Assert.Contains(grant.Id, view);
+        Assert.Contains("\"token.revoke\"", view); // the refused one
+        Assert.DoesNotContain(grant.Hash, view);
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await host.Client.SendAsync(Ask(HttpMethod.Delete, $"/remote/access/{grant.Id}", local: true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.SendAsync(Remote("/jobs", secret))).StatusCode);
+        Assert.Equal(["refused", "done"], host.Audit.Last(10).Where(e => e.Target == grant.Id).Select(e => e.Result));
+    }
+
+    private sealed class Lifetime(CancellationTokenSource source) : IHttpRequestLifetimeFeature
+    {
+        public CancellationToken RequestAborted { get; set; } = source.Token;
+        public void Abort() => source.Cancel();
+    }
+
+    /// <summary>Its timers only run when the test says.</summary>
+    private sealed class TickTime : TimeProvider
+    {
+        public Action? Tick { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Tick = () => callback(state);
+            return base.CreateTimer(_ => { }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
     }
 
     [Fact]
@@ -368,6 +523,11 @@ public class RemoteAccessTests
         var rotated = new StringWriter();
         await new CliRunner(rotated, new StringWriter()) { DataDirectory = dir.Path }.RunAsync(["remote", "token", "--rotate"], CancellationToken.None);
         Assert.NotEqual(token, rotated.ToString().Trim());
+
+        var log = new StringWriter();
+        await new CliRunner(log, new StringWriter()) { DataDirectory = dir.Path }.RunAsync(["remote", "log"], CancellationToken.None);
+        Assert.Contains("token.rotate", log.ToString());
+        Assert.DoesNotContain(rotated.ToString().Trim(), File.ReadAllText(Path.Combine(dir.Path, AuditLog.FileName)));
 
         var stderr = new StringWriter();
         Assert.Equal(2, await new CliRunner(new StringWriter(), stderr) { DataDirectory = dir.Path }.RunAsync(["remote"], CancellationToken.None));

@@ -29,6 +29,8 @@ public sealed record SubtaskState
     public IReadOnlyList<string> Files { get; init; } = [];
     public string? Warning { get; init; }
     public bool NoChanges { get; init; }
+    /// <summary>With <see cref="NoChanges"/>: the worker says it did what was asked outside the repository.</summary>
+    public bool DoneOutside { get; init; }
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
     public SubtaskWait? Waiting { get; init; }
@@ -74,9 +76,10 @@ public sealed record JobState
     /// "Completed without verification": the job finished but had no test command, so nothing was tested, or its visual
     /// review could not verify it. An approved visual review that counts (the layout was measured too) stands for the test. In a job
     /// that delivers text (<see cref="JobKinds.General"/>) only the review of the text counts (<see cref="TextReview"/>), with or without
-    /// a test command. Distinct from an approved job; there is no automatic repair in this case.
+    /// a test command. Work done outside the repository (<see cref="DoneOutside"/>) never is: only the worker says it was done.
+    /// Distinct from an approved job; there is no automatic repair in this case.
     /// </summary>
-    public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed
+    public bool Unverified => DoneOutside || !Question && !NoChanges && Status == JobStatus.Completed
         && (Visual?.Unverified == true || (Kind == JobKinds.General
             ? TextReview is not { Unverified: false }
             : string.IsNullOrWhiteSpace(TestCommand) && Visual?.Review?.Approved != true));
@@ -156,6 +159,7 @@ public sealed record JobState
     public string? EscalatedFrom { get; init; }
     public string? EscalatedTo { get; init; }
     public string? ContinuesFrom { get; init; }
+    public string? VersionOf { get; init; }
     public Plan? Plan { get; init; }
     public TeamProfile? TeamProfile { get; init; }
     public string? TeamStatus { get; init; }
@@ -204,13 +208,22 @@ public sealed record JobState
     public DateTimeOffset UpdatedAt { get; init; }
     public long LastEventId { get; init; }
     public bool IsTerminal { get; init; }
-    /// <summary>A deferrable job still waiting to be let in (see <see cref="JobAdmission"/>).</summary>
+    /// <summary>
+    /// Not started yet: it waits for idle quota (see <see cref="JobAdmission"/>), for its paused project (see
+    /// <see cref="ProjectGate"/>) or for other jobs (<see cref="WaitsFor"/>).
+    /// </summary>
     public bool Deferred { get; init; }
+    /// <summary>The reason of the last job.deferred while it is <see cref="Deferred"/>; null while it waits for other jobs.</summary>
+    public string? DeferredReason { get; init; }
+    /// <summary>The jobs it waits for before it starts; null once the wait ended.</summary>
+    public JobWait? WaitsFor { get; init; }
     /// <summary>The comparison this job is a run of; null for ordinary work.</summary>
     public PairedRun? Paired { get; init; }
     public RouteDecision? Decision { get; init; }
     /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
     public bool NoChanges { get; init; }
+    /// <summary>With <see cref="NoChanges"/>: a worker says it did what was asked outside the repository, as in calls to a service.</summary>
+    public bool DoneOutside { get; init; }
     /// <summary>What the workers of a completed job said is left to do; null when all of it was done.</summary>
     public string? Partial { get; init; }
 
@@ -231,6 +244,8 @@ public sealed record JobState
     /// <summary>The checkout was behind its upstream when the job was created.</summary>
     public RemoteBehind? Behind { get; init; }
     public IReadOnlyList<JobRoute> Routes { get; init; } = [];
+    /// <summary>The providers that received content of the job, in order, without repeats. Jobs of before it was recorded have none.</summary>
+    public IReadOnlyList<DataSent> SentTo { get; init; } = [];
     public AdvisorSuggestion? Advice { get; init; }
     public bool Review { get; init; }
     /// <summary>The request turned the critic off for this job.</summary>
@@ -288,9 +303,13 @@ public static class JobProjection
                 Race: req.Race, ReproTest: req.ReproTest ?? false, Scout: req.Scout ?? false,
                 WorkspaceId: req.WorkspaceId, Chat: req.Chat ?? false, McpServers: req.McpServers,
                 Origin: req.Origin, ReviewOff: req.Review == false, Paired: req.Paired,
-                Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind));
+                Kind: JobKinds.Normalize(req.Kind) == JobKinds.Code ? null : JobKinds.Normalize(req.Kind),
+                VersionOf: req.VersionOf);
         }
 
+        var waitsFor = first.Type == JobEventTypes.JobAccepted && events.All(x => x.Type != JobEventTypes.JobReady)
+            ? JobWait.Of(first.GetPayload<JobAccepted>().Request) : null;
+        var deferral = events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted or JobEventTypes.JobReady);
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
         var planOnly = created.PlanOnly;
         var behind = created.Behind;
@@ -323,6 +342,7 @@ public static class JobProjection
         var scoutCost = 0m;
         var reviewCost = 0m;
         var scouts = new List<ScoutFinished>();
+        List<DataSent> sentTo = [.. created.SentTo ?? []];
         var waveReviews = new List<WaveReviewed>();
         var repairTokens = ZeroTokens;
         string? escalatedTo = null;
@@ -393,6 +413,11 @@ public static class JobProjection
                 if (started.Target == "integration")
                     repairingCritic = started.Trigger == "critic_feedback";
             }
+
+            // What the subtask delivers: after a repair, a commit later than the one of its task, and a resume keeps the subtask
+            // only when it is the tip of the branch.
+            if (e.Type == JobEventTypes.SubtaskCompleted && e.GetPayload<SubtaskCompleted>() is { Commit: { } delivered } done)
+                Update(done.SubtaskId, s => s with { Commit = delivered });
 
             if (e.Type == JobEventTypes.RepairFinished)
             {
@@ -482,6 +507,13 @@ public static class JobProjection
             if (e.Type == JobEventTypes.ScoutStarted)
                 continue;
 
+            if (e.Type == JobEventTypes.DataSent)
+            {
+                var sent = e.GetPayload<DataSent>();
+                if (!sentTo.Contains(sent))
+                    sentTo.Add(sent);
+                continue;
+            }
             if (e.Type == JobEventTypes.ScoutFinished)
             {
                 var sf = e.GetPayload<ScoutFinished>();
@@ -615,7 +647,7 @@ public static class JobProjection
                 status = createdEvent is null ? JobStatus.Preparing : plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null, Waiting = null, ContinuesFrom = null, SilentSince = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, DoneOutside = false, Partial = null, Waiting = null, ContinuesFrom = null, SilentSince = null }).ToList();
                 continue;
             }
 
@@ -779,7 +811,7 @@ public static class JobProjection
                         Update(change.Subtask!, old => old with
                         {
                             Status = SubtaskStatus.Pending, TaskId = null, Reason = null, FailureCategory = null, Partial = null,
-                            NoChanges = false, Warning = null, Waiting = null, SilentSince = null,
+                            NoChanges = false, DoneOutside = false, Warning = null, Waiting = null, SilentSince = null,
                         });
                     subtasks.AddRange(change.Added.Select(s => new SubtaskState
                     {
@@ -886,6 +918,7 @@ public static class JobProjection
 
                 case JobEventTypes.JobCancelled:
                     var jx = e.GetPayload<JobCancelled>();
+                    pauseRequested |= jx.Paused;
                     status = JobStatus.Cancelled;
                     reason = jx.Reason;
                     terminalCompleted = jx.CompletedSubtasks;
@@ -954,6 +987,7 @@ public static class JobProjection
             EscalatedFrom = created.EscalatedFrom,
             EscalatedTo = escalatedTo,
             ContinuesFrom = created.ContinuesFrom,
+            VersionOf = created.VersionOf,
             Question = created.Question,
             Chat = created.Chat,
             Kind = JobKinds.Normalize(created.Kind),
@@ -974,6 +1008,7 @@ public static class JobProjection
             Decision = created.Decision,
             Advice = created.Advice,
             NoChanges = noChanges,
+            DoneOutside = noChanges && counted.Any(s => s.DoneOutside),
             LeftByRepair = leftBefore.Count > 0 ? directPartial : null,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             Missing = missing,
@@ -997,6 +1032,7 @@ public static class JobProjection
             ExecutesPlan = created.ExecutesPlan,
             Scout = created.Scout,
             Scouts = scouts,
+            SentTo = sentTo,
             WaveReviews = waveReviews,
             AddedDependencies = added,
             PlanAttempts = attempts,
@@ -1035,9 +1071,10 @@ public static class JobProjection
             UpdatedAt = last.OccurredAt,
             LastEventId = events.Max(x => x.Id),
             IsTerminal = terminal,
-            Deferred = !terminal && createdEvent is null
-                && events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
-                    is { Type: JobEventTypes.JobDeferred },
+            Deferred = !terminal && createdEvent is null && (waitsFor is not null || deferral is { Type: JobEventTypes.JobDeferred }),
+            DeferredReason = !terminal && createdEvent is null && waitsFor is null && deferral is { Type: JobEventTypes.JobDeferred }
+                ? deferral.GetPayload<JobDeferred>().Reason : null,
+            WaitsFor = terminal || createdEvent is not null ? null : waitsFor,
             WorkspaceId = created.WorkspaceId,
             Paired = created.Paired,
         };
@@ -1108,7 +1145,7 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial, Waiting = null, SilentSince = null }
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, DoneOutside = tc.DoneOutside, Partial = tc.Partial, Waiting = null, SilentSince = null }
                     : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected", Waiting = null, SilentSince = null });
                 break;
 

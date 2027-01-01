@@ -173,7 +173,8 @@ internal static class Build
         ContractPreparer? contract = null,
         TimeProvider? time = null,
         SubtaskRetryRegistry? retries = null,
-        TeamRoster? teams = null, MemberPool? members = null, TeamMailbox? mailbox = null) =>
+        TeamRoster? teams = null, MemberPool? members = null, TeamMailbox? mailbox = null,
+        ResourceReservations? resources = null) =>
         new(
             runner: runner,
             store: store,
@@ -201,6 +202,7 @@ internal static class Build
             members: members ?? new MemberPool(store, time ?? TimeProvider.System),
             mailbox: mailbox ?? TeamMailbox(store, paths!, options, time, catalog),
             gates: new QualityGateEngine(options ?? Options.Create(new CapatazOptions())),
+            resources: resources ?? new ResourceReservations(time ?? TimeProvider.System),
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
 
     public static TeamMailbox TeamMailbox(IEventStore store, DataPaths paths, IOptions<CapatazOptions>? options = null,
@@ -566,7 +568,8 @@ internal static class Build
         IRouteSelector? selector = null,
         IRouteShadowSink? shadowSink = null,
         IWorkerCatalog? catalog = null,
-        WorkerRegistry? workers = null) =>
+        WorkerRegistry? workers = null,
+        TextCompletionRegistry? completions = null) =>
         new(
             options: options,
             logger: logger!,
@@ -578,7 +581,7 @@ internal static class Build
             selector: selector!,
             shadowSink: shadowSink!,
             catalog: catalog!,
-            completions: Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
+            completions: completions ?? Completions(options.Value, time, appServer, options.Value.Dsh.Price, ollama, gemini, openRouter, workers));
 
     public static DshWorker DshWorker(
         DshOptions options,
@@ -662,7 +665,7 @@ internal static class Build
             repairStats: repairStats!,
             health: health!,
             selector: selector!,
-            shadowSink: shadowSink!);
+            shadowSink: shadowSink!, freeQuota: null!);
 
     public static OllamaClient OllamaClient(
         IOptions<CapatazOptions> options,
@@ -912,6 +915,15 @@ internal static class Build
             health: health!,
             balance: balance!,
             env: env);
+
+    public static OpenRouterGateway OpenRouterGateway(
+        IFreeQuotaTracker quota, TimeProvider time, HttpClient? http = null, IModelQuarantine? quarantine = null,
+        Action<OpenRouterOptions>? configure = null)
+    {
+        var options = new OpenRouterOptions { BaseUrl = "https://upstream.test/api/v1" };
+        configure?.Invoke(options);
+        return new(quota, time, options, quarantine ?? new FileModelQuarantine(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("n"))), http);
+    }
 
     public static WorkerHealthTracker WorkerHealthTracker(
         IOptions<CapatazOptions>? options = null,

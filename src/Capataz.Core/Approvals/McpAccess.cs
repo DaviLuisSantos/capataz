@@ -9,6 +9,9 @@ public static class McpAccess
     /// <summary>Name of the Capataz MCP server itself when a worker receives it.</summary>
     public const string CapatazServer = "capataz";
 
+    /// <summary>Set for the Capataz server of a run whose questions nobody would answer: it does not offer to ask.</summary>
+    public const string CannotAskVariable = "CAPATAZ_CANNOT_ASK";
+
     /// <summary>Name of the MCP server Capataz itself adds to a run; no configured server may use it.</summary>
     public const string ApprovalServer = "capataz_approval";
 
@@ -49,6 +52,16 @@ public static class McpAccess
             }
         }
         return tools;
+    }
+
+
+    // Trusted controls approval in edit jobs. It never grants a chat a wildcard or an approval channel.
+    public static ResolvedMcpServer? ReadOnly(ResolvedMcpServer server)
+    {
+        var tools = (server.ReadTools ?? []).Select(t => t?.Trim())
+            .Where(t => !string.IsNullOrEmpty(t) && t.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        return tools.Length == 0 ? null : server with { Trusted = false, ReadTools = tools };
     }
 
     /// <summary>The server and the tool of a full name such as <c>mcp__mail__send_mail</c>.</summary>

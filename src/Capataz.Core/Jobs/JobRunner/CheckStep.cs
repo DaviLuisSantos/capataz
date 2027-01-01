@@ -1,5 +1,7 @@
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Media;
+using Capataz.Core.Workers;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Jobs;
@@ -24,7 +26,8 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
     /// <summary>
     /// Repairs what a review blocks in an accepted commit; the stages and the test command then decide on the result, with repairs
-    /// of their own. When they can no longer pass, the branch goes back to the accepted commit and <paramref name="accepted"/> is
+    /// of their own. None of them waits long for quota (<see cref="RepairRequest.HoldsAccepted"/>): without it, the accepted commit is
+    /// delivered. When they can no longer pass, the branch goes back to the accepted commit and <paramref name="accepted"/> is
     /// returned: it is up to the caller to deliver it as not approved by the review. A repair that fails, changes nothing or is not
     /// allowed (no repair rounds) is a failure, or ends the same way with <paramref name="keepAccepted"/>. A problem only the user
     /// can fix is always a failure.
@@ -40,7 +43,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
             return keepAccepted ? accepted : failure;
 
         var (job, commit) = (delivery.Job, accepted.Commit!);
-        var request = Request(delivery, branch, kind, job.TestCommand ?? "", findings);
+        var request = Request(delivery, branch, kind, job.TestCommand ?? "", findings) with { HoldsAccepted = true };
         var mark = await undo.MarkAsync(delivery.JobId, ct).ConfigureAwait(false);
         RepairOutcome outcome;
         try
@@ -56,7 +59,8 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         if (!IntegrationRepair.Succeeded(outcome) || string.Equals(outcome.Commit, commit, StringComparison.OrdinalIgnoreCase))
         {
             var moved = await repairs.RollBack(job.RepoPath, branch, commit, null).ConfigureAwait(false);
-            if (!keepAccepted || outcome.Cause is not null)
+            var outOfQuota = FailureClassifier.ComesBack(outcome.LastReason);
+            if (!keepAccepted && !outOfQuota || outcome.Cause is not null)
                 return failure with { Cause = outcome.Cause, RepairReason = outcome.LastReason };
             if (!moved)
                 throw Moved(branch, commit);
@@ -64,7 +68,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
             return accepted;
         }
 
-        var result = await RunAsync(delivery, branch, outcome.Commit!, RepairedCommit.Of(job, request, outcome), ct).ConfigureAwait(false);
+        var result = await RunAsync(delivery, branch, outcome.Commit!, RepairedCommit.Of(job, request, outcome), ct, holdsAccepted: true).ConfigureAwait(false);
         if (result.Commit is not null)
             return result;
 
@@ -97,7 +101,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
     /// <param name="repaired">The repair that made <paramref name="commit"/>; null when the test command already accepted it.</param>
     private async Task<CheckStepResult> RunAsync(JobDelivery delivery, string branch, string commit, RepairedCommit? repaired,
-        CancellationToken ct)
+        CancellationToken ct, bool holdsAccepted = false)
     {
         var (jobId, job) = (delivery.JobId, delivery.Job);
         Attempt? best = null;
@@ -132,6 +136,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
                         FailedCheck = stage.ReportsJson ? failed : null,
                         PromoteWarnings = stage.PromoteWarnings,
                         Parse = stage.Parse,
+                        Frames = stage.Frames,
                         Misplaced = [.. failed.Findings.Where(IsStray).Select(f => f.File).OfType<string>()],
                     };
                 }
@@ -156,7 +161,7 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
 
                 // Last, since the prompt keeps the end of the tail.
                 var request = Request(delivery, branch, best.Kind, best.Command, regression is null ? best.Tail : [.. best.Tail, regression])
-                    with { FailedCheck = best.FailedCheck, PromoteWarnings = best.PromoteWarnings, CheckParse = best.Parse, Misplaced = best.Misplaced };
+                    with { FailedCheck = best.FailedCheck, PromoteWarnings = best.PromoteWarnings, CheckParse = best.Parse, Misplaced = best.Misplaced, Frames = best.Frames, HoldsAccepted = holdsAccepted };
                 var outcome = await repairs.Repair(request, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested)
                     return await CancelledAsync().ConfigureAwait(false);
@@ -226,6 +231,8 @@ public sealed class CheckStep(CheckPipeline pipeline, BranchRepairs repairs, Rep
         public IReadOnlyList<string>? PromoteWarnings { get; init; }
 
         public string? Parse { get; init; }
+
+        public StageFrames? Frames { get; init; }
 
         public IReadOnlyList<string>? Misplaced { get; init; }
 

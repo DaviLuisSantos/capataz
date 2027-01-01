@@ -109,6 +109,7 @@ Use the agents you already have, alone or together:
 | Gemini | Gemini API |
 | GitHub Copilot | Copilot CLI (`copilot`) |
 | OpenCode | `opencode` CLI, with OpenRouter models |
+| Free models over HTTP (`free-http`) | OpenRouter and OpenAI-compatible APIs, without a CLI |
 | Antigravity | `agy` CLI, one worker per configured profile |
 | Your own | Any agent that speaks the Agent Client Protocol (ACP), or any command, added in the settings |
 
@@ -117,7 +118,8 @@ can handle small supporting steps such as routing. Other AI clients can drive Ca
 In Claude Code, the plugin sets it up together with a delegation skill ([`plugins/capataz`](plugins/capataz/README.md)):
 `/plugin marketplace add DaviLuisSantos/capataz`, then `/plugin install capataz@capataz`. In Codex:
 `codex plugin marketplace add DaviLuisSantos/capataz`, then `codex plugin add capataz@capataz`. In Gemini CLI:
-`gemini extensions install https://github.com/DaviLuisSantos/capataz`. In Antigravity:
+`gemini extensions install https://github.com/DaviLuisSantos/capataz` (Gemini turns MCP servers off in a folder you have not
+marked as trusted). In Antigravity:
 `agy plugin install https://github.com/DaviLuisSantos/capataz/tree/main/plugins/capataz-antigravity`.
 
 Plan, status and backlog (in Portuguese): [`docs/PLANO.md`](docs/PLANO.md).
@@ -238,11 +240,13 @@ The rest of this document moved to `docs/`, by subject:
 - [Configuration layers and provider detection](docs/config.md)
 - [Settings table and data directory](docs/settings.md)
 - [Remote access, HTTP API, SSE and event model](docs/api.md)
+- [Remote sessions: dropped connections, restarts and two devices](docs/remote-sessions.md)
 - [Delivery kinds: videos, documents, text and data, `capataz new`](docs/kinds.md)
 - [Jobs: lead, subtasks, integration, verification and repair (M2a, M2b)](docs/jobs.md)
 - [CLI, Web UI, budget, workspaces, router and question mode (M3)](docs/cli-ui-budget.md)
 - [Worker catalog, routes, advisor and direct answer (M6)](docs/workers-routes-advisor.md)
 - [Repository memory](docs/memory.md)
+- [Scheduled backups and offline restore](docs/backup.md) (in Portuguese)
 - [Telemetry](docs/telemetry.md)
 - [Orchestration details: cited issues, guard, desktop app, layout, race, isolation, duel](docs/orchestration.md)
 - [Antigravity, pools, provider order and OpenRouter / OpenCode](docs/orchestration-additions.md)
@@ -259,9 +263,9 @@ passes (2200 passed, 9 skipped, 0 failed), and a real job (`capataz run ... --ch
 "python3 test_calc.py"`, codex CLI for Linux) ended approved with the integration verified (US$ 0.05, 14 s).
 
 - Build: `dotnet publish src/Capataz.Server -c Release -r linux-x64` gives a single `capataz` binary (~106 MiB).
-- Without the ICU library (minimal images, WSL Ubuntu without `libicu`) .NET stops at start-up; install `libicu` or set
-  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (Capataz uses no culture-specific formatting). A console without a UTF-8
-  locale also breaks the `dotnet` CLI: set `LANG=C.UTF-8`.
+- The `capataz` binary does not need the ICU library. The .NET SDK does, to build from source: without it (minimal images,
+  WSL Ubuntu without `libicu`), install `libicu` or set `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`. A console without a
+  UTF-8 locale also breaks the `dotnet` CLI: set `LANG=C.UTF-8`.
 - The port comes from `Capataz:Port` (`Capataz__Port=5318`); `serve --urls` is ignored. The CLI finds the server through
   `CAPATAZ_URL`.
 - The test suite needs `node` on `PATH`: the fake ACP agents, Copilot, the Codex app-server and the interrupt tests are
@@ -281,6 +285,11 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 The Windows executables and the installer are meant to be signed this way once the SignPath Foundation approves the
 project; until then the releases are not signed and Windows SmartScreen may warn about an unknown publisher. See the
 [code signing policy](docs/code-signing.md) and the [privacy policy](docs/privacy.md).
+
+## Further reading
+
+- Article: [two agents on the same code, and when isolating the work in branches pays off](https://portfolio.daviluis.dev/en/articles/dois-agentes-no-mesmo-codigo?utm_source=github)
+- [Case study](https://portfolio.daviluis.dev/en/projects/capataz?utm_source=github)
 
 ## Contributing & Security
 

@@ -47,9 +47,12 @@ public static partial class ServiceCollectionExtensions
             options: sp.GetRequiredService<IOptions<CapatazOptions>>(),
             time: sp.GetRequiredService<TimeProvider>(),
             freeQuota: sp.GetRequiredService<IFreeQuotaTracker>()));
+        services.AddSingleton<IModelQuarantine>(sp =>
+            new FileModelQuarantine(Path.Combine(sp.GetRequiredService<DataPaths>().Root, "model-quarantine.json")));
         services.AddSingleton(sp => new OpenRouterGateway(
             quota: sp.GetRequiredService<IFreeQuotaTracker>(), time: sp.GetRequiredService<TimeProvider>(),
-            upstream: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter.BaseUrl));
+            options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.OpenRouter,
+            quarantine: sp.GetRequiredService<IModelQuarantine>()));
         services.AddSingleton<IWebResearcher, GeminiWebResearcher>();
         services.AddSingleton<IWorker>(sp =>
         {
@@ -127,7 +130,11 @@ public static partial class ServiceCollectionExtensions
                 .. CopilotWorkers(o.Copilot, sp.GetRequiredService<TimeProvider>(), o.Sandbox),
                 // OpenCode CLI over the free OpenRouter models, under the same condition.
                 .. OpenCodeWorkers(o.OpenCode, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<DataPaths>(),
-                    sp.GetRequiredService<OpenRouterGateway>(), sp.GetRequiredService<IFreeQuotaTracker>()),
+                    sp.GetRequiredService<OpenRouterGateway>(), sp.GetRequiredService<IFreeQuotaTracker>(),
+                    sp.GetRequiredService<IModelQuarantine>(), sp.GetRequiredService<IModelCatalogDiscovery>()),
+                // The free models without a CLI in the middle, off until Capataz:FreeHttp:Enabled.
+                new FreeHttpWorker(o, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IFreeQuotaTracker>(),
+                    sp.GetRequiredService<IModelQuarantine>()),
                 // Workers declared only by configuration (Workers:<name>:Command); one with a built-in name replaces it.
                 .. o.Workers
                     .Where(w => w.Value.Command is not null)
@@ -184,10 +191,11 @@ public static partial class ServiceCollectionExtensions
             // The ACP agents come from the configuration; first, so a built-in provider keeps its name.
             return new TextCompletionRegistry(
             [
-                .. workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)),
+                .. workers.Names.Select(workers.Find).OfType<AcpWorker>()
+                    .Select(w => new AcpCompletion(w, o.AcpWorkers.TryGetValue(w.Name, out var acp) && acp.Vision)),
                 .. sp.GetServices<ITextCompletion>(),
                 .. compatible,
-            ]);
+            ], o);
         });
     }
 }

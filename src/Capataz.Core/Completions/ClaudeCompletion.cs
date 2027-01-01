@@ -6,11 +6,13 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Completions;
 
 /// <summary>`claude -p` without tools; with images, only the Read tool, to open them.</summary>
-public sealed class ClaudeCompletion(string executable) : ITextCompletion
+public sealed class ClaudeCompletion(string configured) : ITextCompletion
 {
     public string Name => "claude";
 
-    public bool IsAvailable => ExecutableResolver.Resolve(executable) is not null;
+    public bool IsAvailable => Unavailable(null) is null;
+
+    public string? Unavailable(string? executable) => CliCompletion.Missing(executable, configured);
 
     public bool AcceptsImages => true;
 
@@ -31,7 +33,7 @@ public sealed class ClaudeCompletion(string executable) : ITextCompletion
         if (images.FirstOrDefault(i => !File.Exists(i.Path)) is { } absent)
             return TextCompletionResult.Skipped($"image '{absent.Path}' was not found");
 
-        var exe = CliCompletion.Resolve(request, executable, out var missing);
+        var exe = CliCompletion.Resolve(request, configured, out var missing);
         if (exe is null)
             return TextCompletionResult.Skipped(missing);
 

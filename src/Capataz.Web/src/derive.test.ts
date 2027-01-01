@@ -70,6 +70,10 @@ const cases: Record<string, { attention: AttentionKind; status: StatusInfo; step
   merged: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
   discarded: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
   question: { attention: 'idle', status: { text: 'respondido', tone: 'ok' }, steps: [step('resposta', 'done')] },
+  doneOutside: {
+    attention: 'idle', status: { text: 'sem verificação', tone: 'warn' },
+    steps: [direct, subs('1/1', 'done'), step('resposta', 'done')],
+  },
   noChanges: {
     attention: 'idle', status: { text: 'respondido', tone: 'ok' },
     steps: [direct, subs('1/1', 'done'), step('resposta', 'done')],
@@ -188,6 +192,7 @@ describe('describeEvent: memory', () => {
   it('writes a line for each memory event', () => {
     expect(line('memory.injected', { items: [{}, {}] })).toBe('2 memórias incluídas');
     expect(line('sessions.injected', { jobIds: ['a', 'b'] })).toBe('viu 2 jobs de outras sessões do projeto');
+    expect(line('data.sent', { provider: 'claude', model: 'claude-opus-5-6' })).toContain('(claude-opus-5-6)');
     expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
     expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });

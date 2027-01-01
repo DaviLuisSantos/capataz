@@ -3,8 +3,9 @@ using System.Text.Json;
 namespace Capataz.Core.Workers;
 
 /// <summary>Turns the lines of one `dsh --json` run into <see cref="WorkerActivity"/> items, one per tool call.</summary>
-public sealed class WorkerActivityParser
+public sealed class WorkerActivityParser(bool completedOnly = false)
 {
+    private (string Id, WorkerActivity Activity)? _pending;
     private const int MaxCommandLength = 120;
 
     private int? _step;
@@ -42,7 +43,7 @@ public sealed class WorkerActivityParser
                     return FromOpenCodePart(part);
                 case "tool_call" when GetString(root, "tool") is { Length: > 0 } tool:
                     root.TryGetProperty("input", out var input);
-                    return new WorkerActivity(
+                    var call = new WorkerActivity(
                         _step,
                         tool,
                         GetString(input, "file_path") ?? GetString(input, "pattern") ?? FirstLine(GetString(input, "command")),
@@ -50,6 +51,20 @@ public sealed class WorkerActivityParser
                         GetString(input, "description"),
                         Fingerprint(input),
                         GetString(root, "kind"));
+                    if (completedOnly && root.TryGetProperty("awaitResult", out var wait) && wait.ValueKind == JsonValueKind.True
+                        && GetString(root, "callId") is { } id)
+                    {
+                        _pending = (id, call);
+                        return null;
+                    }
+                    return call;
+                case "tool_call_update" when _pending is { } pending && GetString(root, "callId") == pending.Id:
+                    _pending = null;
+                    return pending.Activity with
+                    {
+                        Input = pending.Activity.Input + ":" + GetString(root, "resultDigest"),
+                        Changed = root.TryGetProperty("changed", out var changed) && changed.ValueKind == JsonValueKind.True,
+                    };
                 case "item.started" when root.TryGetProperty("item", out var codexItem):
                     return FromCodexItem(codexItem, "command_execution", "file_change");
                 case "assistant":
@@ -83,7 +98,15 @@ public sealed class WorkerActivityParser
             ?? path
             ?? FirstLine(GetString(input, "command"));
         var scope = pattern is not null ? path : null;
-        return new WorkerActivity(_step, tool, target, scope, GetString(input, "description"), Fingerprint(input));
+        var signature = Fingerprint(input);
+        if (state.ValueKind == JsonValueKind.Object)
+        {
+            // The same command can have a changing result (polling a render, for example).
+            if (state.TryGetProperty("output", out var output) || state.TryGetProperty("error", out output))
+                signature += ":" + Fingerprint(output);
+        }
+        return new WorkerActivity(_step, tool, target, scope, GetString(input, "description"), signature,
+            Changed: GetString(state, "status") == "error" && TrajectoryTracker.IsFileChange(tool) ? false : null);
     }
 
     private WorkerActivity? FromCodexItem(JsonElement item, string commandType, string fileType)
@@ -175,8 +198,35 @@ public sealed class WorkerActivityParser
     {
         if (input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
             return null;
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input.GetRawText()));
+        var bytes = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(bytes))
+            WriteCanonical(writer, input);
+        var hash = System.Security.Cryptography.SHA256.HashData(bytes.WrittenSpan);
         return Convert.ToHexStringLower(hash)[..16];
+    }
+
+    // Object order and formatting vary between model turns. Array order and all argument values matter.
+    private static void WriteCanonical(Utf8JsonWriter writer, JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            writer.WriteStartObject();
+            foreach (var property in value.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                writer.WritePropertyName(property.Name);
+                WriteCanonical(writer, property.Value);
+            }
+            writer.WriteEndObject();
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            writer.WriteStartArray();
+            foreach (var item in value.EnumerateArray())
+                WriteCanonical(writer, item);
+            writer.WriteEndArray();
+        }
+        else
+            value.WriteTo(writer);
     }
 
     private static string? GetString(JsonElement el, string name) =>

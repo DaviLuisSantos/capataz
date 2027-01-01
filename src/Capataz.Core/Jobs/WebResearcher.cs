@@ -28,7 +28,8 @@ public sealed partial class GeminiWebResearcher(IGeminiClient gemini, IOptions<C
     public async Task<string?> ResearchAsync(string prompt, CancellationToken ct)
     {
         var o = options.Value;
-        if (!o.Lead.WebResearch || !o.Lead.GeminiGoogleSearch || !gemini.IsAvailable || !NeedsExternalResearch(prompt))
+        if (!o.Lead.WebResearch || !o.Lead.GeminiGoogleSearch || !gemini.IsAvailable || !NeedsExternalResearch(prompt)
+            || await Privacy.DataScope.PassAsync(o, "gemini", gemini.ResearchModel).ConfigureAwait(false) is not null)
             return null;
 
         var researchPrompt = BuildPrompt(prompt);
