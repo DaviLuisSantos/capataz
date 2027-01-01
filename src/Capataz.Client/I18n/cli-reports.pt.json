@@ -24,6 +24,7 @@
   "cli-reports.reports.listWarning": "[aviso: {warning}] ",
   "cli-reports.reports.job": "Job {id}: {status}",
   "cli-reports.reports.untested": "  AVISO:     não verificado (sem comando de teste ou sem conferência visual)",
+  "cli-reports.reports.doneOutside": "Feito fora do repositório e não verificado: só o worker diz que fez.",
   "cli-reports.reports.textUnverified": "  AVISO:     {reason}",
   "cli-reports.text.notReviewed": "Texto não verificado: ninguém o revisou ({reason}).",
   "cli-reports.text.noReview": "não houve revisão",

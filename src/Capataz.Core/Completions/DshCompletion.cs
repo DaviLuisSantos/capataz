@@ -4,11 +4,13 @@ using Capataz.Core.Workers;
 namespace Capataz.Core.Completions;
 
 /// <summary>`dsh --profile headless` in the read-only permission preset.</summary>
-public sealed class DshCompletion(string executable, ModelPrice? price, TimeProvider time) : ITextCompletion
+public sealed class DshCompletion(string configured, ModelPrice? price, TimeProvider time) : ITextCompletion
 {
     public string Name => "dsh";
 
-    public bool IsAvailable => ExecutableResolver.Resolve(executable) is not null;
+    public bool IsAvailable => Unavailable(null) is null;
+
+    public string? Unavailable(string? executable) => CliCompletion.Missing(executable, configured);
 
     /// <summary>The read-only call; <paramref name="patchPath"/> is a `--patch` overlay (the model of the lead).</summary>
     public static IReadOnlyList<string> Arguments(string? patchPath = null)
@@ -21,7 +23,7 @@ public sealed class DshCompletion(string executable, ModelPrice? price, TimeProv
 
     public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct)
     {
-        var exe = CliCompletion.Resolve(request, executable, out var missing);
+        var exe = CliCompletion.Resolve(request, configured, out var missing);
         if (exe is null)
             return TextCompletionResult.Skipped(missing);
 

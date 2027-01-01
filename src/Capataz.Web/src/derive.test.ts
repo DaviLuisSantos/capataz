@@ -70,6 +70,10 @@ const cases: Record<string, { attention: AttentionKind; status: StatusInfo; step
   merged: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
   discarded: { attention: 'idle', status: { text: 'aprovado', tone: 'ok' }, steps: delivered },
   question: { attention: 'idle', status: { text: 'respondido', tone: 'ok' }, steps: [step('resposta', 'done')] },
+  doneOutside: {
+    attention: 'idle', status: { text: 'sem verificação', tone: 'warn' },
+    steps: [direct, subs('1/1', 'done'), step('resposta', 'done')],
+  },
   noChanges: {
     attention: 'idle', status: { text: 'respondido', tone: 'ok' },
     steps: [direct, subs('1/1', 'done'), step('resposta', 'done')],

@@ -395,11 +395,18 @@ worker did recently, and is asked to cite in `reason` the signal that weighed in
 
 ### No file changed
 
-A change task whose worker exits with code 0, gives a non-empty answer and commits nothing **succeeds** with
-`noChanges` and the warning `no files changed`: no repair and no escalation. When every subtask of a job ends this
-way, the job skips integration and tests and ends `completed` with `noChanges` and the text in `answer`; it is not
-`unverified` and can be continued like a question. The CLI shows the answer and exits 0. Without an answer, with a
-non-zero exit code or at the step limit, the subtask fails as before and goes through the repair ladder.
+A change task whose worker commits nothing **succeeds** only when the worker says why, in the last line of its message:
+
+- `STATUS: no_change - <why>`: it only answered, the work was already done, or it lacks the context to act. The task gets
+  `noChanges` and the warning `no files changed: <why>`.
+- `STATUS: done_outside - <what it did>`: the request was for an action outside the repository, such as calls to a service, and
+  it did it. The task also gets `doneOutside`. Nobody checks what was done there, so the job is `unverified`, and the worker is
+  told to create no file to report it and to say apart what it did now and what was already done.
+
+There is no repair and no escalation. When every subtask of a job ends this way, the job skips integration and tests and ends
+`completed` with `noChanges` and the text in `answer`; it can be continued like a question, and the CLI exits 0. A worker that
+changed nothing without one of these lines is sent back in its session (`Capataz:Trajectory:MaxNoChangeNudges`); after that, with a
+non-zero exit code or at the step limit, the subtask fails and goes through the repair ladder.
 
 ### Commit and push of your checkout
 

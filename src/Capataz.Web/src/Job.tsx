@@ -236,7 +236,7 @@ export function JobBlock({
         : limited
           ? { text: t('session.job.withWarning'), cls: 'warn' }
           : job.noChanges && !job.question
-            ? { text: t('session.job.noChanges'), cls: 'muted' }
+            ? (job.unverified ? { text: t('session.job.doneOutside'), cls: 'warn' } : { text: t('session.job.noChanges'), cls: 'muted' })
             : null;
     const calls = !done && d ? Object.values(d.calls).flatMap((list) => list) : [];
     const active = [...calls].reverse().find((c) => c.state === 'running') ?? null;

@@ -157,6 +157,28 @@ public class NoChangesTests
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task Job_done_outside_the_repository_completes_unverified_with_the_report_of_the_worker()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        await using var h = await CoreHarness.CreateAsync(2, new FakeWorkerOptions
+        {
+            Name = "fake-outside", MakeChanges = false, FinalMessage = "Added one; two were there.\n\nSTATUS: done_outside - added one movie",
+        });
+        var runner = h.CreateJobRunner(new FakeLead());
+        var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["fake-outside"], SkipPlan = true, TestCommand = "exit 1" });
+
+        await runner.RunAsync(jobId, job, CancellationToken.None, CancellationToken.None).WaitAsync(TestTimeout);
+
+        var state = await FoldAsync(h, jobId);
+        Assert.True(state.Status == JobStatus.Completed, state.Reason);
+        Assert.Equal((true, true, true), (state.NoChanges, state.DoneOutside, state.Unverified));
+        Assert.Null(state.IntegrationBranch);
+        Assert.Equal("Added one; two were there.", state.Answer);
+        Assert.Empty(h.Repair.Calls);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task Job_with_some_changes_is_integrated_as_usual()
     {
         using var repo = await TempGitRepo.CreateAsync();

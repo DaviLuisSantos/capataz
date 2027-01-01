@@ -28,6 +28,7 @@ const EXPECTED: Record<string, [ids: string[], open: string[], you: boolean]> = 
   merged: [[...DELIVERED, 'merged'], [], false],
   discarded: [[...DELIVERED, 'discarded'], [], false],
   question: [['subtask:T1'], [], false],
+  doneOutside: [['plan', 'subtask:T1', 'unverified'], [], false],
   noChanges: [['plan', 'subtask:T1', 'noChanges'], [], false],
   chat: [['subtask:T1'], [], false],
   raceWon: [['plan', 'race:R1', 'race:R2', 'integration', 'tests'], [], true],

@@ -637,7 +637,7 @@ export async function refreshJob(id: string) {
       j.partial ? tr('shell.store.delivered.partial')
         : stepLimited(j.warning) ? tr('shell.store.delivered.warning')
         : j.question ? tr('shell.store.delivered.answered')
-          : j.noChanges ? tr('shell.store.delivered.noChanges')
+          : j.noChanges && !j.unverified ? tr('shell.store.delivered.noChanges')
           : j.unverified ? tr('shell.store.delivered.unverified') : tr('shell.store.delivered.done'));
   } catch { /* ignore */ }
 }

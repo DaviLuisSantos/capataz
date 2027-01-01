@@ -6,17 +6,22 @@ namespace Capataz.Core.Workers;
 /// <summary>A final message without its status line; <paramref name="Partial"/> says what is left, null when complete.</summary>
 /// <param name="NoChange">
 /// Why the worker changed nothing, when it said so (<c>STATUS: no_change - &lt;why&gt;</c>): the request was a question,
-/// was already done, or lacks the context to act on. Null otherwise.
+/// was already done, or lacks the context to act on. Null otherwise. With <paramref name="DoneOutside"/>, what it did.
 /// </param>
 /// <param name="MemoryVotes">What the worker said about the memories it was given; null when it said nothing.</param>
 /// <param name="Handoff">What it left for the other workers of the job; null when it left nothing.</param>
+/// <param name="DoneOutside">
+/// It changed nothing because the request was an action outside the repository, and it did it (<c>STATUS: done_outside - &lt;what&gt;</c>).
+/// </param>
 public sealed record WorkerReport(string? Message, string? Partial, string? NoChange = null,
-    IReadOnlyList<MemoryVote>? MemoryVotes = null, WorkerHandoff? Handoff = null);
+    IReadOnlyList<MemoryVote>? MemoryVotes = null, WorkerHandoff? Handoff = null, bool DoneOutside = false);
 
 public static partial class WorkerStatus
 {
     public const string Instruction = "<instruction: end your final message with one line: STATUS: complete, or STATUS: partial - <what is left>, " +
-                                      "or STATUS: no_change - <why no file needed changing> when you only answered or explained, the work was already done, or you lack the context to act>";
+                                      "or STATUS: no_change - <why no file needed changing> when you only answered or explained, the work was already done, or you lack the context to act, " +
+                                      "or STATUS: done_outside - <what you did> when the request was for an action outside the repository (such as calls to a service) and you did it: " +
+                                      "create no file to report it, and say in the message what you did now and, apart from it, what was already done before>";
 
     private const string UnspecifiedPartial = "the worker did not say what is left";
     private const string UnspecifiedNoChange = "the worker did not say why";
@@ -42,7 +47,7 @@ public static partial class WorkerStatus
 
         var rest = match.Groups["rest"].Value;
         var value = match.Groups["value"].Value;
-        string? partial = null, noChange = null;
+        string? partial = null, noChange = null, outside = null;
         if (value.Equals("complete", StringComparison.OrdinalIgnoreCase))
         {
             // "complete" followed by more words is prose, not the status line.
@@ -61,6 +66,8 @@ public static partial class WorkerStatus
                 partial = said ?? UnspecifiedPartial;
             else
                 noChange = said ?? UnspecifiedNoChange;
+            if (value.StartsWith("done", StringComparison.OrdinalIgnoreCase))
+                outside = noChange;
         }
 
         var before = lines[..index].ToList();
@@ -85,7 +92,8 @@ public static partial class WorkerStatus
                 before.AddRange(after);
         }
         var message = string.Join('\n', before).TrimEnd();
-        return new WorkerReport(message.Length == 0 ? null : message, partial, noChange, votes, handoff);
+        // What was done outside is the whole report when the line came alone: asking again would risk doing it twice.
+        return new WorkerReport(message.Length == 0 ? outside : message, partial, noChange, votes, handoff, outside is not null);
     }
 
     /// <summary>
@@ -138,7 +146,7 @@ public static partial class WorkerStatus
     [GeneratedRegex(@"^(?:\s*```\s*|[\s*_\-=]*)$")]
     private static partial Regex DecorationLine();
 
-    [GeneratedRegex(@"^(?<open>[\s>#*_`~\-+]*)status[\s*_`~]*:[\s*_`~]*(?<value>complete|partial|no[_ \-]?changes?)(?![\p{L}\p{N}_])(?<rest>.*)$",
+    [GeneratedRegex(@"^(?<open>[\s>#*_`~\-+]*)status[\s*_`~]*:[\s*_`~]*(?<value>complete|partial|no[_ \-]?changes?|done[_ \-]outside)(?![\p{L}\p{N}_])(?<rest>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
 

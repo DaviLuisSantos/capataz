@@ -195,6 +195,7 @@ public sealed class ProjectBoard(
 
         var state = job.Status switch
         {
+            JobStatus.Completed when job.DoneOutside => "completed outside the repository, not verified",
             JobStatus.Completed when job.NoChanges => "completed, no file was changed",
             JobStatus.Completed when job.Unverified => "completed, not verified",
             JobStatus.Completed => "completed, verified",

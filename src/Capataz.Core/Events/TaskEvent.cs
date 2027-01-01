@@ -181,7 +181,9 @@ public sealed record TestsGuarded(IReadOnlyList<string> Restored, IReadOnlyList<
 
 public sealed record ContractGuarded(IReadOnlyList<string> Restored);
 
-public sealed record TaskCompleted(bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null);
+/// <param name="DoneOutside">With <paramref name="NoChanges"/>: the worker says it did what was asked outside the repository.</param>
+public sealed record TaskCompleted(
+    bool Approved, bool Verified = true, string? Warning = null, bool NoChanges = false, string? Partial = null, bool DoneOutside = false);
 
 public sealed record TaskFailed(string Reason, FailureCategory Category = FailureCategory.Other);
 

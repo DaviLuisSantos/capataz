@@ -5,9 +5,16 @@ namespace Capataz.Core.Completions;
 /// <summary>What the CLI providers share: the executable, the folder and how a run ends.</summary>
 internal static class CliCompletion
 {
-    public static string? Resolve(TextCompletionRequest request, string configured, out string error)
+    public static string? Resolve(TextCompletionRequest request, string configured, out string error) =>
+        Resolve(request.Executable, configured, out error);
+
+    /// <summary>Why the CLI cannot be called: its executable is missing. Null when it is there.</summary>
+    public static string? Missing(string? executable, string configured) =>
+        Resolve(executable, configured, out var error) is null ? error : null;
+
+    private static string? Resolve(string? executable, string configured, out string error)
     {
-        var name = string.IsNullOrWhiteSpace(request.Executable) ? configured : request.Executable;
+        var name = string.IsNullOrWhiteSpace(executable) ? configured : executable;
         error = $"executable '{name}' was not found on PATH";
         return ExecutableResolver.Resolve(name);
     }

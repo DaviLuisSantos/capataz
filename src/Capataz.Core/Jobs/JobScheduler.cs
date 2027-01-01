@@ -2119,8 +2119,9 @@ public sealed class JobScheduler(
         {
             // The job's state only learns that a subtask changed nothing from the end of a task. It goes in the job's stream:
             // the failed task's own stays as it ran.
-            var warning = repaired.LastReason is { } why ? $"{WorkerFailures.NoChangesWarning}: {why}" : WorkerFailures.NoChangesWarning;
-            await store.AppendAsync(request.JobId, EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, NoChanges: true),
+            var ended = repaired.DoneOutside ? WorkerFailures.DoneOutsideWarning : WorkerFailures.NoChangesWarning;
+            var warning = repaired.LastReason is { } why ? $"{ended}: {why}" : ended;
+            await store.AppendAsync(request.JobId, EventTypes.TaskCompleted, new TaskCompleted(true, false, warning, NoChanges: true, DoneOutside: repaired.DoneOutside),
                 new EventScope(request.JobId, request.Subtask.Id), CancellationToken.None).ConfigureAwait(false);
             return (new SubtaskOutcome(failed.SubtaskId, failed.TaskId, true, null, failed.Commit, NoChanges: true), null);
         }

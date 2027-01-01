@@ -396,7 +396,7 @@ A task's state is always computed by folding its events (`TaskProjection.Fold`).
 | `changes.committed` | `commit, files` (`git add -A` + commit in the task worktree) |
 | `verify.started` | `command, commit` |
 | `verify.finished` | `passed, exitCode, timedOut, durationMs, outputTail` (last 40 lines) |
-| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` (see "No file changed"), `partial` (see "Partial delivery") |
+| `task.completed` | `approved` (tests passed or not), `verified`, `noChanges` and `doneOutside` (see "No file changed"), `partial` (see "Partial delivery") |
 | `task.failed` | `reason` (timeout, no changes and no answer, `interrupted`, unexpected error) |
 | `task.cancelled` | `reason` |
 | `task.warm_repair` | `attempt, command, failureTail`: the check `command` failed and the same worker runs again in the same worktree |

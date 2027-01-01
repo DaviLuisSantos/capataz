@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { SYNC_UP_TO_DATE, canContinue, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
+import { SYNC_UP_TO_DATE, canContinue, doneOutside, mergeText, textCutSaid, textReviewSaid, unverifiedReason } from '../derive';
 import { clip, dur, stepLimited, unique, usd4 } from '../fmt';
 import { t, tn } from '../i18n';
 import { notifyError } from '../notice';
@@ -131,12 +131,14 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
   const partialNote = j.partial && <div class="warn-band">{t(j.missing?.length ? 'job.final.missingNote' : 'job.final.partialNote', { missing: j.partial })}</div>;
 
   if (j.status === 'completed' && (j.question || j.noChanges)) {
-    const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning') : t('job.final.answered');
-    const warn = limited || !!j.partial;
+    const outside = doneOutside(j);
+    const title = j.partial ? (j.noChanges ? t('job.final.nothingImplemented') : t('job.final.partial')) : limited ? t('job.final.withWarning')
+      : outside ? t('job.final.unverified') : t('job.final.answered');
+    const warn = limited || !!j.partial || outside;
     return (
       <Box tone={warn ? 'warn' : 'ok'} vez={vez} title={title} meta={`${time} · ${cost}`}
-        label={j.partial ? title : j.question ? t('job.final.questionAnswered') : t('job.final.answeredNoChanges')}>
-        {j.noChanges && <p class="fbox-text">{t('job.final.noFileChanged')}</p>}
+        label={j.partial || outside ? title : j.question ? t('job.final.questionAnswered') : t('job.final.answeredNoChanges')}>
+        {j.noChanges && <p class="fbox-text">{t(outside ? 'job.final.outside' : 'job.final.noFileChanged')}</p>}
         {partialNote}
         {limited && <div class="warn-band">{t('job.final.stepLimitAnswer')}</div>}
         {j.answer ? <Answer text={j.answer} /> : <p class="fbox-text">{t('job.final.noAnswer')}</p>}
