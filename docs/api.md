@@ -37,20 +37,30 @@ binding, which it covers).
   (base64url) created on first use in `<data>/remote-token` (mode `0600` on Linux/macOS; on Windows the data
   directory is in the user profile). Without it, or with a wrong one, the answer is `401`. Loopback requests need no
   token. On the server machine, `capataz remote token` prints it and `capataz remote token --rotate` replaces it;
-  the running server picks up the new token at once and the old one stops working.
+  the running server picks up the new token at once and the old one stops working. This main token has no expiry.
+- **One token per device.** `capataz remote add <name> [--days <1-3650>]` creates another token, valid for 90 days unless
+  told otherwise, and prints it once: only its SHA-256 is kept, in `<data>/remote-grants.json`. It opens the same things as the
+  main one, and can be ended alone.
+- **List and revoke.** `capataz remote list` shows the valid tokens and browser sessions; `capataz remote revoke <id>` ends
+  one. Revoking a token ends the sessions opened with it. The Web UI does the same in Settings > Advanced > Integrations, only on
+  the server machine (`GET /remote/access`, `DELETE /remote/access/{id}`; `403` from another one).
 - **CLI and MCP.** On the other machine set `CAPATAZ_URL=http://<server>:5317` and `CAPATAZ_TOKEN=<token>`; both are
   sent with every request (`Authorization: Bearer <token>`), including `capataz mcp`. Any other client does the same.
-- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server answers with a cookie (`HttpOnly`,
-  `SameSite=Strict`, 30 days, `Secure` over HTTPS) and redirects to the same address without the token. Live
-  updates (SSE) use the cookie too. Rotating the token logs the browser out.
+- **Web UI.** Open `http://<server>:5317/?token=<token>` once: the server opens a session of that browser, answers
+  with its cookie (`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS) and redirects to the same address without the token.
+  The session lasts 30 days, or until the token expires if that comes first; the cookie holds a secret of its own, not the
+  token. Live updates (SSE) use the cookie too. Rotating or revoking the token logs the browser out. Opening a session counts
+  as a change in the limits below.
 - **Limits.** Only for requests of other machines, per minute: 120 that change something by address and 240 by token, and 20
   with a wrong or missing token by address. Above that the answer is `429` with `Retry-After`. Reading and the event streams
   are not counted, so reconnecting several tabs is free, and the right token always passes the third limit.
-- **Rotation closes what is open.** An event stream opened with the old token is cut within 5 seconds.
+- **Losing the access closes what is open.** An event stream is cut within 5 seconds of its token or session being replaced,
+  revoked or expired.
 - **Record of sensitive actions.** `<data>/audit.jsonl` gets one line, done or refused, for each merge, discard, pull request,
-  local commit or push, deletion, configuration or key change, token rotation, server stop and update: time, action, target,
-  origin (`local`, `cli` or the address), the start of the SHA-256 of the token, and the result. Never the token, a key or the
-  text of a request. Calls over the limit leave one line per minute by address. `capataz remote log` prints the last 50.
+  local commit or push, deletion, configuration or key change, token creation, rotation or revocation, server stop and
+  update: time, action, target, origin (`local`, `cli` or the address), the id of the token or session (the start of its
+  SHA-256, as in `capataz remote list`), and the result. Never the token, a key or the text of a request. Calls over the limit
+  leave one line per minute by address. `capataz remote log` prints the last 50, and the Web UI shows them below the accesses.
 - **Paths.** `repoPath` and every other path are paths of the server machine; nothing is synced between machines.
   Picking a folder in the Web UI (`/ui/folders`, `/ui/pick-folder`, `/ui/repositories`) stays local-only.
 - **DNS rebinding.** A loopback connection addressed to a name other than `localhost`/`127.0.0.1`/`[::1]` is still

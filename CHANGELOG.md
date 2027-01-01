@@ -6,6 +6,9 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Remote access: one token per device, with an expiry (`capataz remote add <name> --days 30`); `capataz remote list` and
+  `remote revoke <id>` show and end tokens and browser sessions. The Web UI lists and revokes them too, and shows the record
+  of sensitive actions (Settings > Advanced > Integrations). Each browser now has a session of its own instead of the token.
 - Sessions of the same project see each other: the lead, the workers, questions and chat get a short list of the jobs changing
   the same repository and of the ones that finished recently (`Capataz:Sessions`, on by default). It comes from the job events and
   calls no model. New job event `sessions.injected`.

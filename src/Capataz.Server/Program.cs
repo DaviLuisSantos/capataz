@@ -244,6 +244,7 @@ app.MapAdminEndpoints();
 app.MapUpdateEndpoints();
 app.MapConfigEndpoints();
 app.MapProviderKeyEndpoints();
+app.MapRemoteAccessEndpoints();
 app.MapA2aEndpoints();
 app.MapModelsEndpoints();
 

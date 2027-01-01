@@ -30,6 +30,7 @@ public sealed class CliArgs
         ["installation"] = ["stats"],
         ["since"] = ["errors"],
         ["origin"] = ["errors"],
+        ["days"] = ["remote"],
         ["name"] = ["paired"],
         ["note"] = ["review"],
         ["subtask"] = ["steer"],

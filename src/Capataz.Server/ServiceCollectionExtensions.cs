@@ -41,6 +41,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp =>
             new DataPaths(sp.GetRequiredService<IOptions<CapatazOptions>>().Value.DataDirectory ?? DataPaths.DefaultRoot()));
         services.AddSingleton(sp => new RemoteToken(sp.GetRequiredService<DataPaths>().Root));
+        services.AddSingleton(sp => new RemoteGrants(
+            sp.GetRequiredService<DataPaths>().Root, sp.GetRequiredService<RemoteToken>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(sp => new AuditLog(sp.GetRequiredService<DataPaths>().Root));
         services.AddSingleton<RemoteLimiter>();
         services.AddSingleton(sp => new DataBackup(sp.GetRequiredService<DataPaths>().Root,

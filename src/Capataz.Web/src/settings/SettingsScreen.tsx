@@ -17,6 +17,7 @@ import { ProvidersPage } from './ProvidersPage';
 import { SaveBar } from './SaveBar';
 import { SettingGroup, SettingRow } from './SettingRow';
 import { SettingsNav } from './SettingsNav';
+import { RemoteAccessCard } from './RemoteAccessCard';
 import { SystemPage } from './SystemPage';
 import { UsageIconsCard } from './UsageIconsCard';
 import { UsageMetersEditor } from './UsageMetersEditor';
@@ -107,6 +108,7 @@ function CategoryPage({ id }: { id: SettingsCategoryId }) {
       {STRUCTURED_CARDS
         .filter((card) => card.category === id)
         .map((card) => <EditorCard key={card.id} card={card} />)}
+      {id === 'integracoes' && <RemoteAccessCard />}
     </>
   );
 }
