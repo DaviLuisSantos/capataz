@@ -317,6 +317,8 @@ public sealed partial class OpenCodeWorker(
         var lockedStarts = 0;
         var goOns = 0;
         string? session = null;
+        var looped = false;
+        static bool IsFree(string model) => OpenRouterLimits.IsFreeModel(model) || IsOpenCodeFreeModel(model);
         var apiCalls = ApiCallMetrics.Zero;
         var freeLimits = new FreeLimits();
 
@@ -353,10 +355,13 @@ public sealed partial class OpenCodeWorker(
                 Arguments = arguments,
                 WorkingDirectory = workingDirectory,
                 // On stdin only: cmd.exe would re-parse a prompt given as an argument to the .cmd shim.
-                StandardInput = session is null ? prompt : GoOnPrompt,
+                StandardInput = session is not null ? GoOnPrompt : looped ? $"{prompt}\n\n{LoopSwitch.Notice}" : prompt,
                 Environment = attemptEnvironment,
             };
 
+            // A loop of a free model does not make the job pay for the next one.
+            var mayLeave = ready.Skip(i + 1).Any(m => IsFree(m) || !IsFree(current));
+            var left = false;
             var run = new Transcript();
             await onProgress(new OutputLine(OutputStream.StdErr, $"opencode: running on {current}")).ConfigureAwait(false);
             var free = OpenRouterLimits.IsFreeModel(ready[i]);
@@ -411,6 +416,14 @@ public sealed partial class OpenCodeWorker(
                             recordedSteps++;
                         }
                     }
+                    // What the stopped model still says would count against the next one.
+                    if (left)
+                        return;
+                    if (run.LoopDetected && mayLeave)
+                    {
+                        left = true;
+                        await onProgress(LoopSwitch.Line(current)).ConfigureAwait(false);
+                    }
                     if (!isLog)
                     {
                         Rearm(lane);
@@ -428,9 +441,20 @@ public sealed partial class OpenCodeWorker(
             tokens = run.Tokens is { } used ? tokens?.Add(used) ?? used : tokens;
             lastError = run.ErrorTail;
             if (run.LoopDetected && !cancellationToken.IsCancellationRequested && !process.TimedOut)
-                return new WorkerResult(1, tokens, null, false, false, clock.GetElapsedTime(started),
-                    FailureReason: "stuck_loop: OpenCode repeated identical tool results without progress.",
-                    ApiCalls: apiCalls, LoopDetected: true);
+            {
+                looped = true;
+                if (!left)
+                    return Stuck();
+                if (IsFree(current))
+                    for (var k = ready.Count - 1; k > i; k--)
+                        if (!IsFree(ready[k]))
+                            ready.RemoveAt(k);
+                // Not in its session: a model that reads the same calls over and over tends to make them too.
+                session = null;
+                await onProgress(new OutputLine(OutputStream.StdErr, $"opencode: {current} kept repeating the same calls, trying another model"))
+                    .ConfigureAwait(false);
+                continue;
+            }
             // Several OpenCode processes starting together dispute its database, and the loser exits before calling the model.
             if (!process.TimedOut && !process.Cancelled && !run.Stopped && run.Tokens is null && run.FinalMessage is null
                 && run.ErrorTail is { } startError && LockedDatabase().IsMatch(startError)
@@ -555,9 +579,16 @@ public sealed partial class OpenCodeWorker(
                 ApiCalls: apiCalls);
         }
 
+        // A model still answers, only not well: this is not the quota of the account.
+        if (looped)
+            return Stuck();
         if (freeLimits.Settle() is { } noRoute)
             return new WorkerResult(1, tokens, null, TimedOut: false, Cancelled: false, clock.GetElapsedTime(started),
                 EstimatedCostUsd: 0m, ErrorTail: noRoute, FailureReason: noRoute, ApiCalls: apiCalls);
+
+        WorkerResult Stuck() => new(1, tokens, null, false, false, clock.GetElapsedTime(started),
+            FailureReason: "stuck_loop: OpenCode repeated identical tool results without progress.",
+            ApiCalls: apiCalls, LoopDetected: true);
 
         // Skipped models count as out of their allowance only when that is why they are cooling down.
         var spent = usedUp + skippedDaily;

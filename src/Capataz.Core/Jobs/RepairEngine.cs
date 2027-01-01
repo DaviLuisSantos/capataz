@@ -1028,7 +1028,7 @@ public sealed class RepairEngine(
                             worktree, prompt, timeout,
                             async line =>
                             {
-                                detector?.Touch();
+                                detector?.Observe(line);
                                 await workerLog.WriteAsync(line).ConfigureAwait(false);
                                 PublishOutput(request, taskId, EventTypes.WorkerOutput, line);
                                 if (line.Stream == OutputStream.StdOut)

@@ -77,6 +77,13 @@ public class OpenCodeWorkerTests
               });
             return;
           }
+          if (model.includes('looper')) {
+            // Reads the same file for ever.
+            const read = () => out('tool_use', { tool: 'read', state: { status: 'completed', input: { filePath: 'a.txt' }, output: 'same' } });
+            for (let i = 0; i < 3; i++) read();
+            setInterval(read, 200);
+            return;
+          }
           if (model.includes('longthinker') && !args.includes('--session')) {
             console.log(JSON.stringify({ type: 'step_finish', sessionID: 'ses_9', part: { reason: 'length', cost: 0,
               tokens: { total: 32100, input: 100, output: 0, reasoning: 32000 } } }));
@@ -223,6 +230,32 @@ public class OpenCodeWorkerTests
         Assert.Equal(["opencode/longthinker-free", "opencode/longthinker-free"], Calls(dir.Path));
         Assert.Contains("\"--session\",\"ses_9\"", result.FinalMessage, StringComparison.Ordinal);
         Assert.Contains("Go on from where you stopped", result.FinalMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_model_that_loops_gives_its_turn_to_the_next_free_one()
+    {
+        using var dir = new TempDir("capataz-opencode-loop");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+        using var context = job.Enter();
+        var detector = new StuckDetector();
+        var activities = new WorkerActivityParser(completedOnly: true);
+
+        // The paid model in between is not called because of a loop.
+        var result = await Worker(exe, "opencode/looper-free", "opencode/paid", "opencode/good-free").RunAsync(
+            dir.Path, "Fix soma", TimeSpan.FromSeconds(60), line =>
+            {
+                detector.Observe(line);
+                if (line.Stream == OutputStream.StdOut && activities.Feed(line.Text) is { } activity)
+                    detector.FeedActivity(activity);
+                return ValueTask.CompletedTask;
+            }, CancellationToken.None, new WorkerSettings("opencode/looper-free"));
+
+        Assert.True(result.ExitCode == 0, result.FailureReason);
+        Assert.Null(detector.TriggeredReason);
+        Assert.Equal(["opencode/looper-free", "opencode/good-free"], Calls(dir.Path));
+        Assert.Contains("kept repeating", result.FinalMessage);
     }
 
     [Fact]

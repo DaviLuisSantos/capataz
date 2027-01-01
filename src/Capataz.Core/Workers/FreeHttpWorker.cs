@@ -163,8 +163,8 @@ public sealed class FreeHttpWorker(
             _messages = earlier?.Messages ?? [Message("system", Instructions(settings?.ChatMode == true, _readOnly))];
             _messages.Add(Message("user", earlier is null ? $"Working directory: {root}\n\n{prompt}" : prompt));
 
-            RequestFingerprint repeated = new();
-            var repeats = 0;
+            // The second time the model is told; the third it is out.
+            RequestFingerprint repeated = new(), looping = new(3);
             for (var turn = 0; turn < Math.Max(1, _options.MaxTurns); turn++)
             {
                 var (answer, route, failure) = await AskAsync(limit, ct).ConfigureAwait(false);
@@ -205,21 +205,42 @@ public sealed class FreeHttpWorker(
                 }
 
                 var anchored = HarnessProfiles.IsAnchored(_options, FamilyOf(route!.Id));
-                var edited = false;
+                var (edited, switched) = (false, false);
                 for (var i = 0; i < answer.Calls.Count; i++)
                 {
                     var call = answer.Calls[i];
-                    var (result, wrote) = await RunToolAsync(call, anchored, $"f{turn}-{i}", ct).ConfigureAwait(false);
-                    edited |= wrote;
-                    if (wrote || !repeated.Observe(call.Name, result, call.Arguments))
+                    if (switched)
                     {
-                        repeats = 0;
+                        // A call without its answer is refused by the servers.
+                        _messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = call.Id, ["content"] = LoopSwitch.NotRun });
+                        continue;
                     }
-                    else
+                    var (result, wrote, ended) = await RunToolAsync(call, anchored, $"f{turn}-{i}", ct).ConfigureAwait(false);
+                    edited |= wrote;
+                    if (wrote)
+                        (repeated, looping) = (new(), new(3));
+                    var told = !wrote && repeated.Observe(call.Name, result, call.Arguments);
+                    var looped = !wrote && looping.Observe(call.Name, result, call.Arguments);
+                    var next = looped ? NextAfterLoop(route) : null;
+                    if (next is not null)
+                        await onProgress(LoopSwitch.Line(route.Id)).ConfigureAwait(false);
+                    if (ended is { } line)
+                        await onProgress(line).ConfigureAwait(false);
+                    if (next is not null)
                     {
-                        if (++repeats >= 3)
-                            return End(1) with { StepLimitHit = true };
-                        result += "\nYou just made this same call and got this same result. Do something else.";
+                        await NoteAsync($"{route.Id} kept repeating the same calls, trying {next.Id}").ConfigureAwait(false);
+                        _routes.Remove(route);
+                        _at = _routes.IndexOf(next);
+                        (repeated, looping, switched) = (new(), new(3), true);
+                        result += "\n" + LoopSwitch.Notice;
+                    }
+                    else if (looped)
+                    {
+                        return End(1, $"{WorkerFailures.Stuck}: free-http repeated identical tool results without progress.") with { LoopDetected = true };
+                    }
+                    else if (told)
+                    {
+                        result += "\n" + LoopSwitch.Warning;
                     }
                     if (i == answer.Calls.Count - 1 && edited && anchored && !_checksAreSlow && settings?.CompileCheck is not null)
                         result += "\n\n" + await CompileAsync(ct).ConfigureAwait(false);
@@ -228,6 +249,18 @@ public sealed class FreeHttpWorker(
             }
             // No reason: that marks a run whose changes are discarded. Here they are kept and the verification decides.
             return End(1) with { StepLimitHit = true };
+        }
+
+        /// <summary>The model that takes over from one that loops; null when no other can answer within a minute or so.</summary>
+        private FreeHttpRoute? NextAfterLoop(FreeHttpRoute looped)
+        {
+            var at = _routes.IndexOf(looped);
+            var (now, tokens) = (worker._time.GetUtcNow(), Estimate());
+            return _routes.Skip(at + 1).Concat(_routes.Take(at)).FirstOrDefault(r =>
+                !worker._quarantine.IsQuarantined(r.Provider, r.Model, now)
+                && !(r.MaxContextTokens is { } max && tokens > max)
+                && worker._quota.CanAccept(r.Provider, r.Model, tokens) is var gate
+                && (gate.Allowed || FreeQuotaPacing.WaitOf(gate, worker._time) is not null));
         }
 
         /// <summary>The next answer of the conversation, from the first model that gives one.</summary>
@@ -484,7 +517,8 @@ public sealed class FreeHttpWorker(
             }
         }
 
-        private async Task<(string Result, bool Wrote)> RunToolAsync(ToolCall call, bool anchored, string id, CancellationToken ct)
+        /// <returns>With the line that reports the end of the call, for the caller to send; null when it did not start.</returns>
+        private async Task<(string Result, bool Wrote, OutputLine? Ended)> RunToolAsync(ToolCall call, bool anchored, string id, CancellationToken ct)
         {
             JsonDocument arguments;
             try
@@ -493,7 +527,7 @@ public sealed class FreeHttpWorker(
             }
             catch (JsonException)
             {
-                return ("Tool error: the arguments are not valid JSON.", false);
+                return ("Tool error: the arguments are not valid JSON.", false, null);
             }
             using (arguments)
             {
@@ -504,8 +538,7 @@ public sealed class FreeHttpWorker(
                     result = await CompileAsync(ct).ConfigureAwait(false);
                 else
                     (result, wrote) = FreeHttpTools.Run(root, call.Name, arguments.RootElement, _readOnly, anchored, _changed, ct);
-                await onProgress(new OutputLine(OutputStream.StdOut, GeminiWorker.EndLine(id, result, wrote))).ConfigureAwait(false);
-                return (result, wrote);
+                return (result, wrote, new OutputLine(OutputStream.StdOut, GeminiWorker.EndLine(id, result, wrote)));
             }
         }
 

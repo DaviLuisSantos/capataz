@@ -580,7 +580,7 @@ public sealed class TaskOrchestrator(
                         limit,
                         async line =>
                         {
-                            detector?.Touch();
+                            detector?.Observe(line);
                             await log.WriteAsync(line).ConfigureAwait(false);
                             PublishOutput(state, EventTypes.WorkerOutput, line);
                             // Live quota/rate-limit signals (Claude api_retry, Codex rate limits) open the circuit before the run ends.

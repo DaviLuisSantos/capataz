@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
+using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
 
@@ -34,6 +35,9 @@ public sealed partial class StuckDetector
     private string? _lastLine;
     private int _lineRepeats;
 
+    // The next call is the one that made the model leave: it does not count against the new one.
+    private bool _switching;
+
     private DateTimeOffset _lastProgressAt;
 
     public StuckDetector(StuckDetectionOptions? options = null, TimeProvider? time = null)
@@ -65,6 +69,11 @@ public sealed partial class StuckDetector
             _lastProgressAt = _time.GetUtcNow();
             if (TriggeredReason is not null)
                 return TriggeredReason;
+            if (_switching)
+            {
+                _switching = false;
+                return null;
+            }
 
             if (activity.Changed == true)
             {
@@ -170,6 +179,26 @@ public sealed partial class StuckDetector
     {
         lock (_gate)
             _lastProgressAt = _time.GetUtcNow();
+    }
+
+    /// <summary>
+    /// Any line of the worker is a sign of life. A <see cref="LoopSwitch"/> line also restarts the repeat counts: the calls
+    /// until then were of a model that is already out of the run.
+    /// </summary>
+    public void Observe(OutputLine line)
+    {
+        lock (_gate)
+        {
+            _lastProgressAt = _time.GetUtcNow();
+            if (TriggeredReason is not null || !LoopSwitch.Is(line))
+                return;
+            _switching = true;
+            _lastActivity = null;
+            _activityRepeats = 0;
+            _recentActivities.Clear();
+            _lastLine = null;
+            _lineRepeats = 0;
+        }
     }
 
     /// <summary>The last sign of life, once it is <see cref="SilentNoticeSeconds"/> old; null before.</summary>
