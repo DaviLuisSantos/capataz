@@ -1,4 +1,5 @@
 using Capataz.Core;
+using Capataz.Core.Budget;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
 using Capataz.Core.Orchestration;
@@ -203,13 +204,18 @@ public class ContractGuardTests
 
         var tip = await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration");
 
+        using var calls = new FreeCallScope(harness.Paths.Root, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+        using var context = calls.Enter();
+        string? role = null;
         // The worker concludes the merge itself: refused, its commit must not stay on the branch.
         var outcome = await RepairAsync(harness, repo, RepairKind.IntegrationConflict, "capataz/other", async wd =>
         {
+            role = FreeCallScope.Current?.Role;
             await File.WriteAllTextAsync(Path.Combine(wd, "timeline.json"), "\n");
             await harness.Worktrees.CommitMergeAsync(wd, "mine");
         });
 
+        Assert.Equal(FreeCallRoles.Repair, role);
         Assert.False(outcome.Succeeded);
         Assert.Equal(["contract tamper: emptied timeline.json"], outcome.LastOutput);
         Assert.Equal(tip, await harness.Worktrees.ResolveCommitAsync(repo.Path, "capataz/integration"));

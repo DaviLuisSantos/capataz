@@ -81,7 +81,7 @@ public sealed class GeminiStepLimitTests
         settings.Gemini.FreeLimits["gemini-3.5-flash"] = new() { RequestsPerDay = 20 };
         var quota = Build.FreeQuotaTracker(Options.Create(settings));
         var pauses = 0;
-        using var scope = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => pauses++);
+        using var scope = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => pauses++);
         using var context = scope.Enter();
         var asked = new List<string>();
         using var http = new HttpClient(new StubHttpMessageHandler((request, _) =>

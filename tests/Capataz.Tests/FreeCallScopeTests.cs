@@ -117,14 +117,7 @@ public sealed class FreeCallScopeTests : IDisposable
             for (var i = 0; i < 4; i++)
                 await Call("gemini", "gemini-a", tracker);
         // A database from before the day was kept: the calls count on the date they were sent.
-        using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
-            $"Data Source={Directory.GetFiles(root, "reservations.db", SearchOption.AllDirectories).Single()};Pooling=False"))
-        {
-            db.Open();
-            using var old = db.CreateCommand();
-            old.CommandText = "ALTER TABLE calls DROP COLUMN day";
-            old.ExecuteNonQuery();
-        }
+        DropColumn("day");
 
         using var resumed = Begin();
         using var context = resumed.Enter();
@@ -138,6 +131,16 @@ public sealed class FreeCallScopeTests : IDisposable
         await Call("gemini", "gemini-a", tracker);
         Assert.Equal(5, sends);
         Assert.Equal(0, pauses);
+    }
+
+    private void DropColumn(string name)
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection(
+            $"Data Source={Directory.GetFiles(root, "reservations.db", SearchOption.AllDirectories).Single()};Pooling=False");
+        db.Open();
+        using var old = db.CreateCommand();
+        old.CommandText = $"ALTER TABLE calls DROP COLUMN {name}";
+        old.ExecuteNonQuery();
     }
 
     [Fact]
@@ -449,6 +452,52 @@ public sealed class FreeCallScopeTests : IDisposable
         Assert.Equal(1, report.Previous.ByProvider["gemini"].RateLimited);
         Assert.Equal(0d, report.SavingsPercent);
         Assert.All(Assert.Single(report.Jobs).Tasks, t => Assert.Equal("code", t.TaskId));
+    }
+
+    [Fact]
+    public async Task Calls_are_counted_by_what_they_were_made_for()
+    {
+        var start = time.GetUtcNow();
+        using var env = await UsageEnv.CreateAsync(start);
+        Task<Capataz.Core.Stats.FreeCallReport> ReportAsync() =>
+            Capataz.Core.Stats.FreeCallTelemetry.ReadAsync(root, env.Store, start, start.AddDays(1), default);
+        using (var first = Begin())
+        using (first.Enter())
+            await Call("gemini", "a");
+        // A database from before the role was kept, which the report reads without changing it.
+        DropColumn("role");
+        Assert.Equal(["unknown"], (await ReportAsync()).Current.ByRole.Keys);
+
+        using var session = Begin();
+        using (session.Enter())
+        {
+            using (FreeCallScope.EnterRole(FreeCallRoles.Plan))
+                await Call("gemini", "a");
+            var settings = Options.Create(new CapatazOptions
+            {
+                Gemini = new() { Enabled = true, FreeTierOnly = true }, Critic = new() { Provider = "gemini" },
+            });
+            using var http = new HttpClient(new Fake(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"candidates":[{"content":{"parts":[{"text":"{\"approved\":true,\"summary\":\"ok\",\"findings\":[]}"}]}}]}"""),
+            }));
+            var critic = Build.DiffCritic(settings, gemini: Build.GeminiClient(settings, http, null, _ => "key", null));
+            Assert.NotNull(await critic.ReviewAsync(
+                new CriticRequest(root, "Fix", "diff --git a/a.cs b/a.cs\n+x\n", "codex"), CancellationToken.None));
+        }
+        using (FreeCallScope.EnterTask(job, "code"))
+        {
+            await Call("openrouter", "b:free");
+            using (FreeCallScope.EnterRole(FreeCallRoles.Repair))
+                await Call("openrouter", "b:free", null, HttpStatusCode.InternalServerError);
+        }
+
+        var report = await ReportAsync();
+
+        Assert.Equal(
+            new Dictionary<string, int> { ["unknown"] = 1, ["plan"] = 1, ["review"] = 1, ["worker"] = 1, ["repair"] = 1 },
+            report.Current.ByRole.ToDictionary(r => r.Key, r => r.Value.Requests));
+        Assert.Equal(["repair", "worker"], report.Jobs.Single().Tasks.Where(t => t.TaskId == "code").Select(t => t.Role));
     }
 
     [Fact]

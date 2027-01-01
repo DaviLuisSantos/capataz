@@ -72,6 +72,7 @@ internal sealed class LeadCaller(
                 && ((!string.IsNullOrWhiteSpace(inputs.Explorer) && options.Value.Lead.ExplorerSingleShot)
                     || (inputs.HasLikelyFiles && options.Value.Lead.LexicalSingleShot)));
         // A lead without free calls left is not a paused job yet: the selector looks for another free one.
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Plan);
         using var routes = FreeCallScope.Current?.WatchRoutes();
         using var lead = span = CapatazTelemetry.StartAgent(
             "lead", jobId, JobRunner.LeadSubtaskId, active.Name, model ?? active.ConfiguredModel(options.Value));

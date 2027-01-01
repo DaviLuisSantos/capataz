@@ -525,6 +525,7 @@ public sealed class DirectAnswerer(
         string? sessionKey = null, string? resumeSession = null, string? warmKey = null, bool allowWebSearch = false,
         bool noFiles = false)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Worker);
         using var slot = slots is null ? null : await slots.AcquireAsync(ct).ConfigureAwait(false);
         // A conversation with no model asked for may take another one than the rest of the worker's runs.
         var model = WorkerValues.Clean(route.Model)

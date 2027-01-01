@@ -58,6 +58,8 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
     internal void LeadOut(FreeLimit limit) => owner.leadLimits.Add(limit);
     internal override bool Enforcing => options.Enabled;
     internal string TaskId { get; }
+    /// <summary>What the calls are made for (<see cref="FreeCallRoles"/>); null when nobody said.</summary>
+    internal string? Role { get; }
     private readonly FreeCallScope owner;
     internal string? Worktree { get; set; }
     internal override CancellationToken Token => stopped.Token;
@@ -90,7 +92,7 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
             throw new InvalidOperationException("Duplicate free call session");
     }
 
-    private FreeCallScope(FreeCallScope parent, string taskId, string? path)
+    private FreeCallScope(FreeCallScope parent, string taskId, string? path, string? role)
     {
         owner = parent.owner;
         stopped = owner.stopped;
@@ -102,11 +104,16 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         pause = parent.pause;
         TaskId = taskId;
         Worktree = path;
+        Role = role;
     }
 
     internal static IDisposable? EnterTask(string? job, string? taskId, string? path = null) =>
         job is not null && Jobs.TryGetValue(job, out var root)
-            ? new FreeCallScope(root, taskId ?? "lead", path).Enter() : null;
+            ? new FreeCallScope(root, taskId ?? "lead", path, FreeCallRoles.Worker).Enter() : null;
+
+    /// <summary>The calls made until disposed are recorded with this role, in the same task; null outside a job with accounting.</summary>
+    internal static IDisposable? EnterRole(string role) =>
+        Current is { } scope ? new FreeCallScope(scope, scope.TaskId, scope.Worktree, role).Enter() : null;
 
     private static string CheckpointFile(string directory, string session) =>
         Path.Combine(directory, FreeCallIdentity.Key(session, "", "checkpoint", null) + ".json");
@@ -255,16 +262,18 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
             CREATE INDEX IF NOT EXISTS by_start ON sessions(started);
             CREATE TABLE IF NOT EXISTS calls(
                 id INTEGER PRIMARY KEY, session TEXT, task TEXT, bucket TEXT, model TEXT, provider TEXT,
-                started TEXT, ceiling INTEGER, status INTEGER, day TEXT);
+                started TEXT, ceiling INTEGER, status INTEGER, day TEXT, role TEXT);
             CREATE INDEX IF NOT EXISTS by_session ON calls(session,bucket);
             CREATE INDEX IF NOT EXISTS by_task ON calls(session,task) WHERE ceiling IS NULL;
             """;
         schema.ExecuteNonQuery();
-        // Databases from before the cap was counted per quota day.
-        schema.CommandText = "SELECT count(*) FROM pragma_table_info('calls') WHERE name='day'";
-        if ((long)schema.ExecuteScalar()! == 0)
+        // Databases from before the cap was counted per quota day and the calls had a role.
+        foreach (var column in new[] { "day", "role" })
         {
-            schema.CommandText = "ALTER TABLE calls ADD COLUMN day TEXT";
+            schema.CommandText = $"SELECT count(*) FROM pragma_table_info('calls') WHERE name='{column}'";
+            if ((long)schema.ExecuteScalar()! > 0)
+                continue;
+            schema.CommandText = $"ALTER TABLE calls ADD COLUMN {column} TEXT";
             try { schema.ExecuteNonQuery(); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
         }
@@ -408,14 +417,15 @@ internal sealed class FreeCallScope : FreeCallContext, IDisposable
         if (!balance.Allowed)
             return 0;
         command.CommandText = """
-            INSERT INTO calls(session,task,bucket,model,provider,started,ceiling,day)
-            VALUES($session,$task,$bucket,$model,$provider,$started,$ceiling,$day) RETURNING id
+            INSERT INTO calls(session,task,bucket,model,provider,started,ceiling,day,role)
+            VALUES($session,$task,$bucket,$model,$provider,$started,$ceiling,$day,$role) RETURNING id
             """;
         command.Parameters.AddWithValue("$provider", provider);
         command.Parameters.AddWithValue("$model", model);
         var now = clock.GetUtcNow();
         command.Parameters.AddWithValue("$started", now.ToString("O"));
         command.Parameters.AddWithValue("$day", FreeQuotaTracker.DayKey(provider, now));
+        command.Parameters.AddWithValue("$role", (object?)Role ?? DBNull.Value);
         command.Parameters.AddWithValue("$ceiling", (object?)balance.Ceiling ?? DBNull.Value);
         var id = (long)command.ExecuteScalar()!;
         transaction.Commit();

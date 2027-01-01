@@ -119,6 +119,7 @@ public sealed class RepairEngine(
     /// </summary>
     public async Task<RepairOutcome> RepairAsync(RepairRequest request, ILogger? log, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Repair);
         // A repair outside the run of a job (a merge, an update of the base) has no scope yet.
         using var privacy = Privacy.DataScope.Ensure(options.Value, request.RepoPath,
             sent => AppendAsync(request, JobEventTypes.DataSent, sent));

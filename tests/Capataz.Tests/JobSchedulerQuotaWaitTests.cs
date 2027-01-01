@@ -101,7 +101,7 @@ public class JobSchedulerQuotaWaitTests
         using var dir = new TempDir();
         var clock = new JumpingClock();
         var pauses = 0;
-        using var calls = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, clock, _ => pauses++);
+        using var calls = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, clock, _ => pauses++);
         using var context = calls.Enter();
         var runner = new CappedRunner(clock);
         var plan = new Plan([new Subtask("main", "Title", "Do it", [], [], "done", "gemini")]);

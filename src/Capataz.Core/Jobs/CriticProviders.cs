@@ -54,6 +54,7 @@ internal sealed class CriticProviders(string name, TextCompletionRegistry comple
     public async Task<CriticVerdict> ReviewAsync(Func<TextCompletionRequest> build,
         Func<string, string, TextCompletionResult, CriticReview?> read, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var candidates = Candidates();
         CriticVerdict? first = null;
         var unused = new List<CriticCall>();

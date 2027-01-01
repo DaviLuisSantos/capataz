@@ -1,7 +1,7 @@
 # Modelos free: teto por job, rotação e medição
 
 Data: 2027-01-01
-Status: Onda 1 feita em 01/01/2027; próxima é a Onda 2
+Status: Onda 1 e tarefa 2.1 feitas em 01/01/2027; próxima é a 2.2
 
 Continua `2026-12-30-resiliencia-modelos-free-e-harness.md`, que já está todo no código. Aqui entra só o que sobrou ou apareceu depois.
 
@@ -13,7 +13,7 @@ Continua `2026-12-30-resiliencia-modelos-free-e-harness.md`, que já está todo 
 | 1 | 1.2 Teto ou 429 troca de modelo; o job só pausa quando não sobra rota | sem issue | feito |
 | 1 | 1.3 Saldo da rota olha todos os modelos do worker | sem issue | feito |
 | 1 | 1.4 O teto se renova com a cota do dia | sem issue | feito |
-| 2 | 2.1 Papel da chamada na telemetria | #115 | pendente |
+| 2 | 2.1 Papel da chamada na telemetria | #115 | feito |
 | 2 | 2.2 Linha de base e calibração do teto | #115 | pendente |
 | 3 | 3.1 Medir o plano dos leads free | #91 | pendente |
 | 3 | 3.2 Resultados longos de ferramenta | #129, #115 | pendente |
@@ -98,6 +98,8 @@ Os valores 80 e 3 ficam como estão até a tarefa 2.2, que os calibra com mediç
 
 ### 2.1 Papel da chamada
 - Hoje tudo que não é subtarefa aparece como `lead`, inclusive a revisão. Gravar o papel (`plan`, `worker`, `repair`, `review`) em coluna opcional e mostrá-lo em `/stats/free-calls`.
+- Como ficou: `role` em cada tarefa e o total em `byRole`. Exploradores e pesquisa na web contam como `plan`; o batedor de uma subtarefa e a resposta direta, como `worker`; os três críticos, como `review`. Chamadas antigas, ou que ninguém marcou, aparecem como `unknown`.
+- O conserto que o worker faz na própria execução, antes de entregar, conta como `worker`, não como `repair`.
 
 ### 2.2 Linha de base e teto
 - Rodar de 4 a 6 tarefas reais com `capataz paired`, duas vezes cada, no servidor iniciado pelo terminal do usuário.

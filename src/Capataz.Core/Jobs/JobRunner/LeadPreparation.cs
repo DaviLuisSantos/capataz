@@ -51,6 +51,7 @@ internal sealed class LeadPreparation(
     {
         if (explorer is null || _swarm is null || worker is null && focuses is null)
             return null;
+        using var role = Budget.FreeCallScope.EnterRole(Budget.FreeCallRoles.Plan);
         try
         {
             var handoff = focuses is null
@@ -76,6 +77,7 @@ internal sealed class LeadPreparation(
     {
         if (webResearcher is null || !options.Value.Lead.WebResearch)
             return null;
+        using var role = Budget.FreeCallScope.EnterRole(Budget.FreeCallRoles.Plan);
         try
         {
             return await webResearcher.ResearchAsync(job.Prompt, ct).ConfigureAwait(false);
