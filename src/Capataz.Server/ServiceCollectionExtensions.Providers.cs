@@ -191,7 +191,8 @@ public static partial class ServiceCollectionExtensions
             // The ACP agents come from the configuration; first, so a built-in provider keeps its name.
             return new TextCompletionRegistry(
             [
-                .. workers.Names.Select(workers.Find).OfType<AcpWorker>().Select(w => new AcpCompletion(w)),
+                .. workers.Names.Select(workers.Find).OfType<AcpWorker>()
+                    .Select(w => new AcpCompletion(w, o.AcpWorkers.TryGetValue(w.Name, out var acp) && acp.Vision)),
                 .. sp.GetServices<ITextCompletion>(),
                 .. compatible,
             ]);

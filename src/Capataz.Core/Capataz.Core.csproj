@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Kinds\Engines\remotion-geometry.mjs" LogicalName="Capataz.Core.Kinds.Engines.remotion-geometry.mjs" />
+    <EmbeddedResource Include="Kinds\Engines\remotion-look.mjs" LogicalName="Capataz.Core.Kinds.Engines.remotion-look.mjs" />
   </ItemGroup>
 
 </Project>

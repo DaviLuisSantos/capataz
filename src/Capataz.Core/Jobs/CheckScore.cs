@@ -44,9 +44,12 @@ public readonly record struct CheckScore(int PassedStages, int BlockingCount, in
         return $"Previous repair attempt regressed: {what} and was discarded. Its changes are not in this working copy.";
     }
 
-    /// <summary>A stage that broke or ran out of time says nothing of the commit: having no finding is not having no problem.</summary>
+    /// <summary>
+    /// A stage that broke, could not measure or ran out of time says nothing of the commit: having no finding is not having no
+    /// problem, and the findings that show up once it can measure are progress.
+    /// </summary>
     private static bool Unreadable(CheckRun run) =>
-        !run.Passed && !run.Stages[^1].Findings.Any(f => f.Severity is "blocking" or "warning" && f.Rule != CheckFindings.UnreadableRule);
+        !run.Passed && !run.Stages[^1].Findings.Any(f => f.Severity is "blocking" or "warning" && f.Rule is not (CheckFindings.UnreadableRule or CheckFindings.SetupRule));
 
     private static IEnumerable<CheckFinding> Blocking(CheckRun run) =>
         run.Passed ? [] : run.Stages[^1].Findings.Where(f => f.Severity == "blocking");

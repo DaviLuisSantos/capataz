@@ -67,6 +67,11 @@ public class OpenCodeWorkerTests
             process.exitCode = 1;
             return;
           }
+          if (model.includes('longthinker') && !args.includes('--session')) {
+            console.log(JSON.stringify({ type: 'step_finish', sessionID: 'ses_9', part: { reason: 'length', cost: 0,
+              tokens: { total: 32100, input: 100, output: 0, reasoning: 32000 } } }));
+            return;
+          }
           if (model.includes('degraded')) {
             // OpenRouter passing on an upstream outage as a 400 (seen with Nvidia on 2026-12-21).
             console.log(JSON.stringify({ type: 'error', error: { name: 'APIError', data: {
@@ -193,6 +198,21 @@ public class OpenCodeWorkerTests
 
         Assert.All(results, r => Assert.Equal(0, r.ExitCode));
         Assert.Equal("x", await File.ReadAllTextAsync(db + ".created"));
+    }
+
+    [Fact]
+    public async Task An_answer_cut_at_the_output_limit_goes_on_in_the_same_session()
+    {
+        using var dir = new TempDir("capataz-opencode");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = Worker(exe, "opencode/longthinker-free", "opencode/other-free");
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["opencode/longthinker-free", "opencode/longthinker-free"], Calls(dir.Path));
+        Assert.Contains("\"--session\",\"ses_9\"", result.FinalMessage, StringComparison.Ordinal);
+        Assert.Contains("Go on from where you stopped", result.FinalMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -484,6 +504,20 @@ public class OpenCodeWorkerTests
     }
 
     [Fact]
+    public async Task Without_the_api_key_only_the_models_of_openrouter_are_left_out()
+    {
+        using var dir = new TempDir("capataz-opencode-zen");
+        var exe = await CreateFakeOpenCodeAsync(dir.Path);
+        var worker = new OpenCodeWorker(
+            new OpenCodeOptions { Executable = exe, Models = ["openrouter/a/good:free", "opencode/good-free"] }, environment: _ => null);
+
+        var result = await RunAsync(worker, dir.Path);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { "opencode/good-free" }, Calls(dir.Path));
+    }
+
+    [Fact]
     [Trait("Category", "Slow")]
     public async Task OpenCode_free_usage_limit_reached_marks_daily_exhausted_and_hands_over()
     {
@@ -500,7 +534,7 @@ public class OpenCodeWorkerTests
         Assert.NotEqual(0, result.ExitCode);
         Assert.False(result.TimedOut);
         Assert.True(quota.GetSnapshot("opencode", "opencode/opencodefreelimit-free").DailyExhausted);
-        Assert.Equal(FailureClass.QuotaExhausted, FailureClassifier.Classify(result.FailureReason).Class);
+        Assert.Equal(new ClassifiedFailure(FailureClass.QuotaExhausted, OpenCodeWorker.FreeAllowanceRetry), FailureClassifier.Classify(result.FailureReason));
         Assert.Equal(FailureCategory.Quota, FailureCategoryClassifier.Classify(result.FailureReason));
 
         var handoverQuota = Build.FreeQuotaTracker(Microsoft.Extensions.Options.Options.Create(new CapatazOptions()));

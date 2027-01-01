@@ -398,6 +398,11 @@ public static class JobProjection
                     repairingCritic = started.Trigger == "critic_feedback";
             }
 
+            // What the subtask delivers: after a repair, a commit later than the one of its task, and a resume keeps the subtask
+            // only when it is the tip of the branch.
+            if (e.Type == JobEventTypes.SubtaskCompleted && e.GetPayload<SubtaskCompleted>() is { Commit: { } delivered } done)
+                Update(done.SubtaskId, s => s with { Commit = delivered });
+
             if (e.Type == JobEventTypes.RepairFinished)
             {
                 var rf = e.GetPayload<RepairFinished>();

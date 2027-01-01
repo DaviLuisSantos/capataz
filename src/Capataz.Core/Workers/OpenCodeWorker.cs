@@ -31,6 +31,9 @@ public sealed partial class OpenCodeWorker(
         && OpenRouterLimits.IsFreeModel(m);
 
     private const string ApiKeyVariable = "OPENROUTER_API_KEY";
+
+    /// <summary>Whether no model of the list can run without the OpenRouter key; other providers, such as OpenCode Zen, need none.</summary>
+    internal static bool NeedsOpenRouterKey(IEnumerable<string> models) => models.All(m => OpenRouterName(m) is not null);
     private const string FreeRouter = "openrouter/free";
     private const int ErrorTailLines = 5;
     private const int ErrorTailChars = 600;
@@ -42,6 +45,20 @@ public sealed partial class OpenCodeWorker(
     /// <summary>How many times a run that found the database of OpenCode locked starts again.</summary>
     private const int MaxLockedStarts = 5;
 
+    /// <summary>How many times an answer cut at the output limit goes on in the same session.</summary>
+    private const int MaxGoOns = 2;
+
+    private const string GoOnPrompt =
+        "Your last answer was cut at the output limit. Go on from where you stopped: decide quickly, think less and write the files now, "
+        + "in several edits when one is long.";
+
+    /// <summary>
+    /// OpenCode cuts every answer at 32 thousand tokens, thinking included, even when the model allows more; its own limit still applies.
+    /// Only for the free models: a higher limit makes a paid one reserve more credit.
+    /// </summary>
+    private const string OutputLimitVariable = "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX";
+    private const string FreeOutputLimit = "128000";
+
     /// <summary>Dead models (no tokens, stalled or only failed calls) that end the list: each costs a whole wait, and the service is down.</summary>
     private const int MaxDeadModelsPerRun = 4;
 
@@ -50,6 +67,12 @@ public sealed partial class OpenCodeWorker(
 
     /// <summary>How long a model its provider does not serve is left out; kept across restarts.</summary>
     private static readonly TimeSpan MissingModelQuarantine = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// When to try again after OpenCode says that the allowance of its free models is used up. It is a window that slides, not a day,
+    /// and a run does not say when it opens: a refused try costs a few seconds and no tokens.
+    /// </summary>
+    internal static readonly TimeSpan FreeAllowanceRetry = TimeSpan.FromMinutes(15);
 
     /// <summary>When each model that failed may be tried again, and whether it is out of its daily allowance until then.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Until, bool Daily)>
@@ -213,9 +236,6 @@ public sealed partial class OpenCodeWorker(
         WorkerSettings? settings = null)
     {
         var key = environment is null ? Environment.GetEnvironmentVariable(ApiKeyVariable) : environment(ApiKeyVariable);
-        if (string.IsNullOrWhiteSpace(key))
-            return Failed($"opencode: authentication required: the environment variable {ApiKeyVariable} is not set");
-
         // The requested model goes first; the configured ones remain as its fallback.
         var models = options.Models.Prepend(settings?.Model)
             .Select(WorkerValues.Clean)
@@ -224,6 +244,9 @@ public sealed partial class OpenCodeWorker(
             .ToList();
         if (models.Count == 0)
             return Failed("opencode: no model is configured (OpenCode:Models)");
+        // Only the models of OpenRouter need its key: without one the others still serve.
+        if (string.IsNullOrWhiteSpace(key) && models.RemoveAll(m => OpenRouterName(m) is not null) > 0 && models.Count == 0)
+            return Failed($"opencode: authentication required: the environment variable {ApiKeyVariable} is not set");
         var clockNow = (time ?? TimeProvider.System).GetUtcNow();
         var served = models.Where(m => !Missing(m, clockNow)).ToList();
         if (served.Count == 0)
@@ -235,7 +258,7 @@ public sealed partial class OpenCodeWorker(
             ?? throw new InvalidOperationException($"Executable '{options.Executable}' of worker '{WorkerName}' was not found on PATH.");
         workingDirectory = RealPath.Resolve(workingDirectory);
         var processEnvironment = WorkerEnvironment.Overrides([ApiKeyVariable], workingDirectory);
-        processEnvironment[ApiKeyVariable] = key;
+        processEnvironment[ApiKeyVariable] = string.IsNullOrWhiteSpace(key) ? null : key;
         if (databasePath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
@@ -269,6 +292,8 @@ public sealed partial class OpenCodeWorker(
         if (ready.Count == 0 && cooling.Count > 0)
         {
             string reason = (cooling.All(c => c.Daily) ? "quota exceeded: free-models-per-day" : "HTTP 429: all models cooling down") + " · nova tentativa a partir de " + cooling.Min(c => c.Until).ToString("O");
+            if (cooling.All(c => IsOpenCodeFreeModel(c.Model)))
+                reason += $" · retry-after: {Math.Max(1, (int)(cooling.Min(c => c.Until) - now).TotalSeconds)}";
             return new WorkerResult(1, null, null, false, false, clock.GetElapsedTime(started), EstimatedCostUsd: 0m, FailureReason: reason);
         }
         var skippedDaily = cooling.Count(c => c.Daily);
@@ -288,6 +313,8 @@ public sealed partial class OpenCodeWorker(
         var usedUp = 0;
         string? otherError = null;
         var lockedStarts = 0;
+        var goOns = 0;
+        string? session = null;
         var apiCalls = ApiCallMetrics.Zero;
 
         for (var i = 0; i < ready.Count; i++)
@@ -298,7 +325,7 @@ public sealed partial class OpenCodeWorker(
                     EstimatedCostUsd: 0m, ErrorTail: lastError, ApiCalls: apiCalls);
 
             // A model asked for by name goes first; otherwise the runs in parallel spread over the list.
-            var current = TakeModel(ready, i, keepOrder: i == 0 && WorkerValues.Clean(settings?.Model) is not null);
+            var current = TakeModel(ready, i, keepOrder: session is not null || (i == 0 && WorkerValues.Clean(settings?.Model) is not null));
             using var release = new Released(() => ReleaseModel(current));
 
             // --title: without one OpenCode asks a paid model to name the session. --print-logs: a rate limit only
@@ -308,18 +335,22 @@ public sealed partial class OpenCodeWorker(
                 "run", "--format", "json", "-m", ready[i], "--dir", workingDirectory, "--dangerously-skip-permissions",
                 "--title", "capataz", "--print-logs", "--log-level", "ERROR",
             ];
+            if (session is not null)
+                arguments.AddRange(["--session", session]);
             arguments.AddRange(options.Arguments);
             // Last, so it wins over an agent named in the options.
             if (chat)
                 arguments.AddRange(["--agent", ChatAgent]);
             var attemptEnvironment = new Dictionary<string, string?>(processEnvironment);
+            if (IsOpenCodeFreeModel(current) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(OutputLimitVariable)))
+                attemptEnvironment[OutputLimitVariable] = FreeOutputLimit;
             var spec = new ProcessSpec
             {
                 FileName = exe,
                 Arguments = arguments,
                 WorkingDirectory = workingDirectory,
                 // On stdin only: cmd.exe would re-parse a prompt given as an argument to the .cmd shim.
-                StandardInput = prompt,
+                StandardInput = session is null ? prompt : GoOnPrompt,
                 Environment = attemptEnvironment,
             };
 
@@ -457,9 +488,9 @@ public sealed partial class OpenCodeWorker(
                     var (provider, name) = ProviderOf(current);
                     quarantine?.Quarantine(provider, name, MissingModelQuarantine, "model_not_found", clock.GetUtcNow());
                 }
-                // The free allowance comes back at 00:00 UTC: until then the model is left out.
+                // OpenRouter's free allowance comes back at 00:00 UTC: until then the model is left out.
                 _coolingUntil[ready[i]] = dailyLimit
-                    ? (new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
+                    ? (IsOpenCodeFreeModel(current) ? clock.GetUtcNow() + FreeAllowanceRetry : new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date.AddDays(1), TimeSpan.Zero), true)
                     : (clock.GetUtcNow() + ModelCooldown + TimeSpan.FromSeconds(Random.Shared.Next(0, 16)), false);
                 // A quick refusal (404, 429, an exit with an error) costs no wait: it neither counts nor clears the count.
                 if (!dailyLimit && run.Tokens is null && (stalled || run.FailedCalls >= MaxFailedCalls))
@@ -471,6 +502,17 @@ public sealed partial class OpenCodeWorker(
                     await onProgress(new OutputLine(OutputStream.StdErr, dailyLimit
                         ? $"opencode: the free allowance of {ready[i]} is used up, trying another model"
                         : $"opencode: model {ready[i]} is unavailable, trying another model ({lastError})")).ConfigureAwait(false);
+                continue;
+            }
+
+            // Long thinking may use up the whole answer before a file is written: what it thought and read is still in the session.
+            if (!succeeded && !interrupted && !run.HasError && run is { CutShort: true, SessionId: not null } && goOns < MaxGoOns)
+            {
+                goOns++;
+                session = run.SessionId;
+                await onProgress(new OutputLine(OutputStream.StdErr, "opencode: the answer was cut at the output limit, going on in the same session"))
+                    .ConfigureAwait(false);
+                i--;
                 continue;
             }
 
@@ -500,6 +542,7 @@ public sealed partial class OpenCodeWorker(
             ApiCalls: apiCalls,
             FailureReason: spent == models.Count
                 ? $"quota exceeded: the daily limit of free models (free-models-per-day) is used up and no other model is left ({all}). Last error: {lastError}"
+                    + (models.All(IsOpenCodeFreeModel) ? $" · retry-after: {(int)FreeAllowanceRetry.TotalSeconds}" : "")
                 : dead >= MaxDeadModelsPerRun
                 ? $"service unavailable: {dead} opencode models did not answer, so no other was tried ({all}). Last error: {lastError}"
                 // Part of the list is only down or briefly limited: the quota circuit, which stays open for hours, is not for it.
@@ -534,6 +577,10 @@ public sealed partial class OpenCodeWorker(
         public int Steps { get; private set; }
         public long LastStepInputTokens { get; private set; }
         public bool Stopped { get; private set; }
+
+        /// <summary>The last step ended at the output limit.</summary>
+        public bool CutShort { get; private set; }
+        public string? SessionId { get; private set; }
 
         /// <summary>The model sent an event that is not an error: it is answering.</summary>
         public bool Answered { get; private set; }
@@ -714,8 +761,12 @@ public sealed partial class OpenCodeWorker(
             FailedCalls = 0;
             if (type == "text" && part is { } textPart && Text(textPart, "text") is { Length: > 0 } said)
                 _texts.Add(said);
-            if (type == "step_finish" && part is { } finished && Text(finished, "reason") == "stop")
-                Stopped = true;
+            SessionId ??= Text(root, "sessionID");
+            if (type == "step_finish" && part is { } finished)
+            {
+                Stopped |= Text(finished, "reason") == "stop";
+                CutShort = Text(finished, "reason") == "length";
+            }
 
             var usage = (part is { } p ? Child(p, "tokens") ?? Child(p, "usage") : null)
                 ?? Child(root, "tokens") ?? Child(root, "usage");

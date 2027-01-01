@@ -116,6 +116,7 @@ public sealed class CliArgs
         ["force-apply"] = ["workspaces"],
         ["include-archived"] = ["workspaces"],
         ["install-skills"] = ["new"],
+        ["three"] = ["new"],
     };
 
     public static readonly IReadOnlyList<string> Commands =

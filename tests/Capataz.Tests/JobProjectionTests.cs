@@ -294,6 +294,22 @@ public class JobProjectionTests
     }
 
     [Fact]
+    public void A_subtask_completed_by_a_repair_has_the_commit_of_the_repair()
+    {
+        // Otherwise a resume, which compares it with the tip of the branch, does the subtask again.
+        var s = JobProjection.Fold([
+            Created(),
+            PlanCreated(TwoSubtasks(), Lead(100, 50, 0.25m)),
+            E(JobEventTypes.SubtaskScheduled, new SubtaskScheduled("a", "ta", "dsh", "br", []), 2),
+            E(EventTypes.ChangesCommitted, new ChangesCommitted("c1", ["a.ts"]), 3, "ta", "a"),
+            E(JobEventTypes.RepairFinished, new RepairFinished("subtask:a", 1, 1, true, "dsh", Tok(10, 5), 0.02m, 100, null), 4),
+            E(JobEventTypes.SubtaskCompleted, new SubtaskCompleted("a", "ta", "c2", null, null), 5),
+        ], T0);
+
+        Assert.Equal((SubtaskStatus.Succeeded, "c2"), (s.Subtasks[0].Status, s.Subtasks[0].Commit));
+    }
+
+    [Fact]
     public void Integration_repair_and_cost_by_role()
     {
         var s = JobProjection.Fold([

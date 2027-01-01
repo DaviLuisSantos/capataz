@@ -2,6 +2,7 @@ using Capataz.Core;
 using Capataz.Core.Budget;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
+using Capataz.Core.Workers;
 using Capataz.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -146,6 +147,11 @@ public class FreeQuotaTrackerTests
 
         tracker.RecordAttempt("opencode", "opencode/nemotron-3.5-lightning-free", 0, rateLimited: true, dailyExhausted: true);
         Assert.True(tracker.GetSnapshot("opencode").DailyExhausted);
+
+        // The allowance is a sliding window, not the day: the models are worth another try soon.
+        time.Now += OpenCodeWorker.FreeAllowanceRetry;
+        Assert.True(tracker.CanAccept("opencode", "opencode/big-pickle").Allowed);
+        Assert.Equal(3, tracker.GetSnapshot("opencode").UsedRequestsToday);
 
         time.Now = new DateTimeOffset(2026, 12, 15, 0, 1, 0, TimeSpan.Zero);
         Assert.False(tracker.GetSnapshot("opencode").DailyExhausted);

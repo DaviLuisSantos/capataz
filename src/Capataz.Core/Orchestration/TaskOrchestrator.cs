@@ -7,6 +7,7 @@ using Capataz.Core.Events;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Git;
 using Capataz.Core.Jobs;
+using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Streaming;
@@ -245,9 +246,10 @@ public sealed class TaskOrchestrator(
         IReadOnlyList<string>? mergedBranches = null;
         if (state.MergeBranches.Count > 0)
         {
+            var filesOf = await FilesOfBranchesAsync(state).ConfigureAwait(false);
             var merge = inheritedHead is null
-                ? await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken).ConfigureAwait(false)
-                : await MergeAsideAsync(state, cancellationToken).ConfigureAwait(false);
+                ? await worktrees.MergeAsync(worktreePath, state.MergeBranches, cancellationToken, filesOf).ConfigureAwait(false)
+                : await MergeAsideAsync(state, filesOf, cancellationToken).ConfigureAwait(false);
             if (!merge.Succeeded)
                 return Failed($"merge conflict with {merge.ConflictBranch}: {string.Join(", ", merge.ConflictFiles)}");
             headCommit = merge.HeadCommit;
@@ -265,6 +267,7 @@ public sealed class TaskOrchestrator(
             var job = await JobOfAsync(state).ConfigureAwait(false);
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
                 workspaces, paths, job?.WorkspaceId, cancellationToken, job?.Kind, job?.RepoPath, job?.BaseCommit, logger).ConfigureAwait(false));
+            RemotionEngine.GiveLook(state.Prompt, worktreePath);
             try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
@@ -449,13 +452,14 @@ public sealed class TaskOrchestrator(
     /// The merge the inherited work was committed on, made again in a worktree of its own: the branch of the task never leaves
     /// that work, so a crash in the middle does not lose it.
     /// </summary>
-    private async Task<MergeResult> MergeAsideAsync(TaskState state, CancellationToken cancellationToken)
+    private async Task<MergeResult> MergeAsideAsync(
+        TaskState state, Func<string, IReadOnlyList<string>?>? filesOf, CancellationToken cancellationToken)
     {
         var aside = paths.VerifyWorktree(state.Id);
         try
         {
             await worktrees.CreateDetachedWorktreeAsync(state.RepoPath, aside, state.BaseCommit, cancellationToken).ConfigureAwait(false);
-            return await worktrees.MergeAsync(aside, state.MergeBranches, cancellationToken).ConfigureAwait(false);
+            return await worktrees.MergeAsync(aside, state.MergeBranches, cancellationToken, filesOf).ConfigureAwait(false);
         }
         finally
         {
@@ -1090,6 +1094,47 @@ public sealed class TaskOrchestrator(
         }
     }
 
+    /// <summary>
+    /// The files the plan gave to the subtask of each branch to merge; null when the job cannot be read. A branch with
+    /// no known subtask, or whose subtask declares no files, gives null.
+    /// </summary>
+    private async Task<Func<string, IReadOnlyList<string>?>?> FilesOfBranchesAsync(TaskState state)
+    {
+        if (state.JobId is null)
+            return null;
+        try
+        {
+            var subtaskOf = new Dictionary<string, string>();
+            var files = new Dictionary<string, IReadOnlyList<string>?>();
+            foreach (var e in await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false))
+            {
+                if (e.Type == JobEventTypes.SubtaskScheduled && e.GetPayload<SubtaskScheduled>() is var scheduled)
+                    subtaskOf[scheduled.Branch] = scheduled.SubtaskId;
+                foreach (var subtask in PlannedIn(e))
+                    files[subtask.Id] = subtask.Files;
+            }
+            return branch => subtaskOf.TryGetValue(branch, out var id) ? files.GetValueOrDefault(id) : null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read who writes what in job {JobId}; the conflicts of task {TaskId} are not settled", state.JobId, state.Id);
+            return null;
+        }
+    }
+
+    /// <summary>The subtasks an event of the job brings, new or replaced.</summary>
+    private static IEnumerable<Subtask> PlannedIn(TaskEvent e)
+    {
+        if (e.Type == JobEventTypes.PlanCreated)
+            return e.GetPayload<PlanCreated>().Plan.Subtasks;
+        if (e.Type == JobEventTypes.PlanAmended)
+        {
+            var amendment = e.GetPayload<PlanAmendment>();
+            return [.. amendment.Added, .. amendment.Replaced];
+        }
+        return e.Type == JobEventTypes.PlanEarlyDispatched ? [e.GetPayload<EarlySubtaskDispatched>().Subtask] : [];
+    }
+
     /// <summary>The files the caller and the plan declared for the task; null when the job cannot be read.</summary>
     private async Task<IReadOnlyList<string>?> DeclaredFilesAsync(TaskState state)
     {
@@ -1100,16 +1145,9 @@ public sealed class TaskOrchestrator(
             var files = new List<string>();
             foreach (var e in await store.ReadJobAsync(state.JobId, 0, CancellationToken.None).ConfigureAwait(false))
             {
-                IEnumerable<Subtask> subtasks = [];
                 if (e.Type == JobEventTypes.JobCreated)
                     files.AddRange(e.GetPayload<JobCreated>().Caller?.Files ?? []);
-                else if (e.Type == JobEventTypes.PlanCreated)
-                    subtasks = e.GetPayload<PlanCreated>().Plan.Subtasks;
-                else if (e.Type == JobEventTypes.PlanAmended && e.GetPayload<PlanAmendment>() is var amendment)
-                    subtasks = [.. amendment.Added, .. amendment.Replaced];
-                else if (e.Type == JobEventTypes.PlanEarlyDispatched)
-                    subtasks = [e.GetPayload<EarlySubtaskDispatched>().Subtask];
-                files.AddRange(subtasks.Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));
+                files.AddRange(PlannedIn(e).Where(s => s.Id == state.SubtaskId).SelectMany(s => s.Files ?? []));
             }
             return files;
         }

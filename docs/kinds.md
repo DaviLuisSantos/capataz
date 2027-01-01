@@ -14,7 +14,7 @@ In a folder or a thread of another kind than `code`, a request is a change, and 
 ## Starting a project
 
 ```
-capataz new motion <folder> [--engine hyperframes|remotion] [--install-skills]
+capataz new motion <folder> [--engine hyperframes|remotion] [--three] [--install-skills]
 capataz new document <folder> [--engine typst|marp]
 capataz new general <folder>
 ```
@@ -22,6 +22,9 @@ capataz new general <folder>
 The folder must be missing or empty. The command runs the engine's own scaffold (video only), writes `.capataz.json`, the
 models of the contract (video) or an entry file (document; `general` has none) and `.gitignore`, and makes the first commit. It needs no server.
 The name of a video folder takes lowercase letters, digits, dots, hyphens and underscores.
+
+`--three` makes a Remotion project with three.js, for 3D scenes: it declares `@remotion/three`, `three`, `@react-three/fiber`, the
+post-processing and the transitions in `package.json`, in versions that work together. Run `npm install` in the folder.
 
 It does not install the engine's agent skills: HyperFrames puts them in the user's own folders, where every project sees
 them. `--install-skills` installs them; to do it yourself: `npx hyperframes skills update`, or `npx remotion skills add` in the
@@ -54,12 +57,25 @@ project.
    sees only what the stages report ([jobs.md](jobs.md#check-stages)).
 5. **Visual critic**: a model that takes images looks at the stills or pages, with up to 3 images attached to the project as
    reference. Each still has its edge outlined and a label with its time and what it is ("4.2s, entrance, 0.2 s after the cut"). An
-   entrance may be incomplete, and the critic is told not to reject a scene for that alone: its settled frames count. What it blocks goes to a repair, and it looks again at the result (at most two repairs). In `general`, the
+   entrance may be incomplete, and the critic is told not to reject a scene for that alone: its settled frames count. What it blocks goes to a repair, and it looks again at the result (at most two repairs, and one more after one that made it worse). In `general`, the
    **text critic** reads the files instead, against the request.
 6. **`final` stages**: the render, kept as the `final` file of the job.
 
 `testCommand` is optional in `motion`, `document` and `general`: the stages do the checking. The details of each step are in
 [jobs.md](jobs.md).
+
+### A directed film
+
+A request for dynamic editing, varied transitions, kinetic type, varied framing or 3D gets `style: directed` in the YAML of `DESIGN.md`.
+It replaces the rules of the plain film (text in the center, one glow, only cuts and crossfades) for the lead, the workers and the
+visual critic: the contract lists every shot and every cut, a kit in `src/kit/` comes before the scenes, and scenes start on a beat.
+
+In a Remotion project the workers see their own scene before they deliver it: Capataz leaves `.capataz/look/look.mjs` in the worktree
+(ignored by git), which draws nine frames of a scene file, or sixteen of the film with `--film`, in one picture. A model that takes no
+image only reads the errors of the page.
+
+With `three` in `package.json`, `geometry`, `stills` and `render` run with the OpenGL of `remotion.config` or, without one, `angle`
+(`swangle` on Linux), so that the three stages draw the 3D the same way.
 
 ## Stages of each engine
 
@@ -76,6 +92,12 @@ a `testCommand`; the automatic merge still asks for a `testCommand`.
 
 In `geometry`, errors block and warnings do not, except those of the rules in `Checks:PromoteWarnings`: by default frozen or
 static picture and content outside the canvas. Warnings about editing in the HyperFrames Studio stay warnings.
+
+In a Remotion project, `geometry` reads the page of each planned frame and of one at each half second of the film, and blocks what lasts half a second or more:
+text out of the frame, clipped, too small, without contrast, over another text, partly hidden by a panel or across the edge of one
+(`covered`), or against one side of its panel with room left on the other (`at_edge`). A large panel with nothing on it, which
+hides what is behind it, blocks too (`empty_panel`). It also blocks a scene of `src/scenes/` that is mounted a second time in another `<Sequence>` (`restarted`): its clock goes
+back to 0 and the picture jumps, as when a transition draws the scene again.
 
 To what HyperFrames reports, `geometry` adds what the HTML and CSS of the film say, with no browser:
 
@@ -140,6 +162,9 @@ visual review looks at those. In `general`, that of the text review does. There,
 person nobody gave blocks, and a contradiction of the sources delivered with no note to the reader is a warning, or blocks when
 it changes what the reader would do. Severities and the switch are in `Checks:FactualAudit` ([config.md](config.md#checks-and-media));
 turning it off also turns off the check of draft markers.
+
+The times of `timeline.json` are seconds. A file whose whole times can only be frames (10 minutes or more in total, no scene under two seconds of
+frames) is read as frames, which is how its composition reads it.
 
 In a Remotion project the composition to render has the id in `composition` of `timeline.json`, or `Main` when it has none.
 

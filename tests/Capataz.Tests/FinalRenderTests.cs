@@ -72,6 +72,25 @@ public class FinalRenderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_video_that_is_only_too_quiet_is_leveled_without_a_repair()
+    {
+        var setup = await SetupAsync(RenderStage);
+        setup.Commands.Loudness = -21.5;
+
+        var result = await setup.Render.RunAsync(setup.Delivery, "branch", "c1", CancellationToken.None);
+
+        Assert.Equal("c1", result.Commit);
+        Assert.Empty(setup.Repairs);
+        var events = await setup.EventsAsync();
+        var videos = events.Where(e => e.Type == JobEventTypes.ArtifactStored).Select(e => e.GetPayload<ArtifactStored>()).ToList();
+        Assert.Equal([1, 2], videos.Select(v => v.Version));
+        Assert.Equal(videos[0].Name, videos[1].Name);
+        var media = events.Where(e => e.Type == JobEventTypes.CheckFinished).Select(e => e.GetPayload<CheckFinished>()).Last();
+        Assert.Empty(media.Findings);
+        Assert.Equal([videos[1].Id], media.Artifacts);
+    }
+
+    [Fact]
     public async Task A_repaired_commit_that_breaks_the_test_command_is_not_delivered()
     {
         var setup = await SetupAsync(RenderStage, testsPass: false);
@@ -181,6 +200,20 @@ public class FinalRenderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repair_the_critic_asked_for_passes_the_stages_again_and_the_critic_knows_what_passed()
+    {
+        using var repo = await TempGitRepo.CreateAsync();
+        var (events, critic, repairedCommit) = await RunThroughJobFinisherAsync(repo, repairFinalRender: false, repairReview: true);
+
+        Assert.Equal(2, events.Count(e => e.Type == JobEventTypes.CheckFinished && e.GetPayload<CheckFinished>().Stage == "types"));
+        Assert.Equal(2, critic.Requests.Count);
+        Assert.All(critic.Requests, r => Assert.Equal(["types"], r.PassedChecks));
+        Assert.Contains("passed: types.", DiffCritic.BuildPrompt(critic.Requests[0], 24000));
+        var completed = events.Single(e => e.Type == JobEventTypes.JobCompleted).GetPayload<JobCompleted>();
+        Assert.Equal(repairedCommit, completed.IntegrationCommit);
+    }
+
+    [Fact]
     public async Task Final_render_on_an_adopted_folder_syncs_large_files_into_the_worktree()
     {
         using var folder = new TempDir("capataz-final-adopted");
@@ -232,7 +265,7 @@ public class FinalRenderTests : IDisposable
     }
 
     private async Task<(IReadOnlyList<TaskEvent> Events, RecordingDiffCritic Critic, string? RepairedCommit)> RunThroughJobFinisherAsync(
-        TempGitRepo repo, bool repairFinalRender)
+        TempGitRepo repo, bool repairFinalRender, bool repairReview = false)
     {
         var paths = new DataPaths(Path.Combine(_data.Path, "finisher-" + Guid.NewGuid().ToString("N")[..8]));
         var db = new DbContextOptionsBuilder<CapatazDbContext>().UseSqlite($"Data Source={paths.DatabasePath};Pooling=False").Options;
@@ -249,7 +282,7 @@ public class FinalRenderTests : IDisposable
                 SpeculativeReview = false,
             };
             capatazOptions.Critic.Enabled = true;
-            capatazOptions.Critic.AutoRepairBlocking = false;
+            capatazOptions.Critic.AutoRepairBlocking = repairReview;
             var options = Options.Create(capatazOptions);
 
             var stageRunner = new FakeStageRunner(paths.Root);
@@ -257,14 +290,17 @@ public class FinalRenderTests : IDisposable
             {
                 Durations = repairFinalRender ? new Queue<double>([1, 2]) : new Queue<double>([2]),
             };
-            var pipeline = new CheckPipeline(new NoKinds(), new OneStage(RenderStage), stageRunner,
+            var pipeline = new CheckPipeline(new NoKinds(),
+                new OneStage(repairReview ? new CheckStage("types", "types", "integration") : RenderStage), stageRunner,
                 Build.ArtifactCollector(paths, store, options), store,
                 Build.FactualAudit(store, paths, stageRunner, options),
                 Build.BrowserCheckStep(store, paths, stageRunner, options), options);
 
             string? repairedCommit = null;
             var repairEngine = new BranchCommitRepairEngine(worktrees, paths.Root, commit => repairedCommit = commit);
-            var critic = new RecordingDiffCritic(new Queue<CriticReview>([
+            var critic = new RecordingDiffCritic(repairReview
+                ? new Queue<CriticReview>([new CriticReview(false, "off by 16 px", [new CriticFinding("blocking", "a.txt", "wrong place")], "fake-critic", 5)])
+                : new Queue<CriticReview>([
                 new CriticReview(true, "first ok", [], "fake-critic", 5),
                 new CriticReview(false, "repaired needs attention", [new CriticFinding("blocking", "fixed.txt", "check fix")], "fake-critic", 5),
             ]));
@@ -432,11 +468,26 @@ public class FinalRenderTests : IDisposable
 
         public Action? OnRun { get; set; }
 
+        /// <summary>What ffmpeg measures until it writes a file; null when the video has no sound.</summary>
+        public double? Loudness { get; set; }
+
         public Task<CommandResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct)
         {
             OnRun?.Invoke();
             var stdout = "";
+            if (Loudness is { } lufs && fileName == "ffmpeg")
+            {
+                if (arguments.Any(a => a.StartsWith("volume=5.5dB", StringComparison.Ordinal)))
+                {
+                    File.WriteAllText(arguments[^1], "leveled");
+                    Loudness = -16;
+                }
+
+                return Task.FromResult(new CommandResult(0, false, false, TimeSpan.Zero, "",
+                    FormattableString.Invariant($"  Integrated loudness:\n    I:         {lufs} LUFS\n")));
+            }
+
             if (fileName == "ffprobe")
             {
                 var seconds = Durations.Count > 0 ? Durations.Dequeue() : 2;

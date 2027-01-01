@@ -5,9 +5,12 @@ namespace Capataz.Core.Media;
 /// <summary>Reads the timeline file a video project writes: fps, width, height and scenes, with times in seconds.</summary>
 public static class TimelineFile
 {
+    /// <summary>Whole times that add up to this many "seconds", with no scene under two seconds of frames, are frames.</summary>
+    private const double FramesFrom = 600;
+
     public static Timeline Parse(string json)
     {
-        var timeline = Read(json);
+        var timeline = InSeconds(Read(json));
 
         var tolerance = 0.5 / timeline.Fps;
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -43,6 +46,19 @@ public static class TimelineFile
             throw new InvalidDataException("The timeline mixes scenes with and without times.");
 
         return timed == 0 && timeline.Scenes.All(s => s.Anchors is { Count: > 0 }) ? timeline : null;
+    }
+
+    /// <summary>
+    /// A project may keep its times in frames, and its composition reads them as such: 225 at 30 fps is 7.5 seconds here.
+    /// Taken as seconds, the film would be checked past its end.
+    /// </summary>
+    private static Timeline InSeconds(Timeline timeline)
+    {
+        var inFrames = timeline.DurationSeconds >= FramesFrom
+            && timeline.Scenes.All(s => s is not null && double.IsInteger(s.Start) && double.IsInteger(s.Duration) && s.Duration >= 2 * timeline.Fps);
+        return inFrames
+            ? timeline with { Scenes = [.. timeline.Scenes.Select(s => s with { Start = s.Start / timeline.Fps, Duration = s.Duration / timeline.Fps })] }
+            : timeline;
     }
 
     private static Timeline Read(string json)

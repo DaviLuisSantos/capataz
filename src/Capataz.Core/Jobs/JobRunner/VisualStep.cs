@@ -25,7 +25,10 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
     private const string GeometryStage = "geometry";
     private const string VisualStage = "visual";
     private const string ContractFile = "DESIGN.md";
-    private const string SheetFile = "contact-sheet.png";
+    private const string SheetFile = "contact-sheet";
+
+    // In one shot of a second a film can go wrong: it gets a second sheet, which keeps the frames of the first as large as they are.
+    private const int FilmSheets = 2;
 
     protected override RepairKind Repair => RepairKind.VisualFeedback;
 
@@ -62,38 +65,48 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
         if (stills.Count == 0)
             return NotSeen("no stills to review");
 
-        var frames = Pick(stills, Math.Max(1, options.Value.Checks.ContactSheetFrames));
+        var perSheet = Math.Max(1, options.Value.Checks.ContactSheetFrames);
+        var film = stills[0].Film;
+        var frames = Pick(stills, film is null ? perSheet : perSheet * FilmSheets);
         var folder = Path.Combine(Path.GetTempPath(), "capataz-visual-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var output = Path.Combine(folder, SheetFile);
             var images = frames.Select((frame, i) => (frame.Path, Label(frame.Sample, i))).ToList();
-            var columns = (int)Math.Ceiling(Math.Sqrt(frames.Count));
-            var film = frames[0].Film;
-            var built = await sheet.BuildAsync(images, output, columns, options.Value.VisualCritic.MaxImagePx, ct, film).ConfigureAwait(false);
-            if (!built || !File.Exists(output))
-                return NotSeen("the contact sheet could not be built");
+            var sheets = (images.Count + perSheet - 1) / perSheet;
+            var outputs = new List<string>();
+            string? sheetId = null;
+            foreach (var part in images.Chunk((images.Count + sheets - 1) / sheets))
+            {
+                var name = outputs.Count == 0 ? $"{SheetFile}.png" : $"{SheetFile}-{outputs.Count + 1}.png";
+                var output = Path.Combine(folder, name);
+                var columns = (int)Math.Ceiling(Math.Sqrt(part.Length));
+                var built = await sheet.BuildAsync(part, output, columns, options.Value.VisualCritic.MaxImagePx, ct, film).ConfigureAwait(false);
+                if (!built || !File.Exists(output))
+                    return NotSeen("the contact sheet could not be built", sheetId);
 
-            var stored = await artifacts.StoreAsync(jobId, output, $"{VisualStage}/{SheetFile}", ArtifactRoles.Preview, null,
-                VisualStage, null, ct).ConfigureAwait(false);
+                var stored = await artifacts.StoreAsync(jobId, output, $"{VisualStage}/{name}", ArtifactRoles.Preview, null,
+                    VisualStage, null, ct).ConfigureAwait(false);
+                sheetId ??= stored?.Id;
+                outputs.Add(output);
+            }
             var contract = await runner.ReadFileAsync(job.RepoPath, commit, ContractFile, ct).ConfigureAwait(false);
             var attached = await attachments(job, ct).ConfigureAwait(false);
             var references = attached
                 .Where(a => a.IsImage && new FileInfo(a.Path).Length <= MaxReferenceBytes).Take(MaxReferences).Select(a => a.Path).ToList();
             var verdict = await critic.ReviewAsync(
-                new VisualRequest(delivery.OriginalPrompt, contract, kind.VisualRubric!, output, frames.Select(f => f.Sample).ToList(),
+                new VisualRequest(delivery.OriginalPrompt, contract, kind.VisualRubric!, outputs[0], frames.Select(f => f.Sample).ToList(),
                     references.Count > 0 ? references : null,
                     kind.Name == JobKinds.Document ? await UnseenAsync(job, attached, ct).ConfigureAwait(false) : null,
-                    Outlined: film is not null), ct)
+                    Outlined: film is not null, MoreSheets: outputs.Count > 1 ? outputs[1..] : null), ct)
                 .ConfigureAwait(false);
 
             if (verdict.Review is not { } review)
-                return NotSeen(verdict.Skipped ?? "the visual critic gave no review", stored?.Id);
+                return NotSeen(verdict.Skipped ?? "the visual critic gave no review", sheetId);
 
             // The approval of a model alone verifies nothing: the geometry has to have been checked too.
             var measured = stages.Any(s => s.Stage == GeometryStage && s.Passed);
             var blocked = review.Findings.Any(f => f.Severity == "blocking");
-            return new VisualFinished(review, null, !measured || blocked, stored?.Id);
+            return new VisualFinished(review, null, !measured || blocked, sheetId);
         }
         finally
         {
@@ -188,6 +201,8 @@ public sealed class VisualStep(IVisualCritic critic, CheckStep checks, IKindRegi
             : $"#{index + 1}";
 
     private static VisualFinished NotSeen(string reason, string? sheetId = null) => new(null, reason, true, sheetId);
+
+    protected override string? PlaceOf(CriticFinding finding) => finding.Scene;
 
     protected override string Format(CriticFinding finding)
     {

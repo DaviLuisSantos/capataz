@@ -1475,16 +1475,18 @@ public sealed class JobScheduler(
 
     /// <summary>
     /// The workers that may run the subtask once their quota comes back, the first one back first: its own and the ones a
-    /// failover would look at.
+    /// failover would look at, but none on the account of its own, which comes back at the same time.
     /// </summary>
     private async Task<List<QuotaOut>> OutOfQuotaAsync(
         SubtaskRunRequest request, JobCreated job, string? failure, CancellationToken ct)
     {
         var current = request.Subtask.Worker;
         var tokens = PromptTokens(request, job);
+        string? AccountOf(string worker) => catalog is null ? null : QuotaAccount.Key(catalog.Get(worker), worker);
+        var account = AccountOf(current);
         var found = Candidates(job, failure, widen: false).Concat(Candidates(job, failure, widen: true))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(w => !string.Equals(w, current, StringComparison.OrdinalIgnoreCase) && !WorkerTooSmall(w, tokens))
+            .Where(w => !string.Equals(AccountOf(w), account, StringComparison.OrdinalIgnoreCase) && !WorkerTooSmall(w, tokens))
             .Select(w => QuotaOutOf(w, null))
             .OfType<QuotaOut>()
             .ToList();

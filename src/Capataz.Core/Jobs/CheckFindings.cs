@@ -15,6 +15,9 @@ public static class CheckFindings
     /// <summary>The rule of the finding that stands for an output with no report in it.</summary>
     internal const string UnreadableRule = "output";
 
+    /// <summary>The check could not measure (a scene that breaks while it is drawn): what is wrong beyond it is not known yet.</summary>
+    internal const string SetupRule = "setup";
+
     /// <summary>The findings of a stage: the warnings of the rules it promotes (<see cref="Kinds.CheckStage.PromoteWarnings"/>) block.</summary>
     public static IReadOnlyList<CheckFinding> Parse(string stdout, IReadOnlyList<string>? promoteWarnings)
     {

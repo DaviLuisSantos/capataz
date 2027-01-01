@@ -247,12 +247,14 @@ public sealed class FreeQuotaTracker(
             state.ModelUsedToday[model] = state.ModelUsedToday.GetValueOrDefault(model) + 1;
             if (dailyExhausted)
                 state.ModelExhausted[model] = true;
+            if (dailyExhausted && IsOpenCode(state) && now + Workers.OpenCodeWorker.FreeAllowanceRetry is var retry && retry < state.ResetsAt)
+                state.ResetsAt = retry;
             if (cooldownUntil is { } cd)
                 state.ModelCooldown[model] = cd;
         }
         var isGemini = string.Equals(state.Provider, "gemini", StringComparison.OrdinalIgnoreCase);
         var isOpenRouter = string.Equals(state.Provider, "openrouter", StringComparison.OrdinalIgnoreCase);
-        var isOpenCode = string.Equals(state.Provider, "opencode", StringComparison.OrdinalIgnoreCase);
+        var isOpenCode = IsOpenCode(state);
         var hasModel = !string.IsNullOrWhiteSpace(model);
         // OpenRouter's and OpenCode's daily 429 is not the end of every free model: some keep answering after it,
         // so each model is out on its own and the provider only when all of the list are.
@@ -418,7 +420,17 @@ public sealed class FreeQuotaTracker(
     {
         var key = DayKey(state.Provider, now);
         if (string.Equals(key, state.DayKey, StringComparison.Ordinal))
+        {
+            // OpenCode's allowance is not of the day: its models may be tried again before the day ends.
+            if (IsOpenCode(state) && now >= state.ResetsAt)
+            {
+                state.ResetsAt = NextReset(state.Provider, now);
+                state.DailyExhausted = false;
+                state.CooldownUntil = null;
+                state.ModelExhausted.Clear();
+            }
             return;
+        }
         state.DayKey = key;
         state.ResetsAt = NextReset(state.Provider, now);
         state.UsedToday = 0;
@@ -483,6 +495,8 @@ public sealed class FreeQuotaTracker(
         string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase)
             ? TimeZoneInfo.ConvertTime(at, ResolvePacificTimeZone()).ToString("yyyy-MM-dd")
             : at.UtcDateTime.ToString("yyyy-MM-dd");
+
+    private static bool IsOpenCode(ProviderState state) => string.Equals(state.Provider, "opencode", StringComparison.OrdinalIgnoreCase);
 
     private static DateTimeOffset NextReset(string provider, DateTimeOffset now)
     {

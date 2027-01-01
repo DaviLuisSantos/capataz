@@ -543,7 +543,7 @@ export function ProjectContextDrawer({ workspaceId, paneKey }: {
         )}
         <div class="ctx-actions ctx-mcp-actions">
           {override !== undefined && (
-            <button type="button" class="btn btn-sm" onClick={() => setPaneOptions(paneKey, { mcpServers: projectMcps })}>
+            <button type="button" class="btn btn-sm" onClick={() => setPaneOptions(paneKey, { mcpServers: undefined })}>
               {t('boards.drawer.restoreMcp')}
             </button>
           )}

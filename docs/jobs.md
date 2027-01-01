@@ -80,7 +80,9 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its
-   direct and transitive dependencies are merged into its worktree (a conflict fails the subtask).
+   direct and transitive dependencies are merged into its worktree. In a conflict, a file only one side declared keeps the
+   version of that side, and a file neither declared (both fixed a dependency) keeps the one already merged; a file both
+   declared fails the subtask.
    The branches of a job are not in your list of branches: see "Where the commits are" below.
 4. `buildCommand` (optional) is the verification of each subtask; without it a subtask is approved without
    verification (`task.completed` has `verified: false`). `testCommand` is optional; when given it is run
@@ -332,7 +334,7 @@ and its event does not repeat it:
 - **Push:** it is already idempotent in git, since pushing a commit the remote has changes nothing.
 
 **Limitations.** Parallel subtasks must not touch the same files; the validator serializes them when the lead declares it,
-but an undeclared overlap fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
+but an overlap between two that declare the same file fails the dependent subtask with a merge conflict. Costs are estimates: the lead's
 cost is what the CLI reports, a DSH cost comes from the configured price table.
 
 **Acceptance (2026-11-24, details in [docs/M2a-acceptance.md](M2a-acceptance.md)).** Real lead and real
@@ -361,7 +363,8 @@ review anything: **the tests are the judge**.
    commit (`Capataz:SpeculativeReview`, default `true`; the repro check waits when `MaxConcurrentVerifications` is `1`).
    If the commit is not accepted they are cancelled before the repair or the end of the job (`critic.finished` with
    `skipped: "cancelled"`) and run again on the repaired commit. A repair of what the critic blocks still happens only
-   after the verification.
+   after the verification. For a kind with stages (types, geometry...), the critic is told which ones the commit passed, so that it does
+   not report what they prove, and with `Capataz:Critic:AutoRepairBlocking` its repair must pass them again, or it is undone.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2). With `CrossModelRung1` (on by default), a
@@ -375,6 +378,11 @@ review anything: **the tests are the judge**.
    subtask that changed nothing, a declared `no_change` completes it.
    When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
    (category `auth`, `failureKind: "needs_human"`); the worker's circuit stays open for 5 minutes, then one call tries again.
+   When the last attempt found the quota used up and the provider said when it comes back (`retry-after` in the reason of
+   `repair.finished`), the repair waits for it, at least `Admission:PollSeconds` and at most `Admission:MaxWaitHours` in all, and
+   the ladder starts again; `repair.waiting` says so, once, with the reason and the time of the next try. A repair that a review
+   asked for in a commit that already passed its stages waits at most 30 minutes: after that the commit is delivered as it is, as
+   not approved by the review.
 4. **Outcome.** Success: `job.completed` with `integrationBranch` and `integrationCommit`. Otherwise
    `job.failed` with `failureKind: "needs_human"`, the last test output, and all branches preserved.
 
@@ -570,7 +578,9 @@ Each stage runs in a clean worktree of the commit and writes `check.started` and
     (`job.verify.started` / `job.verify.finished`; `reused: true` when the repair itself was already verified with that
     command). A failure there is repaired like any other, within the same `MaxRepairRounds`.
 - **`final`**: run after the review and before the auto-merge. The videos they produce are inspected with `ffprobe` and
-  `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). A failure
+  `ffmpeg` against `timeline.json` (the `media` check: duration, size, frame rate, black and frozen stretches). When only the loudness is more than
+  3 LU away from `Media:LoudnessTargetLufs`, `ffmpeg` levels the sound and the result is kept as the next version of the video, with the picture
+  untouched. A failure
   gets one repair and one more render (none with `MaxRepairRounds` `0`), and the same commit is not rendered twice. The
   repaired commit must also pass the `testCommand`, with no repair left if it does not; one that renders worse than the
   commit before it is taken off the branch.
@@ -585,8 +595,8 @@ A kind with a visual rubric (`motion`, `document`) also has a model look at what
 order: test command, `integration` stages, visual critic or [text critic](#text-critic), diff critic, `final` stages, auto-merge. A `code` job skips the
 visual step and writes no `visual.*` event.
 
-The stills the `stills` stage kept are put together in one contact sheet (`Capataz:Checks:ContactSheetFrames` of them at
-most, a frame per scene first, the middle one or another that is not its entrance; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
+The stills the `stills` stage kept are put together in one contact sheet, or two for a film (`Capataz:Checks:ContactSheetFrames` of them in each at
+most, a frame per scene first, the middle one or another that is not its entrance, then the last frame of the film, then two more of each scene over 4 seconds; the pages, in a document) and sent with the request, the rubric, the commit's `DESIGN.md`, when
 there is one, and up to 3 images attached to the project (PNG, JPEG or WebP of at most 5 MB each) as reference, to a
 provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It writes `visual.started` and
 `visual.finished`; with no provider available, only `visual.finished`.
@@ -594,15 +604,16 @@ provider that accepts images (`Capataz:VisualCritic`, see `docs/config.md`). It 
 A `blocking` finding gets a repair (none with `Capataz:Checks:MaxRepairRounds` `0`), the `integration` stages and the `testCommand` decide on the
 repaired commit, with repairs of their own as above, and the visual critic looks at it again: each look writes its own `visual.*` events, and the last one counts.
 The `warning` findings of that look go along as secondary; alone, they start no repair.
-There are at most two of these repairs (one with `MaxRepairRounds` `1`). When a repair fails or changes nothing, the job
+When the diff critic then has the commit repaired, the visual critic looks at the result as well, since that repair may move what is on screen.
+There are at most two of these repairs (one with `MaxRepairRounds` `1`), and a third, with `MaxRepairRounds` `3` or more, when the second left `blocking` findings in fewer scenes. When a repair fails or changes nothing, the job
 ends as `job.failed` with `failureKind: "needs_human"` and the findings. When a repair was made but the stages or the
 `testCommand` can no longer pass, it is undone: the branch goes back to the commit that had passed them, which is delivered with
 `unverified: true`, since its last look still blocks it. A cause only the user can fix still fails the job.
 
-A repair can also make the delivery worse. When the look at the repaired commit has more `blocking` findings than the one before,
-the repair is undone and there is no other: the branch goes back to the commit before it, delivered with `unverified: true`, and
-its `*.finished` event is written again, without cost or tokens, so that the last one is about what is delivered. With as many
-findings or fewer, the repaired commit stays. A look that did not happen is not compared.
+A repair can also make the delivery worse. When the look at the repaired commit has `blocking` findings in more scenes than the one before
+(for a text, more findings; several remarks on one scene count once), the repair is undone: the branch goes back to the commit before it, and its `*.finished` event is written again, without cost or tokens,
+so that the last one is about what is delivered. One more repair starts from there, told that the earlier one was undone; when it is worse
+too, that commit is delivered with `unverified: true`. Otherwise the repaired commit stays. A look that did not happen is not compared.
 
 When the provider fails or gives no review, `Capataz:VisualCritic:FallbackProvider` is asked. A provider paused after failures
 or without budget is not asked; with none left, the review is skipped and `skipped` says why for each. A review that was made
@@ -623,7 +634,7 @@ A job that ends this way is never merged automatically: `job.auto_merge` is writ
 ## Text critic
 
 A kind with a text rubric (`general`) has a model read the text it delivers, at the same point of the job. It works as the
-visual critic does: the same repairs (at most two, undone when the stages or the `testCommand` can no longer pass, or when the critic then blocks more than before), the same
+visual critic does: the same repairs (at most two, a third when the second left fewer findings that block, and one more after one that was undone; undone when the stages or the `testCommand` can no longer pass, or when the critic then has more findings that block than before), the same
 fallback provider, and the same rule for a provider paused after failures or without budget. Any provider serves
 (`Capataz:TextCritic`, see `docs/config.md`). Each look writes `text.started` and `text.finished`; with no provider, only
 `text.finished`. A review that was made counts in the budget and in the statistics as `text-critic`.

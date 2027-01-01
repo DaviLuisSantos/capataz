@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -228,6 +229,9 @@ public sealed class AcpLease : IAsyncDisposable
 /// <summary>Raised when the agent process closed its output (or its input) before answering a request.</summary>
 internal sealed class AcpConnectionLostException(string message) : InvalidOperationException(message);
 
+/// <summary>Raised when the agent is alive but sent nothing for <see cref="AcpWorkerOptions.SilenceTimeoutSeconds"/>.</summary>
+internal sealed class AcpSilentException(string message) : InvalidOperationException(message);
+
 /// <summary>One ACP agent process with its stdio pipes and a rolling tail of its stderr.</summary>
 internal sealed class AcpConnection
 {
@@ -239,7 +243,7 @@ internal sealed class AcpConnection
     private readonly Task _stderrPump;
     private Func<OutputLine, ValueTask>? _stderrSink;
     private CancellationTokenSource? _idleTimer;
-    private Task<string?>? _pendingRead;
+    private readonly Channel<string> _lines = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleWriter = true });
     private int _nextId;
 
     private AcpConnection(Process process, string name)
@@ -247,6 +251,7 @@ internal sealed class AcpConnection
         _process = process;
         _tracked = ActiveProcessRegistry.Track(process.Id, name);
         _stderrPump = Task.Run(PumpStderrAsync, CancellationToken.None);
+        _ = Task.Run(PumpStdoutAsync, CancellationToken.None);
     }
 
     /// <summary>Set once the <c>initialize</c> handshake succeeded; a reused process skips it.</summary>
@@ -369,16 +374,13 @@ internal sealed class AcpConnection
     }
 
     /// <summary>
-    /// Reads the agent's next line. The read itself is never cancelled: a cancelled wait leaves it pending for the
-    /// next call, so a line is not lost or cut in half and the conversation can go on (for <c>session/cancel</c>, or
-    /// the next run on a pooled process).
+    /// The agent's next line; null when it closed its output. A cancelled wait loses no line, so the conversation can go
+    /// on (for <c>session/cancel</c>, or the next run on a pooled process).
     /// </summary>
     public async ValueTask<string?> ReadLineAsync(CancellationToken ct)
     {
-        var read = _pendingRead ??= _process.StandardOutput.ReadLineAsync(CancellationToken.None).AsTask();
-        var line = await read.WaitAsync(ct).ConfigureAwait(false);
-        _pendingRead = null;
-        return line;
+        try { return await _lines.Reader.ReadAsync(ct).ConfigureAwait(false); }
+        catch (ChannelClosedException) { return null; }
     }
 
     public void SetIdleTimer(CancellationTokenSource timer) => _idleTimer = timer;
@@ -425,6 +427,21 @@ internal sealed class AcpConnection
         _job?.Dispose();
         _tracked.Dispose();
         try { _process.Dispose(); } catch { /* ignore */ }
+    }
+
+    /// <summary>
+    /// Reads all the time, not only while an answer is awaited: an agent whose output nobody reads stops reading too, and a
+    /// prompt larger than the pipe (one with an image) would never get through.
+    /// </summary>
+    private async Task PumpStdoutAsync()
+    {
+        try
+        {
+            while (await _process.StandardOutput.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
+                _lines.Writer.TryWrite(line);
+        }
+        catch { /* process gone */ }
+        finally { _lines.Writer.TryComplete(); }
     }
 
     private async Task PumpStderrAsync()

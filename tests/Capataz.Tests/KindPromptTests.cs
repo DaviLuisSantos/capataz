@@ -66,6 +66,7 @@ public sealed class KindPromptTests
     [Theory]
     [InlineData("motion", "\"bySec\": 6.5")]
     [InlineData("motion", "#intro-stage { width: 1920px; height: 1080px;")]
+    [InlineData("motion", "HTML, a <div> included, never goes inside ThreeCanvas")]
     [InlineData("document", "#set text(lang: \"pt\"")]
     [InlineData("document", "#context counter(page)")]
     [InlineData("document", "never \"* \"")]

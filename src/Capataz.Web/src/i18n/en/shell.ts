@@ -260,6 +260,10 @@ export default {
   'shell.palette.mergeOk': 'Merge',
   'shell.palette.move': 'Move session to project…',
   'shell.palette.moveWords': 'move session project workspace',
+  'shell.palette.moveGroup': 'Move “{title}” to',
+  'shell.palette.movePlaceholder': 'Choose the destination project…',
+  'shell.palette.moved': 'Session moved to {name}.',
+  'shell.palette.movedLoose': 'Session moved to Loose sessions.',
   'shell.palette.split': 'Split session (new session with context)',
   'shell.palette.splitWords': 'split fork session context',
   'shell.palette.discard': 'Discard the branches of the focused session',
@@ -308,6 +312,8 @@ export default {
   'shell.picker.systemDialog': 'System dialog…',
 
   'shell.dialog.confirm': 'Confirm',
+  'shell.notice.close': 'Close message',
+  'shell.notice.sessionNotSaved': 'Could not save the change to the session.',
 
   'shell.agentMap.label': 'Agents on the request',
   'shell.agentMap.state.waiting': 'waiting',

@@ -104,9 +104,14 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
 
         if (pipeline is not null && JobKinds.Normalize(job.Kind) != JobKinds.Code)
         {
-            var stages = await pipeline.StagesAsync(job, "subtask", request.BaseCommit, CancellationToken.None).ConfigureAwait(false);
-            if (stages.Count > 0)
-                return string.Join(" && ", stages.Select(s => s.Command));
+            // The files the stages depend on (the timeline of a film) come from the subtasks before, whose branches are merged into
+            // this one when it starts: the base of the job does not have them yet.
+            foreach (var commit in request.MergeBranches.Reverse().Append(request.BaseCommit))
+            {
+                var stages = await pipeline.StagesAsync(job, "subtask", commit, CancellationToken.None).ConfigureAwait(false);
+                if (stages.Count > 0)
+                    return string.Join(" && ", stages.Select(s => s.Command));
+            }
         }
 
         return CompileCheck.CommandFor(request.RepoPath, job.BuildCommand, job.TestCommand)

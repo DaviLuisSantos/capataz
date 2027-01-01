@@ -173,4 +173,14 @@ public class WorktreeSetupTests
             DirectoryLinks.RemoveLinksUnder(data.Path);
         }
     }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80070070), true)]
+    [InlineData(unchecked((int)0x80070020), false)]
+    public void A_full_disk_is_told_apart_from_a_failed_setup(int code, bool full)
+    {
+        var error = new AggregateException(new IOException("copy", code));
+
+        Assert.Equal(full, WorktreeSetup.IsDiskFull(error));
+    }
 }

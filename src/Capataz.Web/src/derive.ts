@@ -1,7 +1,7 @@
 import { clip, dur, stepLimited, whenAhead, workerShort } from './fmt';
 import { t, tn, type Key } from './i18n';
 import { renamedNotice, serverLine, serverText } from './serverText';
-import type { AttentionKind, DiffFile, DiffLine, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+import type { AttentionKind, DiffFile, DiffLine, JobBaseSyncResult, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
 export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
@@ -208,6 +208,15 @@ export function pipeline(j: JobState, evs: JobEvent[]): Step[] {
     });
   }
   return steps;
+}
+
+/** How the server says that the base had nothing new; not a failure. */
+export const SYNC_UP_TO_DATE = 'already_up_to_date';
+
+export function syncText(res: JobBaseSyncResult): { ok: boolean; text: string } {
+  if (res.status === SYNC_UP_TO_DATE) return { ok: true, text: t('session.derive.syncUpToDate') };
+  const ok = res.status === 'ok';
+  return { ok, text: res.reason || t(ok ? 'session.job.baseUpdated' : 'session.job.baseFailed') };
 }
 
 export function mergeText(res: MergeResponse): { ok: boolean; text: string } {
@@ -449,6 +458,9 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'job.remote_behind': return mk(t('session.tag.sync'), 'warn', t('session.shared.behind', { upstream: p.upstream || '' }));
     case 'repair.started': return mk(t('session.tag.repair'), 'warn',
       t('session.event.repairStarted', { target: clip(String(p.target || '').replace('subtask:', ''), 40), worker: workerShort(p.worker) }));
+    case 'repair.waiting': return mk(t('session.tag.repair'), 'warn', t(p.until ? 'session.event.repairWaitingUntil' : 'session.event.repairWaiting', {
+      when: p.until ? whenAhead(p.until) : '', why: clip(serverLine(p.reason), 120),
+    }));
     case 'repair.finished': return mk(t('session.tag.repair'), p.succeeded ? 'ok' : 'bad', p.succeeded ? t('session.event.repaired')
       : `${t('session.event.notFixed')}${p.reason ? `: ${clip(serverLine(p.reason), 120)}` : ''}${p.said ? ` (${clip(p.said, 160)})` : ''}`);
     case 'escalation.started': return mk(t('session.tag.escalated'), 'warn', t('session.event.escalateTo', { worker: workerShort(p.worker) }));

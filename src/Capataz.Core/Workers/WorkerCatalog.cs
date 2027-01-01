@@ -324,9 +324,10 @@ public sealed class WorkerCatalog(
                 continue;
             }
 
-            // The worker reads the key from this variable; without it every run fails.
+            // Only the models of OpenRouter need this key; with none but them and no key, every run fails.
             if (string.Equals(entry.Name, OpenCodeWorker.WorkerName, StringComparison.OrdinalIgnoreCase)
-                && (!options.Value.OpenCode.Enabled || string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))))
+                && (!options.Value.OpenCode.Enabled || (string.IsNullOrWhiteSpace(readEnv("OPENROUTER_API_KEY"))
+                    && OpenCodeWorker.NeedsOpenRouterKey(options.Value.OpenCode.Models))))
             {
                 steps.Add((new WorkerExclusion(entry.Name, WorkerExclusions.Disabled), null, null, null));
                 continue;

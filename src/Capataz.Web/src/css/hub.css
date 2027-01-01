@@ -13,7 +13,7 @@
 .hub-desc-input { width: 100%; max-width: 600px; min-height: 60px; font-size: calc(var(--k, 1) * 14px); }
 .hub-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: calc(var(--k, 1) * 12px); color: var(--i3); }
 .hub-repo { display: inline-flex; align-items: center; gap: 6px; }
-.hub-repo-path { cursor: pointer; }
+.hub-repo-path { cursor: pointer; padding: 0; border: 0; background: none; text-align: left; overflow-wrap: anywhere; }
 .hub-repo-path:hover { color: var(--ink); }
 .hub-branch { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; background: var(--g2); border: 1px solid var(--ln); border-radius: var(--r-pill); font-size: calc(var(--k, 1) * 11px); }
 .hub-memory-mode { font-size: calc(var(--k, 1) * 11px); padding: 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--ln); }
@@ -76,7 +76,7 @@
 .hub-checkbox input { width: 14px; height: 14px; accent-color: var(--run); }
 .hub-defaults-summary { display: flex; flex-wrap: wrap; gap: 14px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); }
 .hub-defaults-summary strong { color: var(--ink); }
-.hub-repo-path { font: calc(var(--k, 1) * 12px) var(--fm); color: var(--i2); }
+.hub-repo-path, .hub-repo-name { font: calc(var(--k, 1) * 12px) var(--fm); color: var(--i2); }
 .hub-sessions-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 .hub-search { flex: 1; min-width: 200px; max-width: 360px; }
 .hub-sessions-filter { display: flex; gap: 6px; }
@@ -95,8 +95,6 @@
 .hub-session-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-moved-from { font-size: calc(var(--k, 1) * 11px); color: var(--i2); padding: 1px 6px; border-radius: var(--r-pill); border: 1px solid var(--ln); background: var(--g2); white-space: nowrap; }
 .hub-session-actions { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.hub-error { margin: 12px 0; padding: 8px 12px; background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid var(--bad); border-radius: var(--r-md); color: var(--bad); font-size: calc(var(--k, 1) * 12px); }
-.hub-success { margin: 12px 0; padding: 8px 12px; background: color-mix(in srgb, var(--ok) 12%, transparent); border: 1px solid var(--ok); border-radius: var(--r-md); color: var(--ok); font-size: calc(var(--k, 1) * 12px); }
 .hub-radio { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); cursor: pointer; }
 .hub-radio input { width: 14px; height: 14px; accent-color: var(--run); }
 @media (max-width: 640px) {
