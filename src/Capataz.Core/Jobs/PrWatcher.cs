@@ -23,6 +23,8 @@ public interface IPrWatchJobs
 {
     IReadOnlyList<string> DefaultWorkers { get; }
     Task<JobState?> GetAsync(string jobId, CancellationToken ct);
+    /// <summary>Whether the project of a job, or the one that has the folder when there is no job, is paused.</summary>
+    Task<bool> PausedAsync(string? workspaceId, string repoPath, CancellationToken ct);
     Task<JobState> AcceptAsync(CreateJobRequest request, CancellationToken ct);
     Task<PullRequestResponse> OpenPullRequestAsync(string jobId, CreatePullRequestRequest request, string source,
         CancellationToken ct);
@@ -42,11 +44,15 @@ public sealed class PrWatchGitHub(PullRequestClient client) : IPrWatchGitHub
         client.IssuesAsync(repo, label, ct);
 }
 
-public sealed class PrWatchJobs(JobService jobs, PullRequestService pulls) : IPrWatchJobs
+public sealed class PrWatchJobs(JobService jobs, PullRequestService pulls, ProjectGate gate) : IPrWatchJobs
 {
     public IReadOnlyList<string> DefaultWorkers => jobs.DefaultWorkers;
 
     public Task<JobState?> GetAsync(string jobId, CancellationToken ct) => jobs.GetAsync(jobId, ct);
+
+    public Task<bool> PausedAsync(string? workspaceId, string repoPath, CancellationToken ct) => workspaceId is null
+        ? gate.IsRepoPausedAsync(repoPath, ct)
+        : gate.IsPausedAsync(workspaceId, ct);
 
     public Task<JobState> AcceptAsync(CreateJobRequest request, CancellationToken ct) => jobs.AcceptAsync(request, ct);
 
@@ -157,6 +163,8 @@ public sealed partial class PrWatcher(
 
         if (await jobs.GetAsync(rootId, ct).ConfigureAwait(false) is not { } root)
             return 0;
+        if (await jobs.PausedAsync(root.WorkspaceId, root.RepoPath, ct).ConfigureAwait(false))
+            return 0;
         var status = await github.StatusAsync(root.RepoPath, number, ct).ConfigureAwait(false);
         if (status is not { IsOpen: true })
         {
@@ -255,6 +263,8 @@ public sealed partial class PrWatcher(
         {
             try
             {
+                if (await jobs.PausedAsync(null, repo, ct).ConfigureAwait(false))
+                    continue;
                 foreach (var label in settings.WatchLabels)
                 {
                     foreach (var issue in await github.IssuesAsync(repo, label, ct).ConfigureAwait(false) ?? [])

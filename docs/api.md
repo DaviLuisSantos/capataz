@@ -191,6 +191,15 @@ The files a job delivered.
 WebP, MP4, WebM, PDF, WAV and MP3 are sent `inline`; every other type is an `attachment`. The file name goes in
 `filename*=UTF-8''`.
 
+### Pausing a workspace
+
+| Method | Path | Result |
+|---|---|---|
+| `POST` | `/workspaces/{id}/pause` | Body `{ reason?, until?, running? }`, `running` being `finish` (the default) or `pause`. `200` + workspace with `pause: { at, reason?, until? }`; `400` for an `until` in the past or an unknown `running`, `404` unknown workspace. Pausing again replaces the reason and the date |
+| `POST` | `/workspaces/{id}/resume` | `200` + workspace, also when it was not paused; `404` unknown workspace |
+
+What a pause does: [jobs.md](jobs.md), "Pausing a project".
+
 ### Workspace files
 
 Files attached to a workspace as context items, stored under `<data>/workspace-files/{workspaceId}/`.
@@ -414,7 +423,7 @@ becomes `task.failed` with reason `interrupted`.
 | `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
 | `text.started` | `provider, model?, commit`: a review of the text of a `general` job started ([jobs.md](jobs.md#text-critic)) |
 | `text.finished` | `review?, skipped?, unverified, commit, cut?, partial, unread?, unused?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists what was read only in part and `unread` the delivered files that were not text; `partial` says that this alone leaves the job unverified; `unused` has the cost of calls that gave no review. The last one is `textReview` of the job |
-| `job.ready` | `reason` (`met` or `released`), `waitedSeconds`: a job that waited for others may start |
+| `job.ready` | `reason` (`met`, `released` or `project_resumed`), `waitedSeconds`: a job that waited for others, or for its paused project, may start |
 | `job.pause.requested` | `source`: a person asked to pause the job |
 | `job.pr` | `number, url, branch, commit?, action` (`opened` or `updated`), `source` |
 | `job.pr.round` | `number, round, cause` (`ci` or `review`), `keys, jobId?` |

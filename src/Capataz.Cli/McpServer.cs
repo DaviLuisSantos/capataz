@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -367,6 +368,8 @@ public sealed partial class McpServer(
             "capataz_list_workspaces" => await ToolListWorkspacesAsync(args, ct).ConfigureAwait(false),
             "capataz_get_workspace" => await ToolGetWorkspaceAsync(args, ct).ConfigureAwait(false),
             "capataz_create_workspace" => await ToolCreateWorkspaceAsync(args, ct).ConfigureAwait(false),
+            "capataz_pause_workspace" => await ToolPauseWorkspaceAsync(args, ct).ConfigureAwait(false),
+            "capataz_resume_workspace" => await ToolResumeWorkspaceAsync(args, ct).ConfigureAwait(false),
             "capataz_refresh_instructions" => await ToolRefreshInstructionsAsync(args, ct).ConfigureAwait(false),
             _ => throw new KeyNotFoundException($"Unknown tool '{toolName}'."),
         };
@@ -895,6 +898,27 @@ public sealed partial class McpServer(
             InstructionsMode = OptionalString(args, "instructionsMode"),
         };
         var detail = await client.CreateWorkspaceAsync(request, ct).ConfigureAwait(false);
+        return JsonSerializer.Serialize(detail, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolPauseWorkspaceAsync(JsonElement args, CancellationToken ct)
+    {
+        DateTimeOffset? until = null;
+        if (OptionalString(args, "until") is { } raw)
+        {
+            if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed))
+                throw new ArgumentException("until must be a date and time in ISO 8601.");
+            until = parsed;
+        }
+        var detail = await client.PauseWorkspaceAsync(RequiredString(args, "workspaceId"), OptionalString(args, "reason"), until,
+            OptionalString(args, "running"), ct).ConfigureAwait(false) ?? throw new InvalidOperationException("Workspace not found.");
+        return JsonSerializer.Serialize(detail, CapatazJson.Options);
+    }
+
+    private async Task<string> ToolResumeWorkspaceAsync(JsonElement args, CancellationToken ct)
+    {
+        var detail = await client.ResumeWorkspaceAsync(RequiredString(args, "workspaceId"), ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Workspace not found.");
         return JsonSerializer.Serialize(detail, CapatazJson.Options);
     }
 

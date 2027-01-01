@@ -68,6 +68,7 @@ public sealed class JobService
     private readonly TimeProvider time;
     private readonly JobAdmission admission;
     private readonly JobChain chain;
+    private readonly ProjectGate gate;
     private readonly WorkerSelection selection;
     private readonly JobQueries queries;
     private readonly JobRequestValidator validator;
@@ -92,6 +93,7 @@ public sealed class JobService
         TimeProvider time,
         JobAdmission admission,
         JobChain chain,
+        ProjectGate gate,
         IApprovedJobs approvedJobs,
         IWorkspaceStore workspaces,
         IThreadMetadataStore threads,
@@ -105,6 +107,7 @@ public sealed class JobService
         this.time = time;
         this.admission = admission;
         this.chain = chain;
+        this.gate = gate;
         selection = new WorkerSelection(workers, catalog, options, signals, bandit, time);
         queries = new JobQueries(store, worktrees);
         validator = new JobRequestValidator(queries, worktrees, options, selection, workspaces, threads);
@@ -328,63 +331,68 @@ public sealed class JobService
             : request;
 
     /// <summary>
-    /// Runs in the host what an accepted job still has ahead, given its events: the wait for other jobs, the wait for idle
-    /// quota and the preparation.
+    /// Runs in the host what an accepted job still has ahead, given its events: the wait for other jobs, for its paused project
+    /// and for idle quota, and the preparation.
     /// </summary>
     private void StartPreparing(string jobId, CreateJobRequest request, ValidatedRequest validated, IReadOnlyList<TaskEvent> events)
     {
-        var since = events[0].OccurredAt;
+        var accepted = events[0].OccurredAt;
         var wait = PendingWait(request, events);
         var defers = request.Deferrable == true && admission is not null && events.All(e => e.Type != JobEventTypes.JobAdmitted);
         // Only a shutdown leaves it waiting: resumed after any other end, it says again that it waits.
-        var alreadyDeferred = events.LastOrDefault(e => e.Type is JobEventTypes.JobDeferred or JobEventTypes.JobFailed or JobEventTypes.JobCancelled)
-            is { Type: JobEventTypes.JobDeferred };
+        var waiting = events.LastOrDefault(e => e.Type is JobEventTypes.JobDeferred or JobEventTypes.JobReady
+            or JobEventTypes.JobFailed or JobEventTypes.JobCancelled) is { Type: JobEventTypes.JobDeferred } last
+            ? last.GetPayload<JobDeferred>().Reason : null;
+        var held = waiting == ProjectGate.Paused;
         host.StartPreparing(jobId, async (token, shutdown) =>
         {
+            var since = accepted;
             var ready = validated;
             if (wait is not null)
             {
                 if (await AwaitJobsAsync(jobId, request, wait, since, token, shutdown).ConfigureAwait(false) is not { } after)
                     return null;
-                (ready, since) = (after, (time ?? TimeProvider.System).GetUtcNow());
+                (ready, since) = (after, Now());
             }
+            if (await AwaitProjectAsync(jobId, ready, accepted, held, token, shutdown).ConfigureAwait(false) is not { } open)
+                return null;
+            if (!ReferenceEquals(open, ready))
+                (ready, since) = (open, Now());
             if (defers)
             {
-                if (await AwaitQuotaAsync(jobId, ready, since, alreadyDeferred, token, shutdown).ConfigureAwait(false) is not { } admitted)
+                if (await AwaitQuotaAsync(jobId, ready, since, waiting is not null && !held, token, shutdown).ConfigureAwait(false) is not { } admitted)
                     return null;
-                ready = admitted;
+                // The project may have been paused during the wait, which takes hours.
+                if (await AwaitProjectAsync(jobId, admitted, accepted, held: false, token, shutdown).ConfigureAwait(false) is not { } still)
+                    return null;
+                ready = still;
             }
             return await PrepareAcceptedAsync(jobId, ready, token, shutdown).ConfigureAwait(false);
         });
     }
 
+    private DateTimeOffset Now() => (time ?? TimeProvider.System).GetUtcNow();
+
+    private long WaitedSeconds(DateTimeOffset since) => (long)Math.Max(0, (Now() - since).TotalSeconds);
+
     /// <summary>
-    /// Waits for the jobs this one depends on and validates the request with what they left; null when it does not start,
-    /// with its end written. A shutdown writes nothing: the job still waits at the next start.
+    /// Runs one of the waits before the preparation; null when the job ended instead. A shutdown during it writes nothing: the
+    /// job still waits at the next start.
     /// </summary>
-    private async Task<ValidatedRequest?> AwaitJobsAsync(
-        string jobId, CreateJobRequest request, JobWait wait, DateTimeOffset since, CancellationToken ct, CancellationToken shutdown)
+    /// <param name="what">What it waits for, for the reason of a cancel.</param>
+    private async Task<ValidatedRequest?> AwaitAsync(
+        string jobId, string what, Func<EventScope, Task<ValidatedRequest?>> wait, CancellationToken ct, CancellationToken shutdown)
     {
         var scope = new EventScope(jobId, null);
         try
         {
-            var (reason, failure) = await chain.WaitAsync(jobId, wait, queries.GetAsync, ct).ConfigureAwait(false);
-            if (failure is not null)
-            {
-                await store.AppendAsync(jobId, JobEventTypes.JobFailed,
-                    new JobFailed($"not started: {failure}", [], JobChain.WaitFailed), scope, CancellationToken.None).ConfigureAwait(false);
-                return null;
-            }
-            var waited = (long)Math.Max(0, ((time ?? TimeProvider.System).GetUtcNow() - since).TotalSeconds);
-            await store.AppendAsync(jobId, JobEventTypes.JobReady, new JobReady(reason, waited), scope, CancellationToken.None)
-                .ConfigureAwait(false);
-            return await validator.ValidateAsync(await CurrentAsync(request, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            return await wait(scope).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             if (!shutdown.IsCancellationRequested)
                 await store.AppendAsync(jobId, JobEventTypes.JobCancelled,
-                    new JobCancelled("Cancelled while waiting for another job.", []), scope, CancellationToken.None).ConfigureAwait(false);
+                    new JobCancelled($"Cancelled while waiting for {what}.", []), scope, CancellationToken.None).ConfigureAwait(false);
             return null;
         }
         catch (JobValidationException ex)
@@ -395,6 +403,48 @@ public sealed class JobService
             return null;
         }
     }
+
+    /// <summary>The repository moved on during the wait: the base is resolved again.</summary>
+    private Task<ValidatedRequest> ValidateAfterWaitAsync(ValidatedRequest validated, CancellationToken ct) =>
+        // A continuation that kept its folder is validated as it came: a path would read as a change of folder.
+        validator.ValidateAsync(validated.Previous is null || validated.FolderChanged
+            ? validated.Request with { RepoPath = validated.RepoRoot }
+            : validated.Request, ct);
+
+    /// <summary>Waits for the jobs this one depends on and validates the request with what they left.</summary>
+    private Task<ValidatedRequest?> AwaitJobsAsync(
+        string jobId, CreateJobRequest request, JobWait wait, DateTimeOffset since, CancellationToken ct, CancellationToken shutdown) =>
+        AwaitAsync(jobId, "another job", async scope =>
+        {
+            var (reason, failure) = await chain.WaitAsync(jobId, wait, queries.GetAsync, ct).ConfigureAwait(false);
+            if (failure is not null)
+            {
+                await store.AppendAsync(jobId, JobEventTypes.JobFailed,
+                    new JobFailed($"not started: {failure}", [], JobChain.WaitFailed), scope, CancellationToken.None).ConfigureAwait(false);
+                return null;
+            }
+            await store.AppendAsync(jobId, JobEventTypes.JobReady, new JobReady(reason, WaitedSeconds(since)), scope, CancellationToken.None)
+                .ConfigureAwait(false);
+            return await validator.ValidateAsync(await CurrentAsync(request, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }, ct, shutdown);
+
+    /// <summary>Waits while the project of the job is paused; <paramref name="validated"/> as it came when it is not.</summary>
+    private Task<ValidatedRequest?> AwaitProjectAsync(
+        string jobId, ValidatedRequest validated, DateTimeOffset accepted, bool held, CancellationToken ct, CancellationToken shutdown) =>
+        AwaitAsync(jobId, "its paused project", async scope =>
+        {
+            var since = Now();
+            using var turn = await gate.WaitAsync(jobId, validated.WorkspaceId, accepted, held,
+                () => held
+                    ? Task.CompletedTask
+                    : store.AppendAsync(jobId, JobEventTypes.JobDeferred, new JobDeferred(ProjectGate.Paused), scope, CancellationToken.None),
+                ct).ConfigureAwait(false);
+            if (turn is null)
+                return validated;
+            await store.AppendAsync(jobId, JobEventTypes.JobReady, new JobReady(ProjectGate.Resumed, WaitedSeconds(held ? accepted : since)), scope,
+                CancellationToken.None).ConfigureAwait(false);
+            return await ValidateAfterWaitAsync(validated, ct).ConfigureAwait(false);
+        }, ct, shutdown);
 
     /// <summary>
     /// Starts a job that waits for others without waiting any longer. One that continues a job still running cannot: there is
@@ -422,15 +472,10 @@ public sealed class JobService
     private static string ReasonOf(JobValidationException ex) =>
         string.Join("; ", ex.Errors.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}")));
 
-    /// <summary>
-    /// Waits for the admission as part of the running job, so a cancel reaches the wait; null when the job ended instead. A
-    /// shutdown during the wait writes nothing: the job is still deferred at the next start.
-    /// </summary>
-    private async Task<ValidatedRequest?> AwaitQuotaAsync(
-        string jobId, ValidatedRequest validated, DateTimeOffset since, bool alreadyDeferred, CancellationToken ct, CancellationToken shutdown)
-    {
-        var scope = new EventScope(jobId, null);
-        try
+    /// <summary>Waits for the admission as part of the running job, so a cancel reaches the wait.</summary>
+    private Task<ValidatedRequest?> AwaitQuotaAsync(
+        string jobId, ValidatedRequest validated, DateTimeOffset since, bool alreadyDeferred, CancellationToken ct, CancellationToken shutdown) =>
+        AwaitAsync(jobId, "idle quota", async scope =>
         {
             var reason = await admission!.WaitAsync(
                 jobId, validated.RepoRoot, validated.Given ?? [], since, () => host.Running,
@@ -438,31 +483,10 @@ public sealed class JobService
                     ? Task.CompletedTask
                     : store.AppendAsync(jobId, JobEventTypes.JobDeferred, new JobDeferred(why), scope, CancellationToken.None),
                 ct).ConfigureAwait(false);
-            var waited = (long)Math.Max(0, ((time ?? TimeProvider.System).GetUtcNow() - since).TotalSeconds);
-            await store.AppendAsync(jobId, JobEventTypes.JobAdmitted, new JobAdmitted(reason, waited), scope,
+            await store.AppendAsync(jobId, JobEventTypes.JobAdmitted, new JobAdmitted(reason, WaitedSeconds(since)), scope,
                 CancellationToken.None).ConfigureAwait(false);
-            // The repository moved on during the wait: the base is resolved again.
-            // A continuation that kept its folder is validated as it came: a path would read as a change of folder.
-            var again = validated.Previous is null || validated.FolderChanged
-                ? validated.Request with { RepoPath = validated.RepoRoot }
-                : validated.Request;
-            return await validator.ValidateAsync(again, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            if (!shutdown.IsCancellationRequested)
-                await store.AppendAsync(jobId, JobEventTypes.JobCancelled,
-                    new JobCancelled("Cancelled while waiting for idle quota.", []), scope, CancellationToken.None)
-                    .ConfigureAwait(false);
-            return null;
-        }
-        catch (JobValidationException ex)
-        {
-            await store.AppendAsync(jobId, JobEventTypes.JobFailed, new JobFailed(ReasonOf(ex), [], null, null, FailureCategoryClassifier.Classify(ReasonOf(ex))), scope,
-                CancellationToken.None).ConfigureAwait(false);
-            return null;
-        }
-    }
+            return await ValidateAfterWaitAsync(validated, ct).ConfigureAwait(false);
+        }, ct, shutdown);
 
     /// <summary>
     /// Prepares an accepted job and writes its job.created; null when the job ended instead (failed, cancelled or
@@ -553,11 +577,17 @@ public sealed class JobService
     /// swapped when it was approved) and subtasks whose branch still holds their commit are kept. Anything else starts
     /// over; its leftover branches are deleted first. A job the server interrupted while preparing it is prepared again.
     /// </summary>
-    public Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default) => resumer.ResumeAsync(jobId, ct);
+    public async Task<JobResumeResult> ResumeAsync(string jobId, CancellationToken ct = default) =>
+        await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
+            ? new JobResumeResult(JobResumeStatus.NotResumable, [], ProjectGate.Refusal)
+            : await resumer.ResumeAsync(jobId, ct).ConfigureAwait(false);
+
+    public async Task<bool> ProjectPausedAsync(string jobId, CancellationToken ct = default) =>
+        await GetAsync(jobId, ct).ConfigureAwait(false) is { } job && await gate.IsPausedAsync(job.WorkspaceId, ct).ConfigureAwait(false);
 
     /// <summary>Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again.</summary>
     public Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, CancellationToken ct = default) =>
-        planExecutor.ExecutePlanAsync(jobId, null, ct);
+        ExecutePlanAsync(jobId, null, null, ct);
 
     /// <summary>
     /// Executes the saved plan of a <see cref="JobStatus.Planned"/> job without calling the lead again. Each entry of
@@ -566,11 +596,13 @@ public sealed class JobService
     /// </summary>
     public Task<JobExecutePlanResult> ExecutePlanAsync(
         string jobId, IReadOnlyDictionary<string, string>? workers, CancellationToken ct = default) =>
-        planExecutor.ExecutePlanAsync(jobId, workers, ct);
+        ExecutePlanAsync(jobId, workers, null, ct);
 
-    public Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers,
+    public async Task<JobExecutePlanResult> ExecutePlanAsync(string jobId, IReadOnlyDictionary<string, string>? workers,
         IReadOnlyDictionary<string, SubtaskOverride>? overrides, CancellationToken ct = default) =>
-        planExecutor.ExecutePlanAsync(jobId, workers, overrides, ct);
+        await ProjectPausedAsync(jobId, ct).ConfigureAwait(false)
+            ? new JobExecutePlanResult(JobExecutePlanStatus.NotPlanned, ProjectGate.Refusal)
+            : await planExecutor.ExecutePlanAsync(jobId, workers, overrides, ct).ConfigureAwait(false);
 
     public Task<JobEditPlanResult> EditPlanAsync(string jobId, Plan plan, string source = "ui", CancellationToken ct = default) =>
         planExecutor.EditPlanAsync(jobId, plan, source, ct);

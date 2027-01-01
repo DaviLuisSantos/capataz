@@ -48,6 +48,7 @@ export default {
   'job.decision.sessionNew': 'Session: new',
   'job.final.runningLabel': 'Request in progress',
   'job.final.waitingQuota': 'waiting for idle quota',
+  'job.final.waitingProject': 'waiting: project paused',
   'job.final.waitingJob': 'waiting for another job',
   'job.final.waitsCompleted': 'Starts when this completes: {jobs}',
   'job.final.waitsVerified': 'Starts when this completes with its tests verified: {jobs}',

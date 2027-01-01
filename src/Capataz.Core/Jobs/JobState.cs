@@ -204,8 +204,13 @@ public sealed record JobState
     public DateTimeOffset UpdatedAt { get; init; }
     public long LastEventId { get; init; }
     public bool IsTerminal { get; init; }
-    /// <summary>Not started yet: it waits for idle quota (see <see cref="JobAdmission"/>) or for other jobs (<see cref="WaitsFor"/>).</summary>
+    /// <summary>
+    /// Not started yet: it waits for idle quota (see <see cref="JobAdmission"/>), for its paused project (see
+    /// <see cref="ProjectGate"/>) or for other jobs (<see cref="WaitsFor"/>).
+    /// </summary>
     public bool Deferred { get; init; }
+    /// <summary>The reason of the last job.deferred while it is <see cref="Deferred"/>; null while it waits for other jobs.</summary>
+    public string? DeferredReason { get; init; }
     /// <summary>The jobs it waits for before it starts; null once the wait ended.</summary>
     public JobWait? WaitsFor { get; init; }
     /// <summary>The comparison this job is a run of; null for ordinary work.</summary>
@@ -295,6 +300,7 @@ public static class JobProjection
 
         var waitsFor = first.Type == JobEventTypes.JobAccepted && events.All(x => x.Type != JobEventTypes.JobReady)
             ? JobWait.Of(first.GetPayload<JobAccepted>().Request) : null;
+        var deferral = events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted or JobEventTypes.JobReady);
         var status = createdEvent is null ? JobStatus.Preparing : JobStatus.Planning;
         var planOnly = created.PlanOnly;
         var behind = created.Behind;
@@ -1045,9 +1051,9 @@ public static class JobProjection
             UpdatedAt = last.OccurredAt,
             LastEventId = events.Max(x => x.Id),
             IsTerminal = terminal,
-            Deferred = !terminal && createdEvent is null
-                && (waitsFor is not null || events.LastOrDefault(x => x.Type is JobEventTypes.JobDeferred or JobEventTypes.JobAdmitted)
-                    is { Type: JobEventTypes.JobDeferred }),
+            Deferred = !terminal && createdEvent is null && (waitsFor is not null || deferral is { Type: JobEventTypes.JobDeferred }),
+            DeferredReason = !terminal && createdEvent is null && waitsFor is null && deferral is { Type: JobEventTypes.JobDeferred }
+                ? deferral.GetPayload<JobDeferred>().Reason : null,
             WaitsFor = terminal || createdEvent is not null ? null : waitsFor,
             WorkspaceId = created.WorkspaceId,
             Paired = created.Paired,

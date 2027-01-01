@@ -122,6 +122,8 @@ public static class Reports
         w.WriteLine(Texts.T("cli-reports.reports.job", ("id", s.Id), ("status", StatusLabel(s))));
         if (WaitText(s.WaitsFor) is { } waits)
             w.WriteLine("  " + waits);
+        if (s.DeferredReason == ProjectGate.Paused)
+            w.WriteLine("  " + Texts.T("cli-reports.wait.project"));
         if (s.Unverified)
             w.WriteLine(TextUnverified(s) is { } text
                 ? Texts.T("cli-reports.reports.textUnverified", ("reason", text))

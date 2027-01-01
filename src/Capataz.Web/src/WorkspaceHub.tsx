@@ -17,7 +17,10 @@ import {
   threadMetaMap,
   threadDisplayTitle,
   openWorkspaceHub,
+  isPaused,
+  setWorkspacePause,
 } from './workspaces';
+import { PauseProjectModal } from './PauseProjectModal';
 import {
   threads,
   attentionMap,
@@ -292,6 +295,7 @@ export function WorkspaceHub({ id }: { id: string }) {
   const [mcpServersDraft, setMcpServersDraft] = useState<string[]>([]);
   const [mcpCatalog, setMcpCatalog] = useState<McpServerCatalogItem[]>([]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showPause, setShowPause] = useState(false);
 
   // Composer fields for new session in this workspace
   const [composerText, setComposerText] = useState('');
@@ -538,6 +542,15 @@ export function WorkspaceHub({ id }: { id: string }) {
     }
   };
 
+  const handleResume = async () => {
+    try {
+      setDetail(await setWorkspacePause(id, null));
+      notify(t('boards.hub.pauseResumed'), 'ok');
+    } catch {
+      notify(t('boards.hub.pauseFailed'));
+    }
+  };
+
   const handleDelete = async () => {
     const ok = await deleteWorkspace(id);
     if (ok) {
@@ -631,6 +644,7 @@ export function WorkspaceHub({ id }: { id: string }) {
 
   const ws = detail.workspace;
   const isArchived = !!ws.archivedAt;
+  const paused = isPaused(ws);
 
   return (
     <>
@@ -664,12 +678,28 @@ export function WorkspaceHub({ id }: { id: string }) {
             </div>
           </div>
           <div class="hub-header-actions">
+            {paused
+              ? <button type="button" class="btn btn-primary" onClick={handleResume}>{t('boards.hub.pauseResume')}</button>
+              : <button type="button" class="btn" onClick={() => setShowPause(true)}>{t('boards.hub.pause')}</button>}
             <button type="button" class="btn" onClick={handleArchive}>
               {isArchived ? t('boards.hub.unarchive') : t('boards.hub.archive')}
             </button>
             <button type="button" class="btn btn-danger" onClick={() => setShowDeleteConfirm(true)}>{t('boards.hub.delete')}</button>
           </div>
         </header>
+
+        {paused && (
+          <p class="hub-paused" role="status">
+            <strong>{ws.pause?.until ? t('boards.hub.pausedUntil', { when: formatDate(ws.pause.until) }) : t('boards.hub.pausedOpen')}</strong>
+            {ws.pause?.reason && <> {ws.pause.reason}</>}
+            <span class="muted"> {t('boards.hub.pausedHelp')}</span>
+          </p>
+        )}
+
+        {showPause && (
+          <PauseProjectModal id={id} onClose={() => setShowPause(false)}
+            onPaused={(d) => { setDetail(d); setShowPause(false); }} />
+        )}
 
         {showDeleteConfirm && (
           <div class="modal-back" onClick={() => setShowDeleteConfirm(false)}>

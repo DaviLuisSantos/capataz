@@ -12,7 +12,7 @@ import {
 import type { Thread, WorkspaceSummary } from '../types';
 import { Icon } from '../ui';
 import {
-  filterWorkspacesAndSessions, openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, workspaces,
+  filterWorkspacesAndSessions, isPaused, openCreateWorkspaceModal, openWorkspaceHub, threadMetaMap, workspaces,
 } from '../workspaces';
 import { SessionRow, overWorkspace, threadDropTarget } from './SessionRow';
 
@@ -155,6 +155,7 @@ function WorkspaceItem({ ws, searching }: { ws: WorkspaceSummary; searching: boo
           onClick={() => { openWorkspaceHub(id); sideOpen.value = false; }}>
           <Icon name="folder" size={15} />
           <span class="ptree-name">{ws.workspace.name}</span>
+          {isPaused(ws.workspace) && <span class="ptree-pill">{tr('shell.projectTree.paused')}</span>}
           {ws.workspace.memoryMode === 'project_only' && <span class="ptree-pill">{tr('shell.projectTree.isolated')}</span>}
           <span class="count">{ws.activeThreads}</span>
         </button>

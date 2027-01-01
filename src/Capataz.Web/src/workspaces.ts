@@ -8,6 +8,7 @@ import type {
   ThreadMetadata,
   ThreadMetadataPatch,
   ThreadSplitSeed,
+  Workspace,
   InstructionsRefreshResult,
   McpServerCatalogItem,
   WorkspaceContextBudget,
@@ -289,6 +290,22 @@ function storeInstructionsResult(result: InstructionsRefreshResult): Instruction
   workspaceDetails.value = { ...workspaceDetails.value, [id]: result.workspace };
   void loadWorkspaces();
   return result;
+}
+
+/** A pause whose time came no longer counts, even before the server clears it. */
+export function isPaused(ws: Workspace, now = Date.now()): boolean {
+  return !!ws.pause && (!ws.pause.until || new Date(ws.pause.until).getTime() > now);
+}
+
+/** Pauses a project, or takes it back with null. Throws with what the server said. */
+export async function setWorkspacePause(
+  workspaceId: string,
+  pause: { reason?: string; until?: string; running: 'finish' | 'pause' } | null,
+): Promise<WorkspaceDetail> {
+  const detail = await postJson<WorkspaceDetail>(`/workspaces/${encodeURIComponent(workspaceId)}/${pause ? 'pause' : 'resume'}`, pause ?? undefined);
+  workspaceDetails.value = { ...workspaceDetails.value, [workspaceId]: detail };
+  await loadWorkspaces();
+  return detail;
 }
 
 /** Asks the server to synthesize fresh instructions (manual/suggest/auto modes). */

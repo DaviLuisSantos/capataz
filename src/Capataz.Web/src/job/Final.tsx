@@ -108,7 +108,7 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
           <Glyph name="spin" tone="run" spin />
           <div class="th-head">
             <span class="th-main">
-              <span class="th-title t-run">{j.waitsFor ? t('job.final.waitingJob') : j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
+              <span class="th-title t-run">{j.waitsFor ? t('job.final.waitingJob') : j.deferredReason === 'project_paused' ? t('job.final.waitingProject') : j.deferred ? t('job.final.waitingQuota') : j.status === 'preparing' ? t('job.final.preparing') : j.status === 'planning' ? t('job.final.planning') : t('job.final.running')}</span>
               <span class="th-sub mono"><Elapsed since={j.createdAt} /> · {cost}</span>
               {j.waitsFor && <span class="th-sub"> · {waitText(j.waitsFor)}</span>}
             </span>

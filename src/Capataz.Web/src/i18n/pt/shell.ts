@@ -49,6 +49,7 @@ export default {
   'shell.projectTree.expand': 'Expandir',
   'shell.projectTree.collapseNamed': 'Recolher {name}',
   'shell.projectTree.expandNamed': 'Expandir {name}',
+  'shell.projectTree.paused': 'pausado',
   'shell.projectTree.isolated': 'isolado',
   'shell.projectTree.newHere': 'Nova sessão aqui',
   'shell.projectTree.newIn': 'Nova sessão em {name}',

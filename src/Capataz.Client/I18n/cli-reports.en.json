@@ -14,6 +14,7 @@
   "cli-reports.wait.completed": "completed",
   "cli-reports.wait.verified": "verified",
   "cli-reports.wait.merged": "merged",
+  "cli-reports.wait.project": "queued: the project is paused",
   "cli-reports.wait.text": "waits for {jobs}: {until}",
   "cli-reports.reports.columnCost": "COST",
   "cli-reports.reports.columnTime": "TIME",

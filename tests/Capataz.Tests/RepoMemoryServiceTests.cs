@@ -2,6 +2,7 @@ using Capataz.Tests.Support;
 using System.Text.Json;
 using Capataz.Core;
 using Capataz.Core.Events;
+using Capataz.Core.Jobs;
 using Capataz.Core.Memory;
 using Capataz.Core.Persistence;
 using Capataz.Core.Streaming;
@@ -110,6 +111,8 @@ public class RepoMemoryServiceTests
             memory,
             episodes,
             store,
+            // The jobs of these tests have no project, so nothing is asked of the stores.
+            new ProjectGate(null!, null!, null!, time),
             options,
             time,
             NullLogger<RepoMemoryService>.Instance);
@@ -151,11 +154,11 @@ public class RepoMemoryServiceTests
         await service.HandleAsync(Event(JobEventTypes.JobCompleted, durable: false), CancellationToken.None);
         Assert.Equal(0, store.Reads);
 
-        // Consolidation, feedback and episode each read the job; a cancelled one only gets its episode.
+        // The pause of the project, consolidation, feedback and episode each read the job; a cancelled one only gets its episode.
         await service.HandleAsync(Event(JobEventTypes.JobCompleted), CancellationToken.None);
         await service.HandleAsync(Event(JobEventTypes.JobFailed), CancellationToken.None);
         await service.HandleAsync(Event(JobEventTypes.JobCancelled), CancellationToken.None);
-        Assert.Equal(7, store.Reads);
+        Assert.Equal(9, store.Reads);
     }
 
     [Fact]

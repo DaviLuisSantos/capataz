@@ -357,6 +357,18 @@ public static partial class McpTools
                 ["autoMerge"] = Flag("Merge approved jobs automatically."),
                 ["instructionsMode"] = Text("manual, suggest, or auto"),
             }),
+        Tool("capataz_pause_workspace",
+            "Pause a project: its new jobs wait and its automatic tasks call no model, until it is resumed or the date comes. History and diffs stay available.",
+            Effect.Write, ["workspaceId"], new()
+            {
+                ["workspaceId"] = WorkspaceId,
+                ["reason"] = Text("Why it is paused."),
+                ["until"] = Text("When it goes on by itself, in ISO 8601 with offset. Omit to wait for a resume."),
+                ["running"] = new { type = "string", @enum = new[] { "finish", "pause" }, description = "What becomes of the jobs already running: finish (default) or pause." },
+            }),
+        Tool("capataz_resume_workspace",
+            "Take a paused project back. Its jobs leave the queue in order, one at a time.",
+            Effect.Write, ["workspaceId"], new() { ["workspaceId"] = WorkspaceId }),
         Tool("capataz_refresh_instructions",
             "Trigger an instructions refresh for a workspace (synthesizes from job history).",
             Effect.Write, ["workspaceId"], new()

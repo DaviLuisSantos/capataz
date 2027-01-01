@@ -2022,6 +2022,8 @@ public sealed class CliRunner(
             "refresh" => await WorkspaceRefreshAsync(args, client, ct).ConfigureAwait(false),
             "update" => await WorkspaceUpdateAsync(args, client, ct).ConfigureAwait(false),
             "delete" => await WorkspaceDeleteAsync(args, client, ct).ConfigureAwait(false),
+            "pause" => await WorkspacePauseAsync(args, client, ct).ConfigureAwait(false),
+            "resume" => await WorkspaceResumeAsync(args, client, ct).ConfigureAwait(false),
             "context" => await WorkspaceContextAsync(args, client, ct).ConfigureAwait(false),
             "instructions" => await WorkspaceInstructionsAsync(args, client, ct).ConfigureAwait(false),
             _ => Usage(Texts.T("cli-run.workspaces.unknownSubcommand", ("name", sub))),
@@ -2072,9 +2074,10 @@ public sealed class CliRunner(
         foreach (var ws in workspaces)
         {
             var archived = ws.Workspace.ArchivedAt is not null ? Texts.T("cli-run.workspaces.archived") : "";
+            var paused = ws.Workspace.IsPaused(DateTimeOffset.UtcNow) ? Texts.T("cli-run.workspaces.paused") : "";
             var active = ws.ActiveThreads > 0 ? Texts.T("cli-run.workspaces.active", ("n", ws.ActiveThreads)) : "";
             var ctx = ws.ContextItemCount > 0 ? Texts.T("cli-run.workspaces.context", ("n", ws.ContextItemCount)) : "";
-            stdout.WriteLine($"{ws.Workspace.Id}  {ws.Workspace.Name}{archived}{active}{ctx}");
+            stdout.WriteLine($"{ws.Workspace.Id}  {ws.Workspace.Name}{archived}{paused}{active}{ctx}");
             if (!string.IsNullOrWhiteSpace(ws.Workspace.Description))
                 stdout.WriteLine($"  {ws.Workspace.Description}");
         }
@@ -2112,6 +2115,7 @@ public sealed class CliRunner(
         Field("autoMerge", $"{ws.AutoMerge}");
         Field("instructionsMode", $"{ws.InstructionsMode}");
         Field("archived", ws.ArchivedAt?.ToString() ?? Texts.T("cli-run.workspaces.notArchived"));
+        Field("paused", ws.IsPaused(DateTimeOffset.UtcNow) ? PauseText(ws.Pause!) : Texts.T("cli-run.workspaces.notPaused"));
         Field("created", $"{ws.CreatedAt}");
         Field("updated", $"{ws.UpdatedAt}");
         if (!string.IsNullOrWhiteSpace(ws.PendingInstructions))
@@ -2180,6 +2184,53 @@ public sealed class CliRunner(
             return 1;
         }
         stdout.WriteLine(Texts.T("cli-run.workspaces.deleted"));
+        return 0;
+    }
+
+    private static string PauseText(WorkspacePause pause) =>
+        (pause.Until is { } until
+            ? Texts.T("cli-run.workspaces.pausedUntil", ("when", until.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)))
+            : Texts.T("cli-run.workspaces.pausedOpen"))
+        + (pause.Reason is { } why ? $" ({why})" : "");
+
+    private async Task<int> WorkspacePauseAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage(Texts.T("cli-run.workspaces.pauseNeedsId"));
+        DateTimeOffset? until = null;
+        if (args.Get("until") is { } raw)
+        {
+            // Without an offset it is the time of this machine.
+            if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed)
+                || parsed <= DateTimeOffset.UtcNow)
+                return Usage(Texts.T("cli-run.workspaces.pauseUntilValue"));
+            until = parsed;
+        }
+        if (args.Get("running") is not (null or "finish" or "pause"))
+            return Usage(Texts.T("cli-run.workspaces.pauseRunningValue"));
+
+        if (await ResolveWorkspaceAsync(client, args.Positionals[1], ct).ConfigureAwait(false) is not { } found
+            || await client.PauseWorkspaceAsync(found.Workspace.Id, args.Get("reason"), until, args.Get("running"), ct).ConfigureAwait(false)
+                is not { } detail)
+        {
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
+            return 1;
+        }
+        stdout.WriteLine(Texts.T("cli-run.workspaces.pauseDone", ("name", detail.Workspace.Name), ("until", PauseText(detail.Workspace.Pause!))));
+        return 0;
+    }
+
+    private async Task<int> WorkspaceResumeAsync(CliArgs args, CapatazClient client, CancellationToken ct)
+    {
+        if (args.Positionals.Count < 2)
+            return Usage(Texts.T("cli-run.workspaces.resumeNeedsId"));
+        if (await ResolveWorkspaceAsync(client, args.Positionals[1], ct).ConfigureAwait(false) is not { } found
+            || await client.ResumeWorkspaceAsync(found.Workspace.Id, ct).ConfigureAwait(false) is not { } detail)
+        {
+            stderr.WriteLine(Texts.T("cli-run.workspaces.notFound", ("id", args.Positionals[1])));
+            return 1;
+        }
+        stdout.WriteLine(Texts.T("cli-run.workspaces.resumeDone", ("name", detail.Workspace.Name)));
         return 0;
     }
 

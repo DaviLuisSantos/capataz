@@ -40,6 +40,9 @@ All notable changes to Capataz will be documented in this file.
   from the current branch (`waitFor` and `waitUntil` in `POST /jobs` and in `capataz_create_job`, `capataz run --after`). It
   does not start if one of them fails. `POST /jobs/{id}/release`, `capataz release` and a button in the Web UI start it
   without waiting. New job event `job.ready`.
+- Pause a project, with a reason and an optional date to go on: its new jobs wait, its automatic tasks call no model, and the
+  running ones finish or are paused with it. Taken back, the queue leaves in order, one job at a time. In the Web UI, in
+  `capataz workspaces pause|resume`, in `POST /workspaces/{id}/pause|resume` and in two new MCP tools.
 
 ### Changed
 

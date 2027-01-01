@@ -95,6 +95,7 @@
 .hub-session-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-moved-from { font-size: calc(var(--k, 1) * 11px); color: var(--i2); padding: 1px 6px; border-radius: var(--r-pill); border: 1px solid var(--ln); background: var(--g2); white-space: nowrap; }
 .hub-session-actions { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.hub-paused { margin: 0 0 16px; padding: 8px 12px; background: var(--g2); border: 1px solid var(--ln); border-radius: var(--r-md); font-size: calc(var(--k, 1) * 12px); }
 .hub-radio { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; font-size: calc(var(--k, 1) * 12px); color: var(--i2); cursor: pointer; }
 .hub-radio input { width: 14px; height: 14px; accent-color: var(--run); }
 @media (max-width: 640px) {

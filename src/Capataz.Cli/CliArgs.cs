@@ -21,7 +21,7 @@ public sealed class CliArgs
         ["race"] = ["run"],
         ["continue"] = ["run"],
         ["after"] = ["run"],
-        ["until"] = ["run"],
+        ["until"] = ["run", "workspaces"],
         ["effort"] = ["run", "retry"],
         ["save"] = ["artifacts"],
         ["engine"] = ["new"],
@@ -64,6 +64,9 @@ public sealed class CliArgs
         ["auto-merge"] = ["workspaces"],
         ["instructions-mode"] = ["workspaces"],
         ["archived"] = ["workspaces"],
+        // workspaces pause options
+        ["reason"] = ["workspaces"],
+        ["running"] = ["workspaces"],
         // workspaces context add options
         // "kind" is also the delivery type of run
         ["kind"] = ["workspaces", "run"],

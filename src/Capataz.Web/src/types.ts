@@ -111,6 +111,8 @@ export interface JobSummary {
   createdAt: string;
   isTerminal: boolean;
   deferred?: boolean;
+  /** Why it waits: busy, no_idle_quota or project_paused; absent while it waits for other jobs. */
+  deferredReason?: string | null;
   /** The jobs it waits for before it starts, and what each must reach; absent once the wait ended. */
   waitsFor?: { jobs: string[]; until: string } | null;
   /** A run of a comparison (`capataz paired`): true in the job list, which run in the job itself. */
@@ -887,6 +889,14 @@ export interface Workspace {
   defaultMode?: WorkspaceMode;
   mcpServers?: string[] | null;
   starterPrompts?: WorkspaceStarterPrompt[] | null;
+  pause?: WorkspacePause | null;
+}
+
+/** A paused project starts no job; `until` takes it back by itself. */
+export interface WorkspacePause {
+  at: string;
+  reason?: string | null;
+  until?: string | null;
 }
 
 export interface WorkspaceSummary {

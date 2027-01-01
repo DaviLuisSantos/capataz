@@ -286,7 +286,7 @@ public class ThreadTitleAndBackgroundTests
                 store, eventStore, null, options, TimeProvider.System, openRouter: fakeClient);
 
             var service = new WorkspaceInstructionsService(
-                hub, eventStore, store, synthesizer, options, logger);
+                hub, eventStore, store, synthesizer, TimeProvider.System, options, logger);
 
             var jobId = Guid.CreateVersion7().ToString("N");
             var wsId = ws.Workspace.Id;

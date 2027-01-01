@@ -280,8 +280,11 @@ public static partial class JobEndpoints
     /// 202 <c>{status:"started"}</c> at once while the sync runs in the background (job.sync.started, job.synced);
     /// <c>?wait=true</c> answers when it ends, with the sync result.
     /// </summary>
-    private static async Task<IResult> SyncBaseAsync(string id, bool? wait, JobBaseSyncer syncer, CancellationToken ct)
+    private static async Task<IResult> SyncBaseAsync(string id, bool? wait, JobBaseSyncer syncer, JobService service, CancellationToken ct)
     {
+        // A conflict or a failed test would be repaired by a worker.
+        if (await service.ProjectPausedAsync(id, ct))
+            return Results.Problem(statusCode: 409, title: "Project paused.", detail: ProjectGate.Refusal);
         if (wait != true)
         {
             var start = await syncer.StartAsync(id, ct);

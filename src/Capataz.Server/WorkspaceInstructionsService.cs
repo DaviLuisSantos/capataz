@@ -16,6 +16,7 @@ public sealed class WorkspaceInstructionsService(
     IEventStore eventStore,
     IWorkspaceStore workspaces,
     WorkspaceInstructionsSynthesizer synthesizer,
+    TimeProvider time,
     IOptions<CapatazOptions> options,
     ILogger<WorkspaceInstructionsService> logger) : BackgroundService
 {
@@ -61,6 +62,10 @@ public sealed class WorkspaceInstructionsService(
                 return;
 
             var ws = detail.Workspace;
+
+            // The count stays: the first job after the pause refreshes them.
+            if (ws.IsPaused(time.GetUtcNow()))
+                return;
 
             // Check if we should trigger refresh
             if (!ShouldTriggerRefresh(ws, options.Value.Workspaces))
