@@ -157,7 +157,7 @@ The job state has `status` (`planning`, `planned`, `running`, `completed`, `fail
 `addedDependencies`, `planAttempts`, `subtasks[]` (`status`: `pending`, `queued`, `running`, `verifying`,
 `succeeded`, `failed`, `skipped`, `cancelled`, plus `taskId`, `branch`, `commit`, `tokens`, `costUsd`,
 `durationMs`, `reason`), `tokens` (lead + workers), `leadCostUsd`, `workerCostUsd`, `estimatedCostUsd`,
-`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `partial` (also on each subtask), `contextCut`
+`durationMs`, `reason`, `completedSubtasks`, `decision`, `noChanges`, `doneOutside`, `partial` (also on each subtask), `contextCut`
 and `behind` (see "Conversation context", "Partial delivery" and "Remote behind warning"; the items of `GET /jobs` have
 the last three too).
 
@@ -380,6 +380,8 @@ review anything: **the tests are the judge**.
    `skipped: "cancelled"`) and run again on the repaired commit. A repair of what the critic blocks still happens only
    after the verification. For a kind with stages (types, geometry...), the critic is told which ones the commit passed, so that it does
    not report what they prove, and with `Capataz:Critic:AutoRepairBlocking` its repair must pass them again, or it is undone.
+   A critic that cannot run (disabled, its executable missing, paused after failures, without budget) is not called, and the other of
+   `Capataz:Critic:Provider` and `FallbackProvider` reviews. When neither does, `reviewSkipped` has the reason of each.
 3. **Repair ladder.** A subtask whose build fails or that changed nothing and gave no answer, a merge conflict or a failing job
    test is repaired in a worktree at the failing point: rung 1 is a cheap worker (default: the one that failed)
    for `Rung1Attempts` tries (never `claude`: that goes straight to rung 2). With `CrossModelRung1` (on by default), a
@@ -390,7 +392,7 @@ review anything: **the tests are the judge**.
    first rung-1 worker for one that clearly succeeds more often. What a worker said in an attempt that changed nothing
    is `said` in `repair.finished` and is given to the next one. The ladder stops early (`needs_human`) when an attempt
    asks for files outside the allowed list, or two different workers say nothing needs changing. In the repair of a
-   subtask that changed nothing, a declared `no_change` completes it.
+   subtask that changed nothing, a declared `no_change` or `done_outside` completes it.
    When the Claude CLI answers that its login expired, the ladder makes no other Claude call and the job's reason says so
    (category `auth`, `failureKind: "needs_human"`); the worker's circuit stays open for 5 minutes, then one call tries again.
    When the last attempt found the quota used up and the provider said when it comes back (`retry-after` in the reason of

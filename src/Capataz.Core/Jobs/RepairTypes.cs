@@ -117,6 +117,7 @@ public static class DeadEndLedger
 /// <paramref name="NoChanges"/>, why the worker said nothing needed changing.
 /// </param>
 /// <param name="NoChanges">It succeeded without a commit: the worker said the subtask needs no change.</param>
+/// <param name="DoneOutside">With <paramref name="NoChanges"/>: the worker says it did what was asked outside the repository.</param>
 /// <param name="DeadEnds">What a failed repair tried, for whoever goes on with the work; null when nothing was tried.</param>
 public sealed record RepairOutcome(
     bool Succeeded,
@@ -133,7 +134,8 @@ public sealed record RepairOutcome(
     string? BestCommit = null,
     string? LastReason = null,
     bool NoChanges = false,
-    IReadOnlyList<DeadEndEntry>? DeadEnds = null);
+    IReadOnlyList<DeadEndEntry>? DeadEnds = null,
+    bool DoneOutside = false);
 
 public interface IRepairEngine
 {

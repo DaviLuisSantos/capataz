@@ -91,7 +91,7 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
     case 'completed':
       if (j.partial) return { text: t('session.derive.statusPartial'), tone: 'warn' };
       if (stepLimited(j.warning)) return { text: t('session.derive.statusWarning'), tone: 'warn' };
-      if (j.question || j.noChanges) return { text: t('session.derive.statusAnswered'), tone: 'ok' };
+      if (j.question || (j.noChanges && !doneOutside(j))) return { text: t('session.derive.statusAnswered'), tone: 'ok' };
       return j.unverified ? { text: t('session.derive.statusUnverified'), tone: 'warn' } : { text: t('session.derive.statusApproved'), tone: 'ok' };
     case 'failed':
       if (j.escalatedTo) return { text: t('session.derive.statusReplanned'), tone: 'info' };
@@ -113,7 +113,11 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
 }
 
 /** Why a completed job counts as not verified: the end of the key of its text. */
-export function unverifiedReason(j: JobState): 'textNotReviewed' | 'textRejected' | 'textMisplaced' | 'textPartial' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+/** The worker says it did what was asked outside the repository: the only job without changes that is unverified. */
+export const doneOutside = (j: { noChanges?: boolean; unverified?: boolean }): boolean => !!j.noChanges && !!j.unverified;
+
+export function unverifiedReason(j: JobState): 'outside' | 'textNotReviewed' | 'textRejected' | 'textMisplaced' | 'textPartial' | 'textUnchecked' | 'visualUnverified' | 'untested' {
+  if (doneOutside(j)) return 'outside';
   if (j.kind === 'general') {
     const review = j.textReview?.review;
     if (!review) return 'textNotReviewed';

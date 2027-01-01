@@ -14,7 +14,8 @@ namespace Capataz.Tests;
 public class TaskOrchestratorNoChangeTests
 {
     /// <summary>Changes nothing until <paramref name="editsAt"/> runs were made; 0 = never.</summary>
-    private sealed class LazyWorker(int editsAt) : IWorker, IResumableWorker
+    /// <param name="later">What it says from the second run on; null = the same as in the first.</param>
+    private sealed class LazyWorker(int editsAt, string? later = null) : IWorker, IResumableWorker
     {
         public string Name => "lazy";
         public List<(string Prompt, string? Resume)> Calls { get; } = [];
@@ -27,7 +28,7 @@ public class TaskOrchestratorNoChangeTests
             Calls.Add((prompt, settings?.ResumeSession));
             if (Calls.Count == editsAt)
                 File.WriteAllText(Path.Combine(workingDirectory, "done.txt"), "x\n");
-            return Task.FromResult(new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), "I looked at it.", false, false,
+            return Task.FromResult(new WorkerResult(0, new TokenUsage(10, 0, 0, 5, 0), Calls.Count > 1 && later is not null ? later : "I looked at it.", false, false,
                 TimeSpan.FromSeconds(1), 0.01m, SessionId: "s1"));
         }
     }
@@ -61,6 +62,20 @@ public class TaskOrchestratorNoChangeTests
         Assert.Single(events, e => e.Type == EventTypes.WorktreeCreated);
         Assert.Single(events, e => e.Type == EventTypes.WorkerNudged);
         Assert.Equal(0.02m, state.WorkerResult!.EstimatedCostUsd);
+    }
+
+    [Fact]
+    public async Task A_worker_that_acted_outside_the_repository_says_so_when_sent_back_and_makes_no_file()
+    {
+        var worker = new LazyWorker(editsAt: 0, later: "Added one movie now; two were already there.\n\nSTATUS: done_outside - added one movie");
+
+        var (state, events) = await RunAsync(worker);
+
+        Assert.Equal((CapatazTaskStatus.Approved, true), (state.Status, state.NoChanges));
+        Assert.Equal(2, worker.Calls.Count);
+        Assert.DoesNotContain(events, e => e.Type == EventTypes.ChangesCommitted);
+        Assert.Equal(new TaskCompleted(true, false, $"{WorkerFailures.DoneOutsideWarning}: added one movie", NoChanges: true, DoneOutside: true),
+            events.Single(e => e.Type == EventTypes.TaskCompleted).GetPayload<TaskCompleted>());
     }
 
     [Fact]

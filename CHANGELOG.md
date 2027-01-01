@@ -60,6 +60,11 @@ All notable changes to Capataz will be documented in this file.
 
 ### Fixed
 
+- A request for an action outside the repository (such as calls to a service) no longer ends with a useless file made only to have
+  a change: the worker says `STATUS: done_outside`, and the job ends without a commit, with its report as the answer and not
+  verified (`doneOutside`).
+- The diff critic no longer picks a CLI whose executable is missing, and a job without a review says why each provider gave none.
+- A job whose worker said why no file needed changing is no longer shown as stopped at the step limit in the Web UI and the desktop.
 - Parallel subtasks on free models no longer pile up on one model or go over the limit per minute: OpenCode runs spread
   over `OpenCode.Models`, their requests to OpenRouter are counted and wait for a slot, and Gemini is limited per model
   instead of over all of them. See "Free-tier routing" in `docs/config.md`.

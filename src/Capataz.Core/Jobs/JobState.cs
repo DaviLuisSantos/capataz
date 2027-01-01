@@ -29,6 +29,8 @@ public sealed record SubtaskState
     public IReadOnlyList<string> Files { get; init; } = [];
     public string? Warning { get; init; }
     public bool NoChanges { get; init; }
+    /// <summary>With <see cref="NoChanges"/>: the worker says it did what was asked outside the repository.</summary>
+    public bool DoneOutside { get; init; }
     public string? Partial { get; init; }
     public FailureCategory? FailureCategory { get; init; }
     public SubtaskWait? Waiting { get; init; }
@@ -74,9 +76,10 @@ public sealed record JobState
     /// "Completed without verification": the job finished but had no test command, so nothing was tested, or its visual
     /// review could not verify it. An approved visual review that counts (the layout was measured too) stands for the test. In a job
     /// that delivers text (<see cref="JobKinds.General"/>) only the review of the text counts (<see cref="TextReview"/>), with or without
-    /// a test command. Distinct from an approved job; there is no automatic repair in this case.
+    /// a test command. Work done outside the repository (<see cref="DoneOutside"/>) never is: only the worker says it was done.
+    /// Distinct from an approved job; there is no automatic repair in this case.
     /// </summary>
-    public bool Unverified => !Question && !NoChanges && Status == JobStatus.Completed
+    public bool Unverified => DoneOutside || !Question && !NoChanges && Status == JobStatus.Completed
         && (Visual?.Unverified == true || (Kind == JobKinds.General
             ? TextReview is not { Unverified: false }
             : string.IsNullOrWhiteSpace(TestCommand) && Visual?.Review?.Approved != true));
@@ -218,6 +221,8 @@ public sealed record JobState
     public RouteDecision? Decision { get; init; }
     /// <summary>A completed change job whose subtasks all succeeded without changing any file: nothing was integrated.</summary>
     public bool NoChanges { get; init; }
+    /// <summary>With <see cref="NoChanges"/>: a worker says it did what was asked outside the repository, as in calls to a service.</summary>
+    public bool DoneOutside { get; init; }
     /// <summary>What the workers of a completed job said is left to do; null when all of it was done.</summary>
     public string? Partial { get; init; }
 
@@ -630,7 +635,7 @@ public static class JobProjection
                 status = createdEvent is null ? JobStatus.Preparing : plan is null ? JobStatus.Planning : JobStatus.Running;
                 subtasks = subtasks.Select(s => s.Status == SubtaskStatus.Succeeded
                     ? s
-                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, Partial = null, Waiting = null, ContinuesFrom = null, SilentSince = null }).ToList();
+                    : s with { Status = SubtaskStatus.Pending, Reason = null, TaskId = null, Branch = null, Commit = null, Warning = null, NoChanges = false, DoneOutside = false, Partial = null, Waiting = null, ContinuesFrom = null, SilentSince = null }).ToList();
                 continue;
             }
 
@@ -794,7 +799,7 @@ public static class JobProjection
                         Update(change.Subtask!, old => old with
                         {
                             Status = SubtaskStatus.Pending, TaskId = null, Reason = null, FailureCategory = null, Partial = null,
-                            NoChanges = false, Warning = null, Waiting = null, SilentSince = null,
+                            NoChanges = false, DoneOutside = false, Warning = null, Waiting = null, SilentSince = null,
                         });
                     subtasks.AddRange(change.Added.Select(s => new SubtaskState
                     {
@@ -990,6 +995,7 @@ public static class JobProjection
             Decision = created.Decision,
             Advice = created.Advice,
             NoChanges = noChanges,
+            DoneOutside = noChanges && counted.Any(s => s.DoneOutside),
             LeftByRepair = leftBefore.Count > 0 ? directPartial : null,
             Partial = status == JobStatus.Completed && partials.Count > 0 ? string.Join("; ", partials) : null,
             Missing = missing,
@@ -1125,7 +1131,7 @@ public static class JobProjection
             case EventTypes.TaskCompleted:
                 var tc = e.GetPayload<TaskCompleted>();
                 update(subtaskId, s => tc.Approved
-                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, Partial = tc.Partial, Waiting = null, SilentSince = null }
+                    ? s with { Status = SubtaskStatus.Succeeded, Warning = tc.Warning, NoChanges = tc.NoChanges, DoneOutside = tc.DoneOutside, Partial = tc.Partial, Waiting = null, SilentSince = null }
                     : s with { Status = SubtaskStatus.Failed, Reason = s.Reason ?? "rejected", Waiting = null, SilentSince = null });
                 break;
 

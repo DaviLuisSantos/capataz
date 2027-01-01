@@ -141,6 +141,9 @@ public static class WorkerFailures
     /// <summary>Warning of a task that succeeded without changing any file.</summary>
     public const string NoChangesWarning = "no files changed";
 
+    /// <summary>The warning of a task whose worker did what was asked outside the repository: only the worker says it was done.</summary>
+    public const string DoneOutsideWarning = "done outside the repository, not verified";
+
     /// <summary>
     /// Prefix of the failure of a change task whose worker changed nothing, not even when sent back in the same session
     /// (<see cref="TrajectoryOptions.MaxNoChangeNudges"/>): the same worker is not worth another turn.
@@ -233,7 +236,9 @@ public static class WorkerPrompts
 
     /// <summary>Sent in the same session to a worker that ended a change task without changing any file or saying why.</summary>
     public const string NoChangeNudge =
-        "You ended without changing any file in the repository, so the task is not done. Make the concrete change now. "
+        "You ended without changing any file in the repository. If the task asks for a change there, it is not done: make the concrete change now. "
+        + "If it asked for an action outside the repository and you did it, do not do it again and create no file about it: "
+        + "say what you did now and, apart from it, what was already done before, and end with the line STATUS: done_outside - <what you did>. "
         + "If no edit is possible, say exactly what blocks it and end with the line STATUS: no_change - <why>.";
 
     public const string ReadOnly =

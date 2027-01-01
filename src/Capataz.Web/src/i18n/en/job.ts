@@ -77,6 +77,7 @@ export default {
   'job.final.unverified': 'Finished without verification',
   'job.final.delivered': 'Delivered',
   'job.final.deliveredLabel': 'Request delivered',
+  'job.final.outside': 'Done outside the repository and not verified: only the worker says it was done. No file was changed; check the result there.',
   'job.final.untested': 'Nothing was tested: this project has no test command. Check the diff before merging.',
   'job.final.voiceNotMade': 'The request speaks of narration, but no voice was generated for this video. If you expected one, ask again and say that Capataz should generate it.',
   'job.final.visualUnverified': 'The visuals were not verified: the visual critic or the geometry check was missing. Check the previews before merging.',

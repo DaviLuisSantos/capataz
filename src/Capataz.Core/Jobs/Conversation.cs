@@ -107,6 +107,7 @@ public static partial class ConversationBuilder
         var heading = created.Question ? "### Earlier question"
             : state.Status == JobStatus.Planned ? "### Earlier plan (not executed yet)"
             : state.Status != JobStatus.Completed ? "### Earlier request (it did not complete)"
+            : state.DoneOutside ? "### Earlier request (done outside the repository, as the worker said; no file was changed)"
             : state.NoChanges ? "### Earlier request (no file was changed)"
             : "### Earlier request (its changes are already applied on this base)";
 

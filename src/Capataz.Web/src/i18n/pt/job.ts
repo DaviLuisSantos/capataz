@@ -75,6 +75,7 @@ export default {
   'job.final.unverified': 'Concluído sem verificação',
   'job.final.delivered': 'Entregue',
   'job.final.deliveredLabel': 'Pedido entregue',
+  'job.final.outside': 'Feito fora do repositório e não verificado: só o worker diz que fez. Nenhum arquivo foi alterado; confira o resultado lá.',
   'job.final.untested': 'Nada foi testado: este projeto não tem comando de teste. Confira o diff antes de juntar.',
   'job.final.voiceNotMade': 'O pedido fala em narração, mas nenhuma voz foi gerada neste vídeo. Se você esperava uma, peça de novo dizendo que o Capataz deve gerá-la.',
   'job.final.visualUnverified': 'O visual não foi verificado: faltou o crítico visual ou a checagem de geometria. Confira as prévias antes de juntar.',

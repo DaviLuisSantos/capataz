@@ -54,8 +54,10 @@ public sealed class DesktopMonitor
         return JobAttention.Idle;
     }
 
-    /// <summary>Same rule as fmt.ts stepLimited: a warning other than "no files changed".</summary>
-    public static bool StepLimited(string? warning) => !string.IsNullOrEmpty(warning) && warning != "no files changed";
+    /// <summary>Same rule as fmt.ts stepLimited: a warning other than a job that changed no file, with or without the reason.</summary>
+    public static bool StepLimited(string? warning) => !string.IsNullOrEmpty(warning)
+        && !warning.StartsWith("no files changed", StringComparison.Ordinal)
+        && !warning.StartsWith("done outside the repository", StringComparison.Ordinal);
 
     /// <summary>
     /// The jobs that end their thread: a job continued by another (continuesFrom) or replanned (escalatedTo) is

@@ -507,7 +507,7 @@ public sealed class RepairEngine(
 
     private static RepairOutcome NothingToChange(RunState run, string? why) =>
         new(true, null, run.RungUsed, run.ClaudeCalls, run.LastOutput, run.Tokens, run.CostUsd, run.EscalationCostUsd, null,
-            LastReason: why, NoChanges: true);
+            LastReason: why, NoChanges: true, DoneOutside: run.DoneOutside);
 
     /// <summary>
     /// The repair ends there: another attempt would neither bring the user's file back nor be a reason to hide the change.
@@ -705,6 +705,7 @@ public sealed class RepairEngine(
         if (result.Output.Count > 0)
             run.LastOutput = result.Output;
         run.LastReason = result is { Said: { } why, Reason: not null } ? $"{result.Reason}: {why}" : result.Reason;
+        run.DoneOutside = result is { NoChanges: true, DoneOutside: true };
         var succeeded = result.Commit is not null || result.NoChanges;
         if (!succeeded)
         {
@@ -816,6 +817,7 @@ public sealed class RepairEngine(
             Said = string.IsNullOrEmpty(said) ? null : said,
             SaidNoChange = report.NoChange is not null && !string.IsNullOrWhiteSpace(report.Message),
             NeedsFiles = needs.Count > 0,
+            DoneOutside = report.DoneOutside,
         };
     }
 
@@ -1526,7 +1528,7 @@ public sealed class RepairEngine(
     private sealed record AttemptResult(
         string? Commit, TokenUsage? Tokens, decimal? CostUsd, QuotaDelta? Quota, IReadOnlyList<string> Output, string? Reason,
         bool Cancelled = false, string? Left = null, string? Said = null, bool SaidNoChange = false, bool NeedsFiles = false,
-        bool NoChanges = false)
+        bool NoChanges = false, bool DoneOutside = false)
     {
         public static AttemptResult Fail(string reason) => new(null, null, null, null, [], reason);
     }
@@ -1549,6 +1551,8 @@ public sealed class RepairEngine(
         /// <summary>What the last attempt failed with, and why the policy refused a rung.</summary>
         public string? LastReason;
         public readonly List<string> Stops = [];
+        /// <summary>The attempt that ended without a commit did what was asked outside the repository.</summary>
+        public bool DoneOutside;
         /// <summary>What the attempts that changed nothing said, and who said nothing needs changing.</summary>
         public readonly List<(string Worker, string Text)> Said = [];
         public readonly HashSet<string> SaidNoChange = new(StringComparer.OrdinalIgnoreCase);

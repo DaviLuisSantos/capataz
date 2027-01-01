@@ -1037,7 +1037,9 @@ public sealed class TaskOrchestrator(
         // the answer, with nothing to repair or escalate.
         if (report.NoChange is { } why && !string.IsNullOrWhiteSpace(report.Message))
             return new Terminal(EventTypes.TaskCompleted,
-                new TaskCompleted(true, false, $"{WorkerFailures.NoChangesWarning}: {Summarize(why)}", NoChanges: true));
+                new TaskCompleted(true, false,
+                    $"{(report.DoneOutside ? WorkerFailures.DoneOutsideWarning : WorkerFailures.NoChangesWarning)}: {Summarize(why)}",
+                    NoChanges: true, DoneOutside: report.DoneOutside));
         // A change task that touched nothing without saying why failed, even with a message: it goes to the
         // no_changes repair.
         return string.IsNullOrWhiteSpace(report.Message)

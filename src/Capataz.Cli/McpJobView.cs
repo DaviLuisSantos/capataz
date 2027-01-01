@@ -22,6 +22,9 @@ public static class McpJobView
     public const string UnverifiedNotice =
         "NOT VERIFIED: no testCommand was given, so no tests were run on this result. Read the diff (capataz_diff_job) and run the tests yourself before relying on it.";
 
+    public const string DoneOutsideNotice =
+        "NOT VERIFIED: the worker says it did this outside the repository (see answer). No file changed and there is nothing to merge: check the result there before relying on it, and do not ask for it again without checking.";
+
     public const string VisualUnverifiedNotice =
         "NOT VERIFIED: the visual result could not be checked (no review, no geometry check, or the review still blocks it). Read the diff (capataz_diff_job) and look at what it renders before relying on it.";
 
@@ -217,6 +220,7 @@ public static class McpJobView
             JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? Notice(job) : null,
             JobStatus.Completed when job.Question =>
                 "Handled as a read-only question: no file was changed. If you wanted a change, create the job again with question=false.",
+            JobStatus.Completed when job.DoneOutside => DoneOutsideNotice,
             JobStatus.Completed when job.NoChanges => "The worker changed no file: there is nothing to merge.",
             JobStatus.Completed when job.UnresolvedBlocking > 0 => BlockingNotice(job),
             JobStatus.Completed when job.Missing.Count > 0 =>
@@ -261,7 +265,8 @@ public static class McpJobView
             + (job.Unverified ? " " + Notice(job) : "");
 
     private static string Notice(JobState job) =>
-        job.Kind == JobKinds.General ? TextNotice(job.TextReview)
+        job.DoneOutside ? DoneOutsideNotice
+        : job.Kind == JobKinds.General ? TextNotice(job.TextReview)
         : string.IsNullOrWhiteSpace(job.TestCommand) && JobKinds.VerifiedByTests(job.Kind) ? UnverifiedNotice : VisualUnverifiedNotice;
 
     private static string TextNotice(TextFinished? text) => "NOT VERIFIED: " + (text?.Review is not { } review

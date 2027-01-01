@@ -61,8 +61,8 @@ export const workerShort = (w: string) => WORKERS[w] || w;
 export const workerFull = (w: string) => (WORKERS[w] ? `${WORKERS[w]} (${w})` : w);
 export const providerLabel = (p: string) => WORKERS[p.toLowerCase()] || p;
 
-/** A job warning worth flagging: "no files changed" is a normal outcome, not a partial delivery. */
-export const stepLimited = (warning?: string | null) => !!warning && warning !== 'no files changed';
+/** A job warning worth flagging: a job that changed no file, with or without the reason, is a normal outcome, not a partial delivery. */
+export const stepLimited = (warning?: string | null) => !!warning && !/^(no files changed|done outside the repository)/.test(warning);
 
 /** E.g. "origin/main (1a2b3c4d)". */
 export const upstreamLabel = (b: RemoteBehind) => `${b.upstream} (${b.remoteCommit.slice(0, 8)})`;

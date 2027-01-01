@@ -100,6 +100,8 @@ public static class Reports
     /// <summary>Why the text, video or document a job delivers is not verified; null for code, which a test command verifies.</summary>
     public static string? TextUnverified(JobState job)
     {
+        if (job.DoneOutside)
+            return Texts.T("cli-reports.reports.doneOutside");
         if (JobKinds.VerifiedByTests(job.Kind))
             return null;
         if (job.Kind != JobKinds.General)

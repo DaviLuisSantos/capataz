@@ -11,6 +11,12 @@ public interface ITextCompletion
     /// <summary>The client is enabled or the default executable exists; a call with its own executable does not depend on it.</summary>
     bool IsAvailable { get; }
 
+    /// <summary>
+    /// Why no call can be made now, with <paramref name="executable"/> in place of the configured one of a CLI when it is given;
+    /// null when one can.
+    /// </summary>
+    string? Unavailable(string? executable) => IsAvailable ? null : "not configured";
+
     /// <summary>A call starts or occupies a process on this machine, so it takes a process slot; false for an HTTP client.</summary>
     bool UsesProcess => true;
 
