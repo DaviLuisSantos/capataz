@@ -76,7 +76,7 @@ public class CriticalPathTests
             WithoutPacket);
         // Nothing takes from this queue but the test.
         var queue = new TaskQueue();
-        var scheduler = Build.JobScheduler(new QueuedSubtaskRunner(h.Store, queue, h.Tasks, h.Hub, pipeline), h.Store, h.Repair,
+        var scheduler = Build.JobScheduler(new QueuedSubtaskRunner(h.Store, queue, h.Tasks, h.Hub, pipeline, null), h.Store, h.Repair,
             policy: new Answering(new LateAnswers(0)), options: WithoutPacket, paths: h.Paths);
         using var stop = new CancellationTokenSource();
         var plan = new Plan([S("D"), S("E"), S("A"), S("B", "A"), S("C", "B")]);

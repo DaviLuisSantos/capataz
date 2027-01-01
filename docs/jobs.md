@@ -149,6 +149,13 @@ worker); only `--effort`, or no option, goes to the next worker of the policy. I
 The stopped attempt is logged as `task.failed` with reason `retry requested` before the new `subtask.scheduled`; if it
 succeeds at the moment of the request, its result stands and nothing is run again.
 
+**What the next worker is told.** When another worker takes over unfinished work (quota, silence, a retry, the resume of the
+job), its prompt has a record of up to the 3 last attempts, written by Capataz from the events and the activity log: why each
+stopped, the commit of its work, the last result of each command it ran (up to 8; the ones that only read are left out, and
+a result older than the last edit says so) and its last message, marked as its own word. Secrets are masked and the texts are
+cut; the transcript is never sent. What you sent to a running worker (`/corrigir`) goes to every later worker of that subtask and
+to its repair, as part of the request. Decisions the worker did not write in its last message are not recovered.
+
 **Unfixed blocking findings.** A job may end `completed` with blocking findings of the critic that nobody fixed
 (`unresolvedBlocking`). The final card of the Web UI warns and its main button is "Fix", which continues the job with the
 findings; the CLI and MCP (`nextStep`) say the same (`capataz run --continue <jobId> "fix the critic's findings"`).

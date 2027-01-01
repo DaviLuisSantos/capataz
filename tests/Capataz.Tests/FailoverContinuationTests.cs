@@ -1,5 +1,6 @@
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 using Capataz.Core.Workers;
 using Capataz.Tests.Support;
@@ -89,6 +90,10 @@ public class FailoverContinuationTests
         await using var h = await CoreHarness.CreateAsync(2, [next], Stopped);
         var (jobId, job) = await h.CreateJobAsync(repo, configure: j => j with { AllowedWorkers = ["stopped", "takeover"] });
         var plan = new Plan([new Subtask("A", "Title A", "Do A", ["half.txt", "rest.txt"], [], "done", "stopped")]);
+        // Sent to a worker that had this subtask before: whoever takes it over must know.
+        foreach (var (subtask, text) in new[] { ("A", "Keep the old name"), ("B", "Only for B") })
+            await h.Store.AppendAsync(jobId, JobEventTypes.SubtaskSteered, new SubtaskSteered(subtask, "earlier", text, SteerMethods.Restart),
+                new EventScope(jobId, subtask));
 
         var result = await h.Scheduler.RunAsync(jobId, plan, job, 60, CancellationToken.None).WaitAsync(TestTimeouts.Flow);
 
@@ -96,6 +101,9 @@ public class FailoverContinuationTests
         Assert.Equal("half", next.Found);
         Assert.Contains("## Work already started", next.Prompt);
         Assert.Contains("(stopped)", next.Prompt);
+        Assert.Contains("stopped: its work is in commit ", next.Prompt);
+        Assert.Contains("- Keep the old name", next.Prompt);
+        Assert.DoesNotContain("Only for B", next.Prompt);
         var scheduled = (await h.JobStreamEventsAsync(jobId))
             .Where(e => e.Type == JobEventTypes.SubtaskScheduled)
             .Select(e => e.GetPayload<SubtaskScheduled>())
