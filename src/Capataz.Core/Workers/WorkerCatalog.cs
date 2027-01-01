@@ -1,3 +1,4 @@
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -25,7 +26,8 @@ public static class WorkerExclusions
 {
     public const string NotRegistered = "not_registered", NoExecutable = "no_executable", Quota = "quota",
         Budget = "budget", CircuitOpen = "circuit_open", ContextTooSmall = "context_too_small", NoBalance = "no_balance",
-        Disabled = "disabled", QuotaExhausted = "quota_exhausted", QuotaUnknown = "quota_unknown";
+        Disabled = "disabled", QuotaExhausted = "quota_exhausted", QuotaUnknown = "quota_unknown",
+        Privacy = "privacy";
 
     /// <summary>Any quota reason.</summary>
     public static bool IsQuota(string reason) => reason is Quota or QuotaExhausted or QuotaUnknown;
@@ -34,7 +36,7 @@ public static class WorkerExclusions
     public static bool CanComeBack(string reason) => reason is Quota or QuotaUnknown or Budget;
 
     /// <summary>The worker cannot run at all, whoever chose it: it is never offered, not even when the request named it.</summary>
-    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled;
+    public static bool CannotRun(string reason) => reason is NotRegistered or NoExecutable or NoBalance or Disabled or Privacy;
 }
 
 public sealed record Eligibility(IReadOnlyList<WorkerEntry> Eligible, IReadOnlyList<WorkerExclusion> Excluded)
@@ -278,7 +280,12 @@ public sealed class WorkerCatalog(
     public IReadOnlyList<WorkerEntry> Named =>
         [.. All, .. registry.Names.Select(Get).Where(e => e.Enabled && !WorkerDefaults.IsAutomatic(e.Name, options.Value))];
 
-    public WorkerEntry Get(string name) => WorkerDefaults.Resolve(name, options.Value);
+    /// <summary>A worker the privacy level of the current repository refuses counts as disabled.</summary>
+    public WorkerEntry Get(string name)
+    {
+        var entry = WorkerDefaults.Resolve(name, options.Value);
+        return entry.Enabled && DataScope.Refusal(name) is not null ? entry with { Enabled = false } : entry;
+    }
 
     public async Task<Eligibility> EligibleAsync(IReadOnlyList<string> candidates, bool forceClaude, CancellationToken ct, int? promptTokens = null)
     {
@@ -300,6 +307,12 @@ public sealed class WorkerCatalog(
             if (worker is null)
             {
                 steps.Add((new WorkerExclusion(name, WorkerExclusions.NotRegistered), null, null, null));
+                continue;
+            }
+
+            if (DataScope.Refusal(worker.Name) is not null)
+            {
+                steps.Add((new WorkerExclusion(worker.Name, WorkerExclusions.Privacy), null, null, null));
                 continue;
             }
 

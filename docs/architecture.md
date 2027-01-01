@@ -8,6 +8,7 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 | `Events` | `Jobs` | o formato do log |
 | `Workers` | `Jobs`, `Budget` | quem executa um prompt |
 | `Completions` | `Jobs`, `Events`, `Budget` | chamada de texto por provider (`ITextCompletion`) |
+| `Privacy` | `Jobs`, `Events`, `Workers`, `Budget`, `Completions` | para quais providers o conteúdo de um repositório pode ir |
 | `Kinds` | `Jobs`, `Workers`, `Budget` | o que cada tipo de entrega pede (`IKindRegistry`) |
 | `Artifacts` | `Jobs`, `Workers` | arquivos que os jobs entregam: guarda, coleta e retenção |
 | `Fleet` | `Jobs`, `Workers`, `Budget` | dados de uso de várias instalações em uma central: identidade, redução do evento, envio e `fleet.db` |
@@ -17,6 +18,14 @@ O Core é um projeto só. As pastas funcionam como camadas, e `ArchitectureTests
 
 Um tipo que duas camadas precisam, contra a direção acima, vai para `Contracts`. Os nomes dos tipos e os nomes das
 propriedades fazem parte do formato dos eventos gravados: mover de namespace é seguro, renomear não.
+
+# Privacidade do repositório nas chamadas
+
+`DataScope` guarda as regras do repositório e acompanha as chamadas assíncronas. Quem começa um trabalho de um repositório fora
+de um job em execução abre o escopo com `DataScope.Enter`; quem escolhe um provider pergunta a `DataScope.Refusal`; quem está prestes a
+chamar um passa por `DataScope.PassAsync`, que também registra o envio (`data.sent`). As chamadas de texto já passam por ele no
+`TextCompletionRegistry`. Um cliente que troca de modelo sozinho filtra a lista com `DataScope.ModelFilter`. Uma chamada sem
+escopo é recusada quando a configuração limita algum repositório.
 
 # Imagens nas chamadas de texto
 

@@ -499,6 +499,7 @@ export default {
   'session.derive.reasonNeedsHuman': 'your turn',
   'session.derive.reasonBudget': 'budget',
   'session.derive.reasonNoBalance': 'out of credit',
+  'session.derive.reasonPrivacy': 'privacy level',
   'session.derive.statusPartial': 'partially delivered',
   'session.derive.statusWarning': 'delivered with warning',
   'session.derive.statusAnswered': 'answered',

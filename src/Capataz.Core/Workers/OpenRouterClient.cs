@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Capataz.Core.Api;
 using Capataz.Core.Completions;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Microsoft.Extensions.Options;
 
 namespace Capataz.Core.Workers;
@@ -143,6 +144,7 @@ public sealed partial class OpenRouterClient(
                 return Failure($"openrouter {readError}", null, started);
             inline = read;
         }
+        candidates = candidates.Where(DataScope.ModelFilter("openrouter")).ToList();
         // Once a model's text was passed on, the text of another would be read as its continuation.
         var passedOn = false;
 

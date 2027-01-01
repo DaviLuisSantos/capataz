@@ -276,6 +276,8 @@ public sealed partial class RepoMemoryConsolidator(
     /// <summary>The lessons written by the first provider that answers; null when none does.</summary>
     private async Task<Synthesis?> SynthesizeAsync(Job job, CancellationToken ct)
     {
+        using var privacy = Privacy.DataScope.Enter(options.Value, job.Created.RepoPath,
+            sent => store.AppendAsync(job.Id, JobEventTypes.DataSent, sent, new EventScope(job.Id, null), CancellationToken.None));
         var localOnly = IsLocalOnly(options.Value.Memory, job.RepoKey);
         foreach (var provider in options.Value.Memory.EffectiveProviders)
         {

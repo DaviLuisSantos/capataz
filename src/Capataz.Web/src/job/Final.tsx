@@ -293,7 +293,8 @@ export function FinalCard({ j, merge, sync, executing, discardErr, showTestOutpu
     const total = j.subtasks.length;
     const title = interrupted ? t('job.final.interrupted')
       : t('job.final.failed') + (j.failureKind === 'needs_human' ? ` · ${t('job.final.yourTurn')}` : j.failureKind === 'budget_exceeded' ? ` · ${t('job.final.budget')}`
-        : j.failureKind === 'worker_out_of_credit' ? ` · ${t('job.final.outOfCredit')}` : '');
+        : j.failureKind === 'worker_out_of_credit' ? ` · ${t('job.final.outOfCredit')}`
+        : j.failureKind === 'privacy' ? ` · ${t('job.final.privacy')}` : '');
     const out = showTestOutput ? (j.lastTestOutput || []).slice(-12) : [];
     // One that never started waits again when it continues; a plan would not help it.
     const retry = onRetryWithPlan && !j.question && j.failureKind !== 'wait_failed';

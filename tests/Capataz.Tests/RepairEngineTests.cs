@@ -92,7 +92,7 @@ public class RepairEngineTests : IAsyncLifetime
         ["build.txt"], ["error: build.txt is broken"], [], null);
 
     private async Task<List<string>> EventTypesAsync(string jobId) =>
-        (await _store.ReadJobAsync(jobId)).Select(e => e.Type).ToList();
+        (await _store.ReadJobAsync(jobId)).Select(e => e.Type).Where(t => t != JobEventTypes.DataSent).ToList();
 
     private async Task AssertNoWorktreesLeftAsync()
     {
@@ -552,7 +552,7 @@ public class RepairEngineTests : IAsyncLifetime
         Assert.True(outcome.NoChanges);
         Assert.Null(outcome.Commit);
         Assert.Equal(["repair.started", "repair.finished"], await EventTypesAsync("job1"));
-        var finished = (await _store.ReadJobAsync("job1"))[1].GetPayload<RepairFinished>();
+        var finished = (await _store.ReadJobAsync("job1"))[^1].GetPayload<RepairFinished>();
         Assert.True(finished.Succeeded);
         Assert.Null(finished.Reason);
         Assert.Equal("it was already done", finished.Said);

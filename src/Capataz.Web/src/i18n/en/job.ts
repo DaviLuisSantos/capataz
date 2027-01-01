@@ -122,6 +122,7 @@ export default {
   'job.final.yourTurn': 'your turn',
   'job.final.budget': 'budget',
   'job.final.outOfCredit': 'executor out of credit',
+  'job.final.privacy': 'privacy level',
   'job.final.failureReason': 'Failure reason',
   'job.final.partialAnswer': 'Partial answer:',
   'job.final.stoppedMidway.one': 'The server stopped midway. {kept} of {n} subtask was already done and will be kept.',
@@ -510,4 +511,7 @@ export default {
   'job.sessions.injected.one': 'saw {n} job of another session of the project',
   'job.sessions.injected.other': 'saw {n} jobs of other sessions of the project',
   'job.sessions.line': 'Other sessions this request saw',
+  'job.sent.tag': 'data',
+  'job.sent.event': 'content to {name}',
+  'job.sent.title': 'Who received the content',
 } as const satisfies Record<keyof typeof pt, string>;

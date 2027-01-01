@@ -566,6 +566,21 @@ Settings under `Capataz:Memory`. See [memory.md](memory.md) for how the memory w
 | `HoldoutPercent` | `0` | Percentage of jobs left without memory, for comparison |
 | `LocalOnlyRepos` | empty | Repositories (full path or folder name) whose lessons and project instructions only `ollama` may write; see [privacy.md](privacy.md) |
 
+## Code privacy (`Privacy`)
+
+Settings under `Capataz:Privacy`: which providers the content of a repository may go to. See
+[privacy.md](privacy.md#limiting-where-a-repository-may-go) for the levels and what is known of each provider.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Default` | `any` | Level of the repositories not listed below: `any`, `no-training` or `local` |
+| `LocalOnlyRepos` | empty | Repositories (full path, a folder that contains them, or folder name) whose content never goes to a provider outside this machine |
+| `NoTrainingRepos` | empty | Repositories, as above, that only go to providers that do not train on them |
+| `NoTrainingProviders` | empty | Providers, or `provider/model`, you state do not train on your content |
+| `LocalProviders` | empty | Providers, or `provider/model`, you state run only on this machine |
+
+`Memory:LocalOnlyRepos` still works, and covers only the lessons and the project instructions.
+
 ## Other sessions of the project (`Sessions`)
 
 Settings under `Capataz:Sessions`. See [memory.md](memory.md#other-sessions-of-the-project) for what a job is told.
@@ -773,6 +788,7 @@ All of these are off by default.
 | Field | Meaning |
 | --- | --- |
 | `hooks` | `{ preVerify, postMerge, onFailure }`, each a list of `{ command, args?, timeoutSeconds? }`: a program and its arguments, run without a shell, in order, stopping at the first that fails. |
+| `privacy` | `{ level?, providers? }`: who may receive the content of this repository. It only tightens `Capataz:Privacy`. See [privacy.md](privacy.md#limiting-where-a-repository-may-go). |
 | `previewCommand` | Starts the preview of the delivery (run by the shell). `{port}` becomes a free port. |
 | `previewUrl` | Address of the preview, on this machine only. `{port}` as above. |
 | `visualChecks` | `[{ path?, width?, height?, name? }]` (defaults `/`, 1280, 800): pages to open, at most 10. Without it, `previewUrl` itself. |

@@ -38,6 +38,13 @@ internal sealed class JobPreparer(
     /// </summary>
     internal async Task<JobCreated> PrepareAsync(ValidatedRequest validated, CancellationToken ct, string? jobId = null)
     {
+        using var privacy = Privacy.DataScope.Enter(options.Value, validated.RepoRoot);
+        var job = await PrepareCoreAsync(validated, ct, jobId).ConfigureAwait(false);
+        return job with { SentTo = privacy.Sent };
+    }
+
+    private async Task<JobCreated> PrepareCoreAsync(ValidatedRequest validated, CancellationToken ct, string? jobId)
+    {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
 
@@ -86,6 +93,18 @@ internal sealed class JobPreparer(
                 TestBase: validated.TestBase,
                 TestsMayChange: validated.TestsMayChange);
         }
+
+        // A worker the request named must be allowed; those inherited or of the repository's file are only left out.
+        if (request.AllowedWorkers is { Count: > 0 })
+            selection.ResolveWorkers(allowed, Error);
+        else if (allowed.Count > 0 && allowed.Where(w => Privacy.DataScope.Refusal(w) is null).ToList() is { Count: > 0 } kept)
+            allowed = kept;
+        else if (allowed.Count > 0)
+            selection.ResolveWorkers(allowed, Error);
+        else
+            selection.RequireAllowed();
+        if (errors.Count > 0)
+            throw new JobValidationException(errors);
 
         // The rule advisor costs no call. In shadow it is only recorded; in hybrid it decides high-confidence prompts; when on, it takes the router's place.
         // "bandit" decides question and plan as hybrid does, and then the bandit picks worker and model.

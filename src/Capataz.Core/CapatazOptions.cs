@@ -49,6 +49,9 @@ public sealed class CapatazOptions
 
     public RepoMemoryOptions Memory { get; set; } = new();
 
+    /// <summary>Which providers the content of each repository may go to.</summary>
+    public PrivacyOptions Privacy { get; set; } = new();
+
     /// <summary>Workspace (Project) settings for Living Instructions, auto-titles, and file uploads.</summary>
     public WorkspaceOptions Workspaces { get; set; } = new();
 

@@ -512,7 +512,7 @@ const TYPES = [
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'worker.question.asked', 'worker.question.answered', 'tests.updated', 'checkout.changed',
-  'memory.injected', 'memory.feedback', 'memory.consolidated', 'sessions.injected',
+  'memory.injected', 'memory.feedback', 'memory.consolidated', 'sessions.injected', 'data.sent',
   'job.remote_behind', 'task.warm_repair',
   'artifact.stored', 'artifact.pruned', 'check.finished', 'visual.finished', 'text.finished',
   'job.pause.requested', 'job.pr', 'job.pr.round', 'hook.finished',

@@ -102,7 +102,7 @@ export const STATE_LABEL: Record<AgentState, string> = {
 const ANSWER = 'answer';
 
 const SWAP_REASONS = new Set([
-  'quota', 'quota_swap', 'budget_swap', 'worker_fallback', 'lead_fallback', 'escalation_model', 'cross_model_repair',
+  'quota', 'quota_swap', 'budget_swap', 'worker_fallback', 'lead_fallback', 'escalation_model', 'cross_model_repair', 'privacy',
 ]);
 
 const SUB_STATE: Record<SubtaskStatus | 'planned', AgentState> = {

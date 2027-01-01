@@ -1,7 +1,7 @@
-import { clip, dur, stepLimited, whenAhead, workerShort } from './fmt';
+import { clip, dur, sentName, stepLimited, whenAhead, workerShort } from './fmt';
 import { t, tn, type Key } from './i18n';
 import { renamedNotice, serverLine, serverText } from './serverText';
-import type { AttentionKind, DiffFile, DiffLine, JobBaseSyncResult, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
+import type { AttentionKind, DataSent, DiffFile, DiffLine, JobBaseSyncResult, JobEvent, JobState, JobSummary, LogLine, MergeResponse, Thread, Tone } from './types';
 
 /** A thread is a root job plus its continuations (continuesFrom) and its replanned jobs (escalatedTo). */
 export function buildThreads(list: JobSummary[]): { threads: Thread[]; escalatedFrom: Record<string, string> } {
@@ -123,6 +123,7 @@ export const browserProblems = (j: JobState) => j.checks?.find((c) => c.stage ==
 export function reasonShort(kind?: string | null, reason?: string | null): string {
   if (kind === 'needs_human') return t('session.derive.reasonNeedsHuman');
   if (kind === 'budget_exceeded') return t('session.derive.reasonBudget');
+  if (kind === 'privacy') return t('session.derive.reasonPrivacy');
   if (kind === 'worker_out_of_credit') return t('session.derive.reasonNoBalance');
   return clip(serverText(reason || kind).text, 48);
 }
@@ -538,6 +539,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     case 'memory.injected': return mk(t('job.memory.tag'), p.heldOut ? 'muted' : 'info',
       p.heldOut ? t('job.memory.heldOut') : tn(p.target === 'repair' ? 'job.memory.injectedRepair' : 'job.memory.injected', (p.items || []).length));
     case 'sessions.injected': return mk(t('job.sessions.tag'), 'info', tn('job.sessions.injected', (p.jobIds || []).length));
+    case 'data.sent': return mk(t('job.sent.tag'), 'muted', t('job.sent.event', { name: sentName(p as DataSent) }));
     case 'memory.feedback': {
       const votes: { useful: boolean }[] = p.votes || [];
       const useful = votes.filter((v) => v.useful).length;

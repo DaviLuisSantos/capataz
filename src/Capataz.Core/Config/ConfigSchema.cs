@@ -620,6 +620,8 @@ public static class ConfigSchema
                 return [.. SwarmModes.All];
             if (string.Equals(path, "Swarm.Approval", StringComparison.OrdinalIgnoreCase))
                 return ["automatic", "staged"];
+            if (string.Equals(path, "Privacy.Default", StringComparison.OrdinalIgnoreCase))
+                return [Privacy.PrivacyLevels.Any, Privacy.PrivacyLevels.NoTraining, Privacy.PrivacyLevels.Local];
             if (string.Equals(path, "Sandbox.Mode", StringComparison.OrdinalIgnoreCase))
                 return [.. SandboxModeChoices];
             if (string.Equals(path, "Update.Channel", StringComparison.OrdinalIgnoreCase))

@@ -192,6 +192,7 @@ describe('describeEvent: memory', () => {
   it('writes a line for each memory event', () => {
     expect(line('memory.injected', { items: [{}, {}] })).toBe('2 memórias incluídas');
     expect(line('sessions.injected', { jobIds: ['a', 'b'] })).toBe('viu 2 jobs de outras sessões do projeto');
+    expect(line('data.sent', { provider: 'claude', model: 'claude-opus-5-6' })).toContain('(claude-opus-5-6)');
     expect(line('memory.feedback', { votes: [{ useful: true }, { useful: false }] })).toBe('avaliação da memória: 1 úteis, 1 erradas');
     expect(line('memory.consolidated', { added: 2, rejected: ['x'] })).toBe('memória consolidada: 2 novas, 1 recusadas');
   });

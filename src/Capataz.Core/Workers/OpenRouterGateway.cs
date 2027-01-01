@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 
 namespace Capataz.Core.Workers;
 
@@ -93,6 +94,9 @@ public sealed class OpenRouterGateway(
         }
 
         internal FreeCallContext? Scope { get; }
+
+        /// <summary>The models the run may use: its requests arrive outside its flow.</summary>
+        internal Func<string, bool> MayUse { get; } = DataScope.ModelFilter("opencode");
         public string BaseUrl => $"{_owner._address}{_id}";
 
         /// <summary>A request of this run is being held, so the silence of the CLI is not the model's.</summary>
@@ -243,7 +247,7 @@ public sealed class OpenRouterGateway(
             return;
         }
 
-        var routed = free ? Route(body, model!) : new Routed(body, [], [], false);
+        var routed = free ? Route(body, model!, lane.MayUse) : new Routed(body, [], [], false);
         if (await SendAsync(context, lane, path, model, free, routed).ConfigureAwait(false))
             return;
         // Leaving a host out left the model without any: it goes again with all of them, in a slot of its own.
@@ -470,7 +474,7 @@ public sealed class OpenRouterGateway(
     private sealed record Routed(byte[] Body, IReadOnlyList<string> Ignored, IReadOnlyList<string> Models, bool Stream);
 
     /// <summary>Adds to a request to a free model the hosts to avoid and the models that may take its place.</summary>
-    private Routed Route(byte[] body, string model)
+    private Routed Route(byte[] body, string model, Func<string, bool> mayUse)
     {
         JsonObject? root;
         try
@@ -510,6 +514,7 @@ public sealed class OpenRouterGateway(
             var others = options.FallbackModels
                 .Select(m => m.Trim())
                 .Where(m => OpenRouterLimits.IsFreeModel(m) && !string.Equals(m, model, StringComparison.OrdinalIgnoreCase)
+                    && mayUse($"openrouter/{m}")
                     && !quarantine.IsQuarantined(Provider, m, now) && quota.CanAccept(Provider, m).Allowed)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxModels - 1).ToList();
             if (others.Count > 0)

@@ -71,6 +71,8 @@ public sealed class TaskOrchestrator(
         using var quotaCancellation = freeContext is null ? null : CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, Capataz.Core.Budget.FreeCallScope.Current!.Token);
         cancellationToken = quotaCancellation?.Token ?? cancellationToken;
+        using var privacy = Privacy.DataScope.Enter(options?.Value ?? new CapatazOptions(), state.RepoPath, state.JobId is not { } owner ? null
+            : sent => store.AppendAsync(owner, JobEventTypes.DataSent, sent, new EventScope(owner, state.SubtaskId), CancellationToken.None));
         var originals = new LinkedOriginals();
         var progress = new Progress();
         Terminal terminal;
@@ -227,6 +229,8 @@ public sealed class TaskOrchestrator(
         var worker = workers.Find(state.Worker);
         if (worker is null)
             return Failed($"Unknown worker '{state.Worker}'.");
+        if (Privacy.DataScope.Refusal(worker.Name, state.Model) is { } notAllowed)
+            return Failed(notAllowed);
 
         // Released on return, so a finished task has already freed the shared worktree. It gets no branch and stays.
         await using var shared = await TryAcquireSharedWorktreeAsync(state, cancellationToken).ConfigureAwait(false);
@@ -355,6 +359,9 @@ public sealed class TaskOrchestrator(
         // Time the worker used, over every round; the checks have their own limit.
         var workerClock = new System.Diagnostics.Stopwatch();
 
+        if (await Privacy.DataScope.PassAsync(options?.Value, worker.Name, state.Model ?? (worker as IWorkerDefaults)?.DefaultModel)
+            .ConfigureAwait(false) is { } refusal)
+            return Failed(refusal);
         async Task<WorkerRun> RunRoundAsync(string prompt, WorkerSettings? roundSettings)
         {
             var limit = workerClock.Elapsed == TimeSpan.Zero ? workerTimeout : Max(workerTimeout - workerClock.Elapsed, MinRestartLimit);

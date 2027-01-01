@@ -42,7 +42,7 @@ const REPRO: Record<string, [string, Tone]> = {
   error: [t('session.thread.reproError'), 'bad'],
 };
 
-const SWAP_REASONS = ['worker_fallback', 'budget_swap', 'quota_swap', 'cross_model_repair', 'escalation_model'];
+const SWAP_REASONS = ['worker_fallback', 'budget_swap', 'quota_swap', 'cross_model_repair', 'escalation_model', 'privacy'];
 const SUB_END = ['task.completed', 'task.failed', 'task.cancelled', 'subtask.skipped'];
 
 const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' · ') || undefined;

@@ -120,6 +120,9 @@ public static partial class JobEventTypes
     /// <summary>The job was told about the other sessions of its project: see <see cref="Events.SessionsInjected"/>.</summary>
     public const string SessionsInjected = "sessions.injected";
 
+    /// <summary>A provider is about to receive content of the job, the first time for each provider and model of a run.</summary>
+    public const string DataSent = "data.sent";
+
     /// <summary>A file of the job was kept in the artifact store: see <see cref="Events.ArtifactStored"/>.</summary>
     public const string ArtifactStored = "artifact.stored";
     /// <summary>A kept file was removed: see <see cref="Events.ArtifactPruned"/>.</summary>
@@ -216,7 +219,9 @@ public sealed record JobCreated(
     TeamProfile? Team = null,
     bool WebSearch = false,
     /// <inheritdoc cref="CreateJobRequest.VersionOf"/>
-    string? VersionOf = null)
+    string? VersionOf = null,
+    /// <summary>The providers that received content while the job was prepared (the router); null = none.</summary>
+    IReadOnlyList<DataSent>? SentTo = null)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

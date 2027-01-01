@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 using Microsoft.Extensions.Options;
 
@@ -121,7 +122,9 @@ public sealed class GeminiWorker(
         if (o.FreeTierOnly && !GeminiClient.IsAllowedFreeModel(primaryModel, o.FreeModels))
             return Fail($"gemini model '{primaryModel}' is blocked while Gemini:FreeTierOnly is enabled", Elapsed(started));
 
-        var modelCandidates = BuildCandidates(primaryModel, o);
+        var modelCandidates = BuildCandidates(primaryModel, o).Where(DataScope.ModelFilter(Name)).ToList();
+        if (modelCandidates.Count == 0)
+            return Fail(DataScope.Refusal(Name, primaryModel) ?? $"gemini model '{primaryModel}' is not allowed", Elapsed(started));
         var modelIndex = 0;
         var shortLimits = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var paced = o.FreeTierOnly && freeQuota is not null;

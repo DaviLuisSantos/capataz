@@ -497,6 +497,7 @@ export default {
   'session.derive.reasonNeedsHuman': 'sua vez',
   'session.derive.reasonBudget': 'orçamento',
   'session.derive.reasonNoBalance': 'sem saldo',
+  'session.derive.reasonPrivacy': 'nível de privacidade',
   'session.derive.statusPartial': 'entregue parcialmente',
   'session.derive.statusWarning': 'entregue com aviso',
   'session.derive.statusAnswered': 'respondido',

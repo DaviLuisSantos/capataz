@@ -1,3 +1,5 @@
+using Capataz.Core.Privacy;
+
 namespace Capataz.Core.Completions;
 
 /// <summary>
@@ -84,12 +86,28 @@ public sealed record TextCompletionResult(
             : new(true, JsonText.Extract(answer), usage, cost, null, answer, model, durationMs, turns);
 }
 
-public sealed class TextCompletionRegistry(IEnumerable<ITextCompletion> providers)
+/// <param name="options">Null = the privacy levels are only checked inside a <see cref="DataScope"/>.</param>
+public sealed class TextCompletionRegistry(IEnumerable<ITextCompletion> providers, CapatazOptions? options = null)
 {
     // Later registrations win, as in the worker registry.
     private readonly Dictionary<string, ITextCompletion> _byName = providers
         .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+        .ToDictionary(g => g.Key, g => (ITextCompletion)new Guarded(g.Last(), options), StringComparer.OrdinalIgnoreCase);
 
     public ITextCompletion? Find(string name) => _byName.GetValueOrDefault(name);
+
+    /// <summary>A provider as its callers see it: it refuses the content the privacy level of the repository keeps from it.</summary>
+    private sealed class Guarded(ITextCompletion inner, CapatazOptions? options) : ITextCompletion
+    {
+        public string Name => inner.Name;
+        public bool IsAvailable => DataScope.Refusal(Name) is null && inner.IsAvailable;
+        public string? Unavailable(string? executable) => DataScope.Refusal(Name) ?? inner.Unavailable(executable);
+        public bool UsesProcess => inner.UsesProcess;
+        public bool AcceptsImages => inner.AcceptsImages;
+
+        public async Task<TextCompletionResult> CompleteAsync(TextCompletionRequest request, CancellationToken ct) =>
+            await DataScope.PassAsync(options, Name, request.Model).ConfigureAwait(false) is { } refusal
+                ? TextCompletionResult.Skipped(refusal)
+                : await inner.CompleteAsync(request, ct).ConfigureAwait(false);
+    }
 }

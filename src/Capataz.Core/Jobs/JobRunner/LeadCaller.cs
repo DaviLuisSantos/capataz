@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Kinds;
+using Capataz.Core.Privacy;
 using Capataz.Core.Streaming;
 using Capataz.Core.Telemetry;
 using Capataz.Core.Verification;
@@ -27,6 +28,8 @@ internal sealed class LeadCaller(
         string? previousError, bool outOfTurns, List<EarlySubtask>? live, Stopwatch clock, CancellationToken ct,
         string? amendment = null)
     {
+        if (await DataScope.PassAsync(options.Value, active.Name, model ?? active.ConfiguredModel(options.Value)).ConfigureAwait(false) is { } refusal)
+            return new LeadResult(null, refusal, new LeadUsage(null, null, 0, null, inputs.Lean));
         var onLine = LeadLineSink(jobId, quietDeltas: live is not null);
         // The lead's span, and the one around it: what starts while the lead still answers belongs to the outer one.
         Activity? span = null;

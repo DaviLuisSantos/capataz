@@ -172,6 +172,8 @@ public sealed class ClaudeRouter(
             return (null, null,
                 $"{(position > 0 ? "fallback" : "provider")} '{provider}' is not supported (use codex, dsh, ollama, gemini, openrouter, claude, anthropic or an enabled OpenAiCompatible provider)");
 
+        if (Privacy.DataScope.Refusal(provider, ModelOf(provider, named)) is { } refusal)
+            return (null, null, refusal);
         var cli = provider is "claude" or "codex" or "dsh";
         if (provider == "claude")
         {

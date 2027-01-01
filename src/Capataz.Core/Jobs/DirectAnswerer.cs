@@ -158,6 +158,7 @@ public sealed class DirectAnswerer(
     /// </summary>
     public async Task<bool> WarmAsync(ChatWarmRequest request, CancellationToken ct)
     {
+        using var privacy = Privacy.DataScope.Enter(options.Value, request.RepoPath);
         if (workers.Find("claude") is not ClaudeWorker worker
             || !catalog.Get(worker.Name).Enabled
             || (health is not null && !health.IsAvailable(worker.Name)))
@@ -207,7 +208,7 @@ public sealed class DirectAnswerer(
                 job.AllowedWorkers, job.ForceClaude, ReasonOf(decision)),
             ct).ConfigureAwait(false);
         if (!choice.Proceed)
-            return new DirectAnswerOutcome(null, choice.StopReason ?? JobScheduler.BudgetExceeded, JobScheduler.BudgetExceeded);
+            return new DirectAnswerOutcome(null, choice.StopReason ?? JobScheduler.BudgetExceeded, JobScheduler.StopKind(choice.StopReason));
 
         // A budget swap may pick a worker that needs a checkout of its own.
         var route = choice.Route;
@@ -530,6 +531,9 @@ public sealed class DirectAnswerer(
             ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatModel) : null);
         var effort = WorkerValues.Clean(route.Effort)
             ?? (chat ? WorkerValues.Clean((worker as IChatModelDefault)?.DefaultChatEffort) : null);
+        if (await Privacy.DataScope.PassAsync(options.Value, worker.Name, model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel))
+            .ConfigureAwait(false) is { } refusal)
+            return new WorkerResult(-1, null, null, false, false, TimeSpan.Zero, ErrorTail: refusal, FailureReason: refusal);
         await AppendAsync(taskId, EventTypes.WorkerStarted, new WorkerStarted(worker.Name,
             model ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultModel),
             effort ?? WorkerValues.Clean((worker as IWorkerDefaults)?.DefaultEffort))).ConfigureAwait(false);

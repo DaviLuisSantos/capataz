@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capataz.Core.Contracts;
+using Capataz.Core.Privacy;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Workers;
@@ -151,9 +152,10 @@ public sealed class FreeHttpWorker(
             if (resume is not null && (earlier = worker._kept.Take(resume, root)) is null)
                 return End(1) with { SessionUnusable = true };
 
+            var mayUse = DataScope.ModelFilter(WorkerName);
             // A resumed conversation starts with the model that answered it.
             _routes = [.. Routes(worker._all, worker._env,
-                earlier?.RouteId ?? WorkerValues.Clean(settings?.Model))];
+                earlier?.RouteId ?? WorkerValues.Clean(settings?.Model)).Where(r => mayUse($"{r.Provider}/{r.Model}"))];
             if (_routes.Count == 0)
                 return End(1, "free-http has no model to call: none of FreeHttp:Models has its provider enabled, with a key and free");
 

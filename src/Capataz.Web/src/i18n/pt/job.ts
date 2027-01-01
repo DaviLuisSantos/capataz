@@ -120,6 +120,7 @@ export default {
   'job.final.yourTurn': 'sua vez',
   'job.final.budget': 'orçamento',
   'job.final.outOfCredit': 'executor sem saldo',
+  'job.final.privacy': 'nível de privacidade',
   'job.final.failureReason': 'Motivo da falha',
   'job.final.partialAnswer': 'Resposta parcial:',
   'job.final.stoppedMidway.one': 'O servidor parou no meio. {kept} de {n} subtarefa já estava pronta e será mantida.',
@@ -508,4 +509,7 @@ export default {
   'job.sessions.injected.one': 'viu {n} job de outra sessão do projeto',
   'job.sessions.injected.other': 'viu {n} jobs de outras sessões do projeto',
   'job.sessions.line': 'Outras sessões que este pedido viu',
+  'job.sent.tag': 'dados',
+  'job.sent.event': 'conteúdo para {name}',
+  'job.sent.title': 'Quem recebeu o conteúdo',
 } as const;
