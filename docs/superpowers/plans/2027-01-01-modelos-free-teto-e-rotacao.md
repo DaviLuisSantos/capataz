@@ -14,7 +14,7 @@ Continua `2026-12-30-resiliencia-modelos-free-e-harness.md`, que já está todo 
 | 1 | 1.3 Saldo da rota olha todos os modelos do worker | sem issue | feito |
 | 1 | 1.4 O teto se renova com a cota do dia | sem issue | feito |
 | 2 | 2.1 Papel da chamada na telemetria | #115 | feito |
-| 2 | 2.2 Linha de base e calibração do teto | #115 | pendente |
+| 2 | 2.2 Linha de base e calibração do teto | #115 | roteiro pronto; falta rodar |
 | 3 | 3.1 Medir o plano dos leads free | #91 | pendente |
 | 3 | 3.2 Resultados longos de ferramenta | #129, #115 | pendente |
 | 3 | 3.3 Medir o registro na troca de worker | #103 | código entregue no #180; falta medir |
@@ -102,6 +102,7 @@ Os valores 80 e 3 ficam como estão até a tarefa 2.2, que os calibra com mediç
 - O conserto que o worker faz na própria execução, antes de entregar, conta como `worker`, não como `repair`.
 
 ### 2.2 Linha de base e teto
+- Roteiro, tarefas e comandos: `docs/B7-teto-free/roteiro.md`. Falta salvar as chaves do Gemini e do OpenRouter nesta máquina e rodar.
 - Rodar de 4 a 6 tarefas reais com `capataz paired`, duas vezes cada, no servidor iniciado pelo terminal do usuário.
 - Registrar por papel e provider: chamadas, 429, pausas, aprovação e tempo.
 - Escolher `ReservePercent` e `UnknownLimit` para que a maioria das execuções aprovadas caiba no teto. Gravar só se diferir do padrão do código.

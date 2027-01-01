@@ -1,0 +1,59 @@
+{
+  "Capataz": {
+    "Port": 5327,
+    "Admission": {
+      "MaxWaitHours": 0.01
+    },
+    "FreeCalls": {
+      "Enabled": false,
+      "CollectTelemetry": true
+    },
+    "Lead": {
+      "Provider": "gemini",
+      "Fallback": "openrouter",
+      "Executable": "fora-da-medicao"
+    },
+    "Critic": {
+      "Provider": "gemini",
+      "FallbackProvider": "openrouter"
+    },
+    "TextCritic": {
+      "Provider": "gemini",
+      "FallbackProvider": "openrouter"
+    },
+    "VisualCritic": {
+      "Provider": "gemini",
+      "FallbackProvider": "openrouter"
+    },
+    "Router": {
+      "Providers": [
+        "gemini",
+        "openrouter"
+      ],
+      "Executable": "fora-da-medicao"
+    },
+    "OpenCode": {
+      "Models": [
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/openrouter/free"
+      ]
+    },
+    "ClaudeWorker": {
+      "Executable": "fora-da-medicao"
+    },
+    "CodexExecutable": "fora-da-medicao",
+    "Advisor": {
+      "Enabled": false
+    },
+    "Memory": {
+      "Enabled": false
+    },
+    "Backup": {
+      "Enabled": false
+    },
+    "Update": {
+      "Check": false
+    }
+  }
+}
