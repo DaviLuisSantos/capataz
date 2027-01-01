@@ -36,6 +36,10 @@ All notable changes to Capataz will be documented in this file.
 - Statistics: how many changes came right the first time, how many needed help, repairs per job and median time, compared
   between the jobs reviewed as correct and as wrong (`delivery` in `/stats`, also in `capataz stats`). What each number
   means is in `docs/metrics.md`.
+- Chained jobs: a job can wait for others to be completed, verified or merged and then start by itself, from their result or
+  from the current branch (`waitFor` and `waitUntil` in `POST /jobs` and in `capataz_create_job`, `capataz run --after`). It
+  does not start if one of them fails. `POST /jobs/{id}/release`, `capataz release` and a button in the Web UI start it
+  without waiting. New job event `job.ready`.
 
 ### Changed
 

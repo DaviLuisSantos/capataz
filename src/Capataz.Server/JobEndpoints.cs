@@ -30,6 +30,7 @@ public static partial class JobEndpoints
         jobs.MapGet("/{id}/team-status", TeamStatusAsync);
         jobs.MapPost("/{id}/cancel", CancelAsync);
         jobs.MapPost("/{id}/pause", PauseAsync);
+        jobs.MapPost("/{id}/release", ReleaseAsync);
         jobs.MapPost("/{id}/pr", OpenPullRequestAsync);
         jobs.MapPost("/{id}/resume", ResumeAsync);
         jobs.MapPost("/{id}/execute", ExecutePlanAsync);
@@ -348,6 +349,22 @@ public static partial class JobEndpoints
             JobResumeStatus.NotFound => JobNotFound(id),
             JobResumeStatus.AlreadyRunning => Results.Problem(statusCode: 409, title: "Job already running.", detail: $"Job '{id}' is running."),
             JobResumeStatus.NotResumable => Results.Problem(statusCode: 409, title: "Job cannot be resumed.", detail: result.Detail),
+            _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
+        };
+    }
+
+    /// <summary>
+    /// Starts a job that waits for others without waiting any longer: 202 with the job; 404 for an unknown job; 409 when it
+    /// waits for none, or continues one that is still running.
+    /// </summary>
+    private static async Task<IResult> ReleaseAsync(string id, JobService service, CancellationToken ct)
+    {
+        var result = await service.ReleaseAsync(id, ct);
+        return result.Status switch
+        {
+            JobReleaseStatus.NotFound => JobNotFound(id),
+            JobReleaseStatus.NotWaiting => Results.Problem(statusCode: 409, title: "Job not waiting.", detail: $"Job '{id}' is not waiting for another job."),
+            JobReleaseStatus.NotReady => Results.Problem(statusCode: 409, title: "Job cannot start yet.", detail: result.Detail),
             _ => Results.Accepted($"/jobs/{id}", await service.GetAsync(id, ct)),
         };
     }

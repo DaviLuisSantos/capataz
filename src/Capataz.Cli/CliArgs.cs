@@ -20,6 +20,8 @@ public sealed class CliArgs
         ["profile"] = ["run", "chat"],
         ["race"] = ["run"],
         ["continue"] = ["run"],
+        ["after"] = ["run"],
+        ["until"] = ["run"],
         ["effort"] = ["run", "retry"],
         ["save"] = ["artifacts"],
         ["engine"] = ["new"],
@@ -117,7 +119,7 @@ public sealed class CliArgs
     };
 
     public static readonly IReadOnlyList<string> Commands =
-        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "pause", "pr", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "backup", "uninstall", "help", "version", "workspaces", "memory"];
+        ["serve", "stop", "restart", "new", "run", "chat", "list", "status", "diff", "artifacts", "cancel", "pause", "release", "pr", "steer", "reply", "retry", "resume", "review", "sync", "mcp", "stats", "errors", "paired", "golden", "budget", "config", "doctor", "desktop", "remote", "update", "backup", "uninstall", "help", "version", "workspaces", "memory"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

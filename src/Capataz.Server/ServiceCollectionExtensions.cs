@@ -357,7 +357,7 @@ internal sealed class JobRunnerHostedService(
             try
             {
                 if (await jobService.ReadmitAsync(jobId, ct).ConfigureAwait(false))
-                    logger.LogInformation("Deferred job {JobId} is waiting for idle quota again", jobId);
+                    logger.LogInformation("Deferred job {JobId} is waiting again", jobId);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

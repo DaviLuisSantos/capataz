@@ -103,6 +103,7 @@ export function statusOf(j: JobSummary, replanned = false): StatusInfo {
     case 'planned':
       return { text: t('session.derive.statusPlanReady'), tone: 'info' };
     case 'preparing':
+      if (j.deferred) return { text: t('session.derive.statusWaiting'), tone: 'muted' };
       return { text: t('session.derive.statusPreparing'), tone: 'run' };
     case 'planning':
       return { text: replanned ? t('session.derive.statusReplanning') : t('session.derive.statusPlanning'), tone: 'run' };

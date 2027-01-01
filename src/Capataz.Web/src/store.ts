@@ -496,7 +496,7 @@ const TYPES = [
   'worker.started', 'worker.finished', 'changes.committed', 'verify.started', 'verify.finished',
   'task.completed', 'task.failed', 'task.cancelled',
   'worker.output', 'verify.output', 'answer.delta', 'tool.call',
-  'job.accepted', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro', 'contract.prepared', 'job.test_strength',
+  'job.accepted', 'job.ready', 'plan.approved', 'job.escalated', 'race.started', 'race.finished', 'job.repro', 'contract.prepared', 'job.test_strength',
   'worktree.setup', 'dependencies.synced', 'job.merged', 'job.discarded', 'job.sync.started', 'subtask.steered',
   'approval.requested', 'approval.decided', 'mcp.skipped',
   'worker.question.asked', 'worker.question.answered', 'tests.updated', 'checkout.changed',
@@ -1819,6 +1819,13 @@ export async function pauseJob(id: string) {
     // 409: it ended by itself meanwhile; reading it again shows how.
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
   }
+  await refreshJob(id);
+  refreshJobs();
+}
+
+/** Starts a job that waits for others without waiting any longer. */
+export async function releaseJob(id: string) {
+  await api('/jobs/' + encodeURIComponent(id) + '/release', { method: 'POST' });
   await refreshJob(id);
   refreshJobs();
 }

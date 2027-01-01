@@ -6,7 +6,7 @@ import { mergeText, parseDiff } from './derive';
 import { clip, dur, modelEffortLabel, routeFor, stepLimited, upstreamLabel, usd4, whenLong, workerChain, workerShort } from './fmt';
 import { t, tn } from './i18n';
 import {
-  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob,
+  announce, cancelJob, dialog, discardJob, escalatedFrom, executePlan, fetchDiff, isDiscarded, jobData, mergeJob, openPullRequest, pauseJob, releaseJob,
   resumeJob, syncJobBase,
   sendPrompt, threadOfJob,
 } from './store';
@@ -353,6 +353,7 @@ export function JobBlock({
                     }}
                     onCancel={() => cancelJob(j.id).catch(fail)}
                     onPause={() => pauseJob(j.id).catch(fail)}
+                    onRelease={() => releaseJob(j.id).catch(fail)}
                     onOpenPr={() => dialog.value = {
                       text: t('job.final.prConfirm', { branch: j.integrationBranch ?? '' }),
                       okLabel: t('job.final.openPr'), onOk: doOpenPr,

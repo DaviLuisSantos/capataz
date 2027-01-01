@@ -53,6 +53,7 @@ public static class McpJobView
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
         Deferred = True(job.Deferred),
+        job.WaitsFor,
         ContextCut = True(job.ContextCut),
         VoiceNotMade = True(job.VoiceNotMade),
         Syncing = True(job.Syncing),
@@ -159,6 +160,7 @@ public static class McpJobView
         job.FailureKind,
         job.EscalatedTo,
         job.ContinuesFrom,
+        job.WaitsFor,
         job.IntegrationBranch,
         Question = True(job.Question),
         NoChanges = True(job.NoChanges),
@@ -186,6 +188,10 @@ public static class McpJobView
             return WaitingStep(wait.Lead, wait.Until);
         if (job.Subtasks.Select(s => WaitOf(job, s)).FirstOrDefault(w => w is not null) is { } subtaskWait)
             return WaitingStep(subtaskWait.Worker, subtaskWait.Until);
+        if (job.WaitsFor is { } waits)
+            return $"Not started: it starts by itself when {string.Join(", ", waits.Jobs)} {(waits.Jobs.Count == 1 ? "is" : "are")} {waits.Until}. "
+                + (waits.Until == WaitConditions.Merged ? "Merge what it waits for, " : "Wait for it with capataz_wait_job, ")
+                + "or start it now with capataz_release_job.";
         if (!job.IsTerminal)
         {
             // While preparing it is not known yet whether a continuation inherits a test command, the job is a question or the folder
@@ -202,6 +208,9 @@ public static class McpJobView
         {
             JobStatus.Planned => "Review the plan, then run it with capataz_execute_plan.",
             JobStatus.Failed when job.EscalatedTo is { } next => $"Retried automatically as job {next}: follow that one with capataz_wait_job.",
+            JobStatus.Failed when job.FailureKind == JobChain.WaitFailed =>
+                "It never started, because of the job it waited for (reason). Once that one goes on, capataz_resume_job makes this one wait again; "
+                    + "otherwise create it again without waitFor.",
             JobStatus.Failed => "Read reason and the reason of each subtask before trying again; repeating the same request usually fails the same way."
                 + RestoredNotice(job) + LeftoverNotice(job),
             JobStatus.Completed when job.Merged || job.Discarded => job.Merged && job.Unverified ? Notice(job) : null,

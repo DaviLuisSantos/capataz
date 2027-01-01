@@ -510,6 +510,7 @@ export default {
   'session.derive.statusPaused': 'paused',
   'session.derive.statusCancelled': 'cancelled',
   'session.derive.statusPlanReady': 'plan ready',
+  'session.derive.statusWaiting': 'waiting',
   'session.derive.statusPreparing': 'preparing',
   'session.derive.statusReplanning': 'replanning',
   'session.derive.statusPlanning': 'planning',

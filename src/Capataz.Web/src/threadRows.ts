@@ -112,6 +112,8 @@ function planRow(j: JobState, events: JobEvent[]): ThreadRow | null {
       meta: j.costByRole.lead > 0 ? usd4(j.costByRole.lead) : undefined,
     };
   }
+  // Still waiting for quota or for another job, or never started because of that job: no plan was ever asked for.
+  if ((j.deferred && !j.isTerminal) || j.failureKind === 'wait_failed') return null;
   if (j.status === 'failed') return { ...base, tone: 'bad', title: t('session.thread.planFailed'), detail: j.reason || undefined };
   if (j.status === 'cancelled') return { ...base, tone: 'muted', title: t(j.paused ? 'session.thread.planPaused' : 'session.thread.planCancelled') };
   if (j.isTerminal) return null;

@@ -236,6 +236,10 @@ public sealed partial class CapatazClient : IDisposable
     public Task<JobState> ResumeJobAsync(string id, CancellationToken ct) =>
         SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/resume", null, ct);
 
+    /// <summary>POST /jobs/{id}/release: starts a job that waits for others without waiting any longer.</summary>
+    public Task<JobState> ReleaseJobAsync(string id, CancellationToken ct) =>
+        SendAsync<JobState>(HttpMethod.Post, $"jobs/{Uri.EscapeDataString(id)}/release", null, ct);
+
     /// <summary>
     /// POST /jobs/{id}/execute: runs the plan of a planned job. <paramref name="workers"/> (subtask id to worker name)
     /// swaps the worker of those subtasks; null or empty keeps the plan as it is.

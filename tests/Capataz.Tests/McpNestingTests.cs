@@ -53,6 +53,7 @@ public sealed class McpNestingTests
     [InlineData("capataz_open_pr")]
     [InlineData("capataz_local_git")]
     [InlineData("capataz_pause_job")]
+    [InlineData("capataz_release_job")]
     [InlineData("capataz_sync_base")]
     [InlineData("capataz_cancel_job")]
     [InlineData("capataz_steer_job")]

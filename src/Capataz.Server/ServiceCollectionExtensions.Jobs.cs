@@ -276,6 +276,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<RemoteBehindNotifier>();
         services.AddSingleton<JobRunnerHost>();
         services.AddSingleton<JobAdmission>();
+        services.AddSingleton<JobChain>();
         services.AddSingleton<Capataz.Core.Jobs.IRouter>(sp => new ClaudeRouter(
             options: sp.GetRequiredService<IOptions<CapatazOptions>>().Value.Router, catalog: sp.GetRequiredService<IWorkerCatalog>(),
             policy: sp.GetRequiredService<IModelPolicy>(), budget: sp.GetRequiredService<IBudgetGuard>(), signals: sp.GetRequiredService<IRouteSignals>(),
@@ -300,6 +301,7 @@ public static partial class ServiceCollectionExtensions
             bandit: sp.GetRequiredService<BanditAdvisor>(),
             time: sp.GetRequiredService<TimeProvider>(),
             admission: sp.GetRequiredService<JobAdmission>(),
+            chain: sp.GetRequiredService<JobChain>(),
             approvedJobs: sp.GetRequiredService<IApprovedJobs>(),
             workspaces: sp.GetRequiredService<IWorkspaceStore>(),
             threads: sp.GetRequiredService<IThreadMetadataStore>(),

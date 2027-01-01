@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capataz.Client.I18n;
 using Capataz.Core.Events;
 using Capataz.Core.Git;
+using Capataz.Core.Jobs;
 using Capataz.Core.Kinds.Engines;
 using Capataz.Core.Workers;
 
@@ -252,7 +253,13 @@ public sealed class EventRenderer(TextWriter output)
                         ? Event("testSurvivors", ("survivors", survivors))
                         : "");
             case JobEventTypes.JobAccepted:
-                return Event("jobAccepted");
+                return p.TryGetProperty("request", out var accepted) && Strings(accepted, "waitFor") is { Count: > 0 } waitsFor
+                    ? Event("jobWaiting", ("jobs", string.Join(", ", waitsFor)),
+                        ("until", Reports.WaitLabel(Str(accepted, "waitUntil") ?? WaitConditions.Completed)))
+                    : Event("jobAccepted");
+            case JobEventTypes.JobReady:
+                return Event(Str(p, "reason") == JobChain.Released ? "jobReleased" : "jobReady",
+                    ("duration", Duration(Long(p, "waitedSeconds") * 1000)));
             case JobEventTypes.JobDeferred:
                 return Str(p, "reason") switch
                 {

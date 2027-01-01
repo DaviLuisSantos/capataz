@@ -156,13 +156,17 @@ while the job ran, in order. Each subtask of `GET /jobs/{id}` also carries `adde
 ran; `null` for one of the first plan), `addedFor` (the subtask whose end asked for it), `integrated` (its work was merged
 with the others' while the job ran) and `blocked` (why the last thing it asked for was refused).
 
-### Pause, pull request and golden evaluation
+### Pause, release, pull request and golden evaluation
 
 | Method | Path | Result |
 |---|---|---|
 | `POST` | `/jobs/{id}/pause` | `{ status }`: `202 requested`, `200 paused`, `404 notFound`, `409 notRunning` |
+| `POST` | `/jobs/{id}/release` | Starts a job that waits for others (`waitFor`) without waiting any longer: `202` with the job, `404`, `409` when it waits for none or continues a job with no result yet |
 | `POST` | `/jobs/{id}/pr` | Body `{ title?, body?, base?, draft? }`; `{ status, number?, url?, branch?, message? }`: `200 opened` or `updated`, `404 notFound`, `409 notFinished` or `noIntegration`, `502 failed` |
 | `GET` | `/golden/eval?run=` | `{ run, baseline, score, baselineScore, dropPoints, regressed, tasks: [{ task, jobId, approved, toolCalls, repeatedCalls, repeatedErrors, costUsd, score }] }` |
+
+`POST /jobs` takes `waitFor` (ids of the jobs to wait for) and `waitUntil` (`completed`, `verified` or `merged`); while it waits, the
+job, also in the list, has `waitsFor: { jobs, until }`. See [jobs.md](jobs.md), "Waiting for another job".
 
 The job state has `paused` and `pullRequest` (the last `job.pr`). See [jobs.md](jobs.md#pull-requests-and-the-github-loop).
 
@@ -239,6 +243,7 @@ sent `inline`; every other type is an `attachment`, with the label in `filename*
 | `capataz_open_pr` | `jobId`, `title?`, `body?`, `base?`, `draft?` | Pushes the branch of a finished job and publishes a pull request on GitHub; not available inside a worker |
 | `capataz_local_git` | `repoPath`, `prompt`, `confirmation?` | Commit or push of the user's checkout: the first call only returns the preview and a `confirmation`, the second does it; not available inside a worker |
 | `capataz_pause_job` | `jobId` | Pauses a running job; not available inside a worker |
+| `capataz_release_job` | `jobId` | Starts a job that waits for others (`waitFor`) without waiting any longer; not available inside a worker |
 
 Job answers carry `url` (the job in the Web UI), also each entry of `capataz_create_batch` and `capataz_wait_all`. The
 answer about a single job lists in `artifacts` the latest version of each file it has so far (name, role, mime, size, id),
@@ -409,6 +414,7 @@ becomes `task.failed` with reason `interrupted`.
 | `job.remote_behind` | `upstream, remoteCommit`: the checkout does not contain the remote commit. The job does not wait for this check, so the event may come at any point before the terminal one, or not at all |
 | `text.started` | `provider, model?, commit`: a review of the text of a `general` job started ([jobs.md](jobs.md#text-critic)) |
 | `text.finished` | `review?, skipped?, unverified, commit, cut?, partial, unread?, unused?`: it ended, or did not happen and `skipped` says why. `review` is `approved, summary, findings, provider, ...`, each finding with `severity, file, message, criterion?`; `cut` lists what was read only in part and `unread` the delivered files that were not text; `partial` says that this alone leaves the job unverified; `unused` has the cost of calls that gave no review. The last one is `textReview` of the job |
+| `job.ready` | `reason` (`met` or `released`), `waitedSeconds`: a job that waited for others may start |
 | `job.pause.requested` | `source`: a person asked to pause the job |
 | `job.pr` | `number, url, branch, commit?, action` (`opened` or `updated`), `source` |
 | `job.pr.round` | `number, round, cause` (`ci` or `review`), `keys, jobId?` |

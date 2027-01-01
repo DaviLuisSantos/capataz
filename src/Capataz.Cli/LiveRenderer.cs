@@ -26,7 +26,7 @@ public sealed class LiveRenderer(TextWriter output, bool live)
         JobEventTypes.IntegrationMerged, JobEventTypes.IntegrationConflict, JobEventTypes.JobVerifyFinished,
         JobEventTypes.JobCompleted, JobEventTypes.JobFailed, JobEventTypes.JobCancelled,
         JobEventTypes.BudgetWarning, JobEventTypes.BudgetBlocked,
-        JobEventTypes.JobAccepted, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
+        JobEventTypes.JobAccepted, JobEventTypes.JobReady, JobEventTypes.JobDeferred, JobEventTypes.JobAdmitted, JobEventTypes.JobResumed,
         JobEventTypes.JobSyncStarted, JobEventTypes.JobSynced, JobEventTypes.JobAutoMerge, JobEventTypes.JobMerged,
         JobEventTypes.JobDiscarded, JobEventTypes.JobReviewed, JobEventTypes.JobRepro, JobEventTypes.JobTestStrength, JobEventTypes.AdvisorAnswered,JobEventTypes.SubtaskSteered,
         JobEventTypes.ApprovalRequested, JobEventTypes.ApprovalDecided, JobEventTypes.McpSkipped,
@@ -252,6 +252,10 @@ public sealed class LiveRenderer(TextWriter output, bool live)
                 _cost += Dec(p, "costUsd");
                 break;
             case JobEventTypes.JobAccepted:
+                _status = Text(p.TryGetProperty("request", out var accepted) && accepted.TryGetProperty("waitFor", out var waitFor)
+                    && waitFor.ValueKind == JsonValueKind.Array ? "waitingJobs" : "preparing");
+                break;
+            case JobEventTypes.JobReady:
                 _status = Text("preparing");
                 break;
             case JobEventTypes.JobSyncStarted:
