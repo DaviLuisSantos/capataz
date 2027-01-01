@@ -124,6 +124,7 @@ public static partial class ServiceCollectionExtensions
             sp.GetRequiredService<ArtifactCollector>()));
         services.AddSingleton<WaveVerifier>();
         services.AddSingleton<ContractPreparer>();
+        services.AddSingleton<ResourceReservations>();
         services.AddSingleton<JobScheduler>(sp => new JobScheduler(
             runner: sp.GetRequiredService<ISubtaskRunner>(),
             store: sp.GetRequiredService<IEventStore>(),
@@ -151,6 +152,7 @@ public static partial class ServiceCollectionExtensions
             members: sp.GetRequiredService<MemberPool>(),
             mailbox: sp.GetRequiredService<TeamMailbox>(),
             gates: sp.GetRequiredService<QualityGateEngine>(),
+            resources: sp.GetRequiredService<ResourceReservations>(),
             logger: sp.GetRequiredService<ILogger<JobScheduler>>()));
         // The runner escalates through the service, and the service starts the runner: the lazy handle breaks the cycle.
         services.AddSingleton(sp => new Lazy<JobService>(() => sp.GetRequiredService<JobService>()));

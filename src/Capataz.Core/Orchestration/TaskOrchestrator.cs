@@ -263,6 +263,7 @@ public sealed class TaskOrchestrator(
             new WorktreeCreated(worktreePath, branch, state.BaseCommit, headCommit, mergedBranches)).ConfigureAwait(false);
 
         RepoConfig? repoConfig = null;
+        WorktreeEnvironment? opened = null;
         if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
         {
             // A folder without git keeps its large files out of the commits, so the worktree does not have them yet.
@@ -272,7 +273,25 @@ public sealed class TaskOrchestrator(
             WorkspaceAttachments.CopyInto(worktreePath, await WorkspaceAttachments.ListAsync(
                 workspaces, paths, job?.WorkspaceId, cancellationToken, job?.Kind, job?.RepoPath, job?.BaseCommit, logger).ConfigureAwait(false));
             RemotionEngine.GiveLook(state.Prompt, worktreePath);
-            try { repoConfig = RepoConfig.Load(state.RepoPath); } catch (InvalidDataException ex) { return Failed(ex.Message); }
+            try
+            {
+                repoConfig = RepoConfig.Load(state.RepoPath);
+                opened = WorktreeEnvironment.Open(worktreePath, repoConfig, problem =>
+                {
+                    logger.LogWarning("Task {TaskId}: {Problem}", taskId, problem);
+                    return ValueTask.CompletedTask;
+                });
+            }
+            catch (InvalidDataException ex)
+            {
+                return Failed(ex.Message);
+            }
+        }
+        // Until the task ends: the commands of the worker and the checks in its worktree use the same values.
+        await using var environment = opened;
+        var taskPrompt = environment?.Note() is { } ownValues ? $"{state.Prompt}\n\n{ownValues}\n" : state.Prompt;
+        if (shared is null && !WorkerPrompts.IsReadOnly(state.Prompt))
+        {
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 // Links only when what the task declares is known.
@@ -381,9 +400,9 @@ public sealed class TaskOrchestrator(
         bool CanRepairWarm(int attempt, WorkerRun last) =>
             attempt <= warmAttempts && !last.Result.StepLimitHit && workerTimeout - workerClock.Elapsed >= MinRestartLimit;
 
-        var run = await RunRoundAsync(state.Prompt, settings).ConfigureAwait(false);
+        var run = await RunRoundAsync(taskPrompt, settings).ConfigureAwait(false);
         if (settings?.ResumeSession is not null && run.Result.SessionUnusable)
-            run = await RunRoundAsync(state.Prompt, settings with { ResumeSession = null }).ConfigureAwait(false);
+            run = await RunRoundAsync(taskPrompt, settings with { ResumeSession = null }).ConfigureAwait(false);
         // The compile check only decides on a warm round: without one to give, it does not run.
         var delivery = await DeliverAsync(
             state, run, worktreePath, guardBase, inherited, repoConfig, CanRepairWarm(1, run) ? checkCommand : null, timeout, null,

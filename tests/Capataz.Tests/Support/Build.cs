@@ -173,7 +173,8 @@ internal static class Build
         ContractPreparer? contract = null,
         TimeProvider? time = null,
         SubtaskRetryRegistry? retries = null,
-        TeamRoster? teams = null, MemberPool? members = null, TeamMailbox? mailbox = null) =>
+        TeamRoster? teams = null, MemberPool? members = null, TeamMailbox? mailbox = null,
+        ResourceReservations? resources = null) =>
         new(
             runner: runner,
             store: store,
@@ -201,6 +202,7 @@ internal static class Build
             members: members ?? new MemberPool(store, time ?? TimeProvider.System),
             mailbox: mailbox ?? TeamMailbox(store, paths!, options, time, catalog),
             gates: new QualityGateEngine(options ?? Options.Create(new CapatazOptions())),
+            resources: resources ?? new ResourceReservations(time ?? TimeProvider.System),
             logger: Microsoft.Extensions.Logging.Abstractions.NullLogger<JobScheduler>.Instance);
 
     public static TeamMailbox TeamMailbox(IEventStore store, DataPaths paths, IOptions<CapatazOptions>? options = null,

@@ -889,6 +889,7 @@ public sealed class GeminiWorker(
         }
 
         WorkerEnvironment.Apply(psi, WorkerEnvironment.Overrides(workingDirectory: rootDir));
+        Processes.FolderEnvironment.Apply(psi);
 
         using var proc = Process.Start(psi);
         if (proc is null)

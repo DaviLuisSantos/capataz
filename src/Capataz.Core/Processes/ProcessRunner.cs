@@ -81,6 +81,7 @@ public static class ProcessRunner
             else
                 psi.Environment[key] = value;
         }
+        FolderEnvironment.Apply(psi);
 
         cancellationToken.ThrowIfCancellationRequested();
 

@@ -446,7 +446,7 @@ export function describeEvent(e: JobEvent, paused = false): LogLine | null {
     }));
     case 'subtask.integrated': return mk(t('session.tag.integration'), 'ok',
       t(p.repaired ? 'session.event.integratedRepaired' : 'session.event.integrated', { id: p.subtaskId }));
-    case 'swarm.notice': return mk(t('session.tag.integration'), p.kind === 'stale_base' ? 'info' : 'warn', t(`session.event.notice.${p.kind}` as Key, {
+    case 'swarm.notice': return mk(t('session.tag.integration'), p.kind === 'stale_base' || p.kind === 'resource_busy' ? 'info' : 'warn', t(`session.event.notice.${p.kind}` as Key, {
       id: p.subtaskId, files: clip((p.files || []).join(', '), 120), with: (p.with || []).join(', '),
     }));
     case 'plan.approved': return mk(t('session.tag.plan'), 'ok', t('session.event.planApproved'));

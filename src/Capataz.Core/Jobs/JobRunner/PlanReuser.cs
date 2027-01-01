@@ -33,7 +33,8 @@ internal sealed class PlanReuser(
             var (workers, _) = await workersTask.ConfigureAwait(false);
             var sourceEvents = await store.ReadJobAsync(sourceJob, 0, ct).ConfigureAwait(false);
             var sourceState = JobProjection.Fold(sourceEvents, DateTimeOffset.UtcNow);
-            var validation = PlanValidator.Validate(source.Plan, workers, job.Prompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)), kind);
+            var validation = PlanValidator.Validate(source.Plan, workers, job.Prompt, p => File.Exists(Path.Combine(sourceState.RepoPath, p)), kind,
+                exclusive: ExclusiveResources.Of(job.RepoPath));
             if (!validation.IsValid || validation.Plan is not { } valid)
                 return null;
             var (plan, added, decision) = await swarm.ShapeAsync(job, valid, validation.AddedDependencies, ct).ConfigureAwait(false);

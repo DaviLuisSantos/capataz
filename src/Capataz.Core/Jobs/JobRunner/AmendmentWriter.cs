@@ -35,7 +35,9 @@ internal sealed class AmendmentWriter(
         return new SwarmRun(
             plan,
             o.MaxAmendments <= 0 ? null : new Replanner(o.MaxAmendments, o.MaxAddedSubtasks, path => protect?.Ci == true && TestGuard.IsCiFile(path), earlier,
-                shrink, shrinkOnly: !split),
+                shrink, shrinkOnly: !split,
+                reorders: string.Equals(o.OutOfScope, SwarmOutOfScope.Replan, StringComparison.OrdinalIgnoreCase),
+                exclusive: ExclusiveResources.Of(job.RepoPath)),
             async (ask, ct) =>
             {
                 await turn.WaitAsync(ct).ConfigureAwait(false);

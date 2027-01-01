@@ -664,6 +664,7 @@ export default {
   'session.event.amended.missing_task': '{id} encontrou trabalho que faltava: {n} subtarefa(s) a mais',
   'session.event.amended.failure': '{id} falhou e foi trocada por {n} subtarefa(s)',
   'session.event.amended.shrink': '{id} falhou e foi dividida em {n} subtarefa(s) menor(es)',
+  'session.event.amended.outside_scope': '{id} mudou arquivos fora do plano; quem ainda não começou e usa esses arquivos espera por ela',
   'session.event.amended.nothing': '{id} avisou de trabalho pendente, mas não falta nada',
   'session.event.blocked': 'pedido de {id} recusado ({reason}): {asked}',
   'session.event.blocked.repeated': 'já tinha pedido o mesmo',
@@ -679,6 +680,7 @@ export default {
   'session.event.notice.conflict': '{id} conflita com {with} em {files}; um worker vai resolver',
   'session.event.notice.build_broken': 'o resultado parou de compilar com {id}',
   'session.event.notice.stale_base': '{id} foi avisado de que {with} mudou {files}',
+  'session.event.notice.resource_busy': '{id} espera {files}, em uso por outra subtarefa',
 
   'session.sessions.groupTurn': 'Sua vez',
   'session.sessions.groupRunning': 'Rodando',

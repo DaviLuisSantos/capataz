@@ -573,6 +573,7 @@ public sealed class RepairEngine(
             before = await worktrees.ResolveCommitAsync(request.RepoPath, request.Branch, ct).ConfigureAwait(false);
             await worktrees.CreateWorktreeOnBranchAsync(request.RepoPath, worktree, request.Branch, ct).ConfigureAwait(false);
             WorktreeAssets.SyncAdoptedForWriting(request.RepoPath, worktree, o.PlainFolders, originals, ct);
+            await using var environment = OpenEnvironment(worktree, repoConfig, log);
             if (WorktreeSetup.HasWork(repoConfig, forVerify: false))
             {
                 var setup = await WorktreeSetup.RunAsync(
@@ -623,7 +624,7 @@ public sealed class RepairEngine(
             commit = null;
         }
         catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException or InvalidOperationException
-            or System.ComponentModel.Win32Exception)
+            or InvalidDataException or System.ComponentModel.Win32Exception)
         {
             log?.LogWarning(e, "Fix command for {Branch} failed.", request.Branch);
             reason = $"fix command error: {e.Message}";
@@ -672,6 +673,13 @@ public sealed class RepairEngine(
             throw new OperationCanceledException(ct);
         return commit;
     }
+
+    private static WorktreeEnvironment? OpenEnvironment(string worktree, RepoConfig? config, ILogger? log) =>
+        WorktreeEnvironment.Open(worktree, config, problem =>
+        {
+            log?.LogWarning("Repair worktree {Path}: {Problem}", worktree, problem);
+            return ValueTask.CompletedTask;
+        });
 
     /// <summary>
     /// Runs one attempt, emits its events and folds its cost into the run. Returns the verified commit (or null) and failure
@@ -942,14 +950,19 @@ public sealed class RepairEngine(
                 prompt += $"\n\n{note}\n";
             // The repository's own setup (files to copy, install command) the worker expects in its worktree.
             RepoConfig? repoConfig;
+            WorktreeEnvironment? opened;
             try
             {
                 repoConfig = RepoConfig.Load(request.RepoPath);
+                opened = OpenEnvironment(worktree, repoConfig, log);
             }
             catch (InvalidDataException e)
             {
                 return AttemptResult.Fail($"worktree setup failed: {e.Message}");
             }
+            await using var environment = opened;
+            if (environment?.Note() is { } ownValues)
+                prompt += $"\n\n{ownValues}\n";
             // Without them a repair undoes, or never learns, what the first worker was told about the engine.
             var kind = kinds.Resolve(JobKinds.Normalize(job?.Kind), repoConfig);
             if (kind.WorkerRules is { Length: > 0 } rules)

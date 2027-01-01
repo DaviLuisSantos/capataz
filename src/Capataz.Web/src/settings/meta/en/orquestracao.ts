@@ -163,5 +163,6 @@ export const EN: Record<string, { label?: string; description?: string; group?: 
   'Swarm.MinSpeedup': { group: PLAN, label: 'Least gain to split', description: 'In automatic mode, how many times faster the plan must be able to get to run in parallel.' },
   'Swarm.MaxAmendments': { group: PLAN, label: 'Plan changes during the job', description: 'With the parallel split on or automatic, how many times the plan may change while the job runs: more files for a subtask, or new subtasks for what was missing. Zero turns it off.' },
   'Swarm.MaxAddedSubtasks': { group: PLAN, label: 'Subtasks added during the job', description: 'The most subtasks those changes add to a job.' },
+  'Swarm.OutOfScope': { group: PLAN, label: 'Change outside the scope', description: 'What to do when a subtask changes files it did not declare: only tell it, or make the ones that have not started and use the same files wait for it.' },
   'Swarm.PartialDelivery': { group: PLAN, label: 'Deliver what passed', description: 'When some subtasks fail, delivers the ones that passed, marked as partial and never merged automatically; what is missing can be run later.' },
 };

@@ -5,6 +5,17 @@ namespace Capataz.Tests;
 public class PlanValidatorTests
 {
     [Fact]
+    public void Subtasks_that_use_the_same_resource_of_the_repository_are_ordered()
+    {
+        var plan = new Plan([S("A", ["e2e/login.ts"]), S("B", ["e2e/cart.ts"]), S("C", ["src/c.ts"])]);
+        var exclusive = new Dictionary<string, IReadOnlyList<string>> { ["staging"] = ["e2e/**"] };
+
+        Assert.Equal(new AddedDependency("B", "A", "e2e/login.ts", "e2e/cart.ts"),
+            Assert.Single(PlanValidator.Validate(plan, Workers, exclusive: exclusive).AddedDependencies));
+        Assert.Empty(PlanValidator.Validate(plan, Workers).AddedDependencies);
+    }
+
+    [Fact]
     public void Quality_gates_require_contract_fields_without_changing_ordinary_plans()
     {
         var task = S("A");
