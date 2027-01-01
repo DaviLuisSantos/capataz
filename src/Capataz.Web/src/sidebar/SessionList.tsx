@@ -1,4 +1,5 @@
 // The session list by state: "Sua vez", "Rodando", "Fixadas" and "Recentes".
+import type { ComponentChildren } from 'preact';
 import { t as tr } from '../i18n';
 import { groupSessions } from '../sessionList';
 import { foldedGroups, toggleGroup } from '../shell';
@@ -48,7 +49,7 @@ function DropTray() {
   );
 }
 
-export function SessionList({ words }: { words: string[] }) {
+export function SessionList({ words, children }: { words: string[]; children?: ComponentChildren }) {
   const searching = words.length > 0;
   const groups = groupSessions(threads.value, threadMetaMap.value, attentionMap.value, {
     words, live: liveSummary, title: searchText,
@@ -71,6 +72,7 @@ export function SessionList({ words }: { words: string[] }) {
           <Section key={g.id} id={g.id} title={g.title} items={g.items.map((e) => e.thread)} searching={searching} />
         ))}
         {archived.length > 0 && <Section id="archived" title={tr('shell.sessionList.archived')} items={archived} searching={searching} />}
+        {children}
       </nav>
       <DropTray />
     </>

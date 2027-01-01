@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Capataz.Core.Events;
+using Capataz.Core.Persistence;
 using Capataz.Core.Processes;
 
 namespace Capataz.Core.Jobs;
@@ -59,6 +60,35 @@ public static class AnswerSessions
         && string.Equals(Normalize(previous.Dir), Normalize(dir),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
         && string.Equals(previous.Key, key, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether a later turn was written into <paramref name="session"/>, the one <paramref name="jobId"/> answered in. The
+    /// process kept between two messages answers the next one in the same session, so the id of a turn stops being a
+    /// picture of the conversation up to it: another version of that next turn would read the answer it replaces.
+    /// </summary>
+    /// <param name="asking">The job that wants to resume the session; it does not count.</param>
+    public static async Task<bool> MovedOnAsync(
+        IEventStore store, string jobId, AnswerSession session, string asking, CancellationToken ct)
+    {
+        var next = await store.FindByPayloadAsync(
+            JobEventTypes.JobCreated, $"\"continuesFrom\":\"{jobId}\"", DateTimeOffset.MinValue, 100, ct).ConfigureAwait(false);
+        foreach (var turn in next)
+        {
+            if (turn.TaskId == asking || turn.GetPayload<JobCreated>().ContinuesFrom != jobId)
+                continue;
+            var events = await store.ReadJobAsync(turn.TaskId, 0, ct).ConfigureAwait(false);
+            foreach (var started in events.Where(e => e.Type == EventTypes.WorkerStarted && e.SubtaskId == DirectAnswerer.SubtaskId))
+            {
+                if (!string.Equals(started.GetPayload<WorkerStarted>().Worker, session.Worker, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                // A run with no end, or that did not say where it answered, may have left its message in the session.
+                var run = events.LastOrDefault(e => e.Type == EventTypes.WorkerFinished && e.TaskId == started.TaskId)?.GetPayload<WorkerFinished>();
+                if (run is null || run.ResumedFrom == session.SessionId && (run.SessionId is null || run.SessionId == session.SessionId))
+                    return true;
+            }
+        }
+        return false;
+    }
 
     private static string Normalize(string dir) => Path.TrimEndingDirectorySeparator(RealPath.Resolve(dir));
 }

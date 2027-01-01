@@ -8,7 +8,7 @@ import { baseName, clip, norm, usd4 } from './fmt';
 import { t, tn } from './i18n';
 import {
   acceptFolder, folderAccepted, attentionMap, autoSending, cancelJob, closePane, dialog, discardJob, drafts,
-  ensureProject, escalatedFrom, executePlan, focused, folderLock, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
+  ensureProject, escalatedFrom, executePlan, focused, folderLock, revealed, shownThread, threadLeaf, viewOfKey, getDraftText, getPaneMode, getPaneOptions, getSessionPlan, getPaneWorker, isDiscarded, isDraft,
   isMerged, jobData, jobsLoaded, layoutMode, liveSummary, markRead, maximizedPane, mergeJob, newSession, openDiff, openPicker, openProjectCommands, openSession, panes,
   paneErrors, pendingFolderChange, projectInfo, projectList, promotePane, queuePrompt, queuedPrompts, removeQueuedPrompt, resumeJob, sendPrompt, sessionFolder, setDraftText, setPaneError, setPaneMode,
   setPaneOptions, setPaneTurn, setPaneWorker, setSessionFolder, steerJob, syncJobBase, threadOfKey, threads, toggleMaximize, unread, CMDS, NEEDS_FOLDER,
@@ -34,6 +34,8 @@ import type { ModeChoice, PlanChoice, ProjectInfo, Thread, WorkspaceContextBudge
 import { Chip, Dot, Elapsed, Icon, MenuPill } from './ui';
 import { closePanel, movePanel, openPanel, panels, type PanelTab } from './panel';
 import { lastDelivered } from './panel/DiffTab';
+import { wordRange } from './answerSearch';
+import { BranchNotice, VersionSwitch } from './job/Versions';
 import { BigOrbit } from './panel/team/BigOrbit';
 import { SidePanel } from './SidePanel';
 
@@ -60,26 +62,60 @@ export function Pane({ k }: { k: string }) {
   const isSpotlightSub = layoutMode.value === 'spotlight' && multi && idx > 0;
   const isSpotlightMain = layoutMode.value === 'spotlight' && multi && idx === 0;
 
-  const last = thread ? liveSummary(thread.last) : null;
+  // What is on the screen: one line of the conversation. Another version may be the one running.
+  const view = viewOfKey(k);
+  const shown = shownThread(k);
+  const newest = thread ? liveSummary(thread.last) : null;
+  const leaf = view?.jobs.at(-1);
+  const last = newest && !newest.isTerminal ? newest : leaf ? liveSummary(leaf) : null;
   const live = (!!last && !last.isTerminal) || !!autoSending.value[k];
-  const lastJobState = thread ? (jobData.value[thread.jobs.at(-1)?.id ?? '']?.j ?? null) : null;
+  const lastJobState = thread ? (jobData.value[leaf?.id ?? '']?.j ?? null) : null;
   // The folder the next message uses (a change picked at the top included); none makes the session a conversation.
   const projectPath = sessionFolder(k) ?? undefined;
   const cmds = sessionCommands(CMDS, !!projectPath);
 
   useEffect(() => { if (projectPath) ensureProject(projectPath); }, [projectPath]);
 
+  const pin = useRef<typeof revealed.value>(null);
+  const showPin = () => {
+    const n = scroller.current;
+    const block = pin.current && document.getElementById(`job-${pin.current.id}`);
+    if (!n || !block) return;
+    const word = wordRange(block, pin.current!.words);
+    if (typeof Highlight !== 'undefined') {
+      if (word) CSS.highlights.set('found', new Highlight(word)); else CSS.highlights.delete('found');
+    }
+    const top = (word ?? block).getBoundingClientRect().top - n.getBoundingClientRect().top;
+    n.scrollTop += top - (word ? n.clientHeight / 3 : 12);
+  };
+
   // Follow the conversation while the reader is at the bottom; leave the scroll alone otherwise.
-  const sig = thread ? thread.jobs.map((s) => {
+  const sig = view ? view.jobs.map((s) => {
     const d = jobData.value[s.id];
     const acts = d ? Object.values(d.calls).reduce((n, l) => n + l.length, 0) : 0;
     return `${s.id}:${d?.j?.status ?? ''}:${d?.events.length ?? 0}:${acts}:${d?.j?.subtasks.length ?? 0}`;
   }).join('|') : '';
   useLayoutEffect(() => {
     const n = scroller.current;
-    if (n && near.current) n.scrollTop = n.scrollHeight;
+    if (pin.current) showPin();
+    else if (n && near.current) n.scrollTop = n.scrollHeight;
   }, [sig]);
   useEffect(() => { near.current = true; const n = scroller.current; if (n) n.scrollTop = n.scrollHeight; }, [k]);
+
+  // A request somebody asked to see (a search, another version) stays in place while the ones above it load, until the reader moves.
+  const asked = revealed.value?.k === k ? revealed.value : null;
+  useEffect(() => {
+    if (!asked) return;
+    pin.current = asked;
+    near.current = false;
+    showPin();
+    if (asked.words.length) document.getElementById(`job-${asked.id}`)?.focus({ preventScroll: true });
+  }, [asked]);
+  const letGo = () => {
+    if (!pin.current) return;
+    pin.current = null;
+    if (revealed.value?.k === k) revealed.value = null;
+  };
 
   const fail = (e: unknown) => setError((e as Error).message);
 
@@ -267,7 +303,7 @@ export function Pane({ k }: { k: string }) {
   const togglePanel = (tab: PanelTab) => (panelTab === tab ? closePanel(k) : openPanel(k, { tab }));
   // The diff opens in the side tab; full screen only when the tab has nothing to anchor on.
   const showDiff = (id: string, file?: string, line?: number) =>
-    (lastDelivered(thread) ? openPanel(k, { tab: 'diff', jobId: id, file, line }) : openDiff(k, id, file, line));
+    (lastDelivered(shown) ? openPanel(k, { tab: 'diff', jobId: id, file, line }) : openDiff(k, id, file, line));
 
   return (
     <section class={`pane${isFocus && multi ? ' focus' : ''}${ringTone ? ` pane-ring-${ringTone}` : ''}${isMax ? ' maximized' : ''}${hiddenByMax ? ' hidden-by-max' : ''}${isSpotlightMain ? ' spotlight-main' : ''}`}
@@ -329,11 +365,16 @@ export function Pane({ k }: { k: string }) {
 
       <div class="pane-body" style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
       <div class="pane-scroll" ref={scroller} style={{ flex: '1 1 0', minWidth: 0 }}
-        onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}>
+        onScroll={(e) => { const n = e.currentTarget; near.current = n.scrollHeight - n.scrollTop - n.clientHeight < 90; }}
+        onWheel={letGo} onTouchMove={letGo} onPointerDown={letGo} onKeyDown={letGo}>
         <div class="pane-inner">
           {thread
-            ? thread.jobs.map((s, i) => (
-              <JobBlock key={s.id} k={k} sum={s} isLast={i === thread.jobs.length - 1} onDiff={showDiff} onError={setError}
+            ? view!.jobs.flatMap((s, i) => [
+              view!.versions[s.id] && (
+                <VersionSwitch key={`versions-${view!.jobs[i - 1]?.id ?? ''}`} k={k} id={s.id} versions={view!.versions[s.id]}
+                  onSwitch={() => { near.current = false; letGo(); }} />
+              ),
+              <JobBlock key={s.id} k={k} sum={s} isLast={i === view!.jobs.length - 1} onDiff={showDiff} onError={setError}
                 onShowAgent={() => { near.current = false; }}
                 onRetryWithPlan={live ? undefined : (p, pMode) => send(p, 'change', pMode ?? 'plan-only', undefined, true)}
                 onAdjustPlan={live ? undefined : () => {
@@ -341,15 +382,16 @@ export function Pane({ k }: { k: string }) {
                   setNote(t('session.pane.adjustPlan'));
                   document.getElementById(`ta-${k}`)?.focus();
                 }}
-                onEditPrompt={(p) => setText(p)} />
-            ))
+                onEditPrompt={(p) => setText(p)} />,
+            ])
             : <Empty k={k} loading={!draft && !jobsLoaded.value} missing={!draft && jobsLoaded.value} />}
         </div>
       </div>
-      <SidePanel k={k} thread={thread} workspaceId={paneWorkspaceId} />
-      <BigOrbit k={k} thread={thread} />
+      <SidePanel k={k} thread={shown} workspaceId={paneWorkspaceId} />
+      <BigOrbit k={k} thread={shown} />
       </div>
 
+      <BranchNotice k={k} />
       {(error || paneErrors.value[k] || note) && (
         <p class={`pane-msg ${error || paneErrors.value[k] ? 't-bad' : 't-ok'}`} role={error || paneErrors.value[k] ? 'alert' : 'status'}>
           {error || paneErrors.value[k] || note}
@@ -415,7 +457,7 @@ function FolderControl({ k, onLocked }: { k: string; onLocked: (why: string) => 
       onChange={(v) => {
         if (v === '__add') openPicker((p) => setSessionFolder(k, p));
         else if (v === '__none') setSessionFolder(k, null);
-        else if (v === '__keep') setSessionFolder(k, threadOfKey(k)?.last.repoPath || null);
+        else if (v === '__keep') setSessionFolder(k, threadLeaf(k)?.repoPath || null);
         else if (v.startsWith('path:')) setSessionFolder(k, v.slice('path:'.length));
       }} />
   );

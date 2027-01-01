@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { clip, dur, tokensLabel, upstreamLabel, usd4, workerShort } from './fmt';
 import { locale, t, tn } from './i18n';
 import {
-  CMDS, acceptFolder, activeProject, checkPending, checkRemote, drafts, ensureProject, folderAccepted, isDraft, jobData, liveSummary, openPicker, pendingFolderChange, projectInfo, projectList,
+  CMDS, acceptFolder, activeProject, checkPending, checkRemote, drafts, ensureProject, folderAccepted, isDraft, jobData, liveSummary, threadLeaf, openPicker, pendingFolderChange, projectInfo, projectList,
   openProjectCommands, sessionFolder, setSessionFolder, workers, type QueuedPrompt,
   getPaneKind, setPaneKind, addAttachments, attachmentsProblem, getAttachments, markAttachmentSaved, removeAttachment, type DraftAttachment,
 } from './store';
@@ -235,8 +235,10 @@ export function Composer({
   const behind = remote && remote.path === projectPath ? remote.behind : null;
   // A request from the folder takes the uncommitted changes along. Not one that builds on an earlier delivery or on
   // a branch the draft names: only there they are left out.
+  const shownLast = threadLeaf(k);
+  const leaf = shownLast && liveSummary(shownLast);
   const leavesPendingOut = thread
-    ? pendingFolderChange(k) === undefined && !!liveSummary(thread.last).integrationBranch
+    ? pendingFolderChange(k) === undefined && !!leaf?.integrationBranch
     : !!draft?.baseRef && draft.baseRef !== 'HEAD';
   const pendingCount = pending && pending.path === projectPath && mode !== 'read' && !isChat && leavesPendingOut ? pending.count : 0;
 
@@ -247,7 +249,7 @@ export function Composer({
       : thread ? t('session.composer.placeholderContinueChat') : t('session.composer.placeholderChat');
   }
   else if (live) placeholder = t('session.composer.placeholderLive');
-  else if (thread && liveSummary(thread.last).status === 'planned') placeholder = t('session.composer.placeholderPlanned');
+  else if (leaf?.status === 'planned') placeholder = t('session.composer.placeholderPlanned');
   else if (thread) placeholder = t('session.composer.placeholderContinue');
 
   const workerList = workers.value;

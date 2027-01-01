@@ -4,7 +4,10 @@
 
 - Feito: retomada da sessão do agente no turno seguinte (`6181dc39`; `AnswerSessions.cs`, `DirectAnswerer.cs`, `ResumeSession`). O "aguardando aprovação" está vencido.
 - Fora do escopo da entrega (código, se o dono quiser): retomada para Codex e ACP.
-- Falta: conferência em uso real de ramos, expiração de sessão e custo do cache: não confirmado.
+- Corrigido em 01/01/2027: com o processo vivo (`LiveSessions`), o turno seguinte responde na mesma sessão, então o identificador
+  deixa de ser um retrato do turno anterior. Um ramo só retoma a sessão se nenhum turno posterior foi escrito nela
+  (`AnswerSessions.MovedOnAsync`); senão parte do resumo em texto.
+- Falta: conferência em uso real de expiração de sessão e custo do cache: não confirmado.
 
 Data: 2026-12-19 · Status: proposta, aguardando aprovação
 

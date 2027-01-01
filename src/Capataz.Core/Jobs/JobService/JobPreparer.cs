@@ -499,7 +499,8 @@ internal sealed class JobPreparer(
             Swarm: string.IsNullOrWhiteSpace(request.Swarm) ? null : SwarmModes.Normalize(request.Swarm),
             Profile: request.Profile,
             Approval: request.Approval,
-            WebSearch: request.WebSearch == true && (chat || question) && (options?.Value ?? settings).ClaudeWorker.AllowWebSearch);
+            WebSearch: request.WebSearch == true && (chat || question) && (options?.Value ?? settings).ClaudeWorker.AllowWebSearch,
+            VersionOf: string.IsNullOrWhiteSpace(request.VersionOf) ? null : request.VersionOf.Trim());
     }
 
     /// <summary>The files, decisions and acceptance the request sent for a run without a plan; null when it sent none.</summary>

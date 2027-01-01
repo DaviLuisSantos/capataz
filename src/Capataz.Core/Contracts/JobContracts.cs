@@ -127,4 +127,9 @@ public sealed record CreateJobRequest(
     /// <summary>Ids of the jobs this one waits for before it starts.</summary>
     IReadOnlyList<string>? WaitFor = null,
     /// <summary>What each of them must reach: completed (the default), verified or merged.</summary>
-    string? WaitUntil = null);
+    string? WaitUntil = null,
+    /// <summary>
+    /// The first request of a conversation this one is another version of (redone, or with the question edited). It only
+    /// puts both in the same conversation: nothing of that job reaches this one.
+    /// </summary>
+    string? VersionOf = null);

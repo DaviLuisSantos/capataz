@@ -45,7 +45,7 @@ public class ChatSessionTests : IClassFixture<ChatSessionTests.Host>
         _worker.Reset();
     }
 
-    private async Task<JobState> SendAsync(string prompt, string? continuesFrom = null, string? workspaceId = null)
+    private async Task<JobState> SendAsync(string prompt, string? continuesFrom = null, string? workspaceId = null, string? versionOf = null)
     {
         var created = await _client.CreateJobAsync(new
         {
@@ -53,6 +53,7 @@ public class ChatSessionTests : IClassFixture<ChatSessionTests.Host>
             chat = true,
             continuesFrom,
             workspaceId,
+            versionOf,
             allowedWorkers = new[] { "fake-session" },
             effort = "low",
         });
@@ -126,6 +127,44 @@ public class ChatSessionTests : IClassFixture<ChatSessionTests.Host>
         var fourth = await SendAsync("desfecho", third.Id);
         Assert.Null(fourth.AnswerResumedFrom);
         Assert.Contains("nova resolução", _worker.Calls.Last().Prompt);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Another_version_of_an_answer_does_not_read_the_one_it_replaces()
+    {
+        _worker.StaysInSession = true;
+        var first = await SendAsync("First message");
+        _worker.Answer = "Discarded answer.";
+        var second = await SendAsync("Second message", first.Id);
+        Assert.Equal(first.AnswerSessionId, second.AnswerSessionId);
+
+        _worker.Answer = "New answer.";
+        var again = await SendAsync("Second message", first.Id);
+
+        // The session of the first turn also holds the second by now: the new version starts from the text up to the first.
+        var call = _worker.Calls.Last();
+        Assert.Null(call.Settings!.ResumeSession);
+        Assert.Contains("First message", call.Prompt);
+        Assert.DoesNotContain("Discarded answer.", call.Prompt);
+        // Both versions stay, and each goes on from its own session.
+        Assert.Equal("Discarded answer.", (await _client.GetJobAsync(second.Id)).Answer);
+        Assert.Equal(again.AnswerSessionId, (await SendAsync("Third message", again.Id)).AnswerResumedFrom);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task Another_version_of_the_first_request_says_so_and_starts_from_nothing()
+    {
+        var first = await SendAsync("First message");
+        var again = await SendAsync("First message", versionOf: first.Id);
+
+        Assert.Equal(first.Id, again.VersionOf);
+        Assert.Null(_worker.Calls.Last().Settings!.ResumeSession);
+        Assert.DoesNotContain("## Earlier conversation", _worker.Calls.Last().Prompt);
+
+        using var unknown = await _client.PostAsJsonAsync("/jobs", new { prompt = "x", chat = true, versionOf = "nope" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, unknown.StatusCode);
     }
 
     [Fact]

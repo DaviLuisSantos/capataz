@@ -190,6 +190,14 @@ internal sealed class JobRequestValidator(
                 Error("repoPath", "repoPath cannot be combined with detachRepo.");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.VersionOf))
+        {
+            if (!string.IsNullOrWhiteSpace(request.ContinuesFrom))
+                Error("versionOf", "versionOf is for a request that continues no job: two that continue the same job are already versions.");
+            else if (await queries.GetAsync(request.VersionOf.Trim(), ct).ConfigureAwait(false) is null)
+                Error("versionOf", $"No job with id '{request.VersionOf.Trim()}'.");
+        }
+
         // The workspace of the request, or the one the thread belongs to now. A workspace that was inherited and no
         // longer exists is ignored; one that the request named must exist.
         var explicitWorkspace = !string.IsNullOrWhiteSpace(request.WorkspaceId);

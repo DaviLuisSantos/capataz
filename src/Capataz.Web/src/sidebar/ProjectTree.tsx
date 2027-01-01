@@ -1,4 +1,5 @@
 // The session list by project: workspaces, then loose sessions by folder and by group, with the project commands.
+import type { ComponentChildren } from 'preact';
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import { norm } from '../fmt';
@@ -268,7 +269,7 @@ function GroupSection({ name, items, searching }: { name: string; items: Project
   );
 }
 
-export function ProjectTree({ words }: { words: string[] }) {
+export function ProjectTree({ words, children }: { words: string[]; children?: ComponentChildren }) {
   const [adding, setAdding] = useState(false);
   const searching = words.length > 0;
 
@@ -334,6 +335,7 @@ export function ProjectTree({ words }: { words: string[] }) {
         {loose.map((p) => <ProjectItem key={p.path} p={p} searching={searching} />)}
         {draggingGrouped && <p class="drop-hint">{tr('shell.projectTree.dropUngroup')}</p>}
       </div>
+      {children}
     </nav>
   );
 }

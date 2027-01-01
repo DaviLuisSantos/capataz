@@ -259,7 +259,8 @@ public sealed class DirectAnswerer(
             {
                 var earlier = await store.ReadJobAsync(job.ContinuesFrom, ct: ct).ConfigureAwait(false);
                 var previous = AnswerSessions.Find(earlier);
-                if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey))
+                if (AnswerSessions.CanResume(previous, worker.Name, runDir, sessionKey)
+                    && !await AnswerSessions.MovedOnAsync(store, job.ContinuesFrom, previous!, jobId, ct).ConfigureAwait(false))
                 {
                     resume = previous!.SessionId;
                     seen = earlier.LastOrDefault(e => e.Type == ChatContext.Event)?.GetPayload<ChatContext.Seen>();

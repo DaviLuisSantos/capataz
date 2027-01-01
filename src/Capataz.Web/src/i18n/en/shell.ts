@@ -37,7 +37,7 @@ export default {
   'shell.sidebar.byState': 'By state',
   'shell.sidebar.byProject': 'By project',
   'shell.sidebar.filter': 'Filter projects and sessions',
-  'shell.sidebar.filterPlaceholder': 'Filter projects and sessions…',
+  'shell.sidebar.filterPlaceholder': 'Filter and search the answers…',
   'shell.sidebar.closeFilter': 'Close the filter',
 
   'shell.projectTree.buildPlaceholder': 'Build command (optional)',
@@ -156,6 +156,11 @@ export default {
   'shell.sessionList.noneFound': 'No session found.',
   'shell.sessionList.none': 'No sessions yet.',
   'shell.sessionList.archived': 'Archived',
+  'shell.answerHits.title': 'In the answers',
+  'shell.answerHits.searching': 'Searching the answers…',
+  'shell.answerHits.failed': 'Could not search the answers.',
+  'shell.answerHits.none': 'No answer with these words.',
+  'shell.answerHits.older': 'Older conversation',
 
   'shell.tabBar.newIn': 'New · {name}',
   'shell.tabBar.loading': 'Loading…',

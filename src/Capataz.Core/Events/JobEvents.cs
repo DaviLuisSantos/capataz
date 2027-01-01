@@ -214,7 +214,9 @@ public sealed record JobCreated(
     string? Profile = null,
     string? Approval = null,
     TeamProfile? Team = null,
-    bool WebSearch = false)
+    bool WebSearch = false,
+    /// <inheritdoc cref="CreateJobRequest.VersionOf"/>
+    string? VersionOf = null)
 {
     /// <summary>The commit the test guard compares the job with.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

@@ -150,7 +150,8 @@ public sealed class JobSummaryCache : IDisposable
             s.Paired is not null,
             s.Paused,
             s.TeamProfile?.Name,
-            s.WaitsFor);
+            s.WaitsFor,
+            s.VersionOf);
 
     public void Dispose()
     {

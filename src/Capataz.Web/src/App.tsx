@@ -64,7 +64,7 @@ function writeAddress() {
 
 /** A session address typed or pasted with the app open; one that no longer exists leaves the screen as it was. */
 async function openSessionAddress(id: string) {
-  if (await openJobSession(id)) return;
+  if (await openJobSession(id, [], true)) return;
   notify(t('shell.shared.requestNotFound'));
   clearAddress();
   writeAddress();

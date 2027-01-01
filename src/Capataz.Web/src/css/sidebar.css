@@ -174,3 +174,13 @@
 .side-update-btn { padding: 2px 8px; border: 1px solid var(--fio); border-radius: var(--r-md); background: var(--g2); color: var(--ink); font: inherit; cursor: pointer; }
 .side-update-btn:disabled { opacity: .6; cursor: default; }
 .side-update-msg { flex-basis: 100%; margin: 0; color: var(--i3); }
+
+/* answers found by the filter */
+.answer-hits { padding: 8px 0; }
+.answer-hits > h2 { margin: 0 10px 4px; font-size: calc(var(--k, 1) * 12px); font-weight: 600; color: var(--i3); }
+.answer-hits > .side-empty:empty { display: none; }
+.answer-hit { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; padding: 6px 10px; background: none; border: 0; border-radius: var(--r-sm); text-align: left; color: var(--ink); }
+.answer-hit:hover { background: var(--g3); }
+.answer-hit-head { display: flex; gap: 8px; justify-content: space-between; font-size: calc(var(--k, 1) * 13px); }
+.answer-hit-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer-hit-text { font-size: calc(var(--k, 1) * 12px); color: var(--i3); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
