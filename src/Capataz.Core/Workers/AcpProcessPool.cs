@@ -309,6 +309,8 @@ internal sealed class AcpConnection
             WorkerEnvironment.Overrides(options.KeepVariables, servesManyFolders ? null : workingDirectory));
         foreach (var (k, v) in options.Environment)
             psi.Environment[k] = v;
+        if (!servesManyFolders)
+            FolderEnvironment.Apply(psi);
 
         var process = new Process { StartInfo = psi };
         process.Start();

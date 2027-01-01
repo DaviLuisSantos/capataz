@@ -84,6 +84,7 @@ const WORDS = new Map<string, string>([
   ['Somente Claude', t('common.meta.choice.claudeOnly')],
   ['Reprova', t('common.meta.choice.blocks')],
   ['Só avisa', t('common.meta.choice.warns')],
+  ['Reordena', t('common.meta.choice.reorders')],
   ['Desligado', t('common.meta.choice.disabledMasculine')],
   ['Ligado', t('common.meta.choice.enabledMasculine')],
   ['Desligada', t('common.meta.choice.disabledFeminine')],

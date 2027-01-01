@@ -13,7 +13,8 @@ namespace Capataz.Core.Jobs;
 /// </list>
 /// A later subtask that shares a file with an early one is ordered after it by the validator, so the early one stays a root.
 /// </summary>
-public sealed class EarlySubtaskPicker(IReadOnlyCollection<string> allowedWorkers, int maxEarly = int.MaxValue)
+public sealed class EarlySubtaskPicker(
+    IReadOnlyCollection<string> allowedWorkers, int maxEarly = int.MaxValue, IReadOnlyDictionary<string, IReadOnlyList<string>>? exclusive = null)
 {
     private readonly PlanStreamParser _parser = new();
     private readonly List<Subtask> _closed = [];
@@ -60,7 +61,7 @@ public sealed class EarlySubtaskPicker(IReadOnlyCollection<string> allowedWorker
         return ready;
     }
 
-    private static bool SharesFile(Subtask a, Subtask b) => ExclusiveResources.Shared(a.Files, b.Files) is not null;
+    private bool SharesFile(Subtask a, Subtask b) => ExclusiveResources.Shared(a.Files, b.Files, exclusive) is not null;
 }
 
 /// <summary>A subtask started while the lead was still writing the plan.</summary>

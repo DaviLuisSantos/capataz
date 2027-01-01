@@ -213,7 +213,8 @@ internal sealed class JobPlanner(
             var teamPlan = TeamPlanning.ApplyMembers(result.Plan, job.Team);
             var validation = PlanValidator.Validate(teamPlan, workers, job.Prompt, p => ReferencedFilesReader.Exists(checkout.Directory, p), kind,
                 qualityGates: job.Team?.QualityGates == true,
-                verified: !string.IsNullOrWhiteSpace(job.BuildCommand) || !string.IsNullOrWhiteSpace(job.TestCommand));
+                verified: !string.IsNullOrWhiteSpace(job.BuildCommand) || !string.IsNullOrWhiteSpace(job.TestCommand),
+                exclusive: ExclusiveResources.Of(job.RepoPath));
             if (validation.IsValid && validation.Plan is { } checkedPlan)
             {
                 var (valid, added, decision) = await swarm.ShapeAsync(job, checkedPlan, validation.AddedDependencies, ct).ConfigureAwait(false);
@@ -305,7 +306,8 @@ internal sealed class JobPlanner(
             ? await checkouts.LeadCheckoutAsync(jobId, job, ct).ConfigureAwait(false) : null;
         var validation = PlanValidator.Validate(TeamPlanning.ApplyMembers(theirs, job.Team), job.AllowedWorkers,
             fileExists: checkout is null ? null : path => ReferencedFilesReader.Exists(checkout.Directory, path),
-            kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null), qualityGates: job.Team?.QualityGates == true);
+            kind: kinds.Resolve(JobKinds.Normalize(job.Kind), null), qualityGates: job.Team?.QualityGates == true,
+            exclusive: ExclusiveResources.Of(job.RepoPath));
         if (JobRequestValidator.PlanProblem(validation) is { } problem)
         {
             await RejectPlanAsync(jobId, problem, []).ConfigureAwait(false);

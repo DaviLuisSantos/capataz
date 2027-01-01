@@ -90,6 +90,25 @@ public class SwarmAmendmentTests
         Assert.Equal(expected, new Replanner(3, 8).Decide(plan, board, id, Failed(id, reason)).Action);
     }
 
+    /// <summary>A changed a file of C and a migration, which D also writes; B already waits for A.</summary>
+    [Fact]
+    public void A_change_outside_the_scope_makes_who_did_not_start_wait_for_it()
+    {
+        var plan = P(S("A"), S("B", "A"), S("C"), S("D") with { Files = ["db/migrations/2.sql"] }, S("E"));
+        var board = new SwarmBoard(plan, ["A", "B", "C", "D", "E"]);
+        board.Start("A");
+        string[] outside = ["C.txt", "db/migrations/1.sql", "B.txt"];
+
+        var amendment = new Replanner(3, 8, reorders: true).Reorder(plan, board, "A", outside)!;
+
+        Assert.Equal((AmendmentTriggers.OutsideScope, "A"), (amendment.Trigger, amendment.Subtask));
+        Assert.Equal(["C", "D"], amendment.Replaced.Select(s => s.Id));
+        Assert.All(amendment.Replaced, s => Assert.Equal(["A"], s.DependsOn));
+        Assert.Null(new Replanner(3, 8).Reorder(plan, board, "A", outside));
+        board.Start("C");
+        Assert.Null(new Replanner(3, 8, reorders: true).Reorder(plan, board, "A", ["C.txt"]));
+    }
+
     [Fact]
     public void What_a_lead_wrote_takes_the_place_of_the_failed_subtask_and_never_asks_a_lead_again()
     {

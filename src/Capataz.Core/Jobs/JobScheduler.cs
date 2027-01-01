@@ -85,6 +85,7 @@ public sealed class JobScheduler(
     MemberPool members,
     TeamMailbox mailbox,
     QualityGateEngine gates,
+    ResourceReservations resources,
     ILogger<JobScheduler> logger)
 {
     private readonly IRouteSelector? _selector = selector;
@@ -277,6 +278,8 @@ public sealed class JobScheduler(
             if (scope.Overlaps.Count > 0)
                 await NoticeAsync(new SwarmNotice(SwarmNotices.Overlap, subtaskId,
                     [.. scope.Overlaps.Values.SelectMany(f => f).Distinct()], [.. scope.Overlaps.Keys])).ConfigureAwait(false);
+            if (stops.Replanner?.Reorder(plan, board, subtaskId, scope.Unowned) is { } reordered)
+                await AmendAsync(reordered, null).ConfigureAwait(false);
             landing[lane.MergeAsync(byId[subtaskId], branchOf[subtaskId], changed, askingStop.Token)] = (subtaskId, outcome);
         }
 
@@ -1053,9 +1056,52 @@ public sealed class JobScheduler(
         var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var refusals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
+        ResourceHold? held = null;
+        // Over every job of the repository: a shared database or device does not know which job uses it.
+        var named = job.Question ? [] : ExclusiveResources.Used(request.Subtask.Files, ExclusiveResources.Of(request.RepoPath));
+        // More than a run and its queue take: only one that hangs loses the resources.
+        var lasts = TimeSpan.FromSeconds(Math.Max(60, request.TimeoutSeconds) * 2) + TimeSpan.FromMinutes(10);
+
+        void Release()
+        {
+            if (held is not null)
+                resources.Release(held);
+            held = null;
+        }
+
+        // False when the job failed while the subtask waited.
+        async Task<bool> HoldAsync()
+        {
+            if (named.Count == 0 || (held is not null && resources.Renew(held, lasts)))
+                return true;
+            held = resources.TryTake(request.RepoPath, named, lasts);
+            if (held is not null)
+                return true;
+            await store.AppendAsync(request.JobId, JobEventTypes.SwarmNotice, new SwarmNotice(SwarmNotices.ResourceBusy, request.Subtask.Id, named),
+                new EventScope(request.JobId, null), CancellationToken.None).ConfigureAwait(false);
+            turn?.Release();
+            stops.WaitBegins();
+            try
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, stops.Failing.Token);
+                held = await resources.TakeAsync(request.RepoPath, named, lasts, wait.Token).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return false;
+            }
+            finally
+            {
+                stops.WaitEnds();
+            }
+        }
+
         async Task<QuotaWait> WaitAsync(string error, string? failure, TimeSpan pause = default)
         {
             waitingSince ??= time.GetUtcNow();
+            // Who waits for quota, maybe for hours, keeps nobody else waiting.
+            Release();
             turn?.Release();
             stops.WaitBegins();
             try
@@ -1172,6 +1218,8 @@ public sealed class JobScheduler(
 
             while (true)
             {
+                if (!await HoldAsync().ConfigureAwait(false))
+                    return await NotRunAsync(request, "job failed", null).ConfigureAwait(false);
                 (outcome, var retry, var refused) = await RunAttemptAsync(WithContextPacket(request, job, packet), race, ct, turn,
                     !recheckedBalance).ConfigureAwait(false);
                 // A run the shutdown interrupted may have finished its work: its branch stays for the resumed job to look at.
@@ -1257,6 +1305,7 @@ public sealed class JobScheduler(
             var asksForFile = stops.Replanner is { ShrinkOnly: false, HasRoom: true } && outcome is { Succeeded: false, Handoff.Needs.Count: > 0 }
                 && outcome.Reason?.Contains(NoChangesMarker, StringComparison.Ordinal) == true;
             var (final, repairNote) = outcome.Succeeded || race || job.Question || asksForFile || !IsRepairable(outcome) || ct.IsCancellationRequested
+                || !await HoldAsync().ConfigureAwait(false)
                 ? (outcome, null)
                 : await RepairAsync(request, job, outcome, ct).ConfigureAwait(false);
             // From here on the branch is what the subtask ended with, for the integration or for whoever looks at the failure.
@@ -1310,6 +1359,7 @@ public sealed class JobScheduler(
         }
         finally
         {
+            Release();
             turn?.Give();
             stops.Spread?.Give(request.Subtask.Id);
             if (leftBranch && ct.IsCancellationRequested)

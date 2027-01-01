@@ -36,7 +36,7 @@ internal sealed class LeadCaller(
         var outer = Activity.Current;
         if (live is not null)
         {
-            var picker = new EarlySubtaskPicker(inputs.Workers);
+            var picker = new EarlySubtaskPicker(inputs.Workers, exclusive: ExclusiveResources.Of(job.RepoPath));
             var sink = onLine;
             onLine = async line =>
             {

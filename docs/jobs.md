@@ -20,7 +20,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
    subtasks that declare the same file, or write the same resource: two files of one migrations or generated folder, or a
-   package manifest and its lockfile (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   package manifest and its lockfile, or what the repository names in
+   [`exclusiveResources`](config.md#repository-fields-capatazjson) (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
    from the start of the accepted lead attempt until its first subtask could start.
    With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
    and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file
@@ -65,6 +66,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    - `partial`, `missing_task`, `failure`: a lead writes 1 to 3 new subtasks. For a failure they take the place of the one
      that failed, and only when others wait for it and the cause is not quota, credit or login. A subtask written this way
      never asks a lead again.
+   - `outside_scope`, only with `Swarm:OutOfScope` `replan`: the subtask changed files it had not declared. The ones that did not
+     start yet and have those files, or write the same resource, now wait for it. Files nobody else has change nothing.
    At most `Swarm:MaxAmendments` changes and `Swarm:MaxAddedSubtasks` new subtasks per job. What is refused is a
    `subtask.blocked` (`repeated`, `limit`, `protected`, `no_lead`, `invalid`, or `conflict`, see below), with `kept: true` when the work the subtask had
    delivered stays. Atomic plans, plans with a contract and jobs that verify each wave never change.
@@ -76,7 +79,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    when there is another; if nobody can, the later subtask fails (`subtask.blocked`, `conflict`) and the rest goes on.
    `swarm.notice` tells what the merges showed, by `kind`: `outside_scope`, `overlap` (files of a running subtask),
    `conflict`, `build_broken` (the first merge that does not compile; the end of the job repairs it) and `stale_base` (a
-   running worker that takes messages without stopping was told that files it uses changed).
+   running worker that takes messages without stopping was told that files it uses changed). In any job, `resource_busy` says that a subtask waits for an `exclusiveResources`
+   another one is using; its `files` are the names of the resources.
 2. `planOnly: true` stops there (`job.completed` with `planOnly`, job status `planned`).
 3. Otherwise every subtask whose dependencies succeeded starts. Its branch is
    `capataz/job-{last 8 hex of the job id}/{subtaskId}` and, before the worker runs, the branches of all its

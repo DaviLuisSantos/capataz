@@ -339,6 +339,7 @@ servers were left out and why.
 | `Capataz:Swarm:MinSpeedup` | number | With `Mode` `auto`, the least the split must gain: the work of all the subtasks divided by their longest chain (default: `1.5`). |
 | `Capataz:Swarm:MaxAmendments` | int | With `Mode` `auto` or `on`, how many times the plan may change while the job runs (default: `3`; `0` = never). See "Plan that changes" in [jobs.md](jobs.md). |
 | `Capataz:Swarm:MaxAddedSubtasks` | int | The most subtasks those changes add to a job, all together (default: `8`). |
+| `Capataz:Swarm:OutOfScope` | string | When a subtask changes files it had not declared: `warn` only tells it; `replan` makes the subtasks that did not start yet, and have those files or write the same resource, wait for its work (default: `warn`). See "Plan that changes" in [jobs.md](jobs.md). |
 | `Capataz:Swarm:PartialDelivery` | bool | Delivers the subtasks that succeeded when others failed: the job ends as partial, is never merged on its own and can be resumed (default: `false`). See "Failed subtask" in [jobs.md](jobs.md). |
 | `Capataz:Lead:LexicalSingleShot` | bool | Plans in one call without tools, with the files a lexical search of the request points to (default: `false`). |
 | `Capataz:Lead:WebResearch` | bool | Web research with Gemini Google Search before planning (default: `false`). It only runs when the request asks for it and the Gemini search (`Lead:GeminiGoogleSearch`) is on. |
@@ -789,6 +790,9 @@ All of these are off by default.
 | --- | --- |
 | `hooks` | `{ preVerify, postMerge, onFailure }`, each a list of `{ command, args?, timeoutSeconds? }`: a program and its arguments, run without a shell, in order, stopping at the first that fails. |
 | `privacy` | `{ level?, providers? }`: who may receive the content of this repository. It only tightens `Capataz:Privacy`. See [privacy.md](privacy.md#limiting-where-a-repository-may-go). |
+| `environment` | Variables of each worktree, with a port, a database name and a cache of its own. See below. |
+| `teardownCommand` | Run in the worktree before it goes away (60 s at most), to undo what its setup or its tests made outside it, such as a database. A failure is only logged. |
+| `exclusiveResources` | `{ "name": ["glob", ...] }`: what only one subtask at a time may use, and the files whose change uses it. See below. |
 | `previewCommand` | Starts the preview of the delivery (run by the shell). `{port}` becomes a free port. |
 | `previewUrl` | Address of the preview, on this machine only. `{port}` as above. |
 | `visualChecks` | `[{ path?, width?, height?, name? }]` (defaults `/`, 1280, 800): pages to open, at most 10. Without it, `previewUrl` itself. |
@@ -805,7 +809,41 @@ All of these are off by default.
 }
 ```
 
-The hooks, `previewCommand` and `previewUrl` are read from the repository itself, never from a worktree: a worker can edit
+**Two copies at the same time (`environment`).** Subtasks, repairs and verifications of a repository run side by side, each in
+its worktree. Tests that start a service need values no other copy has:
+
+```json
+{
+  "environment": { "PORT": "{port}", "ADMIN_PORT": "{port:admin}", "DATABASE_URL": "postgres://localhost/app_{id}", "CACHE_DIR": "{cache}" },
+  "setupCommand": "npm run db:create",
+  "beforeVerifyCommand": "npm run db:create",
+  "teardownCommand": "npm run db:drop"
+}
+```
+
+- `{port}` is a free port between 20000 and 29999, kept for the worktree while it is in use; `{port:name}` gives more than one.
+- `{id}` is a name only that worktree has (`w` and 10 letters or digits). A slot of the verification pool keeps the same one.
+- `{cache}` is an empty folder inside the worktree that git does not see.
+
+Every command run in the worktree gets them: setup, the worker and its commands, verification, fix command and preview. A worker whose process
+serves several folders (`codex` through its app server, some ACP agents) cannot get them that way; every worker also reads the
+values in its prompt. Two things are not covered: a program outside Capataz may take the port first, and a program that ignores
+the variable still uses its fixed port. Keys and addresses of AI providers, `PATH` and what starts with `CAPATAZ` or `GIT_` may
+not be set here: the task fails and says so.
+
+**One at a time (`exclusiveResources`).** For what cannot be copied: a staging server, a device, an account.
+
+```json
+{ "exclusiveResources": { "staging": ["tests/e2e/**"], "central config": ["config/**", "src/settings.ts"] } }
+```
+
+Two subtasks of a plan that declare files of the same resource run one after the other, as happens with migrations and
+lockfiles without any configuration. Over every job of the repository, a subtask also waits until nobody uses the resource
+(`swarm.notice`, kind `resource_busy`). It gives the resource back when its run ends, also when its worker fell, while it waits for
+quota, and, if it hangs, after twice the time limit of a subtask plus 10 minutes. The reservation covers the worker and the repair of the
+subtask, not the final verification of the job.
+
+The hooks, `environment`, `exclusiveResources`, `previewCommand` and `previewUrl` are read from the repository itself, never from a worktree: a worker can edit
 the copy there. `preVerify` runs in the verification worktree before the test command, and a failure fails the
 verification without running it. `postMerge` and `onFailure` run in the repository after the merge or the failure of a
 job; they only write `hook.finished` and never change the result.

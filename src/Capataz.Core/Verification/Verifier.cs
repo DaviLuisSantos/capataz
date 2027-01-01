@@ -356,6 +356,17 @@ public sealed class Verifier(WorktreeManager worktrees)
         WorktreeAssets.SyncAdopted(repo, workdir, cancellationToken);
         RepoConfig? repoConfig = null;
         try { repoConfig = RepoConfig.Load(repo); } catch (InvalidDataException) { }
+        WorktreeEnvironment? opened;
+        try
+        {
+            opened = WorktreeEnvironment.Open(workdir, repoConfig, problem => onOutput(new OutputLine(OutputStream.StdErr, problem)));
+        }
+        catch (InvalidDataException ex)
+        {
+            Keep(ex.Message);
+            return new VerificationResult(false, 1, false, false, installTime, tail.ToArray());
+        }
+        await using var environment = opened;
         if (WorktreeSetup.HasWork(repoConfig, forVerify: true))
         {
             var hook = await WorktreeSetup.RunAsync(

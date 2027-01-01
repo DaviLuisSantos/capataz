@@ -43,10 +43,12 @@ public static partial class PlanValidator
     /// <summary>What a subtask must meet when the lead only repeated its description and the job has a command that checks it.</summary>
     internal const string VerifiableAcceptance = "Compiles and passes the repository verification command without regressions.";
 
+    /// <param name="exclusive">What the repository lets only one subtask at a time use (<see cref="ExclusiveResources.Of"/>).</param>
     /// <param name="verified">The job has a build or test command, so an acceptance that repeats the description can be replaced.</param>
     public static PlanValidationResult Validate(
         Plan? plan, IReadOnlyCollection<string> allowedWorkers, string? jobPrompt = null, Func<string, bool>? fileExists = null,
-        KindDefinition? kind = null, bool qualityGates = false, bool verified = false)
+        KindDefinition? kind = null, bool qualityGates = false, bool verified = false,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? exclusive = null)
     {
         var errors = new List<string>();
         if (plan?.Subtasks is not { Count: > 0 } subtasks)
@@ -67,7 +69,7 @@ public static partial class PlanValidator
         {
             subtasks = WithoutReadOnly(subtasks, dropped);
             plan = plan with { Subtasks = subtasks };
-            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates, verified) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
+            return Validate(plan, allowedWorkers, jobPrompt, fileExists, kind, qualityGates, verified, exclusive) with { DroppedSubtasks = dropped.Select(s => s.Id).ToList() };
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -149,7 +151,7 @@ public static partial class PlanValidator
             {
                 var a = subtasks[i];
                 var b = subtasks[j];
-                if (ExclusiveResources.Shared(a.Files, b.Files) is not { } shared) continue;
+                if (ExclusiveResources.Shared(a.Files, b.Files, exclusive) is not { } shared) continue;
                 if (Reaches(deps, a.Id, b.Id) || Reaches(deps, b.Id, a.Id)) continue;
                 deps[b.Id].Add(a.Id);
                 added.Add(new AddedDependency(b.Id, a.Id, shared.Before, Overlaps(shared.Before, shared.After) ? null : shared.After));

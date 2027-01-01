@@ -390,6 +390,8 @@ public static class SwarmNotices
     public const string BuildBroken = "build_broken";
     /// <summary>A running worker was told that files it uses changed.</summary>
     public const string StaleBase = "stale_base";
+    /// <summary>It waits for what only one subtask at a time may use: <c>Files</c> has the names the repository gave to it.</summary>
+    public const string ResourceBusy = "resource_busy";
 }
 
 /// <summary>

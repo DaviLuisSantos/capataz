@@ -666,6 +666,7 @@ export default {
   'session.event.amended.missing_task': '{id} found missing work: {n} more subtask(s)',
   'session.event.amended.failure': '{id} failed and was replaced by {n} subtask(s)',
   'session.event.amended.shrink': '{id} failed and was split into {n} smaller subtask(s)',
+  'session.event.amended.outside_scope': '{id} changed files outside the plan; whoever has not started and uses those files waits for it',
   'session.event.amended.nothing': '{id} reported pending work, but nothing is missing',
   'session.event.blocked': 'request of {id} refused ({reason}): {asked}',
   'session.event.blocked.repeated': 'it had asked for the same',
@@ -681,6 +682,7 @@ export default {
   'session.event.notice.conflict': '{id} conflicts with {with} in {files}; a worker will resolve it',
   'session.event.notice.build_broken': 'the result stopped compiling with {id}',
   'session.event.notice.stale_base': '{id} was told that {with} changed {files}',
+  'session.event.notice.resource_busy': '{id} waits for {files}, in use by another subtask',
 
   'session.sessions.groupTurn': 'Your turn',
   'session.sessions.groupRunning': 'Running',

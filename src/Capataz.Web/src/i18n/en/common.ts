@@ -232,6 +232,7 @@ export default {
   'common.meta.choice.claudeOnly': 'Claude only',
   'common.meta.choice.blocks': 'Blocks',
   'common.meta.choice.warns': 'Only warns',
+  'common.meta.choice.reorders': 'Reorders',
   'common.meta.choice.disabledMasculine': 'Off',
   'common.meta.choice.enabledMasculine': 'On',
   'common.meta.choice.disabledFeminine': 'Off',

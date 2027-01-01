@@ -230,6 +230,7 @@ export default {
   'common.meta.choice.claudeOnly': 'Somente Claude',
   'common.meta.choice.blocks': 'Reprova',
   'common.meta.choice.warns': 'Só avisa',
+  'common.meta.choice.reorders': 'Reordena',
   'common.meta.choice.disabledMasculine': 'Desligado',
   'common.meta.choice.enabledMasculine': 'Ligado',
   'common.meta.choice.disabledFeminine': 'Desligada',

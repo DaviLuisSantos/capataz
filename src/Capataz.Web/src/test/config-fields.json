@@ -375,6 +375,7 @@
   {"path":"Swarm.MinSpeedup","type":"number","description":"With Mode auto, the least the split must gain: the work of all the subtasks divided by their longest chain.","nullable":false,"secret":false},
   {"path":"Swarm.MaxAmendments","type":"int","description":"With Mode auto or on, how many times the plan may change while the job runs (0 = never).","nullable":false,"secret":false},
   {"path":"Swarm.MaxAddedSubtasks","type":"int","description":"The most subtasks those changes add to a job, all together.","nullable":false,"secret":false},
+  {"path":"Swarm.OutOfScope","type":"string","description":"When a subtask changes files it had not declared. warn: the job only tells it. replan: the subtasks that did not start yet and have those files, or write the same resource, wait for its work.","choices":["warn","replan"],"nullable":false,"secret":false},
   {"path":"Swarm.PartialDelivery","type":"bool","description":"Delivers the subtasks that succeeded when others failed; the job ends as partial, is never merged on its own and can be resumed.","nullable":false,"secret":false},
   {"path":"Race.MaxContestants","type":"int","nullable":false,"secret":false},
   {"path":"Race.UseCritic","type":"bool","nullable":false,"secret":false},

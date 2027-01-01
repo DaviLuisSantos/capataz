@@ -6,6 +6,10 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- Subtasks that run at the same time no longer have to share a port, a database or a cache: `environment` in `.capataz.json` gives each
+  worktree its own values (`{port}`, `{id}`, `{cache}`), and `teardownCommand` cleans up what was made outside it. `exclusiveResources`
+  names what cannot be copied: only one subtask uses it at a time, over every job, and a worker that falls gives it back. With
+  `Capataz:Swarm:OutOfScope` `replan`, a subtask that changes files it had not declared makes the ones that need them wait for it.
 - Privacy level per repository: any provider, only those that do not train on your content, a list of your own, or only models on
   this machine (`Capataz:Privacy`, and `privacy` in `.capataz.json`). It holds for every call, failover and repair included; with
   no provider allowed the job stops and says why (`failureKind: "privacy"`). The policy of each provider is recorded with its source and

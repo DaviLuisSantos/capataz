@@ -28,7 +28,8 @@ public sealed class JobPlanExecutor(IEventStore store, WorktreeManager worktrees
             var state = JobProjection.Fold(events, DateTimeOffset.UtcNow);
             if (state.Status != JobStatus.Planned || host.IsRunning(jobId))
                 return new(JobEditPlanStatus.NotPlanned, "Only a planned job can be edited.");
-            var validation = PlanValidator.Validate(plan, state.AllowedWorkers, qualityGates: state.TeamProfile?.QualityGates == true);
+            var validation = PlanValidator.Validate(plan, state.AllowedWorkers, qualityGates: state.TeamProfile?.QualityGates == true,
+                exclusive: ExclusiveResources.Of(state.RepoPath));
             if (!validation.IsValid || validation.Plan is null)
                 return new(JobEditPlanStatus.InvalidPlan, string.Join("; ", validation.Errors));
             await store.AppendAsync(jobId, JobEventTypes.PlanEdited, new PlanEdited(validation.Plan, source),
@@ -84,7 +85,8 @@ public sealed class JobPlanExecutor(IEventStore store, WorktreeManager worktrees
             if (overrides.Any(pair => pair.Value is null || !plan.Subtasks.Any(task => task.Id == pair.Key)))
                 return new(JobExecutePlanStatus.InvalidPlan, "An override names an unknown subtask or has no value.");
             plan = WithOverrides(plan, overrides);
-            var validation = PlanValidator.Validate(plan, state.AllowedWorkers, qualityGates: state.TeamProfile?.QualityGates == true);
+            var validation = PlanValidator.Validate(plan, state.AllowedWorkers, qualityGates: state.TeamProfile?.QualityGates == true,
+                exclusive: ExclusiveResources.Of(state.RepoPath));
             if (!validation.IsValid || validation.Plan is null)
                 return new(JobExecutePlanStatus.InvalidPlan, string.Join("; ", validation.Errors));
             plan = validation.Plan;

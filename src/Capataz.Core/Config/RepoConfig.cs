@@ -49,7 +49,13 @@ public sealed record RepoConfig(
     IReadOnlyList<VisualCheck>? VisualChecks = null,
     TeamOptions? Team = null,
     RemotionSettings? Remotion = null,
-    RepoPrivacy? Privacy = null)
+    RepoPrivacy? Privacy = null,
+    /// <summary>Variables of each worktree, whose values may have <c>{port}</c>, <c>{id}</c> and <c>{cache}</c> of its own.</summary>
+    IReadOnlyDictionary<string, string>? Environment = null,
+    /// <summary>Run in the worktree before it goes away, to undo what its setup or its tests made outside it.</summary>
+    string? TeardownCommand = null,
+    /// <summary>By name of what only one subtask at a time may use, the files whose change uses it.</summary>
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ExclusiveResources = null)
 {
     public const string FileName = ".capataz.json";
 
