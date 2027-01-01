@@ -577,7 +577,7 @@ public class OpenCodeWorkerTests
             new OpenCodeOptions { Executable = exe, Models = other is null ? ["openrouter/a/asks:free"] : ["openrouter/a/asks:free", other] },
             environment: name => name == "OPENROUTER_API_KEY" ? "test-key" : null, gateway: gateway, freeQuota: quota);
         var pauses = 0;
-        using var job = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true },
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true },
             TimeProvider.System, _ => pauses++);
         using var context = job.Enter();
 

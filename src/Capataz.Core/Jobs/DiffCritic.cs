@@ -78,6 +78,7 @@ public sealed class DiffCritic(
 
     public async Task<CriticReview?> ReviewAsync(CriticRequest request, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var o = options.Value;
         var critic = o.Critic;
         var provider = ChooseProvider(request.ExecutedWorker, critic, w => FamilyOf(w, o));
@@ -456,6 +457,7 @@ public sealed class DiffCritic(
     internal async Task<string?> RunReadOnlyAsync(
         string provider, string repoPath, string prompt, string schema, CancellationToken ct)
     {
+        using var role = FreeCallScope.EnterRole(FreeCallRoles.Review);
         var critic = options.Value.Critic;
         provider = provider.Trim().ToLowerInvariant();
         try

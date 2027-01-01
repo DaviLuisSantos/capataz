@@ -151,7 +151,7 @@ public sealed class OpenRouterGatewayTests : IDisposable
             """{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}""");
         var quota = Build.FreeQuotaTracker(Options.Create(new CapatazOptions()), null, _clock);
         using var gateway = Gateway(quota);
-        using var job = new FreeCallScope(dir.Path, "job", new FreeCallOptions { Enabled = true }, _clock, _ => { });
+        using var job = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"), new FreeCallOptions { Enabled = true }, _clock, _ => { });
         using var context = job.Enter();
         using var lane = gateway.Open(_ => ValueTask.CompletedTask)!;
 

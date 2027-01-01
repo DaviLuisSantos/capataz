@@ -68,6 +68,8 @@ All notable changes to Capataz will be documented in this file.
 - Pause a project, with a reason and an optional date to go on: its new jobs wait, its automatic tasks call no model, and the
   running ones finish or are paused with it. Taken back, the queue leaves in order, one job at a time. In the Web UI, in
   `capataz workspaces pause|resume`, in `POST /workspaces/{id}/pause|resume` and in two new MCP tools.
+- `GET /stats/free-calls` says what the free calls were made for: `role` in each task and the total in `byRole` (`plan`, `worker`,
+  `repair`, `review`). Before, everything outside a subtask looked like the lead, the review included.
 
 ### Changed
 

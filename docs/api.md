@@ -400,7 +400,10 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
   and `medianMinutes`. `checks` compares each number between the `reviewedRight` and the `reviewedWrong` jobs
   (`{ metric, right, wrong }`) and is `null` until there is one of each. See [metrics.md](metrics.md). `null` without such a
   job, and for other installations, which do not send all the events it needs.
-- `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. `quarantined` lists the
+- `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. Each entry of `tasks` has
+  the `role` of its calls: `plan` (the lead, its explorers and web research), `worker` (a subtask, or a direct answer), `repair`
+  or `review` (the critics); `null` in the calls from before it was recorded and in those of no such step. `byRole` adds them up, as `byProvider` does, with
+  those under `unknown`. What a worker fixes in its own run, before it delivers, counts as `worker`. `quarantined` lists the
   models that are out now because their provider does not have them (`provider, model, until, reason`), and
   `searchIndexRebuilds` when the search index of the database was rebuilt at startup in the period.
 

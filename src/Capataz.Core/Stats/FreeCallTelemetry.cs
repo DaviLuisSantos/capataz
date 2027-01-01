@@ -6,19 +6,23 @@ using Microsoft.Data.Sqlite;
 namespace Capataz.Core.Stats;
 
 public sealed record FreeCallCounts(int Requests, int RateLimited, int TransportErrors, int Unconfirmed);
-public sealed record FreeCallTask(string TaskId, string Provider, string Model, FreeCallCounts Calls);
+/// <param name="Role">What the calls were made for: <c>plan</c>, <c>worker</c>, <c>repair</c> or <c>review</c>; null when it was not recorded.</param>
+public sealed record FreeCallTask(string TaskId, string Provider, string Model, FreeCallCounts Calls, string? Role = null);
 public sealed record FreeCallJob(string JobId, DateTimeOffset Started, bool Economy, string Outcome,
     bool PartialCoverage, int Pauses, int Refused, IReadOnlyList<FreeCallTask> Tasks);
 public sealed record FreeCallPeriod(DateTimeOffset From, DateTimeOffset To, int TrackedJobs, int UntrackedJobs,
     int Approved, int Failed, int Cancelled, int Pending, int PartialJobs, int Pauses, int Refused,
     int Requests, double? RequestsPerApprovedJob, double? ApprovalRate,
-    IReadOnlyDictionary<string, FreeCallCounts> ByProvider);
+    IReadOnlyDictionary<string, FreeCallCounts> ByProvider, IReadOnlyDictionary<string, FreeCallCounts> ByRole);
 public sealed record FreeCallReport(DateTimeOffset? TrackingSince, FreeCallPeriod Current, FreeCallPeriod Previous,
     double? SavingsPercent, IReadOnlyList<FreeCallJob> Jobs);
 
 /// <summary>Follow a cohort from its first run through its latest outcome, including resumed attempts.</summary>
 public static class FreeCallTelemetry
 {
+    /// <summary>The key in <see cref="FreeCallPeriod.ByRole"/> of the calls without a role, as those from before it was recorded.</summary>
+    public const string UnknownRole = "unknown";
+
     public static void Start(string root, DateTimeOffset now) => Budget.FreeCallScope.InitializeTelemetry(root, now);
 
     private sealed class Entry(string id, DateTimeOffset start, bool economy, bool partial, int pauses, int refused)
@@ -50,12 +54,14 @@ public static class FreeCallTelemetry
                     : "SELECT min(started) FROM sessions";
                 if (query.ExecuteScalar() is string first)
                     since = DateTimeOffset.Parse(first, CultureInfo.InvariantCulture);
-                query.CommandText = """
+                query.CommandText = "SELECT count(*) FROM pragma_table_info('calls') WHERE name='role'";
+                var role = (long)query.ExecuteScalar()! > 0 ? "c.role" : "NULL";
+                query.CommandText = $"""
                     SELECT s.session,s.started,s.economy,s.partial,s.pauses,s.refused,c.task,c.provider,c.model,
-                           count(c.id),sum(c.status=429),sum(c.status=-1),sum(c.id IS NOT NULL AND c.status IS NULL)
+                           count(c.id),sum(c.status=429),sum(c.status=-1),sum(c.id IS NOT NULL AND c.status IS NULL),{role} AS role
                     FROM sessions s LEFT JOIN calls c ON c.session=s.session
                     WHERE s.started >= $from AND s.started < $to AND ($job IS NULL OR s.session=$job)
-                    GROUP BY s.session,c.task,c.provider,c.model ORDER BY s.started,s.session,c.task,c.provider,c.model
+                    GROUP BY s.session,c.task,role,c.provider,c.model ORDER BY s.started,s.session,c.task,role,c.provider,c.model
                     """;
                 query.Parameters.AddWithValue("$from", prior.ToUniversalTime().ToString("O"));
                 query.Parameters.AddWithValue("$to", to.ToUniversalTime().ToString("O"));
@@ -70,7 +76,8 @@ public static class FreeCallTelemetry
                     if (!reader.IsDBNull(6))
                         entry.Calls.Add(new(reader.GetString(6), reader.GetString(7), reader.GetString(8),
                             new(reader.GetInt32(9), reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
-                                reader.IsDBNull(11) ? 0 : reader.GetInt32(11), reader.GetInt32(12))));
+                                reader.IsDBNull(11) ? 0 : reader.GetInt32(11), reader.GetInt32(12)),
+                            reader.IsDBNull(13) ? null : reader.GetString(13)));
                 }
             }
         }
@@ -118,13 +125,17 @@ public static class FreeCallTelemetry
         var failed = measured.Count(j => j.Outcome == "failed");
         var cancelled = measured.Count(j => j.Outcome == "cancelled");
         var finished = approved + failed + cancelled;
-        var byProvider = measured.SelectMany(j => j.Tasks).GroupBy(t => t.Provider).ToDictionary(g => g.Key,
-            g => new FreeCallCounts(g.Sum(t => t.Calls.Requests), g.Sum(t => t.Calls.RateLimited),
-                g.Sum(t => t.Calls.TransportErrors), g.Sum(t => t.Calls.Unconfirmed)));
+        var byProvider = CountBy(t => t.Provider);
         var sent = byProvider.Values.Sum(p => p.Requests);
         return new(from, to, jobs.Length, missing, approved, failed, cancelled, measured.Length - finished,
             jobs.Count(j => j.PartialCoverage || j.Tasks.Any(t => t.Calls.Unconfirmed > 0)),
             jobs.Sum(j => j.Pauses), jobs.Sum(j => j.Refused), sent,
-            approved == 0 ? null : (double)sent / approved, finished == 0 ? null : (double)approved / finished, byProvider);
+            approved == 0 ? null : (double)sent / approved, finished == 0 ? null : (double)approved / finished, byProvider,
+            CountBy(t => t.Role ?? UnknownRole));
+
+        Dictionary<string, FreeCallCounts> CountBy(Func<FreeCallTask, string> key) =>
+            measured.SelectMany(j => j.Tasks).GroupBy(key).ToDictionary(g => g.Key,
+                g => new FreeCallCounts(g.Sum(t => t.Calls.Requests), g.Sum(t => t.Calls.RateLimited),
+                    g.Sum(t => t.Calls.TransportErrors), g.Sum(t => t.Calls.Unconfirmed)));
     }
 }
