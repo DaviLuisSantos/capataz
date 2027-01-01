@@ -359,6 +359,10 @@ data: {"taskId":"…","type":"worker.output","occurredAt":"…","data":{"stream"
   changed nothing and were sent back, and those that then changed something), `loopNudges`, `shrinks` and
   `shrinksDelivered` (see [jobs.md](jobs.md)) and `streamStalls` (answers of free models cut because they went silent).
   `null` when there was nothing to count.
+  The optional `delivery` says how the change jobs that ended in the period got there: `jobs`, `firstTry`, `helped`, `repairs`
+  and `medianMinutes`. `checks` compares each number between the `reviewedRight` and the `reviewedWrong` jobs
+  (`{ metric, right, wrong }`) and is `null` until there is one of each. See [metrics.md](metrics.md). `null` without such a
+  job, and for other installations, which do not send all the events it needs.
 - `GET /stats/free-calls?from=&to=&jobId=`: the free calls of the jobs, by default of the last 7 days. `quarantined` lists the
   models that are out now because their provider does not have them (`provider, model, until, reason`), and
   `searchIndexRebuilds` when the search index of the database was rebuilt at startup in the period.

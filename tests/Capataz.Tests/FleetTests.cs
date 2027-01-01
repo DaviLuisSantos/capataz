@@ -220,7 +220,9 @@ public class FleetTests
         {
             var json = await hub.Local.GetStringAsync(
                 $"/stats?installation={which}&from={Uri.EscapeDataString(From.ToString("O"))}&to={Uri.EscapeDataString(To.ToString("O"))}");
-            Assert.Equal(JsonSerializer.Serialize(local, CapatazJson.Options), json);
+            // All but this one, which reads events that stay at home.
+            Assert.NotNull(local.Delivery);
+            Assert.Equal(JsonSerializer.Serialize(local with { Delivery = null }, CapatazJson.Options), json);
         }
         Assert.Equal(HttpStatusCode.NotFound, (await hub.Local.GetAsync("/stats?installation=other")).StatusCode);
 

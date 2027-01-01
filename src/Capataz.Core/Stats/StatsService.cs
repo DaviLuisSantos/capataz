@@ -311,6 +311,9 @@ internal static class UsageCollector
 
 public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> options) : IStatsService
 {
+    /// <summary>The log is what other installations send, without all the events <see cref="DeliveryStats"/> reads.</summary>
+    public bool ReducedLog { get; init; }
+
     private static readonly string[] EventTypesRead =
     [
         ..UsageCollector.UsageTypes,
@@ -492,7 +495,17 @@ public sealed class StatsService(IEventReader store, IOptions<CapatazOptions> op
             swarm,
             byOutcome,
             byActivity,
-            resilience);
+            resilience,
+            ReducedLog ? null : await DeliveryAsync(from, to, ct).ConfigureAwait(false));
+    }
+
+    private async Task<DeliveryStats?> DeliveryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        // A job may begin before the period, and be reviewed after it.
+        var since = from > DateTimeOffset.MinValue.AddDays(30) ? from.AddDays(-30) : DateTimeOffset.MinValue;
+        var events = await store.ReadByTypesAsync(DeliveryStats.Types, since, to, ct).ConfigureAwait(false);
+        var reviews = await store.ReadByTypesAsync([JobEventTypes.JobReviewed], to, DateTimeOffset.MaxValue, ct).ConfigureAwait(false);
+        return DeliveryStats.Compute(events.Concat(reviews), from);
     }
 
     private sealed class JobFate
