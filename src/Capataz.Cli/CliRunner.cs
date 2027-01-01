@@ -11,6 +11,7 @@ using Capataz.Core.Config;
 using Capataz.Core.Contracts;
 using Capataz.Core.Events;
 using Capataz.Core.Jobs;
+using Capataz.Core.Persistence;
 using Capataz.Core.Stats;
 using Capataz.Core.Workspaces;
 
@@ -188,17 +189,45 @@ public sealed class CliRunner(
 
     /// <summary>
     /// <c>remote token|fleet-token [--rotate]</c>: reads (or creates) the token file in the local data directory, so it only makes
-    /// sense on the server machine; the server picks up a rotation without restarting.
+    /// sense on the server machine; the server picks up a rotation without restarting. <c>remote log</c>: the last sensitive actions.
     /// </summary>
     private int RemoteTokenCommand(CliArgs parsed)
     {
-        if (parsed.Positionals is not ["token" or "fleet-token"])
+        if (parsed.Positionals is not ["token" or "fleet-token" or "log"] || (parsed.Positionals[0] == "log" && parsed.Has("rotate")))
             return Usage(Texts.T("cli-run.remote.usage"));
         var directory = DataDirectory
                         ?? Environment.GetEnvironmentVariable("Capataz__DataDirectory")
                         ?? Capataz.Core.DataPaths.DefaultRoot();
+        var audit = new AuditLog(directory);
+        if (parsed.Positionals[0] == "log")
+            return WriteAudit(audit);
         var store = parsed.Positionals[0] == "fleet-token" ? new FleetToken(directory) : new RemoteToken(directory);
-        stdout.WriteLine(parsed.Has("rotate") ? store.Rotate() : store.GetOrCreate());
+        if (!parsed.Has("rotate"))
+        {
+            stdout.WriteLine(store.GetOrCreate());
+            return 0;
+        }
+        stdout.WriteLine(store.Rotate());
+        try
+        {
+            audit.Append(new AuditEntry(DateTimeOffset.UtcNow, "token.rotate", parsed.Positionals[0], "cli", null, "done"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine(Texts.T("cli-run.error", ("message", ex.Message)));
+        }
+        return 0;
+    }
+
+    private int WriteAudit(AuditLog audit)
+    {
+        var entries = audit.Last(50);
+        if (entries.Count == 0)
+            stdout.WriteLine(Texts.T("cli-run.remote.logEmpty"));
+        foreach (var e in entries)
+            stdout.WriteLine($"{e.At.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z  {e.Result,-7}  {e.Action,-14}  {e.Origin}"
+                + (e.Token is null ? "" : $"  token {e.Token}") + (e.Target is null ? "" : $"  {e.Target}"));
+        stdout.WriteLine(Texts.T("cli-run.log", ("path", audit.FilePath)));
         return 0;
     }
 

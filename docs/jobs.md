@@ -19,7 +19,8 @@ Capataz verifies) on the same queue, so `MaxConcurrency` still bounds the whole 
    and lead model) reuses that job's plan instead of calling the lead: `plan.created` then has `reusedFrom` (the job
    id) and no lead attempts, so the stats count no lead call. A plan whose job failed is not reused.
    The validator checks ids, dependencies, cycles and allowed workers, and **adds a dependency** between two
-   subtasks that declare the same file (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
+   subtasks that declare the same file, or write the same resource: two files of one migrations or generated folder, or a
+   package manifest and its lockfile (reported in `addedDependencies`). `plan.created` has `firstSubtaskMs`: the time
    from the start of the accepted lead attempt until its first subtask could start.
    With `Lead:StreamPlan` (off by default), the Claude lead streams its structured output (`--include-partial-messages`)
    and Capataz reads the plan while it is written: a **root** subtask (no `dependsOn`, valid on its own, sharing no file

@@ -48,8 +48,8 @@ public sealed record Plan(IReadOnlyList<Subtask> Subtasks, string? Summary = nul
 public sealed record SubtaskOverride(string? Worker = null, string? Model = null, string? Effort = null,
     string? RolePrompt = null, IReadOnlyList<string>? DependsOn = null);
 
-/// <summary>A dependency added because two subtasks declare the same file, or files that always change together.</summary>
-/// <param name="Coupled">The file of <paramref name="Subtask"/> that changes with <paramref name="File"/>; null when it is the same one.</param>
+/// <summary>A dependency added because two subtasks declare the same file, files of one resource (migrations, a lockfile) or files that always change together.</summary>
+/// <param name="Coupled">The file of <paramref name="Subtask"/> that goes with <paramref name="File"/>; null when it is the same one.</param>
 public sealed record AddedDependency(string Subtask, string DependsOn, string File, string? Coupled = null);
 
 /// <summary>Marks a job as one run of a paired set: the task it is and the arm it runs in.</summary>

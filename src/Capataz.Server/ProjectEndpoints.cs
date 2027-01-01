@@ -265,7 +265,11 @@ public static class ProjectEndpoints
             {
                 return Blocked(LocalGitBlocks.UnknownFolder);
             }
-            return Results.Ok(await LocalGit.RunAsync(request, intent, ct));
+            var result = await LocalGit.RunAsync(request, intent, ct);
+            // Without the confirmation it is only the preview.
+            if (!string.IsNullOrEmpty(request.Confirmation))
+                AuditTrail.Mark(context, result.Pushed ? "git.push" : "git.commit", request.RepoPath, refused: result.Commit is null && !result.Pushed);
+            return Results.Ok(result);
         }
         catch (InvalidOperationException ex)
         {
