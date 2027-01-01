@@ -57,7 +57,7 @@ public class SubtaskCheckCommandTests
             Build.ArtifactCollector(h.Paths, h.Store, options), h.Store,
             Build.FactualAudit(h.Store, h.Paths, new UnusedStageRunner()),
             Build.BrowserCheckStep(h.Store, h.Paths, new UnusedStageRunner(), options), options);
-        var runner = new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub, pipeline);
+        var runner = new QueuedSubtaskRunner(h.Store, h.Queue, h.Tasks, h.Hub, pipeline, null);
 
         return await runner.CheckCommandAsync(new SubtaskRunRequest(
             jobId, new Subtask("s1", "First", "Do it", [], [], "done", "fake"), repo.Path, "Make it", "HEAD", "abc",

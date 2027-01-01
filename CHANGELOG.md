@@ -6,6 +6,9 @@ All notable changes to Capataz will be documented in this file.
 
 ### Added
 
+- A worker that takes over a subtask gets a record of the attempts before it: why they stopped, the commit, the last result of
+  each command they ran and their last message. A correction sent to a running worker now also reaches the ones that take
+  the subtask over and its repair; before, it was lost when the worker changed.
 - Remote access: one token per device, with an expiry (`capataz remote add <name> --days 30`); `capataz remote list` and
   `remote revoke <id>` show and end tokens and browser sessions. The Web UI lists and revokes them too, and shows the record
   of sensitive actions (Settings > Advanced > Integrations). Each browser now has a session of its own instead of the token.

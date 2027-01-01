@@ -2096,6 +2096,10 @@ public sealed class JobScheduler(
             : reason.StartsWith(WorkerFailures.MaxSteps, StringComparison.Ordinal) || reason.StartsWith(WorkerFailures.Stuck, StringComparison.Ordinal)
                 ? RepairKind.SubtaskMaxSteps
             : RepairKind.SubtaskNoChanges;
+        request = request with
+        {
+            Prior = await PriorWork.ReadCorrectionsAsync(store, request.JobId, request.Subtask.Id).ConfigureAwait(false),
+        };
         var repairRequest = new RepairRequest(
             request.JobId,
             request.Subtask.Id,

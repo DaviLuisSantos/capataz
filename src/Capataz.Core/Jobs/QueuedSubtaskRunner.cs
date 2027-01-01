@@ -12,14 +12,15 @@ namespace Capataz.Core.Jobs;
 /// <summary>
 /// Runs a subtask as an ordinary task on the shared queue (so MaxConcurrency applies) and waits for its terminal event.
 /// </summary>
-public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub, CheckPipeline? pipeline)
+public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub, CheckPipeline? pipeline,
+    ToolCallRecorder? recorder)
     : ISubtaskRunner
 {
     private const int FailureTailLines = 20;
 
-    /// <summary>A runner without stage checks: every job gets the compile check.</summary>
+    /// <summary>A runner without stage checks, where every job gets the compile check, nor an activity log.</summary>
     public QueuedSubtaskRunner(IEventStore store, TaskQueue queue, TaskService tasks, TaskEventHub hub)
-        : this(store, queue, tasks, hub, null)
+        : this(store, queue, tasks, hub, null, null)
     {
     }
 
@@ -29,6 +30,9 @@ public sealed class QueuedSubtaskRunner(IEventStore store, TaskQueue queue, Task
     {
         var subtask = request.Subtask;
         var taskId = Guid.CreateVersion7().ToString("N");
+
+        if (request is { Question: false, Chat: false, Prior: null })
+            request = request with { Prior = await PriorWork.ReadAsync(store, recorder, request).ConfigureAwait(false) };
 
         // Subscribe before anything is written, so the terminal event cannot be missed.
         using var subscription = hub.Subscribe(taskId);
