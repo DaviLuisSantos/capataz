@@ -26,7 +26,7 @@ public class FreeQuotaClientIntegrationTests
         }, tracker, sent);
         var pauses = 0;
         using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
-            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => pauses++);
+            new FreeCallOptions { Enabled = true }, Time, _ => pauses++);
         using var context = session.Enter();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             client.ChatAsync("hi", null, TimeSpan.FromSeconds(30), session.Token));
@@ -34,7 +34,7 @@ public class FreeQuotaClientIntegrationTests
         Assert.Equal(2, tracker.GetSnapshot("openrouter").UsedRequestsToday);
         Assert.Equal(1, pauses);
         // The first model back, not the last one asked nor the slowest.
-        Assert.InRange(session.Previous!.ResumeAt!.Value, DateTimeOffset.UtcNow.AddSeconds(200), DateTimeOffset.UtcNow.AddSeconds(301));
+        Assert.InRange(session.Previous!.ResumeAt!.Value, Time.GetUtcNow().AddSeconds(200), Time.GetUtcNow().AddSeconds(301));
     }
 
     [Fact]
@@ -48,11 +48,11 @@ public class FreeQuotaClientIntegrationTests
         {
             Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen", FreeModels = ["gemini-4-hydrogen", "gemini-3.5-flash"] }
         };
-        var client = Build.GeminiClient(Options.Create(settings), new HttpClient(handler), null, _ => "test-key", tracker);
+        var client = Build.GeminiClient(Options.Create(settings), new HttpClient(handler), Time, _ => "test-key", tracker);
         using var session = new FreeCallScope(dir.Path, Guid.NewGuid().ToString("N"),
-            new FreeCallOptions { Enabled = true }, TimeProvider.System, _ => { });
+            new FreeCallOptions { Enabled = true }, Time, _ => { });
         using var context = session.Enter();
-        var now = DateTimeOffset.UtcNow;
+        var now = Time.GetUtcNow();
         // The search has a quota of its own: the caller goes on without it.
         var search = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), session.Token, googleSearch: true);
         Assert.True(search.RateLimited);
@@ -63,6 +63,14 @@ public class FreeQuotaClientIntegrationTests
         Assert.Equal(3, handler.Calls);
         Assert.True(session.Previous!.ResumeAt >= now.AddSeconds(180));
         Assert.Equal(1, tracker.GetSnapshot("gemini", "gemini-4-hydrogen").UsedRequestsToday);
+    }
+
+    // The daily allowance starts over at 00:00 UTC: with the clock of the machine, a run at that moment would fail.
+    private static readonly TimeProvider Time = new FixedTime();
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
     }
 
     private const string First = "vendor/first:free";
@@ -84,7 +92,7 @@ public class FreeQuotaClientIntegrationTests
     {
         var options = new CapatazOptions();
         configure?.Invoke(options);
-        return Build.FreeQuotaTracker(Options.Create(options));
+        return Build.FreeQuotaTracker(Options.Create(options), time: Time);
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, object payload) => new(status)
@@ -117,7 +125,7 @@ public class FreeQuotaClientIntegrationTests
                 Models = models is null ? [First, Second] : [.. models],
             },
         };
-        return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", freeQuota);
+        return Build.OpenRouterClient(Options.Create(options), new HttpClient(handler), Time, _ => "test-key", freeQuota);
     }
 
     [Fact]
@@ -174,7 +182,7 @@ public class FreeQuotaClientIntegrationTests
         {
             Gemini = new GeminiOptions { Enabled = true, FreeTierOnly = true, Model = "gemini-4-hydrogen" },
         };
-        var client = Build.GeminiClient(Options.Create(options), new HttpClient(handler), null, _ => "test-key", tracker);
+        var client = Build.GeminiClient(Options.Create(options), new HttpClient(handler), Time, _ => "test-key", tracker);
 
         var ok = await client.GenerateAsync("hi", null, TimeSpan.FromSeconds(5), CancellationToken.None, model: "gemini-4-hydrogen");
         Assert.Null(ok.Error);
